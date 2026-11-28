@@ -538,7 +538,11 @@ mod windows {
                         1=>{
                             // Route the MMIO exit to the device whose base owns the GPA.
                             let gpa=u64::from_le_bytes(context.0[48..56].try_into().unwrap());
-                            if gpa==0xd0000000 {eprintln!("MMIO_DBG reason1 gpa=0x{gpa:x}");}
+                            {
+                                static COUNT:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+                                let c=COUNT.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+                                if c<4 {let hex:String=context.0.iter().map(|b|format!("{:02x}",b)).collect();eprintln!("MMIO_DBG ctx[{c}] gpa48=0x{gpa:x} full={hex}");}
+                            }
                             if let Some(audio)=audio.as_mut() {
                                 if (MMIO_AUDIO_BASE..MMIO_AUDIO_BASE+4096).contains(&gpa) {audio.access(&context)?;continue;}
                             }
