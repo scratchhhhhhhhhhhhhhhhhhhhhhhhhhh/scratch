@@ -538,6 +538,7 @@ mod windows {
                         1=>{
                             // Route the MMIO exit to the device whose base owns the GPA.
                             let gpa=u64::from_le_bytes(context.0[48..56].try_into().unwrap());
+                            if gpa==0xd0000000 {eprintln!("MMIO_DBG reason1 gpa=0x{gpa:x}");}
                             if let Some(audio)=audio.as_mut() {
                                 if (MMIO_AUDIO_BASE..MMIO_AUDIO_BASE+4096).contains(&gpa) {audio.access(&context)?;continue;}
                             }

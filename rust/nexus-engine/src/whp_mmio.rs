@@ -112,11 +112,13 @@ extern "system" fn emu_memory(context:*mut c_void,access:*mut EmulatorMemory)->i
             let ram=unsafe {std::slice::from_raw_parts_mut(ctx.ram.add(a.gpa as usize),n)};
             if a.direction==0 {a.data[..n].copy_from_slice(ram);} else {ram.copy_from_slice(&a.data[..n]);}return Ok(());
         }
+        if a.gpa==0xd0000000 {eprintln!("MMIO_DBG gpa=0x{:x} dir={} sz={} dev={}",a.gpa,a.direction,a.size,match &ctx.device {MmioDevice::Block(_)=>"block",MmioDevice::Net(_)=>"net",MmioDevice::Audio(_)=>"audio",MmioDevice::Gpio(_)=>"gpio",MmioDevice::I2c(_)=>"i2c",MmioDevice::Spi(_)=>"spi",MmioDevice::Gpu(_)=>"gpu",MmioDevice::Null=>"null"});}
         // Null device: catch-all for any unmapped GPA. Returns the virtio
         // "no device" magic for reads and ignores writes, so a kernel probing
         // virtio-mmio slots, fbdev memory, or DRM resources at wild addresses
         // does not crash the VM.
         if matches!(ctx.device,MmioDevice::Null) {
+            eprintln!("MMIO_DBG null gpa=0x{:x} dir={} sz={}",a.gpa,a.direction,a.size);
             if a.direction==0 {a.data[..n].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes()[..n]);}
             ctx.accesses+=1;return Ok(());
         }
