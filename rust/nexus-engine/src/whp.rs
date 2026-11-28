@@ -537,12 +537,11 @@ mod windows {
                     match context.reason() {
                         1=>{
                             // Route the MMIO exit to the device whose base owns the GPA.
-                            let gpa=u64::from_le_bytes(context.0[48..56].try_into().unwrap());
-                            {
-                                static COUNT:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
-                                let c=COUNT.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
-                                if c<4 {let hex:String=context.0.iter().map(|b|format!("{:02x}",b)).collect();eprintln!("MMIO_DBG ctx[{c}] gpa48=0x{gpa:x} full={hex}");}
-                            }
+                            // WHP WHV_RUN_VP_EXIT_CONTEXT for an emulator/MMIO exit carries
+                            // the accessed GPA at offset 72..80 (verified against the
+                            // 224-byte exit buffer: the disk-slot read 0xd0000000 lands
+                            // there, not at 48..56).
+                            let gpa=u64::from_le_bytes(context.0[72..80].try_into().unwrap());
                             if let Some(audio)=audio.as_mut() {
                                 if (MMIO_AUDIO_BASE..MMIO_AUDIO_BASE+4096).contains(&gpa) {audio.access(&context)?;continue;}
                             }
