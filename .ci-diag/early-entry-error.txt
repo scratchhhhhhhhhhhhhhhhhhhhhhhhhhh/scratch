@@ -5,8 +5,8 @@
     {
       "sample": 1,
       "engine_exit": 1,
-      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: gpu-serial-1.log. Full kernel/platform boot is NOT implemented.\nNexus native engine: Kernel exit budget exceeded; last reason=0x2, RIP=0xffffffff8101d26d, IO=0x64\n",
-      "serial_tail": "s: 16\nConsole: colour dummy device 80x25\nprintk: console [ttyS0] enabled\nprintk: console [ttyS0] enabled\nprintk: bootconsole [earlyser0] disabled\nprintk: bootconsole [earlyser0] disabled\nAPIC disabled via kernel command line\nAPIC: Keep in PIC mode(8259)\nclocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x233fd8a313f, max_idle_ns: 440795252855 ns\nCalibrating delay loop (skipped), value calculated using timer frequency.. 4890.85 BogoMIPS (lpj=9781708)\nLast level iTLB entries: 4KB 512, 2MB 512, 4MB 256\nLast level dTLB entries: 4KB 2048, 2MB 2048, 4MB 1024, 1GB 0\nCPU: AMD EPYC 7763 64-Core Processor (family: 0x19, model: 0x1, stepping: 0x1)\nSpectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization\nSpectre V2 : Kernel not compiled with retpoline; no mitigation available!\nSpectre V2 : Vulnerable\nSpectre V2 : Spectre v2 / SpectreRSB mitigation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[11]:  832, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x807, context size is 848 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 1360\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0000000-0xd0000fff, IRQ 7.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 4K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nvirtio-mmio virtio-mmio.0: Wrong magic value 0xffffffff!\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: No controller found\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (126633749, 13198896)->(195820381, -55987736)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1592K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\ntraps: init[1] trap invalid opcode ip:4002ca sp:7ffe112b5560 error:0 in init[400000+1000]\nKernel panic - not syncing: Attempted to kill init! exitcode=0x00000004\nKernel Offset: disabled\n",
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: gpu-serial-1.log. Full kernel/platform boot is NOT implemented.\nMMIO_DBG reason1[0] gpa=0xd0000000\nNexus native engine: Kernel exit budget exceeded; last reason=0x2, RIP=0xffffffff8101d26d, IO=0x64\n",
+      "serial_tail": "s: 16\nConsole: colour dummy device 80x25\nprintk: console [ttyS0] enabled\nprintk: console [ttyS0] enabled\nprintk: bootconsole [earlyser0] disabled\nprintk: bootconsole [earlyser0] disabled\nAPIC disabled via kernel command line\nAPIC: Keep in PIC mode(8259)\nclocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x233fd5e8294, max_idle_ns: 440795237246 ns\nCalibrating delay loop (skipped), value calculated using timer frequency.. 4890.84 BogoMIPS (lpj=9781696)\nLast level iTLB entries: 4KB 512, 2MB 512, 4MB 256\nLast level dTLB entries: 4KB 2048, 2MB 2048, 4MB 1024, 1GB 0\nCPU: AMD EPYC 7763 64-Core Processor (family: 0x19, model: 0x1, stepping: 0x1)\nSpectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization\nSpectre V2 : Kernel not compiled with retpoline; no mitigation available!\nSpectre V2 : Vulnerable\nSpectre V2 : Spectre v2 / SpectreRSB mitigation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[11]:  832, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x807, context size is 848 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 1360\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0000000-0xd0000fff, IRQ 7.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 4K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nvirtio-mmio virtio-mmio.0: Wrong magic value 0xffffffff!\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: No controller found\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (125593226, 13258273)->(202686930, -63835431)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1592K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\ntraps: init[1] trap invalid opcode ip:4002ca sp:7ffc67bc51d0 error:0 in init[400000+1000]\nKernel panic - not syncing: Attempted to kill init! exitcode=0x00000004\nKernel Offset: disabled\n",
       "metrics": {
         "schema": 1,
         "clock": "host_monotonic",
@@ -18,23 +18,23 @@
         "header_validated_ms": 1,
         "vm_ready_ms": 5,
         "vcpu_run_requested_ms": 5,
-        "linux_banner_ms": 225,
+        "linux_banner_ms": 224,
         "linux_userspace_ready_ms": null,
         "android_init_second_stage_ms": null,
-        "stopped_ms": 4775,
+        "stopped_ms": 4863,
         "vcpu_exits": 250000,
         "pit_channel2_programs": 1,
-        "pit_accesses": 19,
-        "pic_accesses": 261,
+        "pit_accesses": 17,
+        "pic_accesses": 265,
         "pic_initializations": 2,
         "pit0_programs": 1,
-        "pit0_edges": 1099,
-        "irq0_injections": 60,
+        "pit0_edges": 1120,
+        "irq0_injections": 61,
         "irq3_injections": 0,
         "irq4_injections": 1,
         "irq5_injections": 0,
-        "halt_waits": 52,
-        "serial_bytes": 6590,
+        "halt_waits": 53,
+        "serial_bytes": 6591,
         "renderer": "software",
         "stop_reason": "Kernel exit budget exceeded; last reason=0x2, RIP=0xffffffff8101d26d, IO=0x64"
       },
@@ -80,7 +80,7 @@ serial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450
 i8042: No controller found
 microcode: CPU0: patch_level=0xffffffff
 microcode: Microcode Update Driver: v2.2.
-sched_clock: Marking stable (126633749, 13198896)->(195820381, -55987736)
+sched_clock: Marking stable (125593226, 13258273)->(202686930, -63835431)
 Freeing unused kernel image (initmem) memory: 516K
 Write protecting the kernel read-only data: 8192k
 Freeing unused kernel image (rodata/data gap) memory: 1592K
@@ -89,7 +89,7 @@ NEXUS_USERSPACE_PID1
 NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA
 NEXUS_USERSPACE_TICK
 NEXUS_USERSPACE_TICK
-traps: init[1] trap invalid opcode ip:4002ca sp:7ffe112b5560 error:0 in init[400000+1000]
+traps: init[1] trap invalid opcode ip:4002ca sp:7ffc67bc51d0 error:0 in init[400000+1000]
 Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000004
 Kernel Offset: disabled
 === display-checkpoint.json ===
@@ -108,13 +108,13 @@ not found
     "ram_mib": 256,
     "virtio_disk_enabled": true,
     "virtio_expected_operation": "write_fsync_read",
-    "launch_to_engine_exit_ms": 747.2847,
+    "launch_to_engine_exit_ms": 749.119,
     "full_boot_verified": false,
-    "kernel_sha256": "0671bafcf63ad43705f967b9d3be0ba94cd16dfdaa1902bb669057969aebfe27",
+    "kernel_sha256": "022809d7ee10ff780df8d6c5f1281f64cd027bb5e15215e24cc5baf24e8c1b8a",
     "initramfs_sha256": "43dc410d29490c3aba77eca19526fbb5ea8df317d1379eac61e5eaf935313e77",
-    "serial_sha256": "16ce34374aa2f7778f2d5df2df778378eb89ded12db80af0dafdf73e5ec6a16b",
-    "serial_bytes": 6525,
-    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial.log. Full kernel/platform boot is NOT implemented.\n",
+    "serial_sha256": "ce04a6685059136bcf9e1ffef4fadadf62a050c0e28b08bcaba0a1a02d7b1403",
+    "serial_bytes": 6526,
+    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial.log. Full kernel/platform boot is NOT implemented.\nMMIO_DBG reason1[0] gpa=0xd0000000\nMMIO_DBG reason1[1] gpa=0xd0000004\nMMIO_DBG reason1[2] gpa=0xd0000008\nMMIO_DBG reason1[3] gpa=0xd000000c\nMMIO_DBG reason1[4] gpa=0xd0000070\nMMIO_DBG reason1[5] gpa=0xd0000070\nMMIO_DBG reason1[6] gpa=0xd0000070\nMMIO_DBG reason1[7] gpa=0xd0000070\nMMIO_DBG reason1[8] gpa=0xd0000070\nMMIO_DBG reason1[9] gpa=0xd0000014\nMMIO_DBG reason1[10] gpa=0xd0000010\nMMIO_DBG reason1[11] gpa=0xd0000014\nMMIO_DBG reason1[12] gpa=0xd0000010\nMMIO_DBG reason1[13] gpa=0xd0000024\nMMIO_DBG reason1[14] gpa=0xd0000020\nMMIO_DBG reason1[15] gpa=0xd0000024\nMMIO_DBG reason1[16] gpa=0xd0000020\nMMIO_DBG reason1[17] gpa=0xd0000070\nMMIO_DBG reason1[18] gpa=0xd0000070\nMMIO_DBG reason1[19] gpa=0xd0000070\nMMIO_DBG reason1[20] gpa=0xd000010c\nMMIO_DBG reason1[21] gpa=0xd0000030\nMMIO_DBG reason1[22] gpa=0xd0000044\nMMIO_DBG reason1[23] gpa=0xd0000034\nMMIO_DBG reason1[24] gpa=0xd0000038\nMMIO_DBG reason1[25] gpa=0xd0000080\nMMIO_DBG reason1[26] gpa=0xd0000084\nMMIO_DBG reason1[27] gpa=0xd0000090\nMMIO_DBG reason1[28] gpa=0xd0000094\nMMIO_DBG reason1[29] gpa=0xd00000a0\nMMIO_DBG reason1[30] gpa=0xd00000a4\nMMIO_DBG reason1[31] gpa=0xd0000044\nMMIO_DBG reason1[32] gpa=0xd0000108\nMMIO_DBG reason1[33] gpa=0xd00000fc\nMMIO_DBG reason1[34] gpa=0xd0000100\nMMIO_DBG reason1[35] gpa=0xd0000104\nMMIO_DBG reason1[36] gpa=0xd00000fc\nMMIO_DBG reason1[37] gpa=0xd0000070\nMMIO_DBG reason1[38] gpa=0xd0000070\nMMIO_DBG reason1[39] gpa=0xd0000050\n",
     "metrics": {
       "schema": 1,
       "clock": "host_monotonic",
@@ -124,25 +124,25 @@ not found
       "total_boot_verified": false,
       "target_met": null,
       "header_validated_ms": 1,
-      "vm_ready_ms": 27,
-      "vcpu_run_requested_ms": 27,
-      "linux_banner_ms": 248,
-      "linux_userspace_ready_ms": 731,
+      "vm_ready_ms": 22,
+      "vcpu_run_requested_ms": 22,
+      "linux_banner_ms": 245,
+      "linux_userspace_ready_ms": 733,
       "android_init_second_stage_ms": null,
-      "stopped_ms": 737,
-      "vcpu_exits": 14112,
+      "stopped_ms": 739,
+      "vcpu_exits": 14134,
       "pit_channel2_programs": 1,
       "pit_accesses": 19,
-      "pic_accesses": 287,
+      "pic_accesses": 299,
       "pic_initializations": 2,
       "pit0_programs": 1,
-      "pit0_edges": 83,
-      "irq0_injections": 62,
+      "pit0_edges": 85,
+      "irq0_injections": 65,
       "irq3_injections": 0,
       "irq4_injections": 1,
       "irq5_injections": 4,
-      "halt_waits": 53,
-      "serial_bytes": 6525,
+      "halt_waits": 54,
+      "serial_bytes": 6526,
       "renderer": "software",
       "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
     }
@@ -155,13 +155,13 @@ not found
     "ram_mib": 512,
     "virtio_disk_enabled": true,
     "virtio_expected_operation": "separate_boot_read",
-    "launch_to_engine_exit_ms": 783.6427,
+    "launch_to_engine_exit_ms": 794.7035,
     "full_boot_verified": false,
-    "kernel_sha256": "0671bafcf63ad43705f967b9d3be0ba94cd16dfdaa1902bb669057969aebfe27",
+    "kernel_sha256": "022809d7ee10ff780df8d6c5f1281f64cd027bb5e15215e24cc5baf24e8c1b8a",
     "initramfs_sha256": "a8f5bae24dc846420891792ab112bdb694076bcf4652898951c49823a8f59456",
-    "serial_sha256": "3eded2f2b386c3cb4f69b1eced89ecdd2658f5d93e3fd91a4855ab73e53894a9",
-    "serial_bytes": 6523,
-    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial-2.log. Full kernel/platform boot is NOT implemented.\n",
+    "serial_sha256": "7c3b6e56dfcd35ffef6a1932e0dd35fd32cae032313321598240f162b79c7fce",
+    "serial_bytes": 6524,
+    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial-2.log. Full kernel/platform boot is NOT implemented.\nMMIO_DBG reason1[0] gpa=0xd0000000\nMMIO_DBG reason1[1] gpa=0xd0000004\nMMIO_DBG reason1[2] gpa=0xd0000008\nMMIO_DBG reason1[3] gpa=0xd000000c\nMMIO_DBG reason1[4] gpa=0xd0000070\nMMIO_DBG reason1[5] gpa=0xd0000070\nMMIO_DBG reason1[6] gpa=0xd0000070\nMMIO_DBG reason1[7] gpa=0xd0000070\nMMIO_DBG reason1[8] gpa=0xd0000070\nMMIO_DBG reason1[9] gpa=0xd0000014\nMMIO_DBG reason1[10] gpa=0xd0000010\nMMIO_DBG reason1[11] gpa=0xd0000014\nMMIO_DBG reason1[12] gpa=0xd0000010\nMMIO_DBG reason1[13] gpa=0xd0000024\nMMIO_DBG reason1[14] gpa=0xd0000020\nMMIO_DBG reason1[15] gpa=0xd0000024\nMMIO_DBG reason1[16] gpa=0xd0000020\nMMIO_DBG reason1[17] gpa=0xd0000070\nMMIO_DBG reason1[18] gpa=0xd0000070\nMMIO_DBG reason1[19] gpa=0xd0000070\nMMIO_DBG reason1[20] gpa=0xd000010c\nMMIO_DBG reason1[21] gpa=0xd0000030\nMMIO_DBG reason1[22] gpa=0xd0000044\nMMIO_DBG reason1[23] gpa=0xd0000034\nMMIO_DBG reason1[24] gpa=0xd0000038\nMMIO_DBG reason1[25] gpa=0xd0000080\nMMIO_DBG reason1[26] gpa=0xd0000084\nMMIO_DBG reason1[27] gpa=0xd0000090\nMMIO_DBG reason1[28] gpa=0xd0000094\nMMIO_DBG reason1[29] gpa=0xd00000a0\nMMIO_DBG reason1[30] gpa=0xd00000a4\nMMIO_DBG reason1[31] gpa=0xd0000044\nMMIO_DBG reason1[32] gpa=0xd0000108\nMMIO_DBG reason1[33] gpa=0xd00000fc\nMMIO_DBG reason1[34] gpa=0xd0000100\nMMIO_DBG reason1[35] gpa=0xd0000104\nMMIO_DBG reason1[36] gpa=0xd00000fc\nMMIO_DBG reason1[37] gpa=0xd0000070\nMMIO_DBG reason1[38] gpa=0xd0000070\nMMIO_DBG reason1[39] gpa=0xd0000050\n",
     "metrics": {
       "schema": 1,
       "clock": "host_monotonic",
@@ -171,25 +171,25 @@ not found
       "total_boot_verified": false,
       "target_met": null,
       "header_validated_ms": 1,
-      "vm_ready_ms": 13,
-      "vcpu_run_requested_ms": 13,
-      "linux_banner_ms": 247,
-      "linux_userspace_ready_ms": 761,
+      "vm_ready_ms": 15,
+      "vcpu_run_requested_ms": 15,
+      "linux_banner_ms": 252,
+      "linux_userspace_ready_ms": 772,
       "android_init_second_stage_ms": null,
-      "stopped_ms": 771,
-      "vcpu_exits": 14127,
+      "stopped_ms": 782,
+      "vcpu_exits": 14119,
       "pit_channel2_programs": 1,
       "pit_accesses": 19,
-      "pic_accesses": 279,
+      "pic_accesses": 275,
       "pic_initializations": 2,
       "pit0_programs": 1,
-      "pit0_edges": 84,
-      "irq0_injections": 62,
+      "pit0_edges": 85,
+      "irq0_injections": 61,
       "irq3_injections": 0,
       "irq4_injections": 1,
       "irq5_injections": 2,
       "halt_waits": 53,
-      "serial_bytes": 6523,
+      "serial_bytes": 6524,
       "renderer": "software",
       "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
     }
@@ -202,13 +202,13 @@ not found
     "ram_mib": 1024,
     "virtio_disk_enabled": true,
     "virtio_expected_operation": "separate_boot_read",
-    "launch_to_engine_exit_ms": 823.8797,
+    "launch_to_engine_exit_ms": 828.8538,
     "full_boot_verified": false,
-    "kernel_sha256": "0671bafcf63ad43705f967b9d3be0ba94cd16dfdaa1902bb669057969aebfe27",
+    "kernel_sha256": "022809d7ee10ff780df8d6c5f1281f64cd027bb5e15215e24cc5baf24e8c1b8a",
     "initramfs_sha256": "a8f5bae24dc846420891792ab112bdb694076bcf4652898951c49823a8f59456",
-    "serial_sha256": "ebc0e59f454d2354c3673c89d1d2b1671a6867cc00037191d005829183a5d9fb",
-    "serial_bytes": 6495,
-    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial-3.log. Full kernel/platform boot is NOT implemented.\n",
+    "serial_sha256": "7c972470883b9bb0828a13596624384a2d92e7e83d091861a83bae02c5130085",
+    "serial_bytes": 6530,
+    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial-3.log. Full kernel/platform boot is NOT implemented.\nMMIO_DBG reason1[0] gpa=0xd0000000\nMMIO_DBG reason1[1] gpa=0xd0000004\nMMIO_DBG reason1[2] gpa=0xd0000008\nMMIO_DBG reason1[3] gpa=0xd000000c\nMMIO_DBG reason1[4] gpa=0xd0000070\nMMIO_DBG reason1[5] gpa=0xd0000070\nMMIO_DBG reason1[6] gpa=0xd0000070\nMMIO_DBG reason1[7] gpa=0xd0000070\nMMIO_DBG reason1[8] gpa=0xd0000070\nMMIO_DBG reason1[9] gpa=0xd0000014\nMMIO_DBG reason1[10] gpa=0xd0000010\nMMIO_DBG reason1[11] gpa=0xd0000014\nMMIO_DBG reason1[12] gpa=0xd0000010\nMMIO_DBG reason1[13] gpa=0xd0000024\nMMIO_DBG reason1[14] gpa=0xd0000020\nMMIO_DBG reason1[15] gpa=0xd0000024\nMMIO_DBG reason1[16] gpa=0xd0000020\nMMIO_DBG reason1[17] gpa=0xd0000070\nMMIO_DBG reason1[18] gpa=0xd0000070\nMMIO_DBG reason1[19] gpa=0xd0000070\nMMIO_DBG reason1[20] gpa=0xd000010c\nMMIO_DBG reason1[21] gpa=0xd0000030\nMMIO_DBG reason1[22] gpa=0xd0000044\nMMIO_DBG reason1[23] gpa=0xd0000034\nMMIO_DBG reason1[24] gpa=0xd0000038\nMMIO_DBG reason1[25] gpa=0xd0000080\nMMIO_DBG reason1[26] gpa=0xd0000084\nMMIO_DBG reason1[27] gpa=0xd0000090\nMMIO_DBG reason1[28] gpa=0xd0000094\nMMIO_DBG reason1[29] gpa=0xd00000a0\nMMIO_DBG reason1[30] gpa=0xd00000a4\nMMIO_DBG reason1[31] gpa=0xd0000044\nMMIO_DBG reason1[32] gpa=0xd0000108\nMMIO_DBG reason1[33] gpa=0xd00000fc\nMMIO_DBG reason1[34] gpa=0xd0000100\nMMIO_DBG reason1[35] gpa=0xd0000104\nMMIO_DBG reason1[36] gpa=0xd00000fc\nMMIO_DBG reason1[37] gpa=0xd0000070\nMMIO_DBG reason1[38] gpa=0xd0000070\nMMIO_DBG reason1[39] gpa=0xd0000050\n",
     "metrics": {
       "schema": 1,
       "clock": "host_monotonic",
@@ -220,23 +220,23 @@ not found
       "header_validated_ms": 1,
       "vm_ready_ms": 17,
       "vcpu_run_requested_ms": 18,
-      "linux_banner_ms": 242,
-      "linux_userspace_ready_ms": 793,
+      "linux_banner_ms": 239,
+      "linux_userspace_ready_ms": 798,
       "android_init_second_stage_ms": null,
-      "stopped_ms": 812,
-      "vcpu_exits": 14086,
+      "stopped_ms": 817,
+      "vcpu_exits": 14152,
       "pit_channel2_programs": 1,
-      "pit_accesses": 35,
-      "pic_accesses": 279,
+      "pit_accesses": 19,
+      "pic_accesses": 283,
       "pic_initializations": 2,
       "pit0_programs": 1,
-      "pit0_edges": 83,
-      "irq0_injections": 62,
+      "pit0_edges": 82,
+      "irq0_injections": 63,
       "irq3_injections": 0,
       "irq4_injections": 1,
       "irq5_injections": 2,
       "halt_waits": 52,
-      "serial_bytes": 6495,
+      "serial_bytes": 6530,
       "renderer": "software",
       "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
     }
@@ -248,7 +248,7 @@ APIC: disable apic facility
 APIC: Switched APIC routing to: noop
 [mem 0x10000000-0xffffffff] available for PCI devices
 clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645519600211568 ns
-Kernel command line: earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1 virtio_mmio.device=4K@0xd0000000:5 tsc_early_khz=2445427
+Kernel command line: earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1 virtio_mmio.device=4K@0xd0000000:5 tsc_early_khz=2445424
 Unknown kernel command line parameters "nokaslr acpi=off pci=off maxcpus=1", will be passed to user space.
 random: crng init done
 Dentry cache hash table entries: 32768 (order: 6, 262144 bytes, linear)
@@ -265,8 +265,8 @@ printk: bootconsole [earlyser0] disabled
 printk: bootconsole [earlyser0] disabled
 APIC disabled via kernel command line
 APIC: Keep in PIC mode(8259)
-clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x233fd8a313f, max_idle_ns: 440795252855 ns
-Calibrating delay loop (skipped), value calculated using timer frequency.. 4890.85 BogoMIPS (lpj=9781708)
+clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x233fd5e8294, max_idle_ns: 440795237246 ns
+Calibrating delay loop (skipped), value calculated using timer frequency.. 4890.84 BogoMIPS (lpj=9781696)
 Last level iTLB entries: 4KB 512, 2MB 512, 4MB 256
 Last level dTLB entries: 4KB 2048, 2MB 2048, 4MB 1024, 1GB 0
 CPU: AMD EPYC 7763 64-Core Processor (family: 0x19, model: 0x1, stepping: 0x1)
@@ -311,7 +311,7 @@ virtio_blk virtio0: [vda] 4096 512-byte logical blocks (2.10 MB/2.00 MiB)
 i8042: No controller found
 microcode: CPU0: patch_level=0xffffffff
 microcode: Microcode Update Driver: v2.2.
-sched_clock: Marking stable (139592954, 12993253)->(213135110, -60548903)
+sched_clock: Marking stable (142230658, 11940562)->(215221651, -61050431)
 Freeing unused kernel image (initmem) memory: 516K
 Write protecting the kernel read-only data: 8192k
 Freeing unused kernel image (rodata/data gap) memory: 1592K
