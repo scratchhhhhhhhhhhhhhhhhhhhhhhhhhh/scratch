@@ -159,6 +159,8 @@ jobs:
             xxd display-1.ppm 2>/dev/null | head -20 || echo "not found"
             echo "=== kernel-checkpoint.txt ==="
             cat kernel-checkpoint.txt 2>/dev/null || echo "not found"
+            echo "=== kernel-serial.log (tail) ==="
+            tail -80 kernel-serial.log 2>/dev/null || echo "not found"
           } > .ci-diag/early-entry-error.txt
           git config user.email "ci@nexus.local"
           git config user.name "CI Diagnostics"
