@@ -550,14 +550,11 @@ mod windows {
                             if let Some(disk)=disk.as_mut() {
                                 if (MMIO_BASE..MMIO_BASE+4096).contains(&gpa) {disk.access(&context)?;continue;}
                             }
-                            // Unmapped MMIO or framebuffer slot: route to the null device so the
-                            // kernel's virtio-mmio probe and fbdev access see the "no device"
-                            // magic and skip these slots gracefully.
-                            if (MMIO_BASE..MMIO_BASE+8*4096).contains(&gpa) || (crate::framebuffer::GPA..crate::framebuffer::GPA+crate::framebuffer::MAPPED_BYTES as u64).contains(&gpa) {
-                                null.as_mut().ok_or("Unmapped MMIO/framebuffer slot without a null device")?.access(&context)?;
-                                continue;
-                            }
-                            return Err(format!("Emulator memory access outside RAM/device page at gpa=0x{gpa:x}"));
+                            // Unmapped GPA: route to the null device so the kernel's
+                            // virtio-mmio probe, fbdev access, or DRM resource probe
+                            // sees the "no device" magic and skips gracefully.
+                            null.as_mut().ok_or("Unmapped memory access without a null device")?.access(&context)?;
+                            continue;
                         }
                         0x2001=>continue, // Scheduling rendezvous; wall deadline remains global.
                         8=>{

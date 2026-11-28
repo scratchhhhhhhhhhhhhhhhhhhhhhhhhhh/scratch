@@ -112,11 +112,18 @@ extern "system" fn emu_memory(context:*mut c_void,access:*mut EmulatorMemory)->i
             let ram=unsafe {std::slice::from_raw_parts_mut(ctx.ram.add(a.gpa as usize),n)};
             if a.direction==0 {a.data[..n].copy_from_slice(ram);} else {ram.copy_from_slice(&a.data[..n]);}return Ok(());
         }
-        let in_ram=end<=ctx.bytes as u64;
+        // Null device: catch-all for any unmapped GPA. Returns the virtio
+        // "no device" magic for reads and ignores writes, so a kernel probing
+        // virtio-mmio slots, fbdev memory, or DRM resources at wild addresses
+        // does not crash the VM.
+        if matches!(ctx.device,MmioDevice::Null) {
+            if a.direction==0 {a.data[..n].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes()[..n]);}
+            ctx.accesses+=1;return Ok(());
+        }
         let in_framebuffer=a.gpa>=crate::framebuffer::GPA&&end<=(crate::framebuffer::GPA+crate::framebuffer::MAPPED_BYTES as u64);
         let in_mmio=a.gpa>=MMIO_BASE&&end<=MMIO_BASE+8*4096;
-        if !in_ram&&!in_framebuffer&&!in_mmio {return Err(format!("Emulator memory access outside RAM/device page at gpa=0x{:x}",a.gpa));}
-        if !in_ram&&![1,2,4].contains(&a.size) {return Err("Unsupported MMIO register access width".into());}
+        if !in_framebuffer&&!in_mmio {return Err(format!("Emulator memory access outside RAM/device page at gpa=0x{:x}",a.gpa));}
+        if ![1,2,4].contains(&a.size) {return Err("Unsupported MMIO register access width".into());}
         // Framebuffer region without a --framebuffer plan: return 0xFFFFFFFF
         // for reads, ignore writes, so a DRM-enabled kernel probing fbdev
         // memory does not crash the VM.
