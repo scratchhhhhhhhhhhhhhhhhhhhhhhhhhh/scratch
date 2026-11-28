@@ -18,13 +18,13 @@ not found
     "ram_mib": 256,
     "virtio_disk_enabled": true,
     "virtio_expected_operation": "write_fsync_read",
-    "launch_to_engine_exit_ms": 4869.2603,
+    "launch_to_engine_exit_ms": 4915.9308,
     "full_boot_verified": false,
-    "kernel_sha256": "e36ca6f1f6db8127400e08a02eec484c2fcaf7dff8167691ac2efe2e2bf0db12",
+    "kernel_sha256": "400147de4befc350c904ba05d232a70199212ebce47b2625f996abe594efccc4",
     "initramfs_sha256": "43dc410d29490c3aba77eca19526fbb5ea8df317d1379eac61e5eaf935313e77",
-    "serial_sha256": "f16fbefc8a23d33557b4c35dfc1fb5c44613d6c97391c80aeb93549d2d669a92",
-    "serial_bytes": 6590,
-    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial.log. Full kernel/platform boot is NOT implemented.\nNexus native engine: Kernel exit budget exceeded; last reason=0x2, RIP=0xffffffff8101d26d, IO=0x64\n",
+    "serial_sha256": "a9ebd3a431227d9e8c3d211cabd5e12258f3f0583500a4a31cadd813562b73f0",
+    "serial_bytes": 6592,
+    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial.log. Full kernel/platform boot is NOT implemented.\nMMIO_DBG gpa=0xd0000000 dir=0 sz=4 dev=null\nMMIO_DBG null gpa=0xd0000000 dir=0 sz=4\nNexus native engine: Kernel exit budget exceeded; last reason=0x2, RIP=0xffffffff8101d26d, IO=0x64\n",
     "metrics": {
       "schema": 1,
       "clock": "host_monotonic",
@@ -34,25 +34,25 @@ not found
       "total_boot_verified": false,
       "target_met": null,
       "header_validated_ms": 1,
-      "vm_ready_ms": 24,
-      "vcpu_run_requested_ms": 24,
-      "linux_banner_ms": 255,
+      "vm_ready_ms": 25,
+      "vcpu_run_requested_ms": 26,
+      "linux_banner_ms": 249,
       "linux_userspace_ready_ms": null,
       "android_init_second_stage_ms": null,
-      "stopped_ms": 4860,
+      "stopped_ms": 4906,
       "vcpu_exits": 250000,
       "pit_channel2_programs": 1,
       "pit_accesses": 19,
-      "pic_accesses": 258,
+      "pic_accesses": 266,
       "pic_initializations": 2,
       "pit0_programs": 1,
-      "pit0_edges": 1111,
-      "irq0_injections": 59,
+      "pit0_edges": 1126,
+      "irq0_injections": 61,
       "irq3_injections": 0,
       "irq4_injections": 1,
       "irq5_injections": 0,
       "halt_waits": 53,
-      "serial_bytes": 6590,
+      "serial_bytes": 6592,
       "renderer": "software",
       "stop_reason": "Kernel exit budget exceeded; last reason=0x2, RIP=0xffffffff8101d26d, IO=0x64"
     }
@@ -64,7 +64,7 @@ APIC: disable apic facility
 APIC: Switched APIC routing to: noop
 [mem 0x10000000-0xffffffff] available for PCI devices
 clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645519600211568 ns
-Kernel command line: earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1 virtio_mmio.device=4K@0xd0000000:5 tsc_early_khz=2445425
+Kernel command line: earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1 virtio_mmio.device=4K@0xd0000000:5 tsc_early_khz=2596127
 Unknown kernel command line parameters "nokaslr acpi=off pci=off maxcpus=1", will be passed to user space.
 random: crng init done
 Dentry cache hash table entries: 32768 (order: 6, 262144 bytes, linear)
@@ -81,11 +81,11 @@ printk: bootconsole [earlyser0] disabled
 printk: bootconsole [earlyser0] disabled
 APIC disabled via kernel command line
 APIC: Keep in PIC mode(8259)
-clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x233fd71eca6, max_idle_ns: 440795324395 ns
-Calibrating delay loop (skipped), value calculated using timer frequency.. 4890.85 BogoMIPS (lpj=9781700)
+clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x256bf150130, max_idle_ns: 440795232506 ns
+Calibrating delay loop (skipped), value calculated using timer frequency.. 5192.25 BogoMIPS (lpj=10384508)
 Last level iTLB entries: 4KB 512, 2MB 512, 4MB 256
-Last level dTLB entries: 4KB 2048, 2MB 2048, 4MB 1024, 1GB 0
-CPU: AMD EPYC 7763 64-Core Processor (family: 0x19, model: 0x1, stepping: 0x1)
+Last level dTLB entries: 4KB 3072, 2MB 3072, 4MB 1536, 1GB 0
+CPU: AMD EPYC 9V74 80-Core Processor (family: 0x19, model: 0x11, stepping: 0x1)
 Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
 Spectre V2 : Kernel not compiled with retpoline; no mitigation available!
 Spectre V2 : Vulnerable
@@ -126,7 +126,7 @@ serial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450
 i8042: No controller found
 microcode: CPU0: patch_level=0xffffffff
 microcode: Microcode Update Driver: v2.2.
-sched_clock: Marking stable (124546408, 13374445)->(208836840, -70915987)
+sched_clock: Marking stable (125195014, 11723964)->(192293874, -55374896)
 Freeing unused kernel image (initmem) memory: 516K
 Write protecting the kernel read-only data: 8192k
 Freeing unused kernel image (rodata/data gap) memory: 1592K
@@ -135,6 +135,6 @@ NEXUS_USERSPACE_PID1
 NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA
 NEXUS_USERSPACE_TICK
 NEXUS_USERSPACE_TICK
-traps: init[1] trap invalid opcode ip:400320 sp:7ffd07de7cc0 error:0 in init[400000+1000]
+traps: init[1] trap invalid opcode ip:400320 sp:7fff36b525d0 error:0 in init[400000+1000]
 Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000004
 Kernel Offset: disabled
