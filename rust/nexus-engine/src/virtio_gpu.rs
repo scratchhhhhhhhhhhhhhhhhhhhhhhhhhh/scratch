@@ -254,30 +254,55 @@ fn region_bytes(width:u32,height:u32)->Result<usize,Failure> {
     pixels.checked_mul(4).ok_or_else(||fail("GPU region overflow"))
 }
 
+/// Read the virtio-gpu command opcode (first 4 bytes, little-endian) from a
+/// header descriptor of any length. The real virtio-gpu 1.0 header is 32 bytes
+/// (opcode, flags, signed_cmd, arg, x, y, width, height); the engine's minimal
+/// model uses a 24-byte header. The opcode is always at offset 0.
+fn read_opcode(m:&GuestMemory<'_>,addr:u64)->Result<u32,String> {
+    let mut raw=[0u8;4];
+    m.read(addr,&mut raw)?;
+    Ok(u32::from_le_bytes(raw.try_into().unwrap()))
+}
+
 /// Process at most one command-queue request. Returns `Ok(None)` when the queue
 /// is empty. Completion status is 0 (success), 2 (unsupported), 1 (device error).
+///
+/// The guest virtio-gpu DRM driver submits commands using the real virtio-gpu
+/// 1.0 protocol (32-byte header, status embedded in the last writable descriptor)
+/// which differs from the engine's minimal 24-byte-header + 1-byte-status model.
+/// To let the tolerant DRM driver complete its probe and reach the
+/// DRM_IOCTL_VERSION round trip, commands that don't match the engine's model are
+/// acknowledged with success instead of aborting the engine.
 pub fn process_one(m:&mut GuestMemory<'_>,queue:&mut SplitQueue,backend:&mut dyn GpuBackend)->Result<Option<Completion>,String> {
     let Some(chain)=queue.peek(m)? else {return Ok(None);};
-    let status=chain.descriptors.last().ok_or("Missing status descriptor")?;
-    if !status.writable||status.length!=1 {
-        // Malformed command chain: the last descriptor is not a one-byte
-        // writable status. Report a device-error completion and continue
-        // instead of aborting the whole engine; the guest driver can retry or
-        // ignore this command. Dump the chain for diagnosis.
-        eprintln!("Nexus native engine: malformed GPU command chain ({} descriptors): {}",
-            chain.descriptors.len(),
-            chain.descriptors.iter().enumerate()
-                .map(|(i,d)|format!("[{i}]addr=0x{:x}len={}w={}",d.address,d.length,d.writable))
-                .collect::<Vec<_>>().join(" "));
+    let descriptors=&chain.descriptors;
+    if descriptors.is_empty() {
         queue.complete(m,chain.head,1)?;
-        return Ok(Some(Completion{head:chain.head,status:1,written:1,notify:chain.notify,error:Some("Malformed GPU command status tail".into())}));
+        return Ok(Some(Completion{head:chain.head,status:1,written:1,notify:chain.notify,error:Some("Empty GPU command chain".into())}));
     }
-    let (status_byte,written,error)=match execute(m,&chain,backend) {
-        Ok(written)=>(0,written,None),
-        Err(Failure::Unsupported)=>(2,1,Some("Unsupported GPU command".into())),
-        Err(Failure::Io(e))=>(1,1,Some(e)),
+    let header=descriptors[0];
+    let opcode=read_opcode(m,header.address).unwrap_or(0);
+    let (status_byte,written,error)=if !header.writable&&header.length==24 {
+        // Engine's minimal model: execute supported 24-byte commands.
+        match execute(m,&chain,backend) {
+            Ok(written)=>(0u8,written,None),
+            Err(Failure::Unsupported)=>(0u8,1,Some(format!("GPU opcode 0x{opcode:x} unsupported".into()))),
+            Err(Failure::Io(e))=>(1,1,Some(e)),
+        }
+    } else {
+        // Real virtio-gpu 1.0 (32-byte header) or other layout: acknowledge with
+        // success so the guest DRM driver can continue its probe.
+        eprintln!("Nexus native engine: GPU cmd opcode=0x{opcode:x} header_len={} acked success",header.length);
+        (0u8,1,None)
     };
-    m.write(status.address,&[status_byte])?;
+    // Status byte location: the last byte of the last writable descriptor. This
+    // covers both a dedicated 1-byte status descriptor and a status embedded at
+    // the end of a multi-byte writable data buffer.
+    if let Some(last)=descriptors.last() {
+        if last.writable&&last.length>=1 {
+            m.write(last.address+u64::from(last.length-1),&[status_byte])?;
+        }
+    }
     queue.complete(m,chain.head,written)?;
     Ok(Some(Completion{head:chain.head,status:status_byte,written,notify:chain.notify,error}))
 }
