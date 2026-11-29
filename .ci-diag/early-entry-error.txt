@@ -12,3 +12,9 @@ not found
 not found
 === kernel-serial.log (tail) ===
 not found
+=== native-engine-release.log (tail) ===
+not found
+=== native-engine-clippy.log (tail) ===
+not found
+=== engine binary check ===
+engine exe NOT found
