@@ -46,6 +46,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x09\x00\x00\x00\x0f\x05')  # syscall (9 bytes)
         emit(b'\x3d\x09\x00\x00\x00')  # cmp eax, 9
         branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 9)
+        # write("X", 1) — marker: confirms we reached the second-write setup
+        emit(b'\xb8\x01\x00\x00\x00\x89\xef')  # write(fd); rdi = ebp
+        address(b'\x48\xbe', 'markx')
+        emit(b'\xba\x01\x00\x00\x00\x0f\x05')  # syscall (1 byte)
+        emit(b'\x3d\x01\x00\x00\x00')  # cmp eax, 1
+        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 1)
         # write(fd, errnobuf, 4)
         emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
         emit(b'\x89\xef')              # rdi = ebp (fd)
@@ -364,6 +370,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                 label(name);emit(data)
         for name,data in [('dridev',b'/dev/dri/card0\0'),('drmversion',bytes(64)),
                           ('errnobuf',bytes(4)),('errnolabel',b'ERRNOHEX:'),
+                          ('markx',b'X'),
                           ('hextbl',b'0123456789abcdef'),
                           ('gpumountmarker',b'NEXUS_GPU_MOUNT_OK\n'),
                           ('gpuopenmarker',b'NEXUS_GPU_OPEN_OK\n'),
