@@ -286,7 +286,7 @@ pub fn process_one(m:&mut GuestMemory<'_>,queue:&mut SplitQueue,backend:&mut dyn
         // Engine's minimal model: execute supported 24-byte commands.
         match execute(m,&chain,backend) {
             Ok(written)=>(0u8,written,None),
-            Err(Failure::Unsupported)=>(0u8,1,Some(format!("GPU opcode 0x{opcode:x} unsupported".into()))),
+            Err(Failure::Unsupported)=>(0u8,1,Some(format!("GPU opcode 0x{opcode:x} unsupported"))),
             Err(Failure::Io(e))=>(1,1,Some(e)),
         }
     } else {
