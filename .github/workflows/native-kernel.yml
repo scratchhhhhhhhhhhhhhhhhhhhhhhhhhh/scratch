@@ -161,6 +161,18 @@ jobs:
             cat kernel-checkpoint.txt 2>/dev/null || echo "not found"
             echo "=== kernel-serial.log (tail) ==="
             tail -80 kernel-serial.log 2>/dev/null || echo "not found"
+            echo "=== native-engine-release.log (tail) ==="
+            tail -40 native-engine-release.log 2>/dev/null || echo "not found"
+            echo "=== native-engine-clippy.log (tail) ==="
+            tail -40 native-engine-clippy.log 2>/dev/null || echo "not found"
+            echo "=== engine binary check ==="
+            if [ -f rust/nexus-engine/target/release/nexus-engine.exe ]; then
+              ls -la rust/nexus-engine/target/release/nexus-engine.exe
+              echo "MMIO_DBG occurrences in binary:"
+              grep -ac "MMIO_DBG" rust/nexus-engine/target/release/nexus-engine.exe 2>/dev/null || echo "0"
+            else
+              echo "engine exe NOT found"
+            fi
           } > .ci-diag/early-entry-error.txt
           git config user.email "ci@nexus.local"
           git config user.name "CI Diagnostics"
