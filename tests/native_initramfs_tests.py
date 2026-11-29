@@ -127,7 +127,8 @@ class FixtureTests(unittest.TestCase):
     def test_gpu_fixture_opens_drm_device_and_runs_version_ioctl(self):
         blob=init_elf(gpu=True)
         self.assertIn(b'/dev/dri/card0\x00',blob)
-        self.assertIn(b'\xbe\x40\x00\x64\xc0',blob)  # DRM_IOCTL_VERSION=0xC0640040
+        self.assertIn(b'\xbe\x00\x64\x40\xc0',blob)  # DRM_IOCTL_VERSION=0xC0406400
+        self.assertNotIn(b'\xbe\x40\x00\x64\xc0',blob)  # never the transposed 0xC0640040 (-> -ENOTTY)
         self.assertIn(b'\x8b\x3b',blob)  # mov edi,[r11] drm_major readback
         self.assertIn(b'\x85\xff',blob)  # test edi,edi
         self.assertIn(b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK\n',blob)

@@ -269,13 +269,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x41\x89\xc4')  # r12d = dri fd
         gpu_open_marker=b'NEXUS_GPU_OPEN_OK\n'
         log('gpuopenmarker',gpu_open_marker)
-        # ioctl(fd, DRM_IOCTL_VERSION=0xC0640040, &drm_version)
+        # ioctl(fd, DRM_IOCTL_VERSION=0xC0406400, &drm_version)
         # DRM_IOCTL_VERSION = _IOWR('d', 0, struct drm_version)
-        # DRM_IOCTL_BASE='d'(0x64); sizeof(struct drm_version)=64 on 64-bit,
-        # so _IOC(3,0x64,0,64) = 0xC0640040.
+        # DRM_IOCTL_BASE='d'(0x64); sizeof(struct drm_version)=64 on 64-bit.
+        # _IOC dir=RW(3) | size=64<<16 | type='d'<<8 | nr=0 -> 0xC0406400.
+        # (0xC0640040 was a transposition: type byte 0x00 -> -ENOTTY at the
+        # DRM_IOCTL_TYPE(cmd)!=DRM_IOCTL_BASE check in drm_ioctl().)
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        emit(b'\xbe\x40\x00\x64\xc0')  # mov esi, 0xC0640040 (DRM_IOCTL_VERSION)
+        emit(b'\xbe\x00\x64\x40\xc0')  # mov esi, 0xC0406400 (DRM_IOCTL_VERSION)
         address(b'\x48\xba', 'drmversion')  # mov rdx, &drm_version
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x84', 'ioctl_ok')  # je ioctl_ok (success)
