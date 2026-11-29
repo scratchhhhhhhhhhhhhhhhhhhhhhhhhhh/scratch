@@ -7,6 +7,7 @@ on:
       - 'tests/native_initramfs.py'
       - 'tests/native_initramfs_tests.py'
       - 'tests/native_display_checkpoint.py'
+      - 'tests/native_gpu_checkpoint.py'
       - 'rust/nexus-engine/src/framebuffer.rs'
       - 'rust/nexus-engine/src/kernel.rs'
       - 'rust/nexus-engine/src/uart.rs'
