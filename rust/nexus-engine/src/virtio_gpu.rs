@@ -261,7 +261,7 @@ fn region_bytes(width:u32,height:u32)->Result<usize,Failure> {
 fn read_opcode(m:&GuestMemory<'_>,addr:u64)->Result<u32,String> {
     let mut raw=[0u8;4];
     m.read(addr,&mut raw)?;
-    Ok(u32::from_le_bytes(raw.try_into().unwrap()))
+    Ok(u32::from_le_bytes(raw))
 }
 
 /// Process at most one command-queue request. Returns `Ok(None)` when the queue
