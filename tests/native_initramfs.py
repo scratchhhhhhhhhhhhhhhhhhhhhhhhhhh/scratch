@@ -35,13 +35,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85', 'fail')
     def write_errno():
         # Input: eax = negative errno. Writes "ERRNO:" then |eax| as a 2-digit
-        # decimal to the kmsg fd (EBP) so the serial log reveals the failing
-        # syscall's error code. errnobuf is 2 bytes in the data section.
-        # write("ERRNO:", 6)
+        # decimal to the kmsg fd (EBP). errnobuf is 2 bytes in the data section.
+        # write("ERRNO:", 6) — compare return to expected count, not test!=0
+        # (write returns a positive count on success, which would trip jne).
         emit(b'\xb8\x01\x00\x00\x00\x89\xef')  # write(fd)
         address(b'\x48\xbe', 'errnolabel')
-        emit(b'\xba\x06\x00\x00\x00\x0f\x05\x85\xc0')  # syscall; test eax,eax
-        branch(b'\x0f\x85', 'fail')
+        emit(b'\xba\x06\x00\x00\x00\x0f\x05')  # syscall
+        emit(b'\x3d\x06\x00\x00\x00')  # cmp eax, 6
+        branch(b'\x0f\x85', 'fail')  # jne fail (write != 6)
         # eax = |errno| via neg; zero edx; div 10 -> eax=tens, edx=ones
         emit(b'\xf7\xd8')              # neg eax
         emit(b'\x31\xd2')              # xor edx, edx (edx = 0)
@@ -55,8 +56,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
         emit(b'\x89\xef')              # rdi = ebp (fd)
         emit(b'\xba\x02\x00\x00\x00')  # edx = 2
-        emit(b'\x0f\x05\x85\xc0')      # syscall; test eax,eax
-        branch(b'\x0f\x85', 'fail')
+        emit(b'\x0f\x05')              # syscall
+        emit(b'\x3d\x02\x00\x00\x00')  # cmp eax, 2
+        branch(b'\x0f\x85', 'fail')  # jne fail (write != 2)
 
     emit(b'\xb8\x27\x00\x00\x00\x0f\x05\x83\xf8\x01')  # getpid() == 1
     branch(b'\x0f\x85', 'fail')
