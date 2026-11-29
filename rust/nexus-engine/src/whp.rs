@@ -609,26 +609,27 @@ mod windows {
         load_kernel_plan(plan,|partition,memory,surface| {
             if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,(None,plan.bridge_probe,plan.dma_failure));}
 
+            let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);
             let mut platform=crate::platform::EarlyPlatform::default();
             if plan.bridge_probe||plan.bridge_home_check {platform.bridge=Some(if let Some(apk)=&plan.bridge_apk {crate::bridge::Device::with_apk(apk)?} else if plan.bridge_home_check {crate::bridge::Device::with_home_check()} else {crate::bridge::Device::default()});}
             let mut net:Option<LiveNet>=None;
             if plan.net_probe {
                 net=Some(LiveNet{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Net(crate::virtio_net_mmio::NetMmio::new()),error:None,translations:0,accesses:0},emulator:Emulator::new()?,backend:crate::virtio_net::Loopback::new()});
+                    device:MmioDevice::Net(crate::virtio_net_mmio::NetMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_net::Loopback::new()});
             }
             let mut audio:Option<LiveAudio>=None;
             if plan.audio_probe {
                 audio=Some(LiveAudio{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Audio(crate::virtio_audio_mmio::AudioMmio::new()),error:None,translations:0,accesses:0},emulator:Emulator::new()?,backend:match plan.audio_backend {crate::kernel::AudioBackendKind::Null=>Box::new(crate::virtio_audio::NullBackend::new()),crate::kernel::AudioBackendKind::Real=>Box::new(crate::virtio_audio::RealBackend::new(44100))}});
+                    device:MmioDevice::Audio(crate::virtio_audio_mmio::AudioMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:match plan.audio_backend {crate::kernel::AudioBackendKind::Null=>Box::new(crate::virtio_audio::NullBackend::new()),crate::kernel::AudioBackendKind::Real=>Box::new(crate::virtio_audio::RealBackend::new(44100))}});
             }
             let mut gpu:Option<LiveGpu>=None;
             if plan.gpu_probe {
                 gpu=Some(LiveGpu{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
+                    device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
             }
             let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                device:MmioDevice::Null,error:None,translations:0,accesses:0},emulator:Emulator::new()?};
+                device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
             run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_home_check {RunGoal::AndroidHome} else if plan.bridge_probe {RunGoal::NativeBridge} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),None,net.as_mut(),audio.as_mut(),gpu.as_mut(),Some(&mut null))
         })
     }
@@ -638,9 +639,10 @@ mod windows {
         let backend=if create {crate::overlay::Overlay::create(base,cow)?} else {crate::overlay::Overlay::open(base,cow)?};
         load_kernel_plan(plan,|partition,memory,surface| {
             if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,(Some(backend),plan.bridge_probe,plan.dma_failure));}
+            let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             let capacity=backend.disk_bytes()/512;
             let mut disk=LiveBlock{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                device:MmioDevice::Block(crate::virtio_mmio::BlockMmio::new(capacity,false)?),error:None,translations:0,accesses:0},emulator:Emulator::new()?,backend};
+                device:MmioDevice::Block(crate::virtio_mmio::BlockMmio::new(capacity,false)?),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend};
             let mut platform=crate::platform::EarlyPlatform::default();
             if plan.bridge_probe||plan.bridge_home_check {platform.bridge=Some(if let Some(apk)=&plan.bridge_apk {crate::bridge::Device::with_apk(apk)?} else if plan.bridge_home_check {crate::bridge::Device::with_home_check()} else {crate::bridge::Device::default()});}
             platform.pic.access(0x4d0,true,0x20)?;
@@ -648,20 +650,20 @@ mod windows {
             let mut net:Option<LiveNet>=None;
             if plan.net_probe {
                 net=Some(LiveNet{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Net(crate::virtio_net_mmio::NetMmio::new()),error:None,translations:0,accesses:0},emulator:Emulator::new()?,backend:crate::virtio_net::Loopback::new()});
+                    device:MmioDevice::Net(crate::virtio_net_mmio::NetMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_net::Loopback::new()});
             }
             let mut audio:Option<LiveAudio>=None;
             if plan.audio_probe {
                 audio=Some(LiveAudio{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Audio(crate::virtio_audio_mmio::AudioMmio::new()),error:None,translations:0,accesses:0},emulator:Emulator::new()?,backend:match plan.audio_backend {crate::kernel::AudioBackendKind::Null=>Box::new(crate::virtio_audio::NullBackend::new()),crate::kernel::AudioBackendKind::Real=>Box::new(crate::virtio_audio::RealBackend::new(44100))}});
+                    device:MmioDevice::Audio(crate::virtio_audio_mmio::AudioMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:match plan.audio_backend {crate::kernel::AudioBackendKind::Null=>Box::new(crate::virtio_audio::NullBackend::new()),crate::kernel::AudioBackendKind::Real=>Box::new(crate::virtio_audio::RealBackend::new(44100))}});
             }
             let mut gpu:Option<LiveGpu>=None;
             if plan.gpu_probe {
                 gpu=Some(LiveGpu{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
+                    device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
             }
             let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                device:MmioDevice::Null,error:None,translations:0,accesses:0},emulator:Emulator::new()?};
+                device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
             run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_home_check {RunGoal::AndroidHome} else if plan.bridge_probe {RunGoal::NativeBridge} else if plan.android_observe {RunGoal::AndroidObserve} else if plan.android_init_probe {RunGoal::AndroidInit} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),Some(&mut disk),net.as_mut(),audio.as_mut(),gpu.as_mut(),Some(&mut null))
         })
     }

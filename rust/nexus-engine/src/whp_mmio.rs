@@ -68,6 +68,10 @@ impl MmioDevice {
 struct MmioContext {
     partition:*mut c_void,ram:*mut u8,bytes:usize,device:MmioDevice,
     error:Option<String>,translations:u64,accesses:u64,
+    // Framebuffer surface host buffer (WHvMapGpaRange-mapped at GPA framebuffer::GPA).
+    // When non-null, framebuffer-region writes are applied here so no pixel write is
+    // ever discarded; reads still return 0xFFFFFFFF for a non-plan framebuffer probe.
+    surface:*mut u8,
 }
 fn callback(context:*mut c_void,action:impl FnOnce(&mut MmioContext)->Result<(),String>)->i32 {
     if context.is_null() {return 0x80004003u32 as i32;}
@@ -124,11 +128,19 @@ extern "system" fn emu_memory(context:*mut c_void,access:*mut EmulatorMemory)->i
         let in_mmio=a.gpa>=MMIO_BASE&&end<=MMIO_BASE+8*4096;
         if !in_framebuffer&&!in_mmio {return Err(format!("Emulator memory access outside RAM/device page at gpa=0x{:x}",a.gpa));}
         if ![1,2,4].contains(&a.size) {return Err("Unsupported MMIO register access width".into());}
-        // Framebuffer region without a --framebuffer plan: return 0xFFFFFFFF
-        // for reads, ignore writes, so a DRM-enabled kernel probing fbdev
-        // memory does not crash the VM.
+        // Framebuffer region: reads return 0xFFFFFFFF (non-plan probe); writes are
+        // applied to the mapped surface buffer so no pixel write is ever discarded.
+        // When the surface is WHvMapGpaRange-mapped this branch is normally bypassed
+        // (direct RAM), but applying writes here keeps the callback correct for any
+        // framebuffer access that does trap through MMIO emulation.
         if in_framebuffer {
             if a.direction==0 {a.data[..n].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes()[..n]);}
+            else if !ctx.surface.is_null() {
+                let off=(a.gpa-crate::framebuffer::GPA) as usize;
+                if off+n<=crate::framebuffer::MAPPED_BYTES {
+                    unsafe {std::ptr::copy_nonoverlapping(a.data.as_ptr(),ctx.surface.add(off),n);}
+                }
+            }
             ctx.accesses+=1;return Ok(());
         }
         let offset=if a.gpa>=MMIO_GPU_BASE {a.gpa-MMIO_GPU_BASE} else if a.gpa>=MMIO_SPI_BASE {a.gpa-MMIO_SPI_BASE} else if a.gpa>=MMIO_I2C_BASE {a.gpa-MMIO_I2C_BASE} else if a.gpa>=MMIO_GPIO_BASE {a.gpa-MMIO_GPIO_BASE} else if a.gpa>=MMIO_AUDIO_BASE {a.gpa-MMIO_AUDIO_BASE} else if a.gpa>=MMIO_NET_BASE {a.gpa-MMIO_NET_BASE} else {a.gpa-MMIO_BASE};
@@ -355,7 +367,7 @@ pub fn mmio_smoke()->Result<(),String> {
             if !long {
                 for (port,value) in [(0x20,0x11),(0x21,0x20),(0x21,4),(0x21,1),(0x21,0xdf),(0x4d0,0x20)] {platform.pic.access(port,true,value)?;}
             }
-            let emulator=Emulator::new()?;let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Block(crate::virtio_mmio::BlockMmio::new(4,false)?),error:None,translations:0,accesses:0};
+            let emulator=Emulator::new()?;let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Block(crate::virtio_mmio::BlockMmio::new(4,false)?),error:None,translations:0,accesses:0,surface:std::ptr::null_mut()};
             let (result,timed_out)=bounded(partition,5000,|| {
                 for _ in 0..128 {
                     if !long {
@@ -485,7 +497,7 @@ pub fn net_mmio_smoke()->Result<(),String> {
             unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
             configure_fixture(partition,&f)?;if long {set_registers(partition,&[0x10],&[Register::scalar(cpu::ALIAS)])?;}
             let emulator=Emulator::new()?;
-            let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Net(crate::virtio_net_mmio::NetMmio::new()),error:None,translations:0,accesses:0};
+            let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Net(crate::virtio_net_mmio::NetMmio::new()),error:None,translations:0,accesses:0,surface:std::ptr::null_mut()};
             let mut backend=crate::virtio_net::Loopback::new();
             let mut serviced_tx=0;let mut irq_seen=false;
             let mut platform=crate::platform::EarlyPlatform::default();
@@ -627,7 +639,7 @@ pub fn audio_mmio_smoke()->Result<(),String> {
             unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
             configure_fixture(partition,&f)?;if long {set_registers(partition,&[0x10],&[Register::scalar(cpu::ALIAS)])?;}
             let emulator=Emulator::new()?;
-            let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Audio(crate::virtio_audio_mmio::AudioMmio::new()),error:None,translations:0,accesses:0};
+            let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Audio(crate::virtio_audio_mmio::AudioMmio::new()),error:None,translations:0,accesses:0,surface:std::ptr::null_mut()};
             let mut backend=crate::virtio_audio::NullBackend::new();
             let mut serviced=0;let mut irq_seen=false;
             let mut platform=crate::platform::EarlyPlatform::default();
@@ -764,7 +776,7 @@ pub fn gpu_mmio_smoke()->Result<(),String> {
             unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
             configure_fixture(partition,&f)?;if long {set_registers(partition,&[0x10],&[Register::scalar(cpu::ALIAS)])?;}
             let emulator=Emulator::new()?;
-            let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0};
+            let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:std::ptr::null_mut()};
             let mut backend=crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}};
             let mut serviced=0;let mut irq_seen=false;
             let (result,timed_out)=bounded(partition,5000,|| {
@@ -946,7 +958,7 @@ fn platform_device_session(
         configure_fixture(partition,f)?;
         if long {set_registers(partition,&[0x10],&[Register::scalar(cpu::ALIAS)])?;}
         let emulator=Emulator::new()?;
-        let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device,error:None,translations:0,accesses:0};
+        let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device,error:None,translations:0,accesses:0,surface:std::ptr::null_mut()};
         let (result,timed_out)=bounded(partition,5000,|| {
             for _ in 0..200 {
                 let exit=run_once(partition)?;
