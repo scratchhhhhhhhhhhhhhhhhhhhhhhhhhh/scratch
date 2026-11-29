@@ -42,13 +42,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xbe', 'errnolabel')
         emit(b'\xba\x06\x00\x00\x00\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x85', 'fail')
-        # eax = |errno| via neg; cdq; div 10 -> eax=tens, edx=ones
+        # eax = |errno| via neg; zero edx; div 10 -> eax=tens, edx=ones
         emit(b'\xf7\xd8')              # neg eax
-        emit(b'\x9d')                  # cdq (edx = 0)
+        emit(b'\x31\xd2')              # xor edx, edx (edx = 0)
         emit(b'\xb9\x0a\x00\x00\x00')  # mov ecx, 10
-        emit(b'\xf7\xd1')              # div ecx
-        emit(b'\x66\x83\xc0\x30')      # eax += 48 ('0')
-        emit(b'\x66\x83\xd2\x30')      # edx += 48 ('0')
+        emit(b'\xf7\xf1')              # div ecx (32-bit: edx:eax / ecx)
+        emit(b'\x83\xc0\x30')          # eax += 48 ('0')
+        emit(b'\x83\xd2\x30')          # edx += 48 ('0')
         address(b'\x48\xbe', 'errnobuf')  # rsi = errnobuf
         emit(b'\x89\x06')              # [rsi] = eax
         emit(b'\x89\x56\x01')          # [rsi+1] = edx
