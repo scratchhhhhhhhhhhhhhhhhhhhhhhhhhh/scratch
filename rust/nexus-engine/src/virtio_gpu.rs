@@ -259,7 +259,19 @@ fn region_bytes(width:u32,height:u32)->Result<usize,Failure> {
 pub fn process_one(m:&mut GuestMemory<'_>,queue:&mut SplitQueue,backend:&mut dyn GpuBackend)->Result<Option<Completion>,String> {
     let Some(chain)=queue.peek(m)? else {return Ok(None);};
     let status=chain.descriptors.last().ok_or("Missing status descriptor")?;
-    if !status.writable||status.length!=1 {return Err("Missing valid one-byte writable status tail".into());}
+    if !status.writable||status.length!=1 {
+        // Malformed command chain: the last descriptor is not a one-byte
+        // writable status. Report a device-error completion and continue
+        // instead of aborting the whole engine; the guest driver can retry or
+        // ignore this command. Dump the chain for diagnosis.
+        eprintln!("Nexus native engine: malformed GPU command chain ({} descriptors): {}",
+            chain.descriptors.len(),
+            chain.descriptors.iter().enumerate()
+                .map(|(i,d)|format!("[{i}]addr=0x{:x}len={}w={}",d.address,d.length,d.writable))
+                .collect::<Vec<_>>().join(" "));
+        queue.complete(m,chain.head,1)?;
+        return Ok(Some(Completion{head:chain.head,status:1,written:1,notify:chain.notify,error:Some("Malformed GPU command status tail".into())}));
+    }
     let (status_byte,written,error)=match execute(m,&chain,backend) {
         Ok(written)=>(0,written,None),
         Err(Failure::Unsupported)=>(2,1,Some("Unsupported GPU command".into())),
