@@ -35,8 +35,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85', 'fail')
     def write_errno():
         # Input: eax = raw ioctl return. Writes "ERRNOHEX:" then the raw 4
-        # bytes of eax (low 32 bits, little-endian) to the kmsg fd (EBP).
-        # Store eax to errnobuf FIRST — any write syscall clobbers eax.
+        # bytes of eax (low 32 bits, little-endian) to the kmsg fd (EBP),
+        # then exit(4). Never routes to the ud2 'fail' label — a clean exit
+        # keeps the diagnostic readable instead of panicking the kernel.
         address(b'\x48\xbb', 'errnobuf')  # rbx = errnobuf
         emit(b'\x89\x03')              # mov [rbx], eax (store raw 4 bytes)
         # write("ERRNOHEX:", 9) — compare return to expected count, not test!=0.
@@ -44,7 +45,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xbe', 'errnolabel')
         emit(b'\xba\x09\x00\x00\x00\x0f\x05')  # syscall (9 bytes)
         emit(b'\x3d\x09\x00\x00\x00')  # cmp eax, 9
-        branch(b'\x0f\x85', 'fail')  # jne fail (write != 9)
+        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 9)
         # write(fd, errnobuf, 4)
         emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
         emit(b'\x89\xef')              # rdi = ebp (fd)
@@ -52,7 +53,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x04\x00\x00\x00')  # edx = 4
         emit(b'\x0f\x05')              # syscall
         emit(b'\x3d\x04\x00\x00\x00')  # cmp eax, 4
-        branch(b'\x0f\x85', 'fail')  # jne fail (write != 4)
+        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 4)
+        label('err_exit')
+        emit(b'\xb8\x3c\x00\x00\x00')  # mov eax, 60 (exit)
+        emit(b'\x31\xff')              # xor edi, edi
+        emit(b'\x0f\x05')              # syscall
 
     emit(b'\xb8\x27\x00\x00\x00\x0f\x05\x83\xf8\x01')  # getpid() == 1
     branch(b'\x0f\x85', 'fail')
@@ -280,8 +285,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xba', 'drmversion')  # mov rdx, &drm_version
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x84', 'ioctl_ok')  # je ioctl_ok (success)
-        write_errno()  # dump errno to serial, then fall through to fail
-        branch(b'\xe9', 'fail')  # jmp fail (ioctl error)
+        write_errno()  # dump errno to serial, then exit(4) — never reaches ioctl_ok
         label('ioctl_ok')
         gpu_ioctl_marker=b'NEXUS_GPU_IOCTL_OK\n'
         log('gpuioctlmarker',gpu_ioctl_marker)
