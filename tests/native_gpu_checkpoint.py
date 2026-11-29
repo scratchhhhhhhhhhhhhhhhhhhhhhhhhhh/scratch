@@ -25,9 +25,13 @@ def main():
     rd=Path('gpu-initramfs.cpio')
     rd.write_bytes(initramfs(gpu=True))
     rd_sha=hashlib.sha256(rd.read_bytes()).hexdigest()
-    # virtio_mmio.device=4K@0xd0000000:7 discovers all 7 MMIO slots
-    # (block, net, audio, gpio, i2c, spi, gpu at 0xd0006000).
-    cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1 virtio_mmio.device=4K@0xd0000000:7'
+    # The kernel virtio_mmio.device parameter is a module array of
+    # "[size@]base" entries; the ":N" count suffix is not valid base syntax,
+    # so a single "4K@0xd0000000:7" entry only probes 0xd0000000 (the disk
+    # slot, null in this GPU-only boot). Register the GPU MMIO slot at
+    # 0xd0006000 explicitly so the virtio-gpu DRM driver binds and creates
+    # /dev/dri/card0.
+    cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1 virtio_mmio.device=4K@0xd0006000'
     samples=[]
     for index in range(3):
         log=Path(f'gpu-serial-{index+1}.log')

@@ -542,11 +542,6 @@ mod windows {
                             // 224-byte exit buffer: the disk-slot read 0xd0000000 lands
                             // there, not at 48..56).
                             let gpa=u64::from_le_bytes(context.0[72..80].try_into().unwrap());
-                            {
-                                static COUNT:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
-                                let c=COUNT.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
-                                if c<40 {eprintln!("MMIO_DBG reason1[{c}] gpa=0x{gpa:x}");}
-                            }
                             if let Some(audio)=audio.as_mut() {
                                 if (MMIO_AUDIO_BASE..MMIO_AUDIO_BASE+4096).contains(&gpa) {audio.access(&context)?;continue;}
                             }
