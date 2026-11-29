@@ -34,31 +34,53 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x3d' + struct.pack('<I', len(data)))
         branch(b'\x0f\x85', 'fail')
     def write_errno():
-        # Input: eax = negative errno. Writes "ERRNO:" then |eax| as a 2-digit
-        # decimal to the kmsg fd (EBP). errnobuf is 2 bytes in the data section.
-        # write("ERRNO:", 6) — compare return to expected count, not test!=0
-        # (write returns a positive count on success, which would trip jne).
+        # Input: eax = raw ioctl return. Writes "ERRNOHEX:" then the low 16
+        # bits of eax as 4 lowercase hex digits to the kmsg fd (EBP).
+        # r14 = hextbl (16B "0123456789abcdef"), rbx = errnobuf (4B).
+        # write("ERRNOHEX:", 9) — compare return to expected count, not test!=0.
         emit(b'\xb8\x01\x00\x00\x00\x89\xef')  # write(fd)
         address(b'\x48\xbe', 'errnolabel')
-        emit(b'\xba\x06\x00\x00\x00\x0f\x05')  # syscall
-        emit(b'\x3d\x06\x00\x00\x00')  # cmp eax, 6
-        branch(b'\x0f\x85', 'fail')  # jne fail (write != 6)
-        # eax = |errno| via neg; zero edx; div 10 -> eax=tens, edx=ones
-        emit(b'\xf7\xd8')              # neg eax
-        emit(b'\x31\xd2')              # xor edx, edx (edx = 0)
-        emit(b'\xb9\x0a\x00\x00\x00')  # mov ecx, 10
-        emit(b'\xf7\xf1')              # div ecx (32-bit: edx:eax / ecx)
-        emit(b'\x83\xc0\x30')          # eax += 48 ('0')
-        emit(b'\x83\xd2\x30')          # edx += 48 ('0')
-        address(b'\x48\xbe', 'errnobuf')  # rsi = errnobuf
-        emit(b'\x89\x06')              # [rsi] = eax
-        emit(b'\x89\x56\x01')          # [rsi+1] = edx
+        emit(b'\xba\x09\x00\x00\x00\x0f\x05')  # syscall (9 bytes)
+        emit(b'\x3d\x09\x00\x00\x00')  # cmp eax, 9
+        branch(b'\x0f\x85', 'fail')  # jne fail (write != 9)
+        address(b'\x49\xbe', 'hextbl')  # r14 = hextbl
+        address(b'\x48\xbb', 'errnobuf')  # rbx = errnobuf
+        emit(b'\x89\xc8')              # mov ecx, eax (preserve raw value)
+        # nibble 3 (shift 12): char -> errnobuf[0]
+        emit(b'\x89\xc8')              # mov eax, ecx
+        emit(b'\xc1\xe8\x0c')          # shr eax, 12
+        emit(b'\x83\xe0\x0f')          # and eax, 0xf
+        emit(b'\x49\x8d\x34\x06')      # lea rsi, [r14 + eax]
+        emit(b'\x0f\xb6\x16')          # movzx edx, [rsi]
+        emit(b'\x88\x13')              # mov [rbx], dl
+        # nibble 2 (shift 8): char -> errnobuf[1]
+        emit(b'\x89\xc8')              # mov eax, ecx
+        emit(b'\xc1\xe8\x08')          # shr eax, 8
+        emit(b'\x83\xe0\x0f')          # and eax, 0xf
+        emit(b'\x49\x8d\x34\x06')      # lea rsi, [r14 + eax]
+        emit(b'\x0f\xb6\x16')          # movzx edx, [rsi]
+        emit(b'\x88\x53\x01')          # mov [rbx+1], dl
+        # nibble 1 (shift 4): char -> errnobuf[2]
+        emit(b'\x89\xc8')              # mov eax, ecx
+        emit(b'\xc1\xe8\x04')          # shr eax, 4
+        emit(b'\x83\xe0\x0f')          # and eax, 0xf
+        emit(b'\x49\x8d\x34\x06')      # lea rsi, [r14 + eax]
+        emit(b'\x0f\xb6\x16')          # movzx edx, [rsi]
+        emit(b'\x88\x53\x02')          # mov [rbx+2], dl
+        # nibble 0 (shift 0): char -> errnobuf[3]
+        emit(b'\x89\xc8')              # mov eax, ecx
+        emit(b'\x83\xe0\x0f')          # and eax, 0xf
+        emit(b'\x49\x8d\x34\x06')      # lea rsi, [r14 + eax]
+        emit(b'\x0f\xb6\x16')          # movzx edx, [rsi]
+        emit(b'\x88\x53\x03')          # mov [rbx+3], dl
+        # write(fd, errnobuf, 4)
         emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
         emit(b'\x89\xef')              # rdi = ebp (fd)
-        emit(b'\xba\x02\x00\x00\x00')  # edx = 2
+        emit(b'\x48\x8e\xf3')          # rsi = rbx (errnobuf)
+        emit(b'\xba\x04\x00\x00\x00')  # edx = 4
         emit(b'\x0f\x05')              # syscall
-        emit(b'\x3d\x02\x00\x00\x00')  # cmp eax, 2
-        branch(b'\x0f\x85', 'fail')  # jne fail (write != 2)
+        emit(b'\x3d\x04\x00\x00\x00')  # cmp eax, 4
+        branch(b'\x0f\x85', 'fail')  # jne fail (write != 4)
 
     emit(b'\xb8\x27\x00\x00\x00\x0f\x05\x83\xf8\x01')  # getpid() == 1
     branch(b'\x0f\x85', 'fail')
@@ -363,7 +385,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0')]:
                 label(name);emit(data)
         for name,data in [('dridev',b'/dev/dri/card0\0'),('drmversion',bytes(12)),
-                          ('errnobuf',bytes(2)),('errnolabel',b'ERRNO:'),
+                          ('errnobuf',bytes(4)),('errnolabel',b'ERRNOHEX:'),
+                          ('hextbl',b'0123456789abcdef'),
                           ('gpumountmarker',b'NEXUS_GPU_MOUNT_OK\n'),
                           ('gpuopenmarker',b'NEXUS_GPU_OPEN_OK\n'),
                           ('gpuioctlmarker',b'NEXUS_GPU_IOCTL_OK\n'),
