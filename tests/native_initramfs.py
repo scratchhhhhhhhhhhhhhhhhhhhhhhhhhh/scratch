@@ -270,11 +270,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x41\x89\xc4')  # r12d = dri fd
         gpu_open_marker=b'NEXUS_GPU_OPEN_OK\n'
         log('gpuopenmarker',gpu_open_marker)
-        # ioctl(fd, DRM_IOCTL_VERSION=0xC00C4400, &drm_version)
-        # DRM_IOCTL_VERSION = _IOWR('D', 0, struct drm_version{int,int,int})
+        # ioctl(fd, DRM_IOCTL_VERSION=0xC0640040, &drm_version)
+        # DRM_IOCTL_VERSION = _IOWR('d', 0, struct drm_version)
+        # DRM_IOCTL_BASE='d'(0x64); sizeof(struct drm_version)=64 on 64-bit,
+        # so _IOC(3,0x64,0,64) = 0xC0640040.
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        emit(b'\xbe\x00\x44\x0c\xc0')  # mov esi, 0xC00C4400 (DRM_IOCTL_VERSION)
+        emit(b'\xbe\x40\x00\x64\xc0')  # mov esi, 0xC0640040 (DRM_IOCTL_VERSION)
         address(b'\x48\xba', 'drmversion')  # mov rdx, &drm_version
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x84', 'ioctl_ok')  # je ioctl_ok (success)
@@ -356,7 +358,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         if disk_write is None and not display:
             for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0')]:
                 label(name);emit(data)
-        for name,data in [('dridev',b'/dev/dri/card0\0'),('drmversion',bytes(12)),
+        for name,data in [('dridev',b'/dev/dri/card0\0'),('drmversion',bytes(64)),
                           ('errnobuf',bytes(4)),('errnolabel',b'ERRNOHEX:'),
                           ('hextbl',b'0123456789abcdef'),
                           ('gpumountmarker',b'NEXUS_GPU_MOUNT_OK\n'),
