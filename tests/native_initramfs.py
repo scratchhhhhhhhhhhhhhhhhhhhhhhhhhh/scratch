@@ -34,32 +34,20 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x3d' + struct.pack('<I', len(data)))
         branch(b'\x0f\x85', 'fail')
     def write_errno():
-        # Input: eax = raw ioctl return. Writes "ERRNOHEX:" then the raw 4
-        # bytes of eax (low 32 bits, little-endian) to the kmsg fd (EBP),
-        # then exit(4). Never routes to the ud2 'fail' label — a clean exit
-        # keeps the diagnostic readable instead of panicking the kernel.
-        address(b'\x48\xbb', 'errnobuf')  # rbx = errnobuf
-        emit(b'\x89\x03')              # mov [rbx], eax (store raw 4 bytes)
-        # write("ERRNOHEX:", 9) — compare return to expected count, not test!=0.
-        emit(b'\xb8\x01\x00\x00\x00\x89\xef')  # write(fd)
-        address(b'\x48\xbe', 'errnolabel')
-        emit(b'\xba\x09\x00\x00\x00\x0f\x05')  # syscall (9 bytes)
-        emit(b'\x3d\x09\x00\x00\x00')  # cmp eax, 9
-        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 9)
-        # write("X", 1) — marker: confirms we reached the second-write setup
-        emit(b'\xb8\x01\x00\x00\x00\x89\xef')  # write(fd); rdi = ebp
-        address(b'\x48\xbe', 'markx')
-        emit(b'\xba\x01\x00\x00\x00\x0f\x05')  # syscall (1 byte)
-        emit(b'\x3d\x01\x00\x00\x00')  # cmp eax, 1
-        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 1)
-        # write(fd, errnobuf, 4)
+        # Input: eax = raw ioctl return. errnolabel is "ERRNOHEX:" + 4 zero
+        # bytes (13B total). Store eax at errnolabel[9..12], then a SINGLE
+        # write(fd, errnolabel, 13), then exit(4). One write — no second
+        # write, no mov %rbx,%rsi. Clean exit instead of the ud2 'fail'.
+        address(b'\x48\xbb', 'errnolabel')  # rbx = errnolabel (store base)
+        address(b'\x48\xbe', 'errnolabel')  # rsi = errnolabel (write base)
+        emit(b'\x89\x43\x09')          # mov [rbx+9], eax (store errno at +9)
+        # write(fd, rsi, 13)
         emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
         emit(b'\x89\xef')              # rdi = ebp (fd)
-        emit(b'\x48\x8e\xf3')          # rsi = rbx (errnobuf)
-        emit(b'\xba\x04\x00\x00\x00')  # edx = 4
+        emit(b'\xba\x0d\x00\x00\x00')  # edx = 13
         emit(b'\x0f\x05')              # syscall
-        emit(b'\x3d\x04\x00\x00\x00')  # cmp eax, 4
-        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 4)
+        emit(b'\x3d\x0d\x00\x00\x00')  # cmp eax, 13
+        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 13)
         label('err_exit')
         emit(b'\xb8\x3c\x00\x00\x00')  # mov eax, 60 (exit)
         emit(b'\x31\xff')              # xor edi, edi
@@ -369,9 +357,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0')]:
                 label(name);emit(data)
         for name,data in [('dridev',b'/dev/dri/card0\0'),('drmversion',bytes(64)),
-                          ('errnobuf',bytes(4)),('errnolabel',b'ERRNOHEX:'),
-                          ('markx',b'X'),
-                          ('hextbl',b'0123456789abcdef'),
+                          ('errnolabel',b'ERRNOHEX:'+bytes(4)),
                           ('gpumountmarker',b'NEXUS_GPU_MOUNT_OK\n'),
                           ('gpuopenmarker',b'NEXUS_GPU_OPEN_OK\n'),
                           ('gpuioctlmarker',b'NEXUS_GPU_IOCTL_OK\n'),
