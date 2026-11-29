@@ -90,7 +90,7 @@ jobs:
           git config user.name "CI Diagnostics"
           git add .ci-diag
           git commit -q -m "ci-diag: native-kernel build failure output" || true
-          git push -q origin HEAD 2>/dev/null || true
+          git push -q --force origin HEAD:ci-diag/native-kernel 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: native-test-linux-kernel
@@ -178,7 +178,7 @@ jobs:
           git config user.name "CI Diagnostics"
           git add .ci-diag
           git commit -q -m "ci-diag: native-kernel early-entry failure output" || true
-          git push -q origin HEAD 2>/dev/null || true
+          git push -q --force origin HEAD:ci-diag/native-kernel 2>/dev/null || true
       - name: Verify ext4 clean and unclean-VM persistence evidence
         shell: python
         run: |
