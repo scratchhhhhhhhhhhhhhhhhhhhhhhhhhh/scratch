@@ -289,9 +289,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # drm_copy_field writes back the driver's real name length ("virtio_gpu"
         # -> 9). virtio_gpu reports version 0.1.0, so drm_major is legitimately
         # 0 — name_len>0 is the driver-agnostic proof a real DRM driver ran
-        # the VERSION handler (offset 12 = name_len in struct drm_version).
+        # the VERSION handler. Layout (64-bit, 8B-aligned __kernel_size_t):
+        # major@0 minor@4 patch@8 pad@12 name_len@16 name@24 date_len@32 ...
         address(b'\x48\xbb', 'drmversion')  # r11 = &drm_version
-        emit(b'\x8b\x7b\x0c')  # mov edi, [r11+12] (drm_version.name_len)
+        emit(b'\x8b\x7b\x10')  # mov edi, [r11+16] (drm_version.name_len)
         emit(b'\x85\xff')  # test edi, edi
         branch(b'\x0f\x84', 'fail')  # jz fail (name_len == 0)
         # close(fd)
