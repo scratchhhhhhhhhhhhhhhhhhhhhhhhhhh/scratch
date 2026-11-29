@@ -34,45 +34,17 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x3d' + struct.pack('<I', len(data)))
         branch(b'\x0f\x85', 'fail')
     def write_errno():
-        # Input: eax = raw ioctl return. Writes "ERRNOHEX:" then the low 16
-        # bits of eax as 4 lowercase hex digits to the kmsg fd (EBP).
-        # r14 = hextbl (16B "0123456789abcdef"), rbx = errnobuf (4B).
+        # Input: eax = raw ioctl return. Writes "ERRNOHEX:" then the raw 4
+        # bytes of eax (low 32 bits, little-endian) to the kmsg fd (EBP).
+        # Store eax to errnobuf FIRST — any write syscall clobbers eax.
+        address(b'\x48\xbb', 'errnobuf')  # rbx = errnobuf
+        emit(b'\x89\x03')              # mov [rbx], eax (store raw 4 bytes)
         # write("ERRNOHEX:", 9) — compare return to expected count, not test!=0.
         emit(b'\xb8\x01\x00\x00\x00\x89\xef')  # write(fd)
         address(b'\x48\xbe', 'errnolabel')
         emit(b'\xba\x09\x00\x00\x00\x0f\x05')  # syscall (9 bytes)
         emit(b'\x3d\x09\x00\x00\x00')  # cmp eax, 9
         branch(b'\x0f\x85', 'fail')  # jne fail (write != 9)
-        address(b'\x49\xbe', 'hextbl')  # r14 = hextbl
-        address(b'\x48\xbb', 'errnobuf')  # rbx = errnobuf
-        emit(b'\x89\xc8')              # mov ecx, eax (preserve raw value)
-        # nibble 3 (shift 12): char -> errnobuf[0]
-        emit(b'\x89\xc8')              # mov eax, ecx
-        emit(b'\xc1\xe8\x0c')          # shr eax, 12
-        emit(b'\x83\xe0\x0f')          # and eax, 0xf
-        emit(b'\x49\x8d\x34\x06')      # lea rsi, [r14 + eax]
-        emit(b'\x0f\xb6\x16')          # movzx edx, [rsi]
-        emit(b'\x88\x13')              # mov [rbx], dl
-        # nibble 2 (shift 8): char -> errnobuf[1]
-        emit(b'\x89\xc8')              # mov eax, ecx
-        emit(b'\xc1\xe8\x08')          # shr eax, 8
-        emit(b'\x83\xe0\x0f')          # and eax, 0xf
-        emit(b'\x49\x8d\x34\x06')      # lea rsi, [r14 + eax]
-        emit(b'\x0f\xb6\x16')          # movzx edx, [rsi]
-        emit(b'\x88\x53\x01')          # mov [rbx+1], dl
-        # nibble 1 (shift 4): char -> errnobuf[2]
-        emit(b'\x89\xc8')              # mov eax, ecx
-        emit(b'\xc1\xe8\x04')          # shr eax, 4
-        emit(b'\x83\xe0\x0f')          # and eax, 0xf
-        emit(b'\x49\x8d\x34\x06')      # lea rsi, [r14 + eax]
-        emit(b'\x0f\xb6\x16')          # movzx edx, [rsi]
-        emit(b'\x88\x53\x02')          # mov [rbx+2], dl
-        # nibble 0 (shift 0): char -> errnobuf[3]
-        emit(b'\x89\xc8')              # mov eax, ecx
-        emit(b'\x83\xe0\x0f')          # and eax, 0xf
-        emit(b'\x49\x8d\x34\x06')      # lea rsi, [r14 + eax]
-        emit(b'\x0f\xb6\x16')          # movzx edx, [rsi]
-        emit(b'\x88\x53\x03')          # mov [rbx+3], dl
         # write(fd, errnobuf, 4)
         emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
         emit(b'\x89\xef')              # rdi = ebp (fd)
