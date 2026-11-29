@@ -239,6 +239,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             address(b'\x48\xba', 'devfs')
             emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
             branch(b'\x0f\x85', 'fail')
+            gpu_mount_marker=b'NEXUS_GPU_MOUNT_OK\n'
+            log('gpumountmarker',gpu_mount_marker)
         # open("/dev/dri/card0", O_RDWR) — the DRM node created by the
         # virtio-gpu driver when it probes the VirtIO-MMIO GPU device.
         emit(b'\xb8\x02\x00\x00\x00')
@@ -246,6 +248,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
         branch(b'\x0f\x88', 'fail')
         emit(b'\x41\x89\xc4')  # r12d = dri fd
+        gpu_open_marker=b'NEXUS_GPU_OPEN_OK\n'
+        log('gpuopenmarker',gpu_open_marker)
         # ioctl(fd, DRM_IOCTL_VERSION=0xC00C4400, &drm_version)
         # DRM_IOCTL_VERSION = _IOWR('D', 0, struct drm_version{int,int,int})
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
@@ -254,6 +258,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xba', 'drmversion')  # mov rdx, &drm_version
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x85', 'fail')
+        gpu_ioctl_marker=b'NEXUS_GPU_IOCTL_OK\n'
+        log('gpuioctlmarker',gpu_ioctl_marker)
         # verify drm_version.drm_major > 0 (a real DRM driver answered)
         address(b'\x48\xbb', 'drmversion')  # r11 = &drm_version
         emit(b'\x8b\x3b')  # mov edi, [r11] (drm_major)
@@ -328,6 +334,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0')]:
                 label(name);emit(data)
         for name,data in [('dridev',b'/dev/dri/card0\0'),('drmversion',bytes(12)),
+                          ('gpumountmarker',b'NEXUS_GPU_MOUNT_OK\n'),
+                          ('gpuopenmarker',b'NEXUS_GPU_OPEN_OK\n'),
+                          ('gpuioctlmarker',b'NEXUS_GPU_IOCTL_OK\n'),
                           ('gpumarker',gpu_marker)]:
             label(name);emit(data)
     if bridge:
