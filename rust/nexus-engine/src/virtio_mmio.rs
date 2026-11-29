@@ -41,6 +41,9 @@ impl BlockMmio {
             0x10=>if self.features_sel<2 {(self.offered()>>(self.features_sel*32)) as u32} else {0},
             0x34=>if selected {u32::from(MAX_QUEUE)} else {0},
             0x44=>u32::from(selected&&self.queue.ready),0x60=>self.interrupt,0x70=>self.status,0xfc=>0,
+            // Shared-memory (SHM) region registers: SHM_LEN reads return -1
+            // (no shared memory), matching QEMU's virtio-mmio behavior.
+            0xac=>0,0xb0=>0xffff_ffff,0xb4=>0xffff_ffff,0xb8=>0,0xbc=>0,
             _=>return Err(format!("Unsupported VirtIO-MMIO read 0x{offset:x}")),
         })
     }
@@ -101,6 +104,9 @@ impl BlockMmio {
                     }
                 }
             }
+            // Shared-memory (SHM) region registers: accept and ignore. SHM_LEN
+            // reads return -1 (no shared memory), so the driver never uses SHM.
+            0xac|0xb0|0xb4|0xb8|0xbc=>{}
             _=>return Err(format!("Unsupported VirtIO-MMIO write 0x{offset:x}")),
         }Ok(())
     }

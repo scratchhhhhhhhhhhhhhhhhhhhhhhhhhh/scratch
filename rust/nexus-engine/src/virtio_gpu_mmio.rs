@@ -52,6 +52,11 @@ impl GpuMmio {
             0x34=>u32::from(MAX_QUEUE), // two queues (command, resource-update) both bounded by MAX_QUEUE.
             0x44=>u32::from(self.queue().ready),0x48=>0,0x58=>0, // no readable-queue counts beyond selection.
             0x60=>self.interrupt,0x70=>self.status,0xfc=>0,
+            // Shared-memory (SHM) region registers. The Linux virtio core probes
+            // SHM by writing SHM_SEL then reading SHM_LEN; a length of -1 (all
+            // ones) signals "no shared memory", so the driver proceeds without
+            // SHM buffers. This mirrors QEMU's virtio-mmio behavior.
+            0xac=>0,0xb0=>0xffff_ffff,0xb4=>0xffff_ffff,0xb8=>0,0xbc=>0,
             CFG_WIDTH=>self.scanout_width,CFG_HEIGHT=>self.scanout_height,CFG_FORMAT=>self.scanout_format,CFG_PITCH=>self.scanout_pitch,
             _=>return Err(format!("Unsupported VirtIO-MMIO gpu read 0x{offset:x}")),
         })
@@ -123,6 +128,10 @@ impl GpuMmio {
                     _=>self.scanout_pitch=value,
                 }
             }
+            // Shared-memory (SHM) region registers: accept and ignore. SHM_LEN
+            // reads return -1 (no shared memory), so the driver never uses SHM
+            // buffers; these writes are the virtio core's SHM probe.
+            0xac|0xb0|0xb4|0xb8|0xbc=>{}
             _=>return Err(format!("Unsupported VirtIO-MMIO gpu write 0x{offset:x}")),
         }
         Ok(())
