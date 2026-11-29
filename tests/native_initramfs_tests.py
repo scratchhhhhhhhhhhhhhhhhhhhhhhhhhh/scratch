@@ -129,7 +129,8 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'/dev/dri/card0\x00',blob)
         self.assertIn(b'\xbe\x00\x64\x40\xc0',blob)  # DRM_IOCTL_VERSION=0xC0406400
         self.assertNotIn(b'\xbe\x40\x00\x64\xc0',blob)  # never the transposed 0xC0640040 (-> -ENOTTY)
-        self.assertIn(b'\x8b\x3b',blob)  # mov edi,[r11] drm_major readback
+        self.assertIn(b'\x8b\x7b\x0c',blob)  # mov edi,[r11+12] drm_version.name_len readback
+        self.assertNotIn(b'\x8b\x3b',blob)  # never the old drm_major readback
         self.assertIn(b'\x85\xff',blob)  # test edi,edi
         self.assertIn(b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK\n',blob)
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)

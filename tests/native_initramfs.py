@@ -285,11 +285,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('ioctl_ok')
         gpu_ioctl_marker=b'NEXUS_GPU_IOCTL_OK\n'
         log('gpuioctlmarker',gpu_ioctl_marker)
-        # verify drm_version.drm_major > 0 (a real DRM driver answered)
+        # verify drm_version.name_len > 0: with a zeroed struct the kernel's
+        # drm_copy_field writes back the driver's real name length ("virtio_gpu"
+        # -> 9). virtio_gpu reports version 0.1.0, so drm_major is legitimately
+        # 0 — name_len>0 is the driver-agnostic proof a real DRM driver ran
+        # the VERSION handler (offset 12 = name_len in struct drm_version).
         address(b'\x48\xbb', 'drmversion')  # r11 = &drm_version
-        emit(b'\x8b\x3b')  # mov edi, [r11] (drm_major)
+        emit(b'\x8b\x7b\x0c')  # mov edi, [r11+12] (drm_version.name_len)
         emit(b'\x85\xff')  # test edi, edi
-        branch(b'\x0f\x84', 'fail')  # jz fail (major == 0)
+        branch(b'\x0f\x84', 'fail')  # jz fail (name_len == 0)
         # close(fd)
         emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
