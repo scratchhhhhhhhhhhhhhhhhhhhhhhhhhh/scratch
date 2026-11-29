@@ -33,6 +33,30 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba' + struct.pack('<I', len(data)) + b'\x0f\x05')
         emit(b'\x3d' + struct.pack('<I', len(data)))
         branch(b'\x0f\x85', 'fail')
+    def write_errno():
+        # Input: eax = negative errno. Writes "ERRNO:" then |eax| as a 2-digit
+        # decimal to the kmsg fd (EBP) so the serial log reveals the failing
+        # syscall's error code. errnobuf is 2 bytes in the data section.
+        # write("ERRNO:", 6)
+        emit(b'\xb8\x01\x00\x00\x00\x89\xef')  # write(fd)
+        address(b'\x48\xbe', 'errnolabel')
+        emit(b'\xba\x06\x00\x00\x00\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x85', 'fail')
+        # eax = |errno| via neg; cdq; div 10 -> eax=tens, edx=ones
+        emit(b'\xf7\xd8')              # neg eax
+        emit(b'\x9d')                  # cdq (edx = 0)
+        emit(b'\xb9\x0a\x00\x00\x00')  # mov ecx, 10
+        emit(b'\xf7\xd1')              # div ecx
+        emit(b'\x66\x83\xc0\x30')      # eax += 48 ('0')
+        emit(b'\x66\x83\xd2\x30')      # edx += 48 ('0')
+        address(b'\x48\xbe', 'errnobuf')  # rsi = errnobuf
+        emit(b'\x89\x06')              # [rsi] = eax
+        emit(b'\x89\x56\x01')          # [rsi+1] = edx
+        emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
+        emit(b'\x89\xef')              # rdi = ebp (fd)
+        emit(b'\xba\x02\x00\x00\x00')  # edx = 2
+        emit(b'\x0f\x05\x85\xc0')      # syscall; test eax,eax
+        branch(b'\x0f\x85', 'fail')
 
     emit(b'\xb8\x27\x00\x00\x00\x0f\x05\x83\xf8\x01')  # getpid() == 1
     branch(b'\x0f\x85', 'fail')
@@ -257,7 +281,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xbe\x00\x44\x0c\xc0')  # mov esi, 0xC00C4400 (DRM_IOCTL_VERSION)
         address(b'\x48\xba', 'drmversion')  # mov rdx, &drm_version
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
-        branch(b'\x0f\x85', 'fail')
+        branch(b'\x0f\x84', 'ioctl_ok')  # je ioctl_ok (success)
+        write_errno()  # dump errno to serial, then fall through to fail
+        branch(b'\xe9', 'fail')  # jmp fail (ioctl error)
+        label('ioctl_ok')
         gpu_ioctl_marker=b'NEXUS_GPU_IOCTL_OK\n'
         log('gpuioctlmarker',gpu_ioctl_marker)
         # verify drm_version.drm_major > 0 (a real DRM driver answered)
@@ -334,6 +361,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0')]:
                 label(name);emit(data)
         for name,data in [('dridev',b'/dev/dri/card0\0'),('drmversion',bytes(12)),
+                          ('errnobuf',bytes(2)),('errnolabel',b'ERRNO:'),
                           ('gpumountmarker',b'NEXUS_GPU_MOUNT_OK\n'),
                           ('gpuopenmarker',b'NEXUS_GPU_OPEN_OK\n'),
                           ('gpuioctlmarker',b'NEXUS_GPU_IOCTL_OK\n'),
