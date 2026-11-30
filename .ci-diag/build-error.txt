@@ -1,17 +1,24 @@
 RETURN=101
 STDOUT:
    Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-error: invalid register `memory`: unknown register
-   --> src\whp.rs:428:77
+error[E0433]: cannot find `Self` in this scope
+   --> src\whp.rs:451:27
     |
-428 | ...   while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,out("memory") _,options(preserves_flags,nostack));p=p.add(64);}
-    |                                                               ^^^^^^^^^^^^^^^
+451 |                 let shift=Self::detect_surface_shift(pixels);
+    |                           ^^^^ `Self` is only available in impls, traits, and type definitions
 
-error: could not compile `nexus-engine` (lib) due to 1 previous error
+error[E0433]: cannot find `Self` in this scope
+   --> src\whp.rs:470:27
+    |
+470 |                 let shift=Self::detect_surface_shift(pixels);
+    |                           ^^^^ `Self` is only available in impls, traits, and type definitions
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `nexus-engine` (lib) due to 2 previous errors
 warning: build failed, waiting for other jobs to finish...
-error: could not compile `nexus-engine` (lib test) due to 1 previous error
+error: could not compile `nexus-engine` (lib test) due to 2 previous errors
 
-::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror: invalid register `memory`: unknown register%0A   --> src\whp.rs:428:77%0A    |%0A428 | ...   while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,out("memory") _,options(preserves_flags,nostack));p=p.add(64);}%0A    |                                                               ^^^^^^^^^^^^^^^%0A%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
+::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0433]: cannot find `Self` in this scope%0A   --> src\whp.rs:451:27%0A    |%0A451 |                 let shift=Self::detect_surface_shift(pixels);%0A    |                           ^^^^ `Self` is only available in impls, traits, and type definitions%0A%0Aerror[E0433]: cannot find `Self` in this scope%0A   --> src\whp.rs:470:27%0A    |%0A470 |                 let shift=Self::detect_surface_shift(pixels);%0A    |                           ^^^^ `Self` is only available in impls, traits, and type definitions%0A%0AFor more information about this error, try `rustc --explain E0433`.%0Aerror: could not compile `nexus-engine` (lib) due to 2 previous errors%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 2 previous errors%0A
 
 STDERR:
 
