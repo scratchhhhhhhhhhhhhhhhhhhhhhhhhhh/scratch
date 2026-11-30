@@ -330,6 +330,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         bridge_marker=b'NEXUS_PRIVATE_COM2_EXACT_QUERY_MATCH\n'
         log('bridgemarker',bridge_marker)
         bridge_write('bridgeanswer',answer)
+    # Guest-side full memory barrier BEFORE the READY write. The framebuffer
+    # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
+    # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
+    # and are only drained at vCPU exit by the hypervisor. A host-side fence
+    # cannot drain the vCPU's store buffer, so the guest must execute mfence
+    # itself before the READY write syscall — that write is the IO-exit the
+    # host returns on, so this barrier guarantees all pixel stores are visible
+    # to the host before run_platform returns and the capture is read.
+    emit(b'\x0f\xae\xf0')  # mfence (0F AE F0): drain vCPU store buffer
     log('ready', ready)
     label('pause')
     emit(b'\xb8\x22\x00\x00\x00\x0f\x05')
