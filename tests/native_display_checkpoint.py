@@ -65,18 +65,29 @@ def main():
         assert metrics.get('linux_userspace_ready_ms') is not None
         assert metrics['total_boot_verified'] is False and metrics['android_home_ready_ms'] is None
         refusal=Path(f'display-refusal-{index+1}.log')
-        blocked=subprocess.run([exe,'boot-kernel',str(kernel),str(refusal),cmd,str(rd),f'--framebuffer={capture}'],capture_output=True,text=True,timeout=15)
+        try:
+            blocked=subprocess.run([exe,'boot-kernel',str(kernel),str(refusal),cmd,str(rd),f'--framebuffer={capture}'],capture_output=True,text=True,timeout=15)
+            exc_info='NO_EXCEPTION'
+            rc=blocked.returncode; se=(blocked.stderr or '')[-2000:]; so=(blocked.stdout or '')[-2000:]
+        except Exception as exc:
+            blocked=None
+            exc_info=f'{type(exc).__name__}: {exc}'
+            rc='N/A'; se='N/A'; so='N/A'
         _td=Path(str(refusal)+'.timing.json')
         Path('display-refusal-diag.txt').write_text(
-            f'returncode={blocked.returncode}\n'
-            f'stderr={blocked.stderr[-2000:]}\n'
-            f'stdout={blocked.stdout[-2000:]}\n'
+            f'exception={exc_info}\n'
+            f'returncode={rc}\n'
+            f'stderr={se}\n'
+            f'stdout={so}\n'
             f'refusal_exists={refusal.exists()} refusal_size={refusal.stat().st_size if refusal.exists() else -1}\n'
             f'timing_exists={_td.exists()}\n'
             f'timing_vcpu_run_requested_ms={json.loads(_td.read_text()).get("vcpu_run_requested_ms") if _td.exists() else "NO_FILE"}\n'
-            f'capture_sha={hashlib.sha256(capture.read_bytes()).hexdigest()}\n'
+            f'capture_exists={capture.exists()} capture_size={capture.stat().st_size if capture.exists() else -1}\n'
+            f'capture_sha={hashlib.sha256(capture.read_bytes()).hexdigest() if capture.exists() else "NO_FILE"}\n'
             f'ref_sha={hashlib.sha256(reference).hexdigest()}\n'
-            f'capture_eq_ref={capture.read_bytes()==reference}\n')
+            f'capture_eq_ref={capture.read_bytes()==reference if capture.exists() else "NO_FILE"}\n')
+        if blocked is None:
+            raise RuntimeError(f'refusal run raised: {exc_info}')
         assert blocked.returncode!=0 and capture.read_bytes()==reference
         refused_metrics=json.loads(Path(str(refusal)+'.timing.json').read_text())
         assert refused_metrics['vcpu_run_requested_ms'] is None and refusal.read_bytes()==b''
