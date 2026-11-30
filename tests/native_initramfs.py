@@ -270,6 +270,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # mov rdi,r14=4C 89 F7, mov rbx,r14=4C 89 F3, add rbx,imm32=48 81 C3,
         # clflush [rdi]=0F AE 3F, add rdi,0x40=48 83 C7 40, cmp rdi,rbx=48 39 DF.
         emit(b'\x0f\xae\xf0')  # mfence: drain vCPU store buffer to cache
+        emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
         emit(b'\x4c\x89\xf3')  # mov rbx, r14 (loop end pointer)
         emit(b'\x48\x81\xc3'+struct.pack('<I',1920000))  # add rbx, 1920000 (surface end)
