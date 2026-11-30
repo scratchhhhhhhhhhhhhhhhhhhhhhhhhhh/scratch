@@ -399,6 +399,14 @@ mod windows {
                 Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(kernel::BOOT_PARAMS as u64),Register::scalar(0)])?;
             let surface=if plan.framebuffer_output.is_some() {Some(allocate_at(partition,crate::framebuffer::MAPPED_BYTES,crate::framebuffer::GPA)?)} else {None};
             let result=action(partition,memory,surface.as_ref());
+            // The framebuffer surface is direct-mapped host RAM (WHvMapGpaRange flags=3).
+            // Guest pixel writes are direct-mapped stores executed by the vCPU; run_platform
+            // returns at the READY checkpoint with the vCPU stopped, but the x86 store buffer
+            // is not guaranteed drained at vCPU exit. Without a fence a nondeterministic subset
+            // of the earliest pixel stores can still be in flight when the host reads the surface
+            // below, yielding a zero head on scattered rows. A SeqCst fence (mfence on x86) drains
+            // all prior stores before the capture/publish reads.
+            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
