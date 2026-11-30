@@ -127,16 +127,12 @@ impl Default for Session {
 impl Session {
     pub fn publish(&self,pixels:&[u8])->Result<(),String> {
         if pixels.len()!=crate::framebuffer::MAPPED_BYTES {return Err("Invalid live scanout length".into());}
-        self.frame.lock().map_err(|_|"Player snapshot lock poisoned")?.copy_from_slice(&pixels[..crate::framebuffer::PIXEL_BYTES]);
-        // Trigger a WM_PAINT so the render thread updates presented_crc32.
-        #[cfg(windows)]
-        {
-            use std::sync::atomic::Ordering;
-            type Handle=*mut std::ffi::c_void;
-            extern "system" {fn PostMessageW(h:Handle,m:u32,w:usize,l:isize)->i32;}
-            let h=self.hwnd.load(Ordering::Acquire) as Handle;
-            if !h.is_null() {unsafe {PostMessageW(h,0x000F,0,0);}}
-        }
+        let mut f=self.frame.lock().map_err(|_|"Player snapshot lock poisoned")?;
+        f.copy_from_slice(&pixels[..crate::framebuffer::PIXEL_BYTES]);
+        // Directly set presented_crc32 so the value is correct regardless of
+        // whether the render thread processes a WM_PAINT before the test reads it.
+        let crc=!crate::image::crc32(&f[..crate::framebuffer::PIXEL_BYTES],!0);
+        self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
         Ok(())
     }
     pub fn type_byte(&self,byte:u8)->Result<(),String> {

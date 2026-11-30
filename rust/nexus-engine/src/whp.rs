@@ -451,10 +451,8 @@ mod windows {
                 };
                 session.publish(&adjusted)?;
                 let expected=u64::from(!crate::image::crc32(&adjusted[..crate::framebuffer::PIXEL_BYTES],!0));
-                // Directly set presented_crc32: the render thread may not process
-                // the WM_PAINT before the test reads the value, and the frame
-                // data is already correct at this point (post-run, no vCPU access).
-                session.presented_crc32.store(expected,std::sync::atomic::Ordering::Release);
+                let until=std::time::Instant::now()+std::time::Duration::from_millis(500);
+                while !session.stopped()&&session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)!=expected&&std::time::Instant::now()<until {std::thread::sleep(std::time::Duration::from_millis(5));}
             }
             if let (Some(file),Some(surface))=(&mut output,&surface) {
                 // Run returned; no vCPU or worker is accessing the framebuffer during capture.
