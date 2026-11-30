@@ -433,7 +433,7 @@ mod windows {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
                 // Detect 1-byte WHvMapGpaRange mapping offset via deadbeef sentinel.
-                let deadbeef:[u8;4]=[0xef,0xbe,0xad,0xde];
+                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
                 let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
                 let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
                     let start=expected_pos.saturating_sub(8);
@@ -462,7 +462,7 @@ mod windows {
                 // direct-mapped host pointer may correspond to GPA+1, shifting the
                 // BGRX stream by 1 byte. Detect via the deadbeef sentinel and read
                 // from the corrected base so the capture is byte-exact on all hosts.
-                let deadbeef:[u8;4]=[0xef,0xbe,0xad,0xde];
+                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
                 let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
                 let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
                     let start=expected_pos.saturating_sub(8);
