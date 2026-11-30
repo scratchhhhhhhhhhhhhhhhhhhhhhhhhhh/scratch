@@ -417,7 +417,7 @@ mod windows {
                     let base=s.address.cast::<u8>();
                     let mut p=base;
                     let end=base.add(s.bytes);
-                    while p<end {core::arch::x86_64::_clflush(p);p=p.add(64);}
+                    while p<end {core::arch::asm!("clflush [{0}]",operands=[in(reg) p],options(preserves_flags,nostack,readonly));p=p.add(64);}
                 }
             }
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
