@@ -168,6 +168,8 @@ jobs:
             cat kernel-checkpoint.txt 2>/dev/null || echo "not found"
             echo "=== kernel-serial.log (tail) ==="
             tail -80 kernel-serial.log 2>/dev/null || echo "not found"
+            echo "=== native-engine-test.log (tail) ==="
+            tail -60 native-engine-test.log 2>/dev/null || echo "not found"
             echo "=== native-engine-release.log (tail) ==="
             tail -40 native-engine-release.log 2>/dev/null || echo "not found"
             echo "=== native-engine-clippy.log (tail) ==="
