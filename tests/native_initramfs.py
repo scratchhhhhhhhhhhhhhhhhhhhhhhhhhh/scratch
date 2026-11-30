@@ -288,6 +288,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\x83\xc7\x40')  # add rdi, 0x40 (next 64-byte line)
         emit(b'\x48\x39\xdf')  # cmp rdi, rbx
         branch(b'\x0f\x85', 'fbclflush')  # jne fbclflush
+        emit(b'\x0f\xae\xf0')  # mfence: ensure all clflush operations completed before exit
         emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x03\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0')
