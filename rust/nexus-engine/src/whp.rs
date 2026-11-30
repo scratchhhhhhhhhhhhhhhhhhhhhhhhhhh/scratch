@@ -407,6 +407,19 @@ mod windows {
             // below, yielding a zero head on scattered rows. A SeqCst fence (mfence on x86) drains
             // all prior stores before the capture/publish reads.
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+            // The guest mfence drains the store buffer, but on some hosts (observed on AMD EPYC)
+            // the pixel stores can still sit in a dirty, not-yet-coherent cache line when the host
+            // reads the direct-mapped surface below, so a bare fence is not enough. Flush every cache
+            // line of the surface to memory so the publish/capture reads observe the guest's stores
+            // deterministically on all CPU vendors. This is a host-side complement to the guest mfence.
+            if let Some(s)=surface {
+                unsafe {
+                    let base=s.address.cast::<u8>();
+                    let mut p=base;
+                    let end=base.add(s.bytes);
+                    while p<end {core::arch::x86_64::_clflush(p);p=p.add(64);}
+                }
+            }
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
