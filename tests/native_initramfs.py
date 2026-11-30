@@ -237,11 +237,20 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
-        # Copy 3200 bytes from fbrow to the mmap surface at r15 (rep movsb).
+        # Copy 3200 bytes from fbrow to the mmap surface at r15 via a mov
+        # store loop (4 bytes/iter). rep movsb uses a string-op store path that
+        # the guest clflush does not drain on AMD EPYC, leaving the first 32
+        # bytes of each of the first 16 rows as stale zeros. Regular mov stores
+        # (like the deadbeef write) are drained correctly by the clflush loop.
         address(b'\x48\xbe', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
-        emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes)
-        emit(b'\xf3\xa4')  # rep movsb
+        emit(b'\xb9\x20\x03\x00\x00')  # mov ecx, 0x320 (800 pixels)
+        label('fbcopy')
+        emit(b'\x89\x37')  # movl [rdi], esi (store 4 bytes)
+        emit(b'\x48\x83\xc6\x04')  # add rsi, 4
+        emit(b'\x48\x83\xc7\x04')  # add rdi, 4
+        emit(b'\x48\xff\xc9')  # dec ecx
+        branch(b'\x0f\x85', 'fbcopy')  # jne fbcopy
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
