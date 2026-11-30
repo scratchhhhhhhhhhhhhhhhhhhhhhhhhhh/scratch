@@ -49,7 +49,16 @@ def main():
                 if pixels[i]!=reference[i]:
                     diag.append(f'first_diff_at={i} capture={pixels[i]:#04x} ref={reference[i]:#04x}')
                     break
-            Path('display-diag.txt').write_text('\n'.join(diag)+'\n')
+            # Deadbeef search in capture
+            db=[0xde,0xad,0xbe,0xef]
+            found=[]
+            for i in range(max(0,len(pixels)-32),min(len(pixels),len(pixels))):
+                if i+4<=len(pixels) and pixels[i:i+4]==bytes(db):
+                    found.append(i)
+            diag.append(f'deadbeef_positions={found}')
+            diag.append(f'capture[-32:]={pixels[-32:]!r}')
+            diag.append(f'ref[-32:]={reference[-32:]!r}')
+            Path('display-pixel-diag.txt').write_text('\n'.join(diag)+'\n')
         player=json.loads(next(line.split('=',1)[1] for line in p.stdout.splitlines() if line.startswith('NATIVE_PLAYER_JSON=')))
         # Independently derive BGRX data actually submitted to GDI from RGB reference.
         rgb=reference.split(b'\n',3)[3]
