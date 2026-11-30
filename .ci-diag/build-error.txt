@@ -1,27 +1,17 @@
 RETURN=101
 STDOUT:
    Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-error[E0382]: borrow of partially moved value: `surface`
-   --> src\whp.rs:423:72
+error: invalid register `memory`: unknown register
+   --> src\whp.rs:428:77
     |
-415 |             if let Some(s)=surface {
-    |                         - value partially moved here
-...
-423 |             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
-    |                                                                        ^^^^^^^ value borrowed here after partial move
-    |
-    = note: partial move occurs because value has type `Mapping<'_>`, which does not implement the `Copy` trait
-help: borrow this binding in the pattern to avoid moving the value
-    |
-415 |             if let Some(ref s)=surface {
-    |                         +++
+428 | ...   while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,out("memory") _,options(preserves_flags,nostack));p=p.add(64);}
+    |                                                               ^^^^^^^^^^^^^^^
 
-For more information about this error, try `rustc --explain E0382`.
 error: could not compile `nexus-engine` (lib) due to 1 previous error
 warning: build failed, waiting for other jobs to finish...
 error: could not compile `nexus-engine` (lib test) due to 1 previous error
 
-::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0382]: borrow of partially moved value: `surface`%0A   --> src\whp.rs:423:72%0A    |%0A415 |             if let Some(s)=surface {%0A    |                         - value partially moved here%0A...%0A423 |             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {%0A    |                                                                        ^^^^^^^ value borrowed here after partial move%0A    |%0A    = note: partial move occurs because value has type `Mapping<'_>`, which does not implement the `Copy` trait%0Ahelp: borrow this binding in the pattern to avoid moving the value%0A    |%0A415 |             if let Some(ref s)=surface {%0A    |                         +++%0A%0AFor more information about this error, try `rustc --explain E0382`.%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
+::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror: invalid register `memory`: unknown register%0A   --> src\whp.rs:428:77%0A    |%0A428 | ...   while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,out("memory") _,options(preserves_flags,nostack));p=p.add(64);}%0A    |                                                               ^^^^^^^^^^^^^^^%0A%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
 
 STDERR:
 
