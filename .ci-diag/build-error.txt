@@ -1,34 +1,24 @@
 RETURN=101
 STDOUT:
    Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-error[E0425]: cannot find function `detect_surface_shift` in this scope
-   --> src\whp.rs:452:27
+error[E0425]: cannot find type `HWND` in module `std::os::windows::raw`
+   --> src\player.rs:135:71
     |
-452 |                 let shift=detect_surface_shift(pixels);
-    |                           ^^^^^^^^^^^^^^^^^^^^ not found in this scope
-    |
-help: consider importing this function
-    |
- 36 +     use crate::whp::detect_surface_shift;
-    |
+135 |             extern "system" {fn PostMessageW(h:std::os::windows::raw::HWND,m:u32,w:usize,l:isize)->i32;}
+    |                                                                       ^^^^ not found in `std::os::windows::raw`
 
-error[E0425]: cannot find function `detect_surface_shift` in this scope
-   --> src\whp.rs:471:27
+error[E0425]: cannot find type `HWND` in module `std::os::windows::raw`
+   --> src\player.rs:136:79
     |
-471 |                 let shift=detect_surface_shift(pixels);
-    |                           ^^^^^^^^^^^^^^^^^^^^ not found in this scope
-    |
-help: consider importing this function
-    |
- 36 +     use crate::whp::detect_surface_shift;
-    |
+136 |             let h=self.hwnd.load(Ordering::Acquire) as std::os::windows::raw::HWND;
+    |                                                                               ^^^^ not found in `std::os::windows::raw`
 
 For more information about this error, try `rustc --explain E0425`.
 error: could not compile `nexus-engine` (lib) due to 2 previous errors
 warning: build failed, waiting for other jobs to finish...
 error: could not compile `nexus-engine` (lib test) due to 2 previous errors
 
-::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0425]: cannot find function `detect_surface_shift` in this scope%0A   --> src\whp.rs:452:27%0A    |%0A452 |                 let shift=detect_surface_shift(pixels);%0A    |                           ^^^^^^^^^^^^^^^^^^^^ not found in this scope%0A    |%0Ahelp: consider importing this function%0A    |%0A 36 +     use crate::whp::detect_surface_shift;%0A    |%0A%0Aerror[E0425]: cannot find function `detect_surface_shift` in this scope%0A   --> src\whp.rs:471:27%0A    |%0A471 |                 let shift=detect_surface_shift(pixels);%0A    |                           ^^^^^^^^^^^^^^^^^^^^ not found in this scope%0A    |%0Ahelp: consider importing this function%0A    |%0A 36 +     use crate::whp::detect_surface_shift;%0A    |%0A%0AFor more information about this error, try `rustc --explain E0425`.%0Aerror: could not compile `nexus-engine` (lib) due to 2 previous errors%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 2 previous errors%0A
+::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0425]: cannot find type `HWND` in module `std::os::windows::raw`%0A   --> src\player.rs:135:71%0A    |%0A135 |             extern "system" {fn PostMessageW(h:std::os::windows::raw::HWND,m:u32,w:usize,l:isize)->i32;}%0A    |                                                                       ^^^^ not found in `std::os::windows::raw`%0A%0Aerror[E0425]: cannot find type `HWND` in module `std::os::windows::raw`%0A   --> src\player.rs:136:79%0A    |%0A136 |             let h=self.hwnd.load(Ordering::Acquire) as std::os::windows::raw::HWND;%0A    |                                                                               ^^^^ not found in `std::os::windows::raw`%0A%0AFor more information about this error, try `rustc --explain E0425`.%0Aerror: could not compile `nexus-engine` (lib) due to 2 previous errors%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 2 previous errors%0A
 
 STDERR:
 
