@@ -428,6 +428,11 @@ mod windows {
                     // barrier and the capture read observes the flushed surface.
                     while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
                 }
+                // mfence after clflush to ensure all flush operations complete
+                // before the capture/publish reads. The clflush asm is a memory
+                // barrier for the compiler, but an explicit fence ensures the
+                // CPU has fully written back all cache lines.
+                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
                 // Retry clflush until the surface head is non-zero. On some hosts
                 // (AMD EPYC) the mfence drains the store buffer to the cache, but
                 // the dirty cache lines may not be coherent on the first clflush.
@@ -438,7 +443,7 @@ mod windows {
                     let head_check=||unsafe {
                         let base=s.address.cast::<u8>();
                         let mut nonzero=false;
-                        for i in 0..8usize {if base.add(i).read()!=0 {nonzero=true;break;}}
+                        for i in 0..8usize {if std::ptr::read_volatile(base.add(i))!=0 {nonzero=true;break;}}
                         nonzero
                     };
                     let deadline=std::time::Instant::now()+std::time::Duration::from_millis(2000);
@@ -449,6 +454,7 @@ mod windows {
                             let end=base.add(s.bytes);
                             while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
                         }
+                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
                         std::thread::sleep(std::time::Duration::from_millis(10));
                     }
                 }
