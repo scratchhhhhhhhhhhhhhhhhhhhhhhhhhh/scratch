@@ -1,18 +1,17 @@
 RETURN=101
 STDOUT:
    Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-error[E0425]: cannot find function `_clflush` in module `core::arch::x86_64`
-   --> src\whp.rs:420:54
+error: expected one of `const`, `in`, `inlateout`, `inout`, `label`, `lateout`, `out`, or `sym`, found `[`
+   --> src\whp.rs:420:76
     |
-420 |                     while p<end {core::arch::x86_64::_clflush(p);p=p.add(64);}
-    |                                                      ^^^^^^^^ not found in `core::arch::x86_64`
+420 | ...   while p<end {core::arch::asm!("clflush [{0}]",operands=[in(reg) p],options(preserves_flags,nostack,readonly));p=p.add(64);}
+    |                                                              ^ expected one of 8 possible tokens
 
-For more information about this error, try `rustc --explain E0425`.
 error: could not compile `nexus-engine` (lib) due to 1 previous error
 warning: build failed, waiting for other jobs to finish...
 error: could not compile `nexus-engine` (lib test) due to 1 previous error
 
-::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0425]: cannot find function `_clflush` in module `core::arch::x86_64`%0A   --> src\whp.rs:420:54%0A    |%0A420 |                     while p<end {core::arch::x86_64::_clflush(p);p=p.add(64);}%0A    |                                                      ^^^^^^^^ not found in `core::arch::x86_64`%0A%0AFor more information about this error, try `rustc --explain E0425`.%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
+::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror: expected one of `const`, `in`, `inlateout`, `inout`, `label`, `lateout`, `out`, or `sym`, found `[`%0A   --> src\whp.rs:420:76%0A    |%0A420 | ...   while p<end {core::arch::asm!("clflush [{0}]",operands=[in(reg) p],options(preserves_flags,nostack,readonly));p=p.add(64);}%0A    |                                                              ^ expected one of 8 possible tokens%0A%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
 
 STDERR:
 
