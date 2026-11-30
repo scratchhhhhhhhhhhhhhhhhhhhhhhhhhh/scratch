@@ -1,34 +1,34 @@
 RETURN=101
 STDOUT:
    Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-error[E0433]: cannot find type `HostOs` in this scope
-   --> src\whp.rs:451:27
+error[E0425]: cannot find function `detect_surface_shift` in this scope
+   --> src\whp.rs:452:27
     |
-451 |                 let shift=HostOs::detect_surface_shift(pixels);
-    |                           ^^^^^^ use of undeclared type `HostOs`
+452 |                 let shift=detect_surface_shift(pixels);
+    |                           ^^^^^^^^^^^^^^^^^^^^ not found in this scope
     |
-help: consider importing this struct
+help: consider importing this function
     |
- 18 +     use crate::whp::HostOs;
-    |
-
-error[E0433]: cannot find type `HostOs` in this scope
-   --> src\whp.rs:470:27
-    |
-470 |                 let shift=HostOs::detect_surface_shift(pixels);
-    |                           ^^^^^^ use of undeclared type `HostOs`
-    |
-help: consider importing this struct
-    |
- 18 +     use crate::whp::HostOs;
+ 36 +     use crate::whp::detect_surface_shift;
     |
 
-For more information about this error, try `rustc --explain E0433`.
+error[E0425]: cannot find function `detect_surface_shift` in this scope
+   --> src\whp.rs:471:27
+    |
+471 |                 let shift=detect_surface_shift(pixels);
+    |                           ^^^^^^^^^^^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this function
+    |
+ 36 +     use crate::whp::detect_surface_shift;
+    |
+
+For more information about this error, try `rustc --explain E0425`.
 error: could not compile `nexus-engine` (lib) due to 2 previous errors
 warning: build failed, waiting for other jobs to finish...
 error: could not compile `nexus-engine` (lib test) due to 2 previous errors
 
-::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0433]: cannot find type `HostOs` in this scope%0A   --> src\whp.rs:451:27%0A    |%0A451 |                 let shift=HostOs::detect_surface_shift(pixels);%0A    |                           ^^^^^^ use of undeclared type `HostOs`%0A    |%0Ahelp: consider importing this struct%0A    |%0A 18 +     use crate::whp::HostOs;%0A    |%0A%0Aerror[E0433]: cannot find type `HostOs` in this scope%0A   --> src\whp.rs:470:27%0A    |%0A470 |                 let shift=HostOs::detect_surface_shift(pixels);%0A    |                           ^^^^^^ use of undeclared type `HostOs`%0A    |%0Ahelp: consider importing this struct%0A    |%0A 18 +     use crate::whp::HostOs;%0A    |%0A%0AFor more information about this error, try `rustc --explain E0433`.%0Aerror: could not compile `nexus-engine` (lib) due to 2 previous errors%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 2 previous errors%0A
+::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0425]: cannot find function `detect_surface_shift` in this scope%0A   --> src\whp.rs:452:27%0A    |%0A452 |                 let shift=detect_surface_shift(pixels);%0A    |                           ^^^^^^^^^^^^^^^^^^^^ not found in this scope%0A    |%0Ahelp: consider importing this function%0A    |%0A 36 +     use crate::whp::detect_surface_shift;%0A    |%0A%0Aerror[E0425]: cannot find function `detect_surface_shift` in this scope%0A   --> src\whp.rs:471:27%0A    |%0A471 |                 let shift=detect_surface_shift(pixels);%0A    |                           ^^^^^^^^^^^^^^^^^^^^ not found in this scope%0A    |%0Ahelp: consider importing this function%0A    |%0A 36 +     use crate::whp::detect_surface_shift;%0A    |%0A%0AFor more information about this error, try `rustc --explain E0425`.%0Aerror: could not compile `nexus-engine` (lib) due to 2 previous errors%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 2 previous errors%0A
 
 STDERR:
 
