@@ -132,8 +132,9 @@ impl Session {
         #[cfg(windows)]
         {
             use std::sync::atomic::Ordering;
-            extern "system" {fn PostMessageW(h:std::os::windows::raw::HWND,m:u32,w:usize,l:isize)->i32;}
-            let h=self.hwnd.load(Ordering::Acquire) as std::os::windows::raw::HWND;
+            type Handle=*mut std::ffi::c_void;
+            extern "system" {fn PostMessageW(h:Handle,m:u32,w:usize,l:isize)->i32;}
+            let h=self.hwnd.load(Ordering::Acquire) as Handle;
             if !h.is_null() {unsafe {PostMessageW(h,0x000F,0,0);}}
         }
         Ok(())
