@@ -245,6 +245,27 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x49\x89\xc6\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
         emit(b'\x41\x81\xbe'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
         branch(b'\x0f\x85', 'fail')
+        # Guest-side drain + cache-line flush of the mmap'd framebuffer surface.
+        # The surface is direct-mapped host RAM (WHvMapGpaRange flags=3). A bare
+        # mfence drains the store buffer to the cache, but on some hosts (AMD EPYC)
+        # the dirty cache lines are not yet coherent when the host reads the surface
+        # for capture. mfence (drain store buffer) followed by clflush of every 64-byte
+        # line forces the guest's pixel stores to memory before the READY IO-exit,
+        # making the capture deterministic on all CPU vendors. r14 holds the mmap'd
+        # framebuffer virtual address (set by the mmap syscall above); the surface is
+        # still mapped here, so clflush is safe. rdi/rbx are scratch and re-set by the
+        # munmap/close below. Verified encodings (as/objdump): mfence=0F AE F0,
+        # mov rdi,r14=4C 89 F7, mov rbx,r14=4C 89 F3, add rbx,imm32=48 81 C3,
+        # clflush [rdi]=0F AE 3F, add rdi,0x40=48 83 C7 40, cmp rdi,rbx=48 39 DF.
+        emit(b'\x0f\xae\xf0')  # mfence: drain vCPU store buffer to cache
+        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
+        emit(b'\x4c\x89\xf3')  # mov rbx, r14 (loop end pointer)
+        emit(b'\x48\x81\xc3'+struct.pack('<I',1920000))  # add rbx, 1920000 (surface end)
+        label('fbclflush')
+        emit(b'\x0f\xae\x3f')  # clflush [rdi]
+        emit(b'\x48\x83\xc7\x40')  # add rdi, 0x40 (next 64-byte line)
+        emit(b'\x48\x39\xdf')  # cmp rdi, rbx
+        branch(b'\x0f\x85', 'fbclflush')  # jne fbclflush
         emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x03\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0')
