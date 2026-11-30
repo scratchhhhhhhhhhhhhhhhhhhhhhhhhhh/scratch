@@ -6,6 +6,24 @@
 /// compatibility manifest, unlike `GetVersionEx`).
 #[derive(Clone,Copy,Debug)]
 pub struct HostOs {pub major:u32,pub minor:u32,pub build:u32,pub platform:u32,pub product_type:u8}
+
+/// Detect a 1-byte WHvMapGpaRange mapping offset on AMD EPYC.
+/// The guest writes correct pixel data to GPA framebuffer::GPA, but the
+/// direct-mapped host pointer may correspond to GPA+1, shifting the
+/// captured BGRX stream by 1 byte. The deadbeef sentinel at the end of
+/// the surface (PIXEL_BYTES-4) reveals the shift: if it appears at a
+/// different index, the surface is offset by (expected - found).
+fn detect_surface_shift(pixels:&[u8])->i64 {
+    let deadbeef:[u8;4]=[0xef,0xbe,0xad,0xde];
+    let expected=crate::framebuffer::PIXEL_BYTES-4;
+    if expected+4<=pixels.len()&&pixels[expected..expected+4]==deadbeef {return 0;}
+    let start=expected.saturating_sub(8);
+    let end=(expected+8).min(pixels.len());
+    for i in start..end {
+        if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {return (expected-i) as i64;}
+    }
+    0
+}
 impl HostOs {
     /// True for a Windows 10/11 client workstation (product type 1 = VER_NT_WORKSTATION).
     /// Windows 11 still reports major version 10, so this covers both.
@@ -376,23 +394,6 @@ mod windows {
         mode_fixture(crate::cpu::CpuMode::Long64,false)?;
         mode_fixture(crate::cpu::CpuMode::Long64,true)
     }
-    /// Detect a 1-byte WHvMapGpaRange mapping offset on AMD EPYC.
-    /// The guest writes correct pixel data to GPA framebuffer::GPA, but the
-    /// direct-mapped host pointer may correspond to GPA+1, shifting the
-    /// captured BGRX stream by 1 byte. The deadbeef sentinel at the end of
-    /// the surface (PIXEL_BYTES-4) reveals the shift: if it appears at a
-    /// different index, the surface is offset by (expected - found).
-    fn detect_surface_shift(pixels:&[u8])->i64 {
-        let deadbeef:[u8;4]=[0xef,0xbe,0xad,0xde];
-        let expected=crate::framebuffer::PIXEL_BYTES-4;
-        if expected+4<=pixels.len()&&pixels[expected..expected+4]==deadbeef {return 0;}
-        let start=expected.saturating_sub(8);
-        let end=(expected+8).min(pixels.len());
-        for i in start..end {
-            if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {return (expected-i) as i64;}
-        }
-        0
-    }
     fn load_kernel_plan<T>(plan:&crate::kernel::KernelPlan,action:impl FnOnce(&Partition,&Mapping<'_>,Option<&Mapping<'_>>)->Result<T,String>)->Result<T,String> {
         use crate::kernel;
         plan.validate_regions()?;
@@ -448,7 +449,7 @@ mod windows {
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                let shift=HostOs::detect_surface_shift(pixels);
+                let shift=detect_surface_shift(pixels);
                 let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
                     let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
                     let len=crate::framebuffer::MAPPED_BYTES;
@@ -467,7 +468,7 @@ mod windows {
                 // direct-mapped host pointer may correspond to GPA+1, shifting the
                 // BGRX stream by 1 byte. Detect via the deadbeef sentinel and read
                 // from the corrected base so the capture is byte-exact on all hosts.
-                let shift=HostOs::detect_surface_shift(pixels);
+                let shift=detect_surface_shift(pixels);
                 let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
                     let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
                     let len=crate::framebuffer::MAPPED_BYTES;
