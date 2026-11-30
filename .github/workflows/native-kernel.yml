@@ -158,6 +158,8 @@ jobs:
             cat display-checkpoint.json 2>/dev/null || echo "not found"
             echo "=== display-diag.txt ==="
             cat display-diag.txt 2>/dev/null || echo "not found"
+            echo "=== display-pixel-diag.txt ==="
+            cat display-pixel-diag.txt 2>/dev/null || echo "not found"
             echo "=== display-refusal-diag.txt ==="
             cat display-refusal-diag.txt 2>/dev/null || echo "not found"
             echo "=== display-refusal-reached.txt ==="
