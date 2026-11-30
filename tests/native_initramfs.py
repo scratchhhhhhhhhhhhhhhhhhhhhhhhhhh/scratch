@@ -224,25 +224,37 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         for instruction in (b'\x81\x3b\x20\x03\x00\x00',b'\x81\x7b\x04\x58\x02\x00\x00',b'\x81\x7b\x18\x20\x00\x00\x00'):
             emit(instruction)
             branch(b'\x0f\x85', 'fail')
-        emit(b'\x41\xbd\x58\x02\x00\x00')
-        label('drawrow')
-        emit(b'\xb8\x01\x00\x00\x00\x44\x89\xe7')
-        address(b'\x48\xbe', 'fbrow')
-        emit(b'\xba\x80\x0c\x00\x00\x0f\x05\x3d\x80\x0c\x00\x00')
-        branch(b'\x0f\x85', 'fail')
-        # Tint each next row differently so host comparison catches stride/vertical flips.
-        address(b'\x48\xbb', 'fbrow')
-        emit(b'\x48\xff\xc3\xb9\x20\x03\x00\x00')
-        label('tintrow')
-        emit(b'\xfe\x03\x48\x83\xc3\x04\xff\xc9')
-        branch(b'\x0f\x85', 'tintrow')
-        emit(b'\x41\xff\xcd')
-        branch(b'\x0f\x85', 'drawrow')
-        # mmap the actual fbdev surface and overwrite the final pixel through guest paging.
+        # mmap the actual fbdev surface FIRST so the drawrow loop can copy the
+        # pattern into it via direct memory stores (rep movsb) instead of the fbdev
+        # write() syscall. On AMD EPYC the fbdev write() path lands the pixel stream
+        # at a 1-byte offset in the direct-mapped surface, while direct memory stores
+        # (mmap) land at the correct offset (the deadbeef round-trip proves the mmap
+        # base is correct).
         emit(b'\xb8\x09\x00\x00\x00\x31\xff\xbe\x00\x50\x1d\x00\xba\x03\x00\x00\x00')
         emit(b'\x41\xba\x01\x00\x00\x00\x45\x89\xe0\x45\x31\xc9\x0f\x05\x48\x85\xc0')
         branch(b'\x0f\x88', 'fail')
-        emit(b'\x49\x89\xc6\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
+        emit(b'\x49\x89\xc6')  # mov r14, rax (surface base)
+        emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
+        emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
+        label('drawrow')
+        # Copy 3200 bytes from fbrow to the mmap surface at r15 (rep movsb).
+        address(b'\x48\xbe', 'fbrow')  # mov rsi, fbrow (source)
+        emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
+        emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes)
+        emit(b'\xf3\xa4')  # rep movsb
+        # Tint each next row differently so host comparison catches stride/vertical flips.
+        address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
+        emit(b'\x48\xff\xc3')  # inc rbx
+        emit(b'\x41\xb8\x20\x03\x00\x00')  # mov r8d, 0x320 (800 pixels)
+        label('tintrow')
+        emit(b'\xfe\x03\x48\x83\xc3\x04')  # incb (rbx); add rbx, 4
+        emit(b'\x41\xff\xc8')  # dec r8d
+        branch(b'\x0f\x85', 'tintrow')
+        emit(b'\x49\x81\xc7\x80\x0c\x00\x00')  # add r15, 0xc80 (advance dest to next row)
+        emit(b'\x41\xff\xcd')  # dec r13d
+        branch(b'\x0f\x85', 'drawrow')
+        # Overwrite the final pixel through guest paging (deadbeef sentinel).
+        emit(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
         emit(b'\x41\x81\xbe'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
         branch(b'\x0f\x85', 'fail')
         # Guest-side drain + cache-line flush of the mmap'd framebuffer surface.
