@@ -353,7 +353,7 @@ mod native {
                         let frame=match shared.frame.lock() {Ok(f)=>f.clone(),Err(_)=>{error=Some("Player snapshot lock poisoned".into());DestroyWindow(h);break;}};
                         FillRect(dc,&Rect{left:0,top:TITLEBAR_HEIGHT,right:rect.right,bottom:rect.bottom},GetStockObject(4));
                         let info=Bitmap{size:40,width:800,height:-600,planes:1,bits:32,compression:0,image:0,x:0,y:0,used:0,important:0};
-                        if w>0&&height>0&&StretchDIBits(dc,x,fy,w,height,0,0,800,600,frame.as_ptr().cast(),&info,0,0x00cc0020)>0 {shared.presented_crc32.store(u64::from(!crate::image::crc32(&frame,!0)),Ordering::Release);shared.presents.fetch_add(1,Ordering::Release);}
+                        if w>0&&height>0&&StretchDIBits(dc,x,fy,w,height,0,0,800,600,frame.as_ptr().cast(),&info,0,0x00cc0020)>0 {shared.presents.fetch_add(1,Ordering::Release);}
                         ReleaseDC(h,dc);
                     }
                 }
