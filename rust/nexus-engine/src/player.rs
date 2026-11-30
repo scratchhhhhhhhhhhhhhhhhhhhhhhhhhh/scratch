@@ -127,7 +127,16 @@ impl Default for Session {
 impl Session {
     pub fn publish(&self,pixels:&[u8])->Result<(),String> {
         if pixels.len()!=crate::framebuffer::MAPPED_BYTES {return Err("Invalid live scanout length".into());}
-        self.frame.lock().map_err(|_|"Player snapshot lock poisoned")?.copy_from_slice(&pixels[..crate::framebuffer::PIXEL_BYTES]);Ok(())
+        self.frame.lock().map_err(|_|"Player snapshot lock poisoned")?.copy_from_slice(&pixels[..crate::framebuffer::PIXEL_BYTES]);
+        // Trigger a WM_PAINT so the render thread updates presented_crc32.
+        #[cfg(windows)]
+        {
+            use std::sync::atomic::Ordering;
+            extern "system" {fn PostMessageW(h:std::os::windows::raw::HWND,m:u32,w:usize,l:isize)->i32;}
+            let h=self.hwnd.load(Ordering::Acquire) as std::os::windows::raw::HWND;
+            if !h.is_null() {unsafe {PostMessageW(h,0x000F,0,0);}}
+        }
+        Ok(())
     }
     pub fn type_byte(&self,byte:u8)->Result<(),String> {
         if !(byte.is_ascii_graphic()||matches!(byte,b' '|b'\r'|b'\n'|8|127|9)) {return Err("Console input supports ASCII text only".into());}
