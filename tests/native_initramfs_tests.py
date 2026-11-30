@@ -118,7 +118,8 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'\xbe\x00\x46\x00\x00',blob)  # FBIOGET_VSCREENINFO
         self.assertIn(b'\x41\xbd\x58\x02\x00\x00',blob)  # 600 rows
         self.assertIn(b'\xb9\x20\x03\x00\x00',blob)  # mov ecx, 0x320 (800-pixel copy loop)
-        self.assertIn(b'\x89\x37',blob)  # movl [rdi],esi (mmap surface mov-store copy, not fbdev write)
+        self.assertIn(b'\x44\x8b\x0e',blob)  # movl r9d,[rsi] (mmap surface mov-store copy load, not fbdev write)
+        self.assertIn(b'\x44\x89\x0f',blob)  # movl [rdi],r9d (mmap surface mov-store copy store)
         self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',blob)
         self.assertIn(b'\x49\x89\xc6',blob)  # mov r14, rax (mmap surface base)
         self.assertIn(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef',blob)
