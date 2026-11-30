@@ -422,10 +422,10 @@ mod windows {
                     // wrong: it told the compiler the asm only reads memory, allowing
                     // the capture loads in write_capture below to be reordered before
                     // the flush and read stale zero lines (deterministic zero head on
-                    // AMD). The `out("memory") _` clobber forces the compiler to treat
-                    // this as a memory barrier so the capture read observes the flushed
-                    // surface. This is a host-side complement to the guest mfence+clflush.
-                    while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,out("memory") _,options(preserves_flags,nostack));p=p.add(64);}
+                    // AMD). Omitting readonly/writeonly makes the asm default to
+                    // "may read/write memory", so the compiler treats it as a memory
+                    // barrier and the capture read observes the flushed surface.
+                    while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
                 }
             }
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
