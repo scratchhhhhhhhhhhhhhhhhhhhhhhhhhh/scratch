@@ -131,7 +131,7 @@ impl Session {
         f.copy_from_slice(&pixels[..crate::framebuffer::PIXEL_BYTES]);
         // Directly set presented_crc32 so the value is correct regardless of
         // whether the render thread processes a WM_PAINT before the test reads it.
-        let crc=!crate::image::crc32(&f[..crate::framebuffer::PIXEL_BYTES],!0);
+        let crc=u64::from(!crate::image::crc32(&f[..crate::framebuffer::PIXEL_BYTES],!0));
         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
         Ok(())
     }
