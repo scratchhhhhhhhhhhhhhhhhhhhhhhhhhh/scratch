@@ -479,14 +479,8 @@ mod windows {
                     let len=crate::framebuffer::MAPPED_BYTES;
                     unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
                 };
-                eprintln!("DISPLAY_DBG: shift={} deadbeef_at_expected={} surface_head={:02x?} adjusted_head={:02x?}",
-                    shift,
-                    expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef,
-                    &pixels[..32.min(pixels.len())],
-                    &adjusted[..32.min(adjusted.len())]);
                 session.publish(&adjusted)?;
                 let expected=u64::from(!crate::image::crc32(&adjusted[..crate::framebuffer::PIXEL_BYTES],!0));
-                eprintln!("DISPLAY_DBG: expected_crc={} presented_crc={}",expected,session.presented_crc32.load(std::sync::atomic::Ordering::Acquire));
                 let until=std::time::Instant::now()+std::time::Duration::from_millis(500);
                 while !session.stopped()&&session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)!=expected&&std::time::Instant::now()<until {std::thread::sleep(std::time::Duration::from_millis(5));}
             }
