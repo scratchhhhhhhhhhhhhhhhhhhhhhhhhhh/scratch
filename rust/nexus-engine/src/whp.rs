@@ -555,7 +555,24 @@ mod windows {
                         if last_frame.elapsed()>=std::time::Duration::from_millis(33) {
                             // vCPU is stopped here. No worker accesses guest RAM.
                             let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                            session.publish(pixels)?;last_frame=std::time::Instant::now();
+                            // Compensate for 1-byte WHvMapGpaRange mapping offset on AMD EPYC.
+                            let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
+                            let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
+                            let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
+                                let start=expected_pos.saturating_sub(8);
+                                let end=(expected_pos+8).min(pixels.len());
+                                let mut s=0;
+                                for i in start..end {
+                                    if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
+                                }
+                                s
+                            };
+                            let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
+                                let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
+                                let len=crate::framebuffer::MAPPED_BYTES;
+                                unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
+                            };
+                            session.publish(&adjusted)?;last_frame=std::time::Instant::now();
                         }
                     }
                     if elapsed_ms()>=limit {return Err("Platform wall deadline exceeded".into());}
