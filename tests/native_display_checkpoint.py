@@ -66,6 +66,17 @@ def main():
         assert metrics['total_boot_verified'] is False and metrics['android_home_ready_ms'] is None
         refusal=Path(f'display-refusal-{index+1}.log')
         blocked=subprocess.run([exe,'boot-kernel',str(kernel),str(refusal),cmd,str(rd),f'--framebuffer={capture}'],capture_output=True,text=True,timeout=15)
+        _td=Path(str(refusal)+'.timing.json')
+        Path('display-refusal-diag.txt').write_text(
+            f'returncode={blocked.returncode}\n'
+            f'stderr={blocked.stderr[-2000:]}\n'
+            f'stdout={blocked.stdout[-2000:]}\n'
+            f'refusal_exists={refusal.exists()} refusal_size={refusal.stat().st_size if refusal.exists() else -1}\n'
+            f'timing_exists={_td.exists()}\n'
+            f'timing_vcpu_run_requested_ms={json.loads(_td.read_text()).get("vcpu_run_requested_ms") if _td.exists() else "NO_FILE"}\n'
+            f'capture_sha={hashlib.sha256(capture.read_bytes()).hexdigest()}\n'
+            f'ref_sha={hashlib.sha256(reference).hexdigest()}\n'
+            f'capture_eq_ref={capture.read_bytes()==reference}\n')
         assert blocked.returncode!=0 and capture.read_bytes()==reference
         refused_metrics=json.loads(Path(str(refusal)+'.timing.json').read_text())
         assert refused_metrics['vcpu_run_requested_ms'] is None and refusal.read_bytes()==b''
