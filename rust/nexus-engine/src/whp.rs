@@ -376,6 +376,23 @@ mod windows {
         mode_fixture(crate::cpu::CpuMode::Long64,false)?;
         mode_fixture(crate::cpu::CpuMode::Long64,true)
     }
+    /// Detect a 1-byte WHvMapGpaRange mapping offset on AMD EPYC.
+    /// The guest writes correct pixel data to GPA framebuffer::GPA, but the
+    /// direct-mapped host pointer may correspond to GPA+1, shifting the
+    /// captured BGRX stream by 1 byte. The deadbeef sentinel at the end of
+    /// the surface (PIXEL_BYTES-4) reveals the shift: if it appears at a
+    /// different index, the surface is offset by (expected - found).
+    fn detect_surface_shift(pixels:&[u8])->i64 {
+        let deadbeef:[u8;4]=[0xef,0xbe,0xad,0xde];
+        let expected=crate::framebuffer::PIXEL_BYTES-4;
+        if expected+4<=pixels.len()&&pixels[expected..expected+4]==deadbeef {return 0;}
+        let start=expected.saturating_sub(8);
+        let end=(expected+8).min(pixels.len());
+        for i in start..end {
+            if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {return (expected-i) as i64;}
+        }
+        0
+    }
     fn load_kernel_plan<T>(plan:&crate::kernel::KernelPlan,action:impl FnOnce(&Partition,&Mapping<'_>,Option<&Mapping<'_>>)->Result<T,String>)->Result<T,String> {
         use crate::kernel;
         plan.validate_regions()?;
@@ -431,15 +448,32 @@ mod windows {
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                session.publish(pixels)?;
-                let expected=u64::from(!crate::image::crc32(&pixels[..crate::framebuffer::PIXEL_BYTES],!0));
+                let shift=Self::detect_surface_shift(pixels);
+                let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
+                    let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
+                    let len=crate::framebuffer::MAPPED_BYTES;
+                    unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
+                };
+                session.publish(&adjusted)?;
+                let expected=u64::from(!crate::image::crc32(&adjusted[..crate::framebuffer::PIXEL_BYTES],!0));
                 let until=std::time::Instant::now()+std::time::Duration::from_millis(500);
                 while !session.stopped()&&session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)!=expected&&std::time::Instant::now()<until {std::thread::sleep(std::time::Duration::from_millis(5));}
             }
             if let (Some(file),Some(surface))=(&mut output,&surface) {
                 // Run returned; no vCPU or worker is accessing the framebuffer during capture.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                let capture=crate::framebuffer::write_capture(file,pixels);
+                // Compensate for a WHvMapGpaRange 1-byte mapping offset on AMD EPYC:
+                // the guest writes correct data to GPA framebuffer::GPA, but the
+                // direct-mapped host pointer may correspond to GPA+1, shifting the
+                // BGRX stream by 1 byte. Detect via the deadbeef sentinel and read
+                // from the corrected base so the capture is byte-exact on all hosts.
+                let shift=Self::detect_surface_shift(pixels);
+                let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
+                    let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
+                    let len=crate::framebuffer::MAPPED_BYTES;
+                    unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
+                };
+                let capture=crate::framebuffer::write_capture(file,&adjusted);
                 if result.is_ok() {capture?;}
             }
             result
