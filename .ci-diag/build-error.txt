@@ -1,24 +1,51 @@
 RETURN=101
 STDOUT:
    Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-error[E0425]: cannot find type `HWND` in module `std::os::windows::raw`
-   --> src\player.rs:135:71
+error[E0308]: mismatched types
+   --> src\player.rs:135:36
     |
-135 |             extern "system" {fn PostMessageW(h:std::os::windows::raw::HWND,m:u32,w:usize,l:isize)->i32;}
-    |                                                                       ^^^^ not found in `std::os::windows::raw`
-
-error[E0425]: cannot find type `HWND` in module `std::os::windows::raw`
-   --> src\player.rs:136:79
+135 |         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
+    |                              ----- ^^^ expected `u64`, found `u32`
+    |                              |
+    |                              arguments to this method are incorrect
     |
-136 |             let h=self.hwnd.load(Ordering::Acquire) as std::os::windows::raw::HWND;
-    |                                                                               ^^^^ not found in `std::os::windows::raw`
+note: method defined here
+   --> /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core\src\sync\atomic.rs:3220:25
+   ::: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core\src\sync\atomic.rs:4171:1
+    |
+    = note: in this macro invocation
+note: the `store` call is resolved to the method in `std::sync::atomic::Atomic<u64>`, shadowing the methods of the same name on 13 other traits
+   --> src\player.rs:135:30
+    |
+135 |         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
+    |                              ^^^^^ refers to `std::sync::atomic::Atomic::<u64>::store`
+    = note: this error originates in the macro `atomic_int` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: you can convert a `u32` to a `u64`
+    |
+135 |         self.presented_crc32.store(crc.into(),std::sync::atomic::Ordering::Release);
+    |                                       +++++++
+help: you might have meant to call one of the other methods; you can use the fully-qualified path to call one of them explicitly
+    |
+135 -         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
+135 +         Atomic::store(&self.presented_crc32, crc,std::sync::atomic::Ordering::Release);
+    |
+135 -         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
+135 +         Atomic::store(&self.presented_crc32, crc,std::sync::atomic::Ordering::Release);
+    |
+135 -         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
+135 +         Atomic::store(&self.presented_crc32, crc,std::sync::atomic::Ordering::Release);
+    |
+135 -         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
+135 +         Atomic::store(&self.presented_crc32, crc,std::sync::atomic::Ordering::Release);
+    |
+    = and 9 other candidates
 
-For more information about this error, try `rustc --explain E0425`.
-error: could not compile `nexus-engine` (lib) due to 2 previous errors
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `nexus-engine` (lib) due to 1 previous error
 warning: build failed, waiting for other jobs to finish...
-error: could not compile `nexus-engine` (lib test) due to 2 previous errors
+error: could not compile `nexus-engine` (lib test) due to 1 previous error
 
-::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0425]: cannot find type `HWND` in module `std::os::windows::raw`%0A   --> src\player.rs:135:71%0A    |%0A135 |             extern "system" {fn PostMessageW(h:std::os::windows::raw::HWND,m:u32,w:usize,l:isize)->i32;}%0A    |                                                                       ^^^^ not found in `std::os::windows::raw`%0A%0Aerror[E0425]: cannot find type `HWND` in module `std::os::windows::raw`%0A   --> src\player.rs:136:79%0A    |%0A136 |             let h=self.hwnd.load(Ordering::Acquire) as std::os::windows::raw::HWND;%0A    |                                                                               ^^^^ not found in `std::os::windows::raw`%0A%0AFor more information about this error, try `rustc --explain E0425`.%0Aerror: could not compile `nexus-engine` (lib) due to 2 previous errors%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 2 previous errors%0A
+::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0308]: mismatched types%0A   --> src\player.rs:135:36%0A    |%0A135 |         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);%0A    |                              ----- ^^^ expected `u64`, found `u32`%0A    |                              |%0A    |                              arguments to this method are incorrect%0A    |%0Anote: method defined here%0A   --> /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core\src\sync\atomic.rs:3220:25%0A   ::: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core\src\sync\atomic.rs:4171:1%0A    |%0A    = note: in this macro invocation%0Anote: the `store` call is resolved to the method in `std::sync::atomic::Atomic<u64>`, shadowing the methods of the same name on 13 other traits%0A   --> src\player.rs:135:30%0A    |%0A135 |         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);%0A    |                              ^^^^^ refers to `std::sync::atomic::Atomic::<u64>::store`%0A    = note: this error originates in the macro `atomic_int` (in Nightly builds, run with -Z macro-backtrace for more info)%0Ahelp: you can convert a `u32` to a `u64`%0A    |%0A135 |         self.presented_crc32.store(crc.into(),std::sync::atomic::Ordering::Release);%0A    |                                       +++++++%0Ahelp: you might have meant to call one of the other methods; you can use the fully-qualified path to call one of them explicitly%0A    |%0A135 -         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);%0A135 +         Atomic::store(&self.presented_crc32, crc,std::sync::atomic::Ordering::Release);%0A    |%0A135 -         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);%0A135 +         Atomic::store(&self.presented_crc32, crc,std::sync::atomic::Ordering::Release);%0A    |%0A135 -         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);%0A135 +         Atomic::store(&self.presented_crc32, crc,std::sync::atomic::Ordering::Release);%0A    |%0A135 -         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);%0A135 +         Atomic::store(&self.presented_crc32, crc,std::sync::atomic::Ordering::Release);%0A    |%0A    = and 9 other candidates%0A%0AFor more information about this error, try `rustc --explain E0308`.%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
 
 STDERR:
 
