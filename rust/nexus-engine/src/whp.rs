@@ -448,7 +448,7 @@ mod windows {
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                let shift=Self::detect_surface_shift(pixels);
+                let shift=HostOs::detect_surface_shift(pixels);
                 let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
                     let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
                     let len=crate::framebuffer::MAPPED_BYTES;
@@ -467,7 +467,7 @@ mod windows {
                 // direct-mapped host pointer may correspond to GPA+1, shifting the
                 // BGRX stream by 1 byte. Detect via the deadbeef sentinel and read
                 // from the corrected base so the capture is byte-exact on all hosts.
-                let shift=Self::detect_surface_shift(pixels);
+                let shift=HostOs::detect_surface_shift(pixels);
                 let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
                     let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
                     let len=crate::framebuffer::MAPPED_BYTES;
