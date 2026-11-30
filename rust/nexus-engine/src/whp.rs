@@ -428,6 +428,30 @@ mod windows {
                     // barrier and the capture read observes the flushed surface.
                     while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
                 }
+                // Retry clflush until the surface head is non-zero. On some hosts
+                // (AMD EPYC) the mfence drains the store buffer to the cache, but
+                // the dirty cache lines may not be coherent on the first clflush.
+                // Re-flushing gives the memory subsystem time to propagate the
+                // stores, ensuring the capture/publish reads observe the guest's
+                // pixel writes deterministically.
+                if let Some(s)=surface.as_ref() {
+                    let head_check=||unsafe {
+                        let base=s.address.cast::<u8>();
+                        let mut nonzero=false;
+                        for i in 0..8usize {if base.add(i).read()!=0 {nonzero=true;break;}}
+                        nonzero
+                    };
+                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(2000);
+                    while !head_check()&&std::time::Instant::now()<deadline {
+                        unsafe {
+                            let base=s.address.cast::<u8>();
+                            let mut p=base;
+                            let end=base.add(s.bytes);
+                            while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
             }
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
