@@ -567,12 +567,10 @@ mod windows {
                                 }
                                 s
                             };
-                            let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
-                                let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
-                                let len=crate::framebuffer::MAPPED_BYTES;
-                                unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
+                            let adjusted_slice:&[u8]=if shift==0 {pixels} else {
+                                unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>().offset(-(shift as isize)),crate::framebuffer::MAPPED_BYTES)}
                             };
-                            session.publish(&adjusted)?;last_frame=std::time::Instant::now();
+                            session.publish(adjusted_slice)?;last_frame=std::time::Instant::now();
                         }
                     }
                     if elapsed_ms()>=limit {return Err("Platform wall deadline exceeded".into());}
