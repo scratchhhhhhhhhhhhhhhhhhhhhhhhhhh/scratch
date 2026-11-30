@@ -161,7 +161,7 @@ jobs:
             echo "=== display-1.ppm (head) ==="
             xxd display-1.ppm 2>/dev/null | head -20 || echo "not found"
             echo "=== display-1.ppm per-row first-nonzero scan ==="
-            python3 -c "d=open('display-1.ppm','rb').read();px=d[15:];W,H=800,600;firsts=[next((i for i in range(W) if px[y*W*3+i*3:y*W*3+i*3+3]!=bytes(3)),None) for y in range(H)];nz=[y for y,f in enumerate(firsts) if f is None];print('zero_rows=',len(nz),nz[:10]);print('first20_firsts=',firsts[:20]);print('unique_firsts=',sorted(set(f for f in firsts if f is not None)))" 2>&1 || echo "scan failed"
+            python3 -c "import collections;d=open('display-1.ppm','rb').read();px=d[15:];W,H=800,600;heads=[next((i for i in range(W) if px[y*W*3+i*3:y*W*3+i*3+3]!=bytes(3)),W) for y in range(H)];c=collections.Counter(heads);print('head_hist=',dict(sorted(c.items())));print('n_head8=',sum(1 for h in heads if h==8));print('first12=',heads[:12]);print('last12=',heads[-12:]);h8=[y for y,h in enumerate(heads) if h==8];print('head8_rows=',len(h8),h8[:5],h8[-5:] if h8 else '')" 2>&1 || echo "scan failed"
             echo "=== kernel-checkpoint.txt ==="
             cat kernel-checkpoint.txt 2>/dev/null || echo "not found"
             echo "=== kernel-serial.log (tail) ==="
