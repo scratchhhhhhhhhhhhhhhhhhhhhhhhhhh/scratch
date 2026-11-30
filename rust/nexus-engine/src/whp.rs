@@ -412,7 +412,7 @@ mod windows {
             // reads the direct-mapped surface below, so a bare fence is not enough. Flush every cache
             // line of the surface to memory so the publish/capture reads observe the guest's stores
             // deterministically on all CPU vendors. This is a host-side complement to the guest mfence.
-            if let Some(s)=surface {
+            if let Some(s)=surface.as_ref() {
                 unsafe {
                     let base=s.address.cast::<u8>();
                     let mut p=base;
