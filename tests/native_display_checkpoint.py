@@ -106,5 +106,9 @@ if __name__=='__main__':
     try:
         main()
     except Exception as error:
+        try:
+            Path('display-diag.txt').write_text(f'ERROR: {error}\n')
+        except Exception:
+            pass
         print('::error::'+str(error)[-3000:].replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
         raise
