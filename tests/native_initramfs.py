@@ -450,6 +450,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
         log('binderashemmarker',binder_ashmem_marker)
+        # Infinite pause — PID1 must not exit, or the kernel panics.
+        emit(b'\xb8\x22\x00\x00\x00\x0f\x05')  # pause()
+        branch(b'\xe9', 'pause_loop')
+        label('pause_loop')
         label('binder_open_err')
         write_errno()
         label('ashmem_open_err')
