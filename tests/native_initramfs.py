@@ -376,6 +376,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         log('bridgemarker',bridge_marker)
         bridge_write('bridgeanswer',answer)
     if binder_ashmem:
+        # Mount devtmpfs on /dev so binder/ashmem misc device nodes exist.
+        # Without this, open("/dev/binder") fails with ENODEV (no device node).
+        emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
+        address(b'\x48\xbe','devdir')
+        address(b'\x48\xba','devfs')
+        emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
+        branch(b'\x0f\x85','fail')
         # Open /dev/binder (O_RDWR) — the misc device created by the binder driver.
         emit(b'\xb8\x02\x00\x00\x00')
         address(b'\x48\xbf','binderdev')
