@@ -113,7 +113,9 @@ impl I8042 {
         match cmd {
             CMD_SELF_TEST => {
                 self.self_test_pending = true;
-                // Self-test passes: the next read of port 0x60 returns 0x55.
+                // Set OBF so the Linux driver's poll sees data is ready.
+                self.status |= STATUS_OBF;
+                self.irq1_asserted = true;
             }
             CMD_DISABLE_KEYBOARD => {
                 self.kb_enabled = false;
@@ -129,6 +131,9 @@ impl I8042 {
             }
             CMD_READ_CONFIG => {
                 self.config_read_pending = true;
+                // Set OBF so the Linux driver's poll sees data is ready.
+                self.status |= STATUS_OBF;
+                self.irq1_asserted = true;
             }
             CMD_WRITE_CONFIG => {
                 // Next write to port 0x60 sets the config byte.
