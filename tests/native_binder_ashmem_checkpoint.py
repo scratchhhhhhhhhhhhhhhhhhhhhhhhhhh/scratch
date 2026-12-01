@@ -44,7 +44,7 @@ def main():
     config=Path('kernel-artifact/kernel.config').read_text()
     diag(f'step: config checks')
     assert 'CONFIG_ANDROID_BINDER_IPC=y' in config,'Binder not in kernel config'
-    assert 'CONFIG_ANDROID_BINDERFS=y' in config,'Binderfs not in kernel config'
+    assert '# CONFIG_ANDROID_BINDERFS is not set' in config,'Binderfs must be disabled so binder creates /dev/binder in devtmpfs'
     assert 'CONFIG_ASHMEM=y' in config,'Ashmem not in kernel config'
     cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1'
     rd=Path('binder-ashmem-initramfs.cpio')
@@ -100,7 +100,7 @@ def main():
         notice(f'BINDER_ASHMEM_SERIAL_TAIL_{index+1}='+serial[-3000:])
     result={'schema':1,'verified':True,
         'scope':'Guest Linux 6.6 binder misc device open + BINDER_GET_PROTOCOL_VERSION ioctl, ashmem misc device open + SET_SIZE/GET_SIZE ioctl round-trip. NOT Android framework, NOT binder IPC benchmark, NOT ashmem eviction test.',
-        'kernel_config':{'ANDROID_BINDER_IPC':'y','ANDROID_BINDERFS':'y','ASHMEM':'y'},
+        'kernel_config':{'ANDROID_BINDER_IPC':'y','ANDROID_BINDERFS':'n','ASHMEM':'y'},
         'initramfs_sha256':rd_sha,'samples':samples}
     Path('binder-ashmem-checkpoint.json').write_text(json.dumps(result,indent=2))
     notice('BINDER_ASHMEM_ACCEPTANCE='+json.dumps({'verified':True,'binder_device':True,'binder_ioctl':True,'ashmem_device':True,'ashmem_set_size':True,'ashmem_get_size_match':True,'android_framework':False,'android_home':False}))
