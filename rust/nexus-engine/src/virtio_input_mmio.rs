@@ -9,7 +9,7 @@
 //! bytes (string/bitmap/absinfo/devids) from the union at offset 0x108. This
 //! requires byte-level (1/2/4-byte) config access, unlike the GPU's aligned
 //! 32-bit scanout geometry.
-use crate::{guest_memory::GuestMemory,virtio_input::{self,Completion,OFFERED,KEY_A,KEY_F1,KEY_LEFTCTRL,service_events,service_status},virtqueue::{SplitQueue,MAX_QUEUE}};
+use crate::{guest_memory::GuestMemory,virtio_input::{self,Completion,InputBackend,OFFERED,KEY_A,KEY_F1,KEY_LEFTCTRL,service_events,service_status},virtqueue::{SplitQueue,MAX_QUEUE}};
 const MAX_QUEUE_INPUT:u16=MAX_QUEUE;
 
 const ACK:u32=1;
