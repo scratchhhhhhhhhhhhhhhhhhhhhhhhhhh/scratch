@@ -165,10 +165,16 @@ jobs:
           import runpy
           runpy.run_path('tests/native_display_checkpoint.py',run_name='__main__')
       - name: Verify guest binder and ashmem device ioctls
-        shell: python
+        shell: bash
         run: |
-          import runpy
-          runpy.run_path('scripts/run_binder_ashmem_test.py',run_name='__main__')
+          python3 scripts/run_binder_ashmem_test.py 2>&1 || true
+          echo "=== binder-ashmem-run.log ==="
+          cat binder-ashmem-run.log 2>/dev/null || echo "not found"
+          echo "=== binder-ashmem-diag.txt ==="
+          cat binder-ashmem-diag.txt 2>/dev/null || echo "not found"
+          if ! grep -q 'BINDER_ASHMEM_ACCEPTANCE' binder-ashmem-run.log 2>/dev/null; then
+            exit 1
+          fi
       - name: Capture early-entry failure diagnostics
         if: failure()
         shell: bash
