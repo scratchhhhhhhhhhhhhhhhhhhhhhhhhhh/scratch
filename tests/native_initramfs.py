@@ -376,28 +376,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         log('bridgemarker',bridge_marker)
         bridge_write('bridgeanswer',answer)
     if binder_ashmem:
-        # Mount devtmpfs on /dev so binder/ashmem misc device nodes exist.
-        # Without this, open("/dev/binder") fails with ENODEV (no device node).
-        emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
-        address(b'\x48\xbe','devdir')
-        address(b'\x48\xba','devfs')
-        emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
-        branch(b'\x0f\x84','mount_ok')  # je mount_ok (mount succeeded)
-        # Mount failed — write the errno to serial for debugging.
-        # Pattern: "MOUNT_ERR:" (10 chars) + 4 bytes errno = 14 bytes total.
-        address(b'\x48\xbb','mounterr')
-        address(b'\x48\xbe','mounterr')
-        emit(b'\x89\x43\x0a')  # mov [rbx+10], eax (store errno at offset 10)
-        emit(b'\xb8\x01\x00\x00\x00')  # write
-        emit(b'\x89\xef')  # rdi = ebp (fd)
-        emit(b'\xba\x0e\x00\x00\x00')  # edx = 14
-        emit(b'\x0f\x05')  # syscall
-        emit(b'\x3d\x0e\x00\x00\x00')  # cmp eax, 14
-        branch(b'\x0f\x85','mount_err_exit')
-        label('mount_err_exit')
-        emit(b'\xb8\x3c\x00\x00\x00')  # exit(60)
-        emit(b'\x31\xff')
-        emit(b'\x0f\x05')
+        # The kernel's boot-time devtmpfs already provides /dev with binder/ashmem
+        # device nodes. Mounting a NEW devtmpfs on /dev would wipe the static
+        # device nodes and create an empty instance — open("/dev/binder") would
+        # fail with -ENOENT. Skip the mount entirely.
         label('mount_ok')
         # Open /dev/binder (O_RDWR) — the misc device created by the binder driver.
         emit(b'\xb8\x02\x00\x00\x00')
