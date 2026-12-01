@@ -497,16 +497,16 @@ mod windows {
                     let base=surface.address.cast::<u8>();
                     let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
                     let line=64usize;
-                    let sample_step=(pixel_bytes/64).max(line);
-                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(500);
+                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(1000);
                     loop {
                         let mut coherent=true;
                         let mut sp=base;
-                        for _ in 0..64 {
+                        let send=base.add(pixel_bytes);
+                        while sp<send {
                             let mut nz=false;
                             for i in 0..8usize {if std::ptr::read_volatile(sp.add(i))!=0 {nz=true;break;}}
                             if !nz {coherent=false;break;}
-                            sp=sp.add(sample_step);
+                            sp=sp.add(line);
                         }
                         if coherent||std::time::Instant::now()>=deadline {break;}
                         let mut q=base;
