@@ -63,7 +63,7 @@ jobs:
             echo "=== make tinyconfig ==="
             make tinyconfig 2>&1 || { echo "tinyconfig FAILED"; exit 1; }
             echo "=== scripts/config ==="
-            scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e DRM -e DRM_VIRTIO_GPU -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -e SHMEM -e ANDROID_BINDER_IPC -d ANDROID_BINDERFS -e STAGING -d RANDOMIZE_BASE -d SMP -d HYPERV -d PARAVIRT -d X86_5LEVEL 2>&1 || { echo "scripts/config FAILED"; exit 1; }
+            scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e VIRTIO_GPU -e DRM -e DRM_VIRTIO_GPU -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -e SHMEM -e ANDROID_BINDER_IPC -d ANDROID_BINDERFS -e STAGING -d RANDOMIZE_BASE -d SMP -d HYPERV -d PARAVIRT -d X86_5LEVEL 2>&1 || { echo "scripts/config FAILED"; exit 1; }
             echo "=== enable ashmem ==="
             echo "config ASHMEM" >> drivers/android/Kconfig
             echo '	bool "Enable the Anonymous Shared Memory Subsystem"' >> drivers/android/Kconfig
@@ -82,7 +82,7 @@ jobs:
             echo "=== set binder device nodes (after olddefconfig) ==="
             scripts/config --set-str ANDROID_BINDER_DEVICES "binder,hwbinder,vndbinder" 2>&1 || { echo "set ANDROID_BINDER_DEVICES FAILED"; exit 1; }
             echo "=== config assertions ==="
-            for setting in BLOCK MSDOS_PARTITION VIRTIO VIRTIO_MMIO VIRTIO_MMIO_CMDLINE_DEVICES VIRTIO_BLK DRM DRM_VIRTIO_GPU EXT4_FS FB FB_SIMPLE SYSFB_SIMPLEFB ANDROID_BINDER_IPC ASHMEM; do
+            for setting in BLOCK MSDOS_PARTITION VIRTIO VIRTIO_MMIO VIRTIO_MMIO_CMDLINE_DEVICES VIRTIO_BLK DRM DRM_VIRTIO_GPU EXT4_FS FB FB_SIMPLE SYSFB_SIMPLEFB ANDROID_BINDER_IPC ASHMEM VIRTIO_GPU; do
               grep -q "CONFIG_${setting}=y" .config || { echo "Missing $setting"; exit 1; }
             done
             grep -q 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' .config || { echo "Missing ANDROID_BINDER_DEVICES value"; exit 1; }
