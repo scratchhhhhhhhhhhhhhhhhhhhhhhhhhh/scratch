@@ -480,13 +480,18 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     # host returns on, so this barrier guarantees all pixel stores are visible
     # to the host before run_platform returns and the capture is read.
     emit(b'\x0f\xae\xf0')  # mfence (0F AE F0): drain vCPU store buffer
-    # READY via the fresh fd (r12d) — diagnostic for EBP validity.
-    emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
-    emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
-    address(b'\x48\xbe', 'ready')
-    emit(b'\xba'+struct.pack('<I',len(ready))+b'\x0f\x05')  # mov edx,len; syscall
-    emit(b'\x3d'+struct.pack('<I',len(ready)))  # cmp eax,len
-    branch(b'\x0f\x85','fail')  # jne fail
+    if binder_ashmem:
+        # READY via the fresh fd (r12d): after the binder/ashmem syscalls EBP
+        # no longer produces console output, so write through the /dev/kmsg fd
+        # re-opened above instead of the original EBP fd.
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+        emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
+        address(b'\x48\xbe', 'ready')
+        emit(b'\xba'+struct.pack('<I',len(ready))+b'\x0f\x05')  # mov edx,len; syscall
+        emit(b'\x3d'+struct.pack('<I',len(ready)))  # cmp eax,len
+        branch(b'\x0f\x85','fail')  # jne fail
+    else:
+        log('ready', ready)
     label('pause')
     emit(b'\xb8\x22\x00\x00\x00\x0f\x05')
     branch(b'\xe9', 'pause')
