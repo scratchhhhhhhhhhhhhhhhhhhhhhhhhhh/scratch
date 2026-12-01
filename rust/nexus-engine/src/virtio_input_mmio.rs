@@ -264,7 +264,8 @@ impl InputMmio {
     pub fn service(&mut self,m:&mut GuestMemory<'_>,backend:&mut dyn InputBackend,budget:usize)->Result<Vec<Completion>,String> {
         if budget==0||budget>MAX_QUEUE_INPUT as usize {return Err("Service budget must be 1..256".into());}
         if self.status_reg&DRIVER_OK!=DRIVER_OK {return Ok(Vec::new());}
-        if !self.pending {return Ok(Vec::new());}
+        // No pending gate: the kernel may re-post buffers without re-setting
+        // QueueReady or the notify register. Always check the avail ring.
         let result=(|| {
             let mut done=Vec::new();
             // Events queue (queue 0): device = producer.
