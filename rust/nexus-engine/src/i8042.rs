@@ -16,7 +16,9 @@
 /// Status register bits (read from port 0x64).
 const STATUS_OBF: u8 = 0x01; // Output buffer full
 const STATUS_IBF: u8 = 0x02; // Input buffer full
+#[allow(dead_code)]
 const STATUS_PARITY: u8 = 0x20; // Parity error (never set in this model)
+#[allow(dead_code)]
 const STATUS_TIMEOUT: u8 = 0x40; // Timeout (never set in this model)
 
 /// Command bytes the Linux ps2 core sends during probe.
@@ -136,7 +138,7 @@ impl I8042 {
                 // Test commands: next read of 0x60 returns 0x00 (pass).
                 self.self_test_pending = true;
             }
-            CMD_AB => {
+            0xAB => {
                 // 0xAB: test auxiliary device (mouse). Next 0x60 read = 0x00.
                 self.self_test_pending = true;
             }
@@ -173,9 +175,6 @@ impl I8042 {
         self.irq1_asserted = false;
     }
 }
-
-/// Command 0xAB alias for match arm readability.
-const _CMD_AB: u8 = 0xAB;
 
 #[cfg(test)]
 mod tests {
@@ -224,8 +223,7 @@ mod tests {
 
     #[test]
     fn read_config_returns_config_byte() {
-        let mut i8042 = I8042::default();
-        i8042.config = 0x12;
+        let mut i8042 = I8042 { config: 0x12, ..Default::default() };
         i8042.write_command(CMD_READ_CONFIG).unwrap();
         assert_eq!(i8042.read_data_with_pending(), 0x12);
     }
