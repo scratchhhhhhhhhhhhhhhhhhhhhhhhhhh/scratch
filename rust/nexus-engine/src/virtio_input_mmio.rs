@@ -83,7 +83,7 @@ impl InputMmio {
                 self.config_size=0;
             }
             virtio_input::CFG_EV_BITS=>{
-                match subsel {
+                match subsel as u16 {
                     virtio_input::EV_KEY=>{
                         // Set KEY_LEFTCTRL(0x1d), KEY_A(0x1e), KEY_F1(0x3a).
                         let bits=[KEY_LEFTCTRL,KEY_A,KEY_F1];
@@ -128,7 +128,7 @@ impl InputMmio {
             }
             virtio_input::CFG_ABS_INFO=>{
                 // struct virtio_input_absinfo: min(u32), max(u32), fuzz(u32), flat(u32), res(u32)
-                let (min,max)=(match subsel {
+                let (min,max)=(match subsel as u16 {
                     virtio_input::ABS_MT_SLOT=>(0u32,7u32),
                     virtio_input::ABS_MT_TRACKING_ID=>(0u32,0x7fff_ffff),
                     _=>(0u32,32767u32),
@@ -286,8 +286,8 @@ impl InputMmio {
                 if drained>0 {done.push(Completion{head:0,events:drained,notify:asserted});}
             }
             // Recompute pending: any queue with an available chain keeps work pending.
-            let events_pending=self.events.active.as_ref().map_or(false,|q|q.peek(m)?.is_some());
-            let status_pending=self.status.active.as_ref().map_or(false,|q|q.peek(m)?.is_some());
+            let events_pending=self.events.active.as_ref().map_or(false,|q|q.peek(m).ok().flatten().is_some());
+            let status_pending=self.status.active.as_ref().map_or(false,|q|q.peek(m).ok().flatten().is_some());
             self.pending=events_pending||status_pending;
             Ok(done)
         })();
