@@ -3,24 +3,35 @@ import sys
 import traceback
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tests'))
-
 log = Path('binder-ashmem-run.log')
+diag = Path('binder-ashmem-diag.txt')
+
+def write_diag(text):
+    diag.write_text(text, encoding='utf-8')
+
+write_diag('wrapper: start')
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tests'))
+write_diag('wrapper: sys.path set')
+
 with log.open('w') as f:
     try:
+        write_diag('wrapper: before runpy')
         import runpy
+        write_diag('wrapper: runpy imported')
         runpy.run_path(
             str(Path(__file__).resolve().parent.parent / 'tests' / 'native_binder_ashmem_checkpoint.py'),
             run_name='__main__'
         )
+        write_diag('wrapper: runpy returned normally')
     except SystemExit as e:
+        write_diag(f'wrapper: SystemExit {e}')
         f.write(f'SystemExit: {e}\n')
         sys.exit(e.code or 1)
     except Exception:
+        write_diag('wrapper: Exception')
         traceback.print_exc(file=f)
         sys.exit(1)
 
-# Check if the test passed
 content = log.read_text()
 if 'BINDER_ASHMEM_ACCEPTANCE' in content:
     print(content)
