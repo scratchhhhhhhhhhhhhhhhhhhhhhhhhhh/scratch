@@ -510,7 +510,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('bridgebyte',bytes(1)),('bridgemarker',bridge_marker)]:
             label(name);emit(body)
     if binder_ashmem:
-        for name,data in [('binderdev',b'/dev/binder\0'),('binderversion',struct.pack('<i',0)*4),
+        for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
+                          ('binderdev',b'/dev/binder\0'),('binderversion',struct.pack('<i',0)*4),
                           ('errnolabel',b'ERRNOHEX:'+bytes(4)),
                           ('binderopenmarker',binder_open_marker),
                           ('binderioctlmarker',binder_ioctl_marker),
