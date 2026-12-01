@@ -42,10 +42,10 @@ impl Controller {
     }
 }
 
-pub struct PicPair {master:Controller,slave:Controller,pub accesses:u64,pub initializations:u64,irq5_high:bool,irq4_high:bool,irq3_high:bool,irq6_high:bool,irq7_high:bool,irq8_high:bool,irq1_high:bool,elcr:u8}
+pub struct PicPair {master:Controller,slave:Controller,pub accesses:u64,pub initializations:u64,irq5_high:bool,irq4_high:bool,irq3_high:bool,irq6_high:bool,irq7_high:bool,irq8_high:bool,irq9_high:bool,irq1_high:bool,elcr:u8}
 impl Default for PicPair {
     fn default()->Self {
-        Self{master:Controller{mask:0xff,..Default::default()},slave:Controller{mask:0xff,..Default::default()},accesses:0,initializations:0,irq5_high:false,irq4_high:false,irq3_high:false,irq6_high:false,irq7_high:false,irq8_high:false,irq1_high:false,elcr:0}
+        Self{master:Controller{mask:0xff,..Default::default()},slave:Controller{mask:0xff,..Default::default()},accesses:0,initializations:0,irq5_high:false,irq4_high:false,irq3_high:false,irq6_high:false,irq7_high:false,irq8_high:false,irq9_high:false,irq1_high:false,elcr:0}
     }
 }
 impl PicPair {
@@ -80,6 +80,13 @@ impl PicPair {
     pub fn set_irq8(&mut self,high:bool) {
         if high&&!self.irq8_high {self.slave.irr|=1;}
         self.irq8_high=high;
+    }
+    /// IRQ9 line for the VirtIO-input device (slave PIC IRQ1, cascaded to master
+    /// IRQ2). Edge-triggered (no ELCR level mode). Requires the slave controller
+    /// to be initialized; delivery goes through the master cascade line.
+    pub fn set_irq9(&mut self,high:bool) {
+        if high&&!self.irq9_high {self.slave.irr|=2;}
+        self.irq9_high=high;
     }
     fn pending_irq(&self)->Option<u8> {
         let m=&self.master;

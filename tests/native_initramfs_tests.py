@@ -145,6 +145,25 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK\n',combined)
         self.assertEqual(unpack_archive(initramfs(display=True,gpu=True))['init'][1],combined)
 
+    def test_virtio_input_fixture_opens_evdev_and_reads_events(self):
+        blob=init_elf(virtio_input=True)
+        self.assertIn(b'/dev/input/event0',blob)
+        self.assertIn(b'NEXUS_VIRTIO_INPUT_OPEN_OK',blob)
+        self.assertIn(b'NEXUS_VIRTIO_INPUT_OK',blob)
+        # open() syscall with O_RDONLY=0
+        self.assertIn(b'\xb8\x02\x00\x00\x00',blob)
+        # read() syscall with 8-byte event size
+        self.assertIn(b'\xba\x08\x00\x00\x00',blob)
+        # EV_KEY=1, EV_REL=2, EV_ABS=3 comparisons
+        self.assertIn(b'\x83\xfb\x01',blob)  # cmp ecx, 1 (EV_KEY)
+        self.assertIn(b'\x83\xfb\x02',blob)  # cmp ecx, 2 (EV_REL)
+        self.assertIn(b'\x83\xfb\x03',blob)  # cmp ecx, 3 (EV_ABS)
+        self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
+        self.assertEqual(unpack_archive(initramfs(virtio_input=True))['init'][1],blob)
+        # Without virtio_input the markers must not leak.
+        plain=init_elf()
+        self.assertNotIn(b'NEXUS_VIRTIO_INPUT_OK',plain)
+        self.assertNotIn(b'/dev/input/event0',plain)
     def test_unclean_stop_does_not_unmount_but_still_fsyncs(self):
         clean = init_elf(True, True, True)
         unclean = init_elf(True, True, False)

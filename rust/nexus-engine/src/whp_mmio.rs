@@ -37,6 +37,8 @@ const MMIO_I2C_BASE:u64=0xd0004000;
 const MMIO_SPI_BASE:u64=0xd0005000;
 /// Seventh MMIO base for the VirtIO-GPU device.
 const MMIO_GPU_BASE:u64=0xd0006000;
+/// Eighth MMIO base for the VirtIO-input device.
+const MMIO_INPUT_BASE:u64=0xd0007000;
 /// Which VirtIO-MMIO device the context services. Block is the default so the
 /// existing disk boot path is unchanged; Net and Audio are activated only when
 /// requested (wiring in place; boot plans activate them via flags).
@@ -54,16 +56,18 @@ enum MmioDevice {
     Spi(crate::spi::SpiController),
     #[allow(dead_code)]
     Gpu(crate::virtio_gpu_mmio::GpuMmio),
+    #[allow(dead_code)]
+    Input(crate::virtio_input_mmio::InputMmio),
     /// Absent device: returns the VirtIO "no device" magic (0xFFFFFFFF) for
     /// device-ID reads so the kernel's virtio-mmio probe fails gracefully and
     /// skips this slot instead of crashing the VM.
     Null,
 }
 impl MmioDevice {
-    fn read(&self,offset:u64,size:u8)->Result<u32,String> {match self {MmioDevice::Block(d)=>d.read(offset,size),MmioDevice::Net(d)=>d.read(offset,size),MmioDevice::Audio(d)=>d.read(offset,size),MmioDevice::Gpio(d)=>d.read(offset,size),MmioDevice::I2c(d)=>d.read(offset,size),MmioDevice::Spi(d)=>d.read(offset,size),MmioDevice::Gpu(d)=>d.read(offset,size),MmioDevice::Null=>Ok(0xFFFF_FFFF)}}
-    fn write(&mut self,offset:u64,size:u8,value:u32)->Result<(),String> {match self {MmioDevice::Block(d)=>d.write(offset,size,value),MmioDevice::Net(d)=>d.write(offset,size,value),MmioDevice::Audio(d)=>d.write(offset,size,value),MmioDevice::Gpio(d)=>d.write(offset,size,value),MmioDevice::I2c(d)=>d.write(offset,size,value),MmioDevice::Spi(d)=>d.write(offset,size,value),MmioDevice::Gpu(d)=>d.write(offset,size,value),MmioDevice::Null=>Ok(())}}
-    fn work_pending(&self)->bool {match self {MmioDevice::Block(d)=>d.work_pending(),MmioDevice::Net(d)=>d.work_pending(),MmioDevice::Audio(d)=>d.work_pending(),MmioDevice::Gpio(d)=>d.work_pending(),MmioDevice::I2c(d)=>d.work_pending(),MmioDevice::Spi(d)=>d.work_pending(),MmioDevice::Gpu(d)=>d.work_pending(),MmioDevice::Null=>false}}
-    fn irq_asserted(&self)->bool {match self {MmioDevice::Block(d)=>d.irq_asserted(),MmioDevice::Net(d)=>d.irq_asserted(),MmioDevice::Audio(d)=>d.irq_asserted(),MmioDevice::Gpio(d)=>d.irq_asserted(),MmioDevice::I2c(d)=>d.irq_asserted(),MmioDevice::Spi(d)=>d.irq_asserted(),MmioDevice::Gpu(d)=>d.irq_asserted(),MmioDevice::Null=>false}}
+    fn read(&self,offset:u64,size:u8)->Result<u32,String> {match self {MmioDevice::Block(d)=>d.read(offset,size),MmioDevice::Net(d)=>d.read(offset,size),MmioDevice::Audio(d)=>d.read(offset,size),MmioDevice::Gpio(d)=>d.read(offset,size),MmioDevice::I2c(d)=>d.read(offset,size),MmioDevice::Spi(d)=>d.read(offset,size),MmioDevice::Gpu(d)=>d.read(offset,size),MmioDevice::Input(d)=>d.read(offset,size),MmioDevice::Null=>Ok(0xFFFF_FFFF)}}
+    fn write(&mut self,offset:u64,size:u8,value:u32)->Result<(),String> {match self {MmioDevice::Block(d)=>d.write(offset,size,value),MmioDevice::Net(d)=>d.write(offset,size,value),MmioDevice::Audio(d)=>d.write(offset,size,value),MmioDevice::Gpio(d)=>d.write(offset,size,value),MmioDevice::I2c(d)=>d.write(offset,size,value),MmioDevice::Spi(d)=>d.write(offset,size,value),MmioDevice::Gpu(d)=>d.write(offset,size,value),MmioDevice::Input(d)=>d.write(offset,size,value),MmioDevice::Null=>Ok(())}}
+    fn work_pending(&self)->bool {match self {MmioDevice::Block(d)=>d.work_pending(),MmioDevice::Net(d)=>d.work_pending(),MmioDevice::Audio(d)=>d.work_pending(),MmioDevice::Gpio(d)=>d.work_pending(),MmioDevice::I2c(d)=>d.work_pending(),MmioDevice::Spi(d)=>d.work_pending(),MmioDevice::Gpu(d)=>d.work_pending(),MmioDevice::Input(d)=>d.work_pending(),MmioDevice::Null=>false}}
+    fn irq_asserted(&self)->bool {match self {MmioDevice::Block(d)=>d.irq_asserted(),MmioDevice::Net(d)=>d.irq_asserted(),MmioDevice::Audio(d)=>d.irq_asserted(),MmioDevice::Gpio(d)=>d.irq_asserted(),MmioDevice::I2c(d)=>d.irq_asserted(),MmioDevice::Spi(d)=>d.irq_asserted(),MmioDevice::Gpu(d)=>d.irq_asserted(),MmioDevice::Input(d)=>d.irq_asserted(),MmioDevice::Null=>false}}
 }
 struct MmioContext {
     partition:*mut c_void,ram:*mut u8,bytes:usize,device:MmioDevice,
@@ -149,7 +153,7 @@ extern "system" fn emu_memory(context:*mut c_void,access:*mut EmulatorMemory)->i
         let in_mmio=a.gpa>=MMIO_BASE&&end<=MMIO_BASE+8*4096;
         if !in_mmio {return Err(format!("Emulator memory access outside RAM/device page at gpa=0x{:x}",a.gpa));}
         if ![1,2,4].contains(&a.size) {return Err("Unsupported MMIO register access width".into());}
-        let offset=if a.gpa>=MMIO_GPU_BASE {a.gpa-MMIO_GPU_BASE} else if a.gpa>=MMIO_SPI_BASE {a.gpa-MMIO_SPI_BASE} else if a.gpa>=MMIO_I2C_BASE {a.gpa-MMIO_I2C_BASE} else if a.gpa>=MMIO_GPIO_BASE {a.gpa-MMIO_GPIO_BASE} else if a.gpa>=MMIO_AUDIO_BASE {a.gpa-MMIO_AUDIO_BASE} else if a.gpa>=MMIO_NET_BASE {a.gpa-MMIO_NET_BASE} else {a.gpa-MMIO_BASE};
+        let offset=if a.gpa>=MMIO_INPUT_BASE {a.gpa-MMIO_INPUT_BASE} else if a.gpa>=MMIO_GPU_BASE {a.gpa-MMIO_GPU_BASE} else if a.gpa>=MMIO_SPI_BASE {a.gpa-MMIO_SPI_BASE} else if a.gpa>=MMIO_I2C_BASE {a.gpa-MMIO_I2C_BASE} else if a.gpa>=MMIO_GPIO_BASE {a.gpa-MMIO_GPIO_BASE} else if a.gpa>=MMIO_AUDIO_BASE {a.gpa-MMIO_AUDIO_BASE} else if a.gpa>=MMIO_NET_BASE {a.gpa-MMIO_NET_BASE} else {a.gpa-MMIO_BASE};
         if a.direction==0 {let value=ctx.device.read(offset,a.size)?.to_le_bytes();a.data[..n].copy_from_slice(&value[..n]);}
         else {
             // Defined RO registers/config ignore writes, without changing device state.
@@ -157,10 +161,10 @@ extern "system" fn emu_memory(context:*mut c_void,access:*mut EmulatorMemory)->i
             // audio/platform controllers none. The VirtIO RO-offset filter applies only to
             // VirtIO devices; platform controllers (GPIO/I2C/SPI) own their register map and
             // reject writes to their own read-only registers via ctx.device.write.
-            let (is_net,is_audio,is_platform)=(matches!(ctx.device,MmioDevice::Net(_)),matches!(ctx.device,MmioDevice::Audio(_)),matches!(ctx.device,MmioDevice::Gpio(_)|MmioDevice::I2c(_)|MmioDevice::Spi(_)));
-            let config_end=if is_net {0x106u64} else if is_audio||is_platform {0u64} else {0x200u64};
-            let config=(0x100..config_end).contains(&offset)&&end<=(if is_net {MMIO_NET_BASE} else if is_audio {MMIO_AUDIO_BASE} else {MMIO_BASE})+config_end&&[1,2,4].contains(&a.size);
-            let readonly=!is_platform&&[0,4,8,0xc,0x10,0x34,0x60,0xfc].contains(&offset)&&a.size==4&&offset%4==0;
+            let (is_net,is_audio,is_platform,is_input)=(matches!(ctx.device,MmioDevice::Net(_)),matches!(ctx.device,MmioDevice::Audio(_)),matches!(ctx.device,MmioDevice::Gpio(_)|MmioDevice::I2c(_)|MmioDevice::Spi(_)),matches!(ctx.device,MmioDevice::Input(_)));
+            let config_end=if is_net {0x106u64} else if is_audio||is_platform {0u64} else if is_input {0x200u64} else {0x200u64};
+            let config=(0x100..config_end).contains(&offset)&&end<=(if is_net {MMIO_NET_BASE} else if is_audio {MMIO_AUDIO_BASE} else {MMIO_BASE})+config_end&&[1,2,4].contains(&a.size)&&!is_input;
+            let readonly=!is_platform&&!is_input&&[0,4,8,0xc,0x10,0x34,0x60,0xfc].contains(&offset)&&a.size==4&&offset%4==0;
             if !config&&!readonly {
                 let value=u32::from_le_bytes(a.data[..4].try_into().unwrap());ctx.device.write(offset,a.size,value)?;
             }
@@ -284,6 +288,24 @@ impl LiveGpu {
                 device.sync_scanout(&mut self.backend)?;
                 device.service(&mut memory,&mut self.backend,256)?;
             }
+        }
+        Ok(())
+    }
+}
+
+/// Live VirtIO-input device: same MMIO emulation pattern, but services the
+/// events queue (device producer: injects events from the backend into guest
+/// writable buffers) and the status queue (device consumer: drains guest
+/// status buffers). Activated only when an input device is requested; the
+/// software boot path is unaffected.
+struct LiveInput {context:MmioContext,emulator:Emulator,backend:crate::virtio_input::ScriptedInputBackend}
+impl LiveInput {
+    fn access(&mut self,exit:&ExitContext)->Result<(),String> {
+        self.emulator.emulate(&mut self.context,exit,false)?;
+        if self.context.device.work_pending() {
+            let ram=unsafe {std::slice::from_raw_parts_mut(self.context.ram,self.context.bytes)};
+            let mut memory=crate::guest_memory::GuestMemory::new(vec![crate::guest_memory::RamRegion{gpa:0,bytes:ram,writable:true}])?;
+            if let MmioDevice::Input(device)=&mut self.context.device {device.service(&mut memory,&mut self.backend,256)?;}
         }
         Ok(())
     }

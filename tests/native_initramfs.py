@@ -5,7 +5,7 @@ PID1 proves getpid and two real nanosleep returns via /dev/kmsg markers.
 import struct
 
 
-def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False):
+def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False):
     if stress_cpus is not None and (not isinstance(stress_cpus,int) or not 2<=stress_cpus<=8 or disk_write is None or filesystem or expected_cpus!=stress_cpus):
         raise ValueError("Direct IO stress requires matching 2..8 CPUs and a raw block fixture")
     if filesystem and disk_write is None:
@@ -486,6 +486,53 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
         address(b'\x48\xbe', 'probe')
         emit(b'\xba'+struct.pack('<I',len(probe))+b'\x0f\x05')  # mov edx,len; syscall
+    if virtio_input:
+        # Open /dev/input/event0 O_RDONLY — the evdev node created by the
+        # virtio-input driver when it probes the VirtIO-MMIO input device.
+        emit(b'\xb8\x02\x00\x00\x00')  # mov eax, 2 (open)
+        address(b'\x48\xbf', 'inputdev')
+        emit(b'\xbe\x00\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # O_RDONLY=0; rdx=0; syscall; test eax,eax
+        branch(b'\x0f\x88', 'fail')  # js fail (open returned negative)
+        emit(b'\x41\x89\xc4')  # r12d = input fd
+        input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
+        log('inputopenmarker', input_open_marker)
+        # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
+        emit(b'\x41\x31\xed')  # xor r13d, r13d (mask = 0)
+        label('inputloop')
+        emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        address(b'\x48\xbe', 'eventbuf')  # mov rsi, &eventbuf
+        emit(b'\xba\x08\x00\x00\x00')  # mov edx, 8 (sizeof input_event)
+        emit(b'\x0f\x05')  # syscall
+        emit(b'\x85\xc0')  # test eax, eax
+        branch(b'\x0f\x8e', 'inputdone')  # jle inputdone (eax <= 0: drained/error)
+        # Read event type (u16 at offset 0 of the 8-byte input_event).
+        emit(b'\x0f\xb6\x0e')  # movzx ecx, word [rsi] (type)
+        emit(b'\x83\xfb\x01')  # cmp ecx, 1 (EV_KEY)
+        branch(b'\x0f\x84', 'inputkey')  # je inputkey
+        emit(b'\x83\xfb\x02')  # cmp ecx, 2 (EV_REL)
+        branch(b'\x0f\x84', 'inputrel')  # je inputrel
+        emit(b'\x83\xfb\x03')  # cmp ecx, 3 (EV_ABS)
+        branch(b'\x0f\x84', 'inputabs')  # je inputabs
+        branch(b'\xe9', 'inputloop')  # jmp inputloop (unknown type, skip)
+        label('inputkey')
+        emit(b'\x41\x83\xcd\x01')  # or r13d, 1
+        branch(b'\xe9', 'inputloop')  # jmp inputloop
+        label('inputrel')
+        emit(b'\x41\x83\xcd\x02')  # or r13d, 2
+        branch(b'\xe9', 'inputloop')  # jmp inputloop
+        label('inputabs')
+        emit(b'\x41\x83\xcd\x04')  # or r13d, 4
+        branch(b'\xe9', 'inputloop')  # jmp inputloop
+        label('inputdone')
+        emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
+        branch(b'\x0f\x85', 'fail')  # jne fail (missing event type)
+        input_marker = b'NEXUS_VIRTIO_INPUT_OK\n'
+        log('inputmarker', input_marker)
+        # close(fd)
+        emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d
+        emit(b'\x0f\x05')  # syscall
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
@@ -560,6 +607,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('gpuioctlmarker',b'NEXUS_GPU_IOCTL_OK\n'),
                           ('gpumarker',gpu_marker)]:
             label(name);emit(data)
+    if virtio_input:
+        for name,data in [('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(8)),
+                          ('inputopenmarker',b'NEXUS_VIRTIO_INPUT_OPEN_OK\\n'),
+                          ('inputmarker',b'NEXUS_VIRTIO_INPUT_OK\\n')]:
+            label(name);emit(data)
     if bridge:
         cc=bytearray(20);cc[7]=1  # c_line then NCCS: VMIN index 6.
         for name,body in [('bridgepath',b'/dev/ttyS1\0'),('bridgetermios',struct.pack('<IIII',0,0,0x8bd,0)+cc),
@@ -602,7 +654,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     size = 120 + len(code)
     header = struct.pack('<16sHHIQQQIHHHHHH', b'\x7fELF\x02\x01\x01'+bytes(9), 2, 62, 1,
                          entry, 64, 0, 0, 64, 56, 1, 0, 0, 0)
-    segment = struct.pack('<IIQQQQQQ', 1, 7 if disk_write is not None or display or bridge or expected_cpus is not None or gpu or binder_ashmem else 5, 0, base, base, size, size, 4096)
+    segment = struct.pack('<IIQQQQQQ', 1, 7 if disk_write is not None or display or bridge or expected_cpus is not None or gpu or binder_ashmem or virtio_input else 5, 0, base, base, size, size, 4096)
     return header + segment + code
 
 
@@ -615,7 +667,7 @@ def newc(name, mode, body=b'', rmajor=0, rminor=0, inode=1):
     return data + bytes(-len(data) % 4)
 
 
-def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False):
+def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False):
     # NOTE: binder/ashmem device nodes are NOT created statically here. The
     # kernel's boot-time devtmpfs creates them with the correct major/minor
     # when the binder/ashmem drivers register. Static nodes with wrong
@@ -625,13 +677,13 @@ def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=Fal
     # the initramfs — it would shadow the kernel's devtmpfs and hide the
     # binder/ashmem device nodes. The kernel's devtmpfs provides /dev.
     if binder_ashmem:
-        return (newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem), inode=4) + newc('TRAILER!!!', 0, inode=5))
+        return (newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input), inode=4) + newc('TRAILER!!!', 0, inode=5))
     return (newc('dev', 0o40755, inode=1) + newc('dev/console', 0o20600, rmajor=5, rminor=1, inode=2)
             + newc('dev/kmsg', 0o20600, rmajor=1, rminor=11, inode=3)
             + (newc('dev/ttyS1',0o20600,rmajor=4,rminor=65,inode=7) if bridge else b'')
             + (newc('dev/dri', 0o40755, inode=8) if gpu else b'')
             + (newc('mnt', 0o40755, inode=6) if filesystem else b'')
-            + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem), inode=4) + newc('TRAILER!!!', 0, inode=5))
+            + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input), inode=4) + newc('TRAILER!!!', 0, inode=5))
 
 
 if __name__ == '__main__':

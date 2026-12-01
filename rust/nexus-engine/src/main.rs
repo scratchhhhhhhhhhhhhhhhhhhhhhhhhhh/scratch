@@ -2,7 +2,7 @@ use nexus_engine::{image::{self,Image},whp};
 use std::path::Path;
 fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
     let boot_command=matches!(args.get(1).map(String::as_str),Some("boot-kernel"|"boot-kernel-disk-create"|"boot-kernel-disk-open"|"probe-android-init-create"|"probe-android-init-open"|"probe-android-observe-create"|"probe-android-home-create"));
-    let mut dma_failure=None;let mut cpu_count=None;let mut apic_probe=false;let mut args=args;let mut ram=nexus_engine::kernel::DEFAULT_RAM;let mut surface=None;let mut live=false;let mut bridge_probe=false;let mut bridge_apk=None;let mut bridge_home_check=false;let mut ram_set=false;let mut renderer=nexus_engine::kernel::Renderer::Software;let mut audio_probe=false;let mut audio_backend=nexus_engine::kernel::AudioBackendKind::Null;let mut gpu_probe=false;
+    let mut dma_failure=None;let mut cpu_count=None;let mut apic_probe=false;let mut args=args;let mut ram=nexus_engine::kernel::DEFAULT_RAM;let mut surface=None;let mut live=false;let mut bridge_probe=false;let mut bridge_apk=None;let mut bridge_home_check=false;let mut ram_set=false;let mut renderer=nexus_engine::kernel::Renderer::Software;let mut audio_probe=false;let mut audio_backend=nexus_engine::kernel::AudioBackendKind::Null;let mut gpu_probe=false;let mut input_probe=false;
     if boot_command {
         while let Some(option)=args.last() {
             if let Some(path)=option.strip_prefix("--bridge-apk-smoke=") {
@@ -32,6 +32,7 @@ fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
                 renderer=parsed;
             } else if option=="--audio-probe" {if audio_probe {return Err("Duplicate --audio-probe".into());}audio_probe=true;
             } else if option=="--gpu-probe" {if gpu_probe {return Err("Duplicate --gpu-probe".into());}gpu_probe=true;
+            } else if option=="--input-probe" {if input_probe {return Err("Duplicate --input-probe".into());}input_probe=true;
             } else if let Some(value)=option.strip_prefix("--audio-backend=") {
                 let parsed=nexus_engine::kernel::AudioBackendKind::parse(value)?;
                 audio_backend=parsed;
@@ -118,7 +119,7 @@ fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
             if apic_probe&&(command.starts_with("probe-android-")||live||surface.is_some()||bridge_apk.is_some()) {return Err("--apic-probe supports headless Linux only, not Android/APK/player".into());}
             plan.dma_failure=dma_failure;plan.apic_probe=apic_probe;plan.cpu_count=cpu_count.unwrap_or(1);
             plan.renderer=renderer;
-            plan.audio_probe=audio_probe;plan.audio_backend=audio_backend;plan.gpu_probe=gpu_probe;
+            plan.audio_probe=audio_probe;plan.audio_backend=audio_backend;plan.gpu_probe=gpu_probe;plan.input_probe=input_probe;
             plan.validate_regions()?;
             plan.bridge_probe=bridge_probe||bridge_apk.is_some();plan.bridge_apk=bridge_apk;plan.bridge_home_check=bridge_home_check;
             plan.android_init_probe=command.starts_with("probe-android-");
