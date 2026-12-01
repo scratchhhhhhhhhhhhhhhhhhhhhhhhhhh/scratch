@@ -450,11 +450,27 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
         log('binderashemmarker',binder_ashmem_marker)
-        # Diagnostic: raw inline write "X" without cmp/jne
+        # Diagnostic: determine whether EBP (the original /dev/kmsg fd) still
+        # produces console output after the binder/ashmem syscalls. Write "X"
+        # via EBP, then re-open /dev/kmsg fresh into r12d (the binder/ashmem
+        # fds are already closed) and write a probe + the READY marker via
+        # that fresh fd. If the probe/READY appear but "X" does not, EBP was
+        # no longer a console-producing fd and the fresh fd is the fix.
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
-        emit(b'\x89\xef')              # mov rdi,ebp (fd)
+        emit(b'\x89\xef')              # mov rdi,ebp (original serial fd)
         address(b'\x48\xbe', 'rawdiag')
         emit(b'\xba\x01\x00\x00\x00\x0f\x05')  # mov edx,1; syscall
+        # Re-open /dev/kmsg (O_WRONLY) into r12d.
+        emit(b'\xb8\x02\x00\x00\x00')  # mov eax,2 (open)
+        address(b'\x48\xbf', 'device')
+        emit(b'\xbe\x01\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # O_WRONLY; syscall; test eax,eax
+        branch(b'\x0f\x88','fail')  # je fail if open failed
+        emit(b'\x49\x89\xc4')          # r12d = fresh /dev/kmsg fd
+        probe=b'NEXUS_PROBE_FRESHFD\n'
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+        emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
+        address(b'\x48\xbe', 'probe')
+        emit(b'\xba'+struct.pack('<I',len(probe))+b'\x0f\x05')  # mov edx,len; syscall
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
@@ -464,7 +480,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     # host returns on, so this barrier guarantees all pixel stores are visible
     # to the host before run_platform returns and the capture is read.
     emit(b'\x0f\xae\xf0')  # mfence (0F AE F0): drain vCPU store buffer
-    log('ready', ready)
+    # READY via the fresh fd (r12d) — diagnostic for EBP validity.
+    emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+    emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
+    address(b'\x48\xbe', 'ready')
+    emit(b'\xba'+struct.pack('<I',len(ready))+b'\x0f\x05')  # mov edx,len; syscall
+    emit(b'\x3d'+struct.pack('<I',len(ready)))  # cmp eax,len
+    branch(b'\x0f\x85','fail')  # jne fail
     label('pause')
     emit(b'\xb8\x22\x00\x00\x00\x0f\x05')
     branch(b'\xe9', 'pause')
@@ -537,6 +559,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('ashmegetmarker',ashmem_get_marker),
                           ('binderashemmarker',binder_ashmem_marker),
                           ('aftermarker',b'NEXUS_AFTER_BINDER_OK\n'),
+                          ('probe',b'NEXUS_PROBE_FRESHFD\n'),
                           ('rawdiag',b'X'),
                           ('faildiag',b'F')]:
             label(name);emit(data)
