@@ -7,7 +7,9 @@ log = Path('binder-ashmem-run.log')
 diag = Path('binder-ashmem-diag.txt')
 
 def write_diag(text):
-    diag.write_text(text, encoding='utf-8')
+    # Append to preserve the test's own diag markers.
+    with diag.open('a') as f:
+        f.write(text + '\n')
 
 write_diag('wrapper: start')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tests'))
