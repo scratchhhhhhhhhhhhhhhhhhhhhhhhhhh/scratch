@@ -31,6 +31,7 @@ pub mod timing;
 pub mod cpu;
 pub mod boot;
 pub mod io;
+pub mod i8042;
 pub mod whp;
 
 #[cfg(all(windows,not(target_arch="x86_64")))]

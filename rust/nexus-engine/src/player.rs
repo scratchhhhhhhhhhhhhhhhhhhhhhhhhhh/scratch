@@ -99,6 +99,10 @@ pub struct Session {
     current_app:Mutex<Option<String>>,
     /// Per-app keymaps for keyboard translation.
     pub keymaps:Mutex<Keymaps>,
+    /// Scan codes queued for the i8042 PS/2 keyboard controller.
+    /// Populated by the Win32 message loop from WM_KEYDOWN/WM_KEYUP events.
+    /// The engine drains these in its run loop and feeds them to the i8042.
+    scancodes:Mutex<VecDeque<u8>>,
     /// Fullscreen state (toggles window chrome).
     pub fullscreen:AtomicBool,
     /// Volume level: -1 = muted, 0..100 = percent.
@@ -118,6 +122,7 @@ impl Default for Session {
             commands:Mutex::new(VecDeque::new()),
             current_app:Mutex::new(None),
             keymaps:Mutex::new(Keymaps::new()),
+            scancodes:Mutex::new(VecDeque::new()),
             fullscreen:AtomicBool::new(false),
             volume:AtomicI32::new(50),
             keymap_selector:AtomicUsize::new(0),
@@ -142,6 +147,16 @@ impl Session {
     }
     pub fn next_byte(&self)->Option<u8> {self.input.lock().ok()?.pop_front()}
     pub fn stopped(&self)->bool {self.stop.load(Ordering::Acquire)}
+
+    /// Push a PS/2 scan code for the i8042 keyboard controller.
+    pub fn push_scancode(&self,code:u8)->Result<(),String> {
+        let mut q=self.scancodes.lock().map_err(|_|"Player scancode queue poisoned")?;
+        if q.len()>=256 {return Err("Player scancode queue full".into());}
+        q.push_back(code);
+        Ok(())
+    }
+    /// Pop the next scan code, or `None` if empty.
+    pub fn next_scancode(&self)->Option<u8> {self.scancodes.lock().ok()?.pop_front()}
 
     /// Push a bridge command line (e.g. "NEXUS 1 BACK") to the outbound queue.
     /// The engine drains these via `next_command()` and feeds them to the bridge.
@@ -186,6 +201,30 @@ impl Session {
         keymaps.translate(&app,host_key)
     }
 }
+/// Map a Win32 virtual key code to a PS/2 set-1 scan code.
+/// Returns None for keys not mapped. Used by both the player window
+/// (WM_KEYDOWN/UP) and the engine run loop (headless scancode injection).
+pub fn vk_to_scancode(vk:u32)->Option<u8> {
+    Some(match vk {
+        0x30=>0x0B, 0x31=>0x02, 0x32=>0x03, 0x33=>0x04, 0x34=>0x05,
+        0x35=>0x06, 0x36=>0x07, 0x37=>0x08, 0x38=>0x09, 0x39=>0x0A,
+        0x41=>0x1C, 0x42=>0x32, 0x43=>0x21, 0x44=>0x2B, 0x45=>0x45,
+        0x46=>0x4E, 0x47=>0x34, 0x48=>0x33, 0x49=>0x43, 0x4A=>0x4B,
+        0x4B=>0x42, 0x4C=>0x4F, 0x4D=>0x51, 0x4E=>0x4C, 0x4F=>0x52,
+        0x50=>0x54, 0x51=>0x55, 0x52=>0x53, 0x53=>0x4D, 0x54=>0x5B,
+        0x55=>0x44, 0x56=>0x4A, 0x57=>0x1D, 0x58=>0x5D, 0x59=>0x35,
+        0x5A=>0x2D,
+        0x20=>0x39, 0x0D=>0x5C, 0x08=>0x76, 0x1B=>0x01,
+        0x27=>0x0E, 0x2C=>0x2E, 0x2D=>0x41, 0x2E=>0x49, 0x2F=>0x47,
+        0x3B=>0x1E, 0x3C=>0x26, 0x3D=>0x23, 0x3E=>0x2B, 0x40=>0x38,
+        0x5B=>0x1B, 0x5C=>0x1B, 0x5D=>0x2F,
+        0x70=>0x0F, 0x71=>0x10, 0x72=>0x11, 0x73=>0x12, 0x74=>0x13,
+        0x75=>0x14, 0x76=>0x15, 0x77=>0x16, 0x78=>0x17, 0x79=>0x18,
+        0x7A=>0x19, 0x7B=>0x1A,
+        _=>return None,
+    })
+}
+
 /// Aspect-preserving destination. Coordinates outside this rectangle are letterbox.
 pub fn viewport(width:i32,height:i32)->(i32,i32,i32,i32) {
     if width<=0||height<=0 {return (0,0,0,0);}
@@ -290,10 +329,18 @@ mod native {
                 }
             }
         }
-        // WM_KEYDOWN: translate via active app's keymap.
+        // WM_KEYDOWN: inject PS/2 scan code + translate via active app's keymap.
         if m==0x100 {
             let vk=w as u32;
+            // Inject the PS/2 scan code (press event, set 1).
+            if let Some(sc)=shared_vk_to_scancode(vk) {shared_push_scancode(sc);}
+            // Also translate to a bridge command for the active app.
             if let Some(cmd)=shared_translate_key(vk) {shared_push(&cmd);}
+        }
+        // WM_KEYUP: inject the release scan code (with 0x80 modifier).
+        if m==0x101 {
+            let vk=w as u32;
+            if let Some(sc)=shared_vk_to_scancode(vk) {shared_push_scancode(sc|0x80);}
         }
         DefWindowProcW(h,m,w,l)
     }
@@ -303,6 +350,9 @@ mod native {
     static SESSION:std::sync::Mutex<Option<Arc<Session>>>=std::sync::Mutex::new(None);
     fn shared_push(cmd:&str) {if let Ok(guard)=SESSION.lock() {if let Some(s)=&*guard {let _=s.push_command(cmd);}}}
     fn shared_translate_key(vk:u32)->Option<String> {SESSION.lock().ok()?.as_ref().and_then(|s|s.translate_key(vk))}
+    fn shared_push_scancode(code:u8) {if let Ok(guard)=SESSION.lock() {if let Some(s)=&*guard {let _=s.push_scancode(code);}}}
+    fn shared_vk_to_scancode(vk:u32)->Option<u8> {crate::player::vk_to_scancode(vk)}
+
     fn shared_toggle_fullscreen(h:Handle)->bool {
         if let Ok(guard)=SESSION.lock() {if let Some(s)=&*guard {let fs=s.toggle_fullscreen();unsafe {if fs {SetWindowLongW(h,GWL_STYLE,GetWindowLongW(h,GWL_STYLE)&!(WS_CAPTION as i32|WS_THICKFRAME as i32));SetWindowPos(h,std::ptr::null_mut(),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);}else{SetWindowLongW(h,GWL_STYLE,GetWindowLongW(h,GWL_STYLE)|(WS_CAPTION as i32|WS_THICKFRAME as i32));SetWindowPos(h,std::ptr::null_mut(),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);}}return fs;}}false
     }

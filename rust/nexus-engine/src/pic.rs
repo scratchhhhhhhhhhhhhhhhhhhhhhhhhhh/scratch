@@ -42,16 +42,21 @@ impl Controller {
     }
 }
 
-pub struct PicPair {master:Controller,slave:Controller,pub accesses:u64,pub initializations:u64,irq5_high:bool,irq4_high:bool,irq3_high:bool,irq6_high:bool,irq7_high:bool,irq8_high:bool,elcr:u8}
+pub struct PicPair {master:Controller,slave:Controller,pub accesses:u64,pub initializations:u64,irq5_high:bool,irq4_high:bool,irq3_high:bool,irq6_high:bool,irq7_high:bool,irq8_high:bool,irq1_high:bool,elcr:u8}
 impl Default for PicPair {
     fn default()->Self {
-        Self{master:Controller{mask:0xff,..Default::default()},slave:Controller{mask:0xff,..Default::default()},accesses:0,initializations:0,irq5_high:false,irq4_high:false,irq3_high:false,irq6_high:false,irq7_high:false,irq8_high:false,elcr:0}
+        Self{master:Controller{mask:0xff,..Default::default()},slave:Controller{mask:0xff,..Default::default()},accesses:0,initializations:0,irq5_high:false,irq4_high:false,irq3_high:false,irq6_high:false,irq7_high:false,irq8_high:false,irq1_high:false,elcr:0}
     }
 }
 impl PicPair {
     pub fn set_irq3(&mut self,high:bool) {if high&&!self.irq3_high {self.master.irr|=8;}self.irq3_high=high;}
     pub fn set_irq4(&mut self,high:bool) {if high&&!self.irq4_high {self.master.irr|=0x10;}self.irq4_high=high;}
     pub fn raise_irq0(&mut self) {self.master.irr|=1;}
+    /// IRQ1 line for the i8042 PS/2 keyboard controller. Edge-triggered.
+    pub fn set_irq1(&mut self,high:bool) {
+        if high&&!self.irq1_high {self.master.irr|=2;}
+        self.irq1_high=high;
+    }
     /// Device line input. ELCR bit 5 selects level mode; otherwise only rising edges latch.
     pub fn set_irq5(&mut self,high:bool) {
         if self.elcr&0x20!=0 {

@@ -617,6 +617,12 @@ mod windows {
                             }
                             if let Some(app)=bridge.client.app() {let _=session.set_app(app);}
                         }
+                        // Drain player scan codes into the i8042 keyboard controller.
+                        if let Some((_,session))=display {
+                            while let Some(sc)=session.next_scancode() {
+                                platform.i8042.inject_scancode(sc);
+                            }
+                        }
                         if matches!(goal,RunGoal::NativeBridge|RunGoal::NativeApk|RunGoal::AndroidHome)&&bridge.client.complete() {
                             if bridge.client.installing() {
                                 println!("NATIVE_BRIDGE_APK_INSTALL_VERIFY_UNINSTALL_OK");
@@ -642,7 +648,7 @@ mod windows {
                     if let Some(net)=net.as_ref() {platform.pic.set_irq6(net.context.device.irq_asserted());}
                     if let Some(audio)=audio.as_ref() {platform.pic.set_irq7(audio.context.device.irq_asserted());}
                     if let Some(gpu)=gpu.as_ref() {platform.pic.set_irq8(gpu.context.device.irq_asserted());}
-                    if let Some(vector)=queue_interrupt(partition,platform)? {match vector&7 {0=>trace.irq0_injections+=1,3=>trace.irq3_injections+=1,4=>trace.irq4_injections+=1,_=>trace.irq5_injections+=1}halted=false;}
+                    if let Some(vector)=queue_interrupt(partition,platform)? {match vector&7 {0=>trace.irq0_injections+=1,1=>trace.irq1_injections+=1,3=>trace.irq3_injections+=1,4=>trace.irq4_injections+=1,_=>trace.irq5_injections+=1}halted=false;}
                     trace.pit0_programs=platform.pit0.programs;trace.pit0_edges=platform.pit0.edges;
                     if halted {std::thread::sleep(std::time::Duration::from_millis(1));continue;}
                     if runs>=if goal==RunGoal::NativeApk||goal==RunGoal::AndroidHome {2_000_000} else if goal==RunGoal::NativeBridge {1_000_000} else {250000} {break;}
