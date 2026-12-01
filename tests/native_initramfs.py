@@ -436,7 +436,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # Check that the returned size is 4096
         address(b'\x48\xbb','ashmemsize')  # r11 = &size
         emit(b'\x8b\x7b\x00')  # mov edi, [r11] (size, low 32 bits)
-        emit(b'\x83\xff\x00\x10\x00\x00')  # cmp edi, 4096
+        emit(b'\x81\xff\x00\x10\x00\x00')  # cmp edi, 4096 (imm32)
         branch(b'\x0f\x85','fail')  # jne fail
         ashmem_get_marker=b'NEXUS_ASHMEM_GET_SIZE_MATCH\n'
         log('ashmegetmarker',ashmem_get_marker)
