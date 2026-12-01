@@ -165,6 +165,7 @@ jobs:
           import runpy
           runpy.run_path('tests/native_display_checkpoint.py',run_name='__main__')
       - name: Verify guest binder and ashmem device ioctls
+        if: always()
         shell: bash
         run: |
           python3 scripts/run_binder_ashmem_test.py 2>&1 || true
