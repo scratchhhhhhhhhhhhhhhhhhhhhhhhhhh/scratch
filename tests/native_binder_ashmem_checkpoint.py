@@ -10,8 +10,19 @@ from pathlib import Path
 import subprocess
 import traceback
 import sys
+
+def _pre_diag(text):
+    Path('binder-ashmem-diag.txt').write_text(text,encoding='utf-8')
+
+_pre_diag('step: module start')
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from native_initramfs import initramfs
+_pre_diag('step: sys.path set')
+try:
+    from native_initramfs import initramfs
+    _pre_diag('step: import OK')
+except Exception as _e:
+    _pre_diag(f'step: IMPORT FAILED: {_e}')
+    raise
 
 
 def notice(text):
