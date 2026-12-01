@@ -459,9 +459,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x16\x00\x00\x00')  # mov edx, 22 (len("NEXUS_USERSPACE_READY\n"))
         emit(b'\x0f\x05')              # syscall
         # Infinite pause — PID1 must not exit, or the kernel panics.
+        label('pause_loop')
         emit(b'\xb8\x22\x00\x00\x00\x0f\x05')  # pause()
         branch(b'\xe9', 'pause_loop')
-        label('pause_loop')
         label('binder_open_err')
         write_errno()
         label('ashmem_open_err')
