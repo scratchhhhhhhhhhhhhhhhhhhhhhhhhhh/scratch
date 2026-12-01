@@ -432,20 +432,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('ashmem_set_ok')
         ashmem_set_marker=b'NEXUS_ASHMEM_SET_SIZE_OK\n'
         log('ashmemsetmarker',ashmem_set_marker)
-        # ioctl(fd, ASHMEM_GET_SIZE=_IO(0x77,4)=0x7704, &size)
-        # Verifies the ashmem driver reads back the size we just set.
+        # ioctl(fd, ASHMEM_GET_SIZE=_IO(0x77,4)=0x7704)
+        # The driver returns the size directly in the ioctl return value (eax).
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
         emit(b'\xbe\x04\x77\x00\x00')  # mov esi, 0x7704 (ASHMEM_GET_SIZE)
-        address(b'\x48\xba','ashmemsize')  # mov rdx, &size
-        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
-        branch(b'\x0f\x84','ashmem_get_ok')  # je ashmem_get_ok
-        write_errno()
-        label('ashmem_get_ok')
-        # Check that the returned size is 4096
-        address(b'\x48\xbb','ashmemsize')  # r11 = &size
-        emit(b'\x8b\x7b\x00')  # mov edi, [r11] (size, low 32 bits)
-        emit(b'\x81\xff\x00\x10\x00\x00')  # cmp edi, 4096 (imm32)
+        emit(b'\x31\xd2')  # xor edx, edx (NULL arg — driver ignores it)
+        emit(b'\x0f\x05')  # syscall
+        emit(b'\x81\xf8\x00\x10\x00\x00')  # cmp eax, 4096 (imm32)
         branch(b'\x0f\x85','fail')  # jne fail
         ashmem_get_marker=b'NEXUS_ASHMEM_GET_SIZE_MATCH\n'
         log('ashmegetmarker',ashmem_get_marker)
@@ -522,7 +516,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('errnolabel',b'ERRNOHEX:'+bytes(4)),
                           ('binderopenmarker',binder_open_marker),
                           ('binderioctlmarker',binder_ioctl_marker),
-                          ('ashmemdev',b'/dev/ashmem\0'),('ashmemsize',struct.pack('<Q',0)),
+                          ('ashmemdev',b'/dev/ashmem\0'),
                           ('ashmemopenmarker',ashmem_open_marker),
                           ('ashmemsetmarker',ashmem_set_marker),
                           ('ashmegetmarker',ashmem_get_marker),
