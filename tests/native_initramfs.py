@@ -382,7 +382,23 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xbe','devdir')
         address(b'\x48\xba','devfs')
         emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
-        branch(b'\x0f\x85','fail')
+        branch(b'\x0f\x84','mount_ok')  # je mount_ok (mount succeeded)
+        # Mount failed — write the errno to serial for debugging.
+        # Pattern: "MOUNT_ERR:" (10 chars) + 4 bytes errno = 14 bytes total.
+        address(b'\x48\xbb','mounterr')
+        address(b'\x48\xbe','mounterr')
+        emit(b'\x89\x43\x0a')  # mov [rbx+10], eax (store errno at offset 10)
+        emit(b'\xb8\x01\x00\x00\x00')  # write
+        emit(b'\x89\xef')  # rdi = ebp (fd)
+        emit(b'\xba\x0e\x00\x00\x00')  # edx = 14
+        emit(b'\x0f\x05')  # syscall
+        emit(b'\x3d\x0e\x00\x00\x00')  # cmp eax, 14
+        branch(b'\x0f\x85','mount_err_exit')
+        label('mount_err_exit')
+        emit(b'\xb8\x3c\x00\x00\x00')  # exit(60)
+        emit(b'\x31\xff')
+        emit(b'\x0f\x05')
+        label('mount_ok')
         # Open /dev/binder (O_RDWR) — the misc device created by the binder driver.
         emit(b'\xb8\x02\x00\x00\x00')
         address(b'\x48\xbf','binderdev')
@@ -511,6 +527,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             label(name);emit(body)
     if binder_ashmem:
         for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
+                          ('mounterr',b'MOUNT_ERR:'+bytes(4)),
                           ('binderdev',b'/dev/binder\0'),('binderversion',struct.pack('<i',0)*4),
                           ('errnolabel',b'ERRNOHEX:'+bytes(4)),
                           ('binderopenmarker',binder_open_marker),
