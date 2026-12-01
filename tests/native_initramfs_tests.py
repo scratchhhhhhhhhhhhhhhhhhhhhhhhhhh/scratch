@@ -122,6 +122,7 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'\x44\x89\x0f',blob)  # movl [rdi],r9d (mmap surface mov-store copy store)
         self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',blob)
         self.assertIn(b'\x49\x89\xc6',blob)  # mov r14, rax (mmap surface base)
+        self.assertIn(b'\x48\x8b\x07',blob)  # mov rax,[rdi] (read-back loop forces write-back)
         self.assertIn(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef',blob)
         self.assertIn(bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,255)),blob)
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)

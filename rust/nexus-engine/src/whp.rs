@@ -504,68 +504,69 @@ mod windows {
             }
             if let (Some(file),Some(surface))=(&mut output,&surface) {
                 // Run returned; no vCPU or worker is accessing the framebuffer during capture.
-                // The pre-capture flush above retries only until the surface HEAD is non-zero,
-                // but on some hosts a subset of later cache lines can still be propagating when
-                // the capture reads. The player publish path absorbs this with a bounded drain
-                // loop; the capture path reads immediately, so retry a full cache flush + settle
-                // until a broad sample of cache lines across the pixel area is coherent (not
-                // just the head), giving the memory subsystem time to propagate every pixel
-                // store before the capture read so the capture is deterministic on all hosts.
+                //
+                // Step 1: detect the WHvMapGpaRange 1-byte mapping offset FIRST, before any
+                // coherence check. On AMD EPYC the direct-mapped host pointer may correspond to
+                // GPA+1, shifting the BGRX stream by 1 byte. The guest writes a deadbeef sentinel
+                // at the final pixel; locating it reveals the shift. We must detect the shift
+                // before the X-byte coherence check, because a 1-byte shift makes the check read
+                // misaligned bytes (it would see R/G/B values where it expects X=0xff, report
+                // non-coherence forever, burn the whole retry deadline, and capture wrong data).
+                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
+                let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
+                let raw=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
+                let shift:i64=if expected_pos+4<=raw.len()&&raw[expected_pos..expected_pos+4]==deadbeef {0} else {
+                    let start=expected_pos.saturating_sub(8);
+                    let end=(expected_pos+8).min(raw.len());
+                    let mut s=0;
+                    for i in start..end {
+                        if i+4<=raw.len()&&raw[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
+                    }
+                    s
+                };
+                // Adjusted base: the host pointer that actually holds the guest's BGRX stream.
+                // The coherence check AND the capture both use this same base so they agree.
+                let adj_base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
+                let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
+                // Step 2: retry a full cache flush + settle until every pixel's X byte is coherent
+                // across the pixel area on the ADJUSTED base (not just the head). The player publish
+                // path absorbs partial propagation with a bounded drain loop; the capture path reads
+                // immediately, so we flush every 64-byte line and verify every pixel's X byte
+                // (0xff for written pixels, 0xef for the final mmap sentinel) so the capture is
+                // deterministic on all hosts. A stale/zero X means that pixel's store has not
+                // propagated, so the capture would be wrong.
                 unsafe {
-                    let base=surface.address.cast::<u8>();
-                    let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
                     let line=64usize;
-                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(3000);
+                    // Longer deadline + sfence: on AMD EPYC the guest's vCPU stores can sit in a
+                    // not-yet-coherent cache line when the host reads. Each read_volatile below is a
+                    // cache miss that forces the line to be fetched from memory, which waits for the
+                    // in-flight clflush write-back to complete — so retrying clflush + sfence + read
+                    // gives the memory subsystem time to propagate every pixel store. 8s is generous
+                    // to absorb intermittent Hyper-V/AMD sync latency while staying bounded.
+                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(8000);
                     loop {
                         let mut coherent=true;
-                        let mut sp=base;
-                        let send=base.add(pixel_bytes);
+                        let mut sp=adj_base;
+                        let send=adj_base.add(pixel_bytes);
                         while sp<send {
-                            // Each pixel is B,G,R,X (XRGB8888). The X byte is
-                            // 0xff for written pixels (0xef for the final mmap
-                            // sentinel). A stale/zero X means that pixel's store
-                            // has not propagated, so the capture would be wrong.
-                            // Check every pixel's X byte, not just the head of each
-                            // cache line (whose first bytes are non-zero from the X
-                            // bytes of later pixels, hiding stale leading pixels).
                             let x=std::ptr::read_volatile(sp.add(3));
                             if x!=0xff&&x!=0xef {coherent=false;break;}
                             sp=sp.add(4);
                         }
                         if coherent||std::time::Instant::now()>=deadline {break;}
-                        let mut q=base;
-                        let qend=base.add(pixel_bytes);
+                        let mut q=adj_base;
+                        let qend=adj_base.add(pixel_bytes);
                         while q<qend {core::arch::asm!("clflush [{0}]",in(reg) q,options(preserves_flags,nostack));q=q.add(line);}
+                        core::arch::asm!("sfence",options(preserves_flags,nostack));
                         std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
                         std::thread::sleep(std::time::Duration::from_millis(10));
                     }
                 }
-                // Final settle after the coherence check passes: give the memory
-                // subsystem a last window to propagate any stores that only just
-                // drained, so the capture read observes the complete pixel area.
+                // Final settle after the coherence check passes: give the memory subsystem a last
+                // window to propagate any stores that only just drained, so the capture read
+                // observes the complete pixel area.
                 std::thread::sleep(std::time::Duration::from_millis(100));
-                let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                // Compensate for a WHvMapGpaRange 1-byte mapping offset on AMD EPYC:
-                // the guest writes correct data to GPA framebuffer::GPA, but the
-                // direct-mapped host pointer may correspond to GPA+1, shifting the
-                // BGRX stream by 1 byte. Detect via the deadbeef sentinel and read
-                // from the corrected base so the capture is byte-exact on all hosts.
-                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
-                let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
-                let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
-                    let start=expected_pos.saturating_sub(8);
-                    let end=(expected_pos+8).min(pixels.len());
-                    let mut s=0;
-                    for i in start..end {
-                        if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
-                    }
-                    s
-                };
-                let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
-                    let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
-                    let len=crate::framebuffer::MAPPED_BYTES;
-                    unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
-                };
+                let adjusted:Vec<u8>=unsafe {std::slice::from_raw_parts(adj_base,crate::framebuffer::MAPPED_BYTES)}.to_vec();
                 let capture=crate::framebuffer::write_capture(file,&adjusted);
                 if result.is_ok() {capture?;}
             }

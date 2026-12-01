@@ -299,6 +299,21 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\x39\xdf')  # cmp rdi, rbx
         branch(b'\x0f\x85', 'fbclflush')  # jne fbclflush
         emit(b'\x0f\xae\xf0')  # mfence: ensure all clflush operations completed before exit
+        # Read-back loop: clflush above wrote back AND invalidated every cache line. Reading each
+        # 64-byte line now causes a cache miss that fetches the line from memory, which WAITS for
+        # the in-flight clflush write-back to complete. This forces every pixel store to be fully
+        # written back to the direct-mapped GPA surface before the READY IO-exit, closing the AMD
+        # EPYC window where the first cache line's stores stay stale in the vCPU store buffer.
+        # r14 holds the surface base; rdi/rbx are scratch. mov rax,[rdi]=48 8B 07.
+        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
+        emit(b'\x4c\x89\xf3')  # mov rbx, r14 (loop end pointer)
+        emit(b'\x48\x81\xc3'+struct.pack('<I',1920000))  # add rbx, 1920000 (surface end)
+        label('fbread')
+        emit(b'\x48\x8b\x07')  # mov rax, [rdi] (read 8 bytes: forces write-back of the line)
+        emit(b'\x48\x83\xc7\x40')  # add rdi, 0x40 (next 64-byte line)
+        emit(b'\x48\x39\xdf')  # cmp rdi, rbx
+        branch(b'\x0f\x85', 'fbread')  # jne fbread
+        emit(b'\x0f\xae\xf0')  # mfence: ensure all read-backs completed before exit
         emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x03\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0')
