@@ -450,6 +450,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
         log('binderashemmarker',binder_ashmem_marker)
+        # Diagnostic: verify the success path falls through here
+        after_marker=b'NEXUS_AFTER_BINDER_OK\n'
+        log('aftermarker',after_marker)
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
@@ -524,7 +527,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('ashmemsetmarker',ashmem_set_marker),
                           ('ashmegetmarker',ashmem_get_marker),
                           ('binderashemmarker',binder_ashmem_marker),
-                          ('diagskip',b'NEXUS_BINDER_SKIP_OK\n')]:
+                          ('aftermarker',b'NEXUS_AFTER_BINDER_OK\n')]:
             label(name);emit(data)
     if expected_cpus is not None:
         label('currentcpu');emit(bytes(4))
