@@ -507,7 +507,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x85\xc0')  # test eax, eax
         branch(b'\x0f\x8e', 'inputdone')  # jle inputdone (eax <= 0: drained/error)
         # Read event type (u16 at offset 0 of the 8-byte input_event).
-        emit(b'\x0f\xb6\x0e')  # movzx ecx, word [rsi] (type)
+        emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
         emit(b'\x83\xfb\x01')  # cmp ecx, 1 (EV_KEY)
         branch(b'\x0f\x84', 'inputkey')  # je inputkey
         emit(b'\x83\xfb\x02')  # cmp ecx, 2 (EV_REL)
