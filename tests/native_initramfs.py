@@ -450,17 +450,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
         log('binderashemmarker',binder_ashmem_marker)
-        # Skip past the error handlers so the success path falls through
-        # to the normal READY write and pause loop at the end of init.
-        branch(b'\xe9','skip_binder_err')
-        label('binder_open_err')
-        write_errno()
-        label('ashmem_open_err')
-        write_errno()
-        label('skip_binder_err')
-        # Diagnostic marker to verify the e9 jump lands here
-        diag = b'NEXUS_BINDER_SKIP_OK\n'
-        log('diagskip', diag)
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
@@ -476,6 +465,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     branch(b'\xe9', 'pause')
     label('fail')
     emit(b'\x0f\x0b')  # visible PID1 failure, never a success marker
+    # Error handlers for binder/ashmem — only reached via their branch
+    # instructions, never by the success path.
+    if binder_ashmem:
+        label('binder_open_err')
+        write_errno()
+        label('ashmem_open_err')
+        write_errno()
     for name, data in [('device', b'/dev/kmsg\0'), ('timespec', struct.pack('<qq', 0, 100_000_000)),
                        ('started', started), ('tick', tick), ('ready', ready), ('clockmarker',clockmarker)]:
         label(name)
