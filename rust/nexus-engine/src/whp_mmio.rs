@@ -120,6 +120,13 @@ extern "system" fn emu_memory(context:*mut c_void,access:*mut EmulatorMemory)->i
         // write that traps through MMIO emulation (e.g. a surface head not covered
         // by the direct WHP RAM mapping) must be applied to the mapped surface and
         // never discarded. Reading the region returns 0xFFFFFFFF for a non-plan probe.
+        //
+        // NOTE: In the normal display-checkpoint path, GPA 0xc0000000 is mapped
+        // via WHvMapGpaRange(flags=Read|Write) as direct host RAM (see allocate_at
+        // in whp.rs). Guest pixel stores go straight to host memory with zero VM
+        // exits — this MMIO fallback is only exercised when the surface is NOT
+        // direct-mapped (probe/smoke scenarios). The direct mapping is the FPS
+        // critical path: 480K pixel stores per frame must NOT trap through here.
         let in_framebuffer=a.gpa>=crate::framebuffer::GPA&&end<=(crate::framebuffer::GPA+crate::framebuffer::MAPPED_BYTES as u64);
         if in_framebuffer {
             if a.direction==0 {a.data[..n].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes()[..n]);}

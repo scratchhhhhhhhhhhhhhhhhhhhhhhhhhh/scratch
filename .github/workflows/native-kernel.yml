@@ -28,6 +28,7 @@ on:
       - 'rust/nexus-engine/src/platform.rs'
       - 'rust/nexus-engine/src/pci.rs'
       - 'rust/nexus-engine/src/timing.rs'
+      - 'guest-kernel/**'
   workflow_dispatch:
     inputs:
       kernel_run:
@@ -50,20 +51,35 @@ jobs:
           ref: ffc253263a1375a65fa6c9f62a893e9767fbebfa
           path: kernel-source
       - run: sudo apt-get update && sudo apt-get install -y build-essential flex bison bc libelf-dev libssl-dev e2fsprogs
-      - name: Build pinned tiny x86-64 Linux kernel, not an Android image
+      - name: Build pinned tiny x86-64 Linux kernel with binder and ashmem, not an Android image
         shell: bash
         run: |
           set -o pipefail
           cd kernel-source
           {
+            echo "=== backport ashmem ==="
+            mkdir -p drivers/staging/android/uapi
+            cp -r ../guest-kernel/ashmem/* drivers/staging/android/
             echo "=== make tinyconfig ==="
             make tinyconfig 2>&1 || { echo "tinyconfig FAILED"; exit 1; }
             echo "=== scripts/config ==="
-            scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e DRM -e DRM_VIRTIO_GPU -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -d RANDOMIZE_BASE -d SMP -d HYPERV -d PARAVIRT -d X86_5LEVEL 2>&1 || { echo "scripts/config FAILED"; exit 1; }
+            scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e DRM -e DRM_VIRTIO_GPU -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -e SHMEM -e ANDROID_BINDER_IPC -e ANDROID_BINDERFS -e STAGING -d RANDOMIZE_BASE -d SMP -d HYPERV -d PARAVIRT -d X86_5LEVEL 2>&1 || { echo "scripts/config FAILED"; exit 1; }
+            echo "=== enable ashmem ==="
+            echo "config ASHMEM" >> drivers/staging/android/Kconfig
+            echo '	bool "Enable the Anonymous Shared Memory Subsystem"' >> drivers/staging/android/Kconfig
+            echo '	depends on SHMEM' >> drivers/staging/android/Kconfig
+            echo '	default y' >> drivers/staging/android/Kconfig
+            echo '	help' >> drivers/staging/android/Kconfig
+            echo '	  The ashmem subsystem is a new shared memory allocator, similar to' >> drivers/staging/android/Kconfig
+            echo '	  POSIX SHM but with different behavior and sporting a simpler' >> drivers/staging/android/Kconfig
+            echo '	  interface.' >> drivers/staging/android/Kconfig
+            echo "" >> drivers/staging/android/Kconfig
+            echo "obj-$(CONFIG_ASHMEM) += ashmem.o" >> drivers/staging/android/Makefile
+            scripts/config -e ASHMEM 2>&1 || { echo "ashmem config FAILED"; exit 1; }
             echo "=== make olddefconfig ==="
             make olddefconfig 2>&1 || { echo "olddefconfig FAILED"; exit 1; }
             echo "=== config assertions ==="
-            for setting in BLOCK MSDOS_PARTITION VIRTIO VIRTIO_MMIO VIRTIO_MMIO_CMDLINE_DEVICES VIRTIO_BLK DRM DRM_VIRTIO_GPU EXT4_FS FB FB_SIMPLE SYSFB_SIMPLEFB; do
+            for setting in BLOCK MSDOS_PARTITION VIRTIO VIRTIO_MMIO VIRTIO_MMIO_CMDLINE_DEVICES VIRTIO_BLK DRM DRM_VIRTIO_GPU EXT4_FS FB FB_SIMPLE SYSFB_SIMPLEFB ANDROID_BINDER_IPC ANDROID_BINDERFS ASHMEM; do
               grep -q "CONFIG_${setting}=y" .config || { echo "Missing $setting"; exit 1; }
             done
             echo "=== make -j4 bzImage ==="
@@ -73,7 +89,7 @@ jobs:
           cp arch/x86/boot/bzImage ../kernel-artifact/
           cp .config ../kernel-artifact/kernel.config
           cp COPYING ../kernel-artifact/
-          echo 'Linux v6.6 source: https://github.com/torvalds/linux/tree/ffc253263a1375a65fa6c9f62a893e9767fbebfa; tinyconfig + explicit flags in native-kernel.yml (VIRTIO_GPU + DRM + DRM_VIRTIO_GPU added for guest GPU driver support). TEST KERNEL ONLY; no Android certification.' > ../kernel-artifact/SOURCE.txt
+          echo 'Linux v6.6 source: https://github.com/torvalds/linux/tree/ffc253263a1375a65fa6c9f62a893e9767fbebfa; tinyconfig + explicit flags in native-kernel.yml (VIRTIO_GPU + DRM + DRM_VIRTIO_GPU added for guest GPU driver support; ANDROID_BINDER_IPC + ANDROID_BINDERFS + backported ASHMEM added for guest IPC). TEST KERNEL ONLY; no Android certification.' > ../kernel-artifact/SOURCE.txt
           cd ../kernel-artifact
           truncate -s 32M filesystem.ext4
           mkfs.ext4 -F -b 4096 -L NEXUSTEST -O ^64bit,^metadata_csum_seed,^orphan_file filesystem.ext4
@@ -144,6 +160,11 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/native_display_checkpoint.py',run_name='__main__')
+      - name: Verify guest binder and ashmem device ioctls
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_binder_ashmem_checkpoint.py',run_name='__main__')
       - name: Capture early-entry failure diagnostics
         if: failure()
         shell: bash
@@ -166,6 +187,10 @@ jobs:
             cat display-refusal-diag-error.txt 2>/dev/null || echo "not found"
             echo "=== display-1.ppm (head) ==="
             xxd display-1.ppm 2>/dev/null | head -20 || echo "not found"
+            echo "=== binder-ashmem-checkpoint.json ==="
+            cat binder-ashmem-checkpoint.json 2>/dev/null || echo "not found"
+            echo "=== binder-ashmem-serial-1.log (tail) ==="
+            tail -50 binder-ashmem-serial-1.log 2>/dev/null || echo "not found"
             echo "=== display-1.ppm per-row first-nonzero scan ==="
             python3 -c "import collections;d=open('display-1.ppm','rb').read();px=d[15:];W,H=800,600;heads=[next((i for i in range(W) if px[y*W*3+i*3:y*W*3+i*3+3]!=bytes(3)),W) for y in range(H)];c=collections.Counter(heads);print('head_hist=',dict(sorted(c.items())));print('n_head8=',sum(1 for h in heads if h==8));print('first12=',heads[:12]);print('last12=',heads[-12:]);h8=[y for y,h in enumerate(heads) if h==8];print('head8_rows=',len(h8),h8[:5],h8[-5:] if h8 else '')" 2>&1 || echo "scan failed"
             echo "=== kernel-checkpoint.txt ==="
@@ -231,6 +256,10 @@ jobs:
             display-serial*.log
             display-serial*.timing.json
             display-initramfs.cpio
+            binder-ashmem-checkpoint.json
+            binder-ashmem-serial*.log
+            binder-ashmem-serial*.timing.json
+            binder-ashmem-initramfs.cpio
             gpu-checkpoint.json
             gpu-initramfs.cpio
             gpu-serial*.log

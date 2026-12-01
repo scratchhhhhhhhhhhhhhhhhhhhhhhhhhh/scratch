@@ -5,7 +5,7 @@ PID1 proves getpid and two real nanosleep returns via /dev/kmsg markers.
 import struct
 
 
-def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False):
+def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False):
     if stress_cpus is not None and (not isinstance(stress_cpus,int) or not 2<=stress_cpus<=8 or disk_write is None or filesystem or expected_cpus!=stress_cpus):
         raise ValueError("Direct IO stress requires matching 2..8 CPUs and a raw block fixture")
     if filesystem and disk_write is None:
@@ -375,6 +375,78 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         bridge_marker=b'NEXUS_PRIVATE_COM2_EXACT_QUERY_MATCH\n'
         log('bridgemarker',bridge_marker)
         bridge_write('bridgeanswer',answer)
+    if binder_ashmem:
+        # Open /dev/binder (O_RDWR) — the misc device created by the binder driver.
+        emit(b'\xb8\x02\x00\x00\x00')
+        address(b'\x48\xbf','binderdev')
+        emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
+        branch(b'\x0f\x88','fail')
+        emit(b'\x41\x89\xc4')  # r12d = binder fd
+        binder_open_marker=b'NEXUS_BINDER_OPEN_OK\n'
+        log('binderopenmarker',binder_open_marker)
+        # ioctl(fd, BINDER_GET_PROTOCOL_VERSION=_IO(0x66,0), &version)
+        # Verifies the binder driver's ioctl handler is reachable.
+        # BINDER_GET_PROTOCOL_VERSION = _IO('b', 0) = 0x40660000
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\xbe\x00\x00\x66\x40')  # mov esi, 0x40660000 (BINDER_GET_PROTOCOL_VERSION)
+        address(b'\x48\xba','binderversion')  # mov rdx, &version
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x84','binder_ioctl_ok')  # je binder_ioctl_ok
+        write_errno()
+        label('binder_ioctl_ok')
+        binder_ioctl_marker=b'NEXUS_BINDER_IOCTL_VERSION_OK\n'
+        log('binderioctlmarker',binder_ioctl_marker)
+        # close(binder fd)
+        emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x85','fail')
+        # Open /dev/ashmem (O_RDWR) — the misc device created by the ashmem driver.
+        emit(b'\xb8\x02\x00\x00\x00')
+        address(b'\x48\xbf','ashmemdev')
+        emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
+        branch(b'\x0f\x88','fail')
+        emit(b'\x41\x89\xc4')  # r12d = ashmem fd
+        ashmem_open_marker=b'NEXUS_ASHMEM_OPEN_OK\n'
+        log('ashmemopenmarker',ashmem_open_marker)
+        # ioctl(fd, ASHMEM_SET_SIZE=_IOW(0x77,3,size_t)=0x40770003, 4096)
+        # Sets the ashmem region size to 4KB. ASHMEM_SET_SIZE = _IOW(0x77, 3, size_t)
+        # _IOW dir=1, size=8<<16=0x80000, type=0x77, nr=3 -> 0x40770003
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\xbe\x03\x00\x77\x40')  # mov esi, 0x40770003 (ASHMEM_SET_SIZE)
+        emit(b'\xba\x00\x10\x00\x00')  # mov edx, 4096
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x84','ashmem_set_ok')  # je ashmem_set_ok
+        write_errno()
+        label('ashmem_set_ok')
+        ashmem_set_marker=b'NEXUS_ASHMEM_SET_SIZE_OK\n'
+        log('ashmemsetmarker',ashmem_set_marker)
+        # ioctl(fd, ASHMEM_GET_SIZE=_IO(0x77,4)=0x40007704, &size)
+        # Verifies the ashmem driver reads back the size we just set.
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\xbe\x04\x00\x77\x40')  # mov esi, 0x40007704 (ASHMEM_GET_SIZE)
+        address(b'\x48\xba','ashmemsize')  # mov rdx, &size
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x84','ashmem_get_ok')  # je ashmem_get_ok
+        write_errno()
+        label('ashmem_get_ok')
+        # Check that the returned size is 4096
+        address(b'\x48\xbb','ashmemsize')  # r11 = &size
+        emit(b'\x8b\x7b\x00')  # mov edi, [r11] (size, low 32 bits)
+        emit(b'\x83\xff\x00\x10\x00\x00')  # cmp edi, 4096
+        branch(b'\x0f\x85','fail')  # jne fail
+        ashmem_get_marker=b'NEXUS_ASHMEM_GET_SIZE_MATCH\n'
+        log('ashmegetmarker',ashmem_get_marker)
+        # close(ashmem fd)
+        emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x85','fail')
+        binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
+        log('binderashemmarker',binder_ashmem_marker)
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
@@ -430,6 +502,17 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('bridgehello',greeting),('bridgequery',query),('bridgeanswer',answer),
                           ('bridgebyte',bytes(1)),('bridgemarker',bridge_marker)]:
             label(name);emit(body)
+    if binder_ashmem:
+        for name,data in [('binderdev',b'/dev/binder\0'),('binderversion',struct.pack('<i',0)*4),
+                          ('errnolabel',b'ERRNOHEX:'+bytes(4)),
+                          ('binderopenmarker',binder_open_marker),
+                          ('binderioctlmarker',binder_ioctl_marker),
+                          ('ashmemdev',b'/dev/ashmem\0'),('ashmemsize',struct.pack('<Q',0)),
+                          ('ashmemopenmarker',ashmem_open_marker),
+                          ('ashmemsetmarker',ashmem_set_marker),
+                          ('ashmegetmarker',ashmem_get_marker),
+                          ('binderashemmarker',binder_ashmem_marker)]:
+            label(name);emit(data)
     if expected_cpus is not None:
         label('currentcpu');emit(bytes(4))
         label('smpmarker');emit(smpmarker)
@@ -449,7 +532,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     size = 120 + len(code)
     header = struct.pack('<16sHHIQQQIHHHHHH', b'\x7fELF\x02\x01\x01'+bytes(9), 2, 62, 1,
                          entry, 64, 0, 0, 64, 56, 1, 0, 0, 0)
-    segment = struct.pack('<IIQQQQQQ', 1, 7 if disk_write is not None or display or bridge or expected_cpus is not None or gpu else 5, 0, base, base, size, size, 4096)
+    segment = struct.pack('<IIQQQQQQ', 1, 7 if disk_write is not None or display or bridge or expected_cpus is not None or gpu or binder_ashmem else 5, 0, base, base, size, size, 4096)
     return header + segment + code
 
 
@@ -462,13 +545,15 @@ def newc(name, mode, body=b'', rmajor=0, rminor=0, inode=1):
     return data + bytes(-len(data) % 4)
 
 
-def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False):
+def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False):
     return (newc('dev', 0o40755, inode=1) + newc('dev/console', 0o20600, rmajor=5, rminor=1, inode=2)
             + newc('dev/kmsg', 0o20600, rmajor=1, rminor=11, inode=3)
             + (newc('dev/ttyS1',0o20600,rmajor=4,rminor=65,inode=7) if bridge else b'')
             + (newc('dev/dri', 0o40755, inode=8) if gpu else b'')
+            + (newc('dev/binder',0o20600,rmajor=10,rminor=62,inode=9) if binder_ashmem else b'')
+            + (newc('dev/ashmem',0o20600,rmajor=10,rminor=55,inode=10) if binder_ashmem else b'')
             + (newc('mnt', 0o40755, inode=6) if filesystem else b'')
-            + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu), inode=4) + newc('TRAILER!!!', 0, inode=5))
+            + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem), inode=4) + newc('TRAILER!!!', 0, inode=5))
 
 
 if __name__ == '__main__':
