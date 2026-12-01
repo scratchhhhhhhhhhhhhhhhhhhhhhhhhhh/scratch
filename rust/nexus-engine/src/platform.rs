@@ -73,6 +73,11 @@ impl EarlyPlatform {
         if ((0x2f8..=0x2ff).contains(&io.port)||(0x3e8..=0x3ef).contains(&io.port)||(0x2e8..=0x2ef).contains(&io.port))&&io.size==1 {
             return Ok(if io.write {None} else {Some(io.input_register(0xff))});
         }
+        // Port 0x0 (motherboard system control): the Linux kernel's early
+        // real-mode setup reads this during boot. Open-bus read returns 0xFF.
+        if io.port==0x0&&!io.write {
+            return Ok(Some(io.input_register(0xff)));
+        }
         self.uart.access(io)
     }
 }
