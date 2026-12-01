@@ -498,7 +498,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
         log('inputopenmarker', input_open_marker)
         # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
+        # Retry counter in r14d: max 1000 waits before giving up.
         emit(b'\x41\x31\xed')  # xor r13d, r13d (mask = 0)
+        emit(b'\x41\x31\xf6')  # xor r14d, r14d (retry counter = 0)
         label('inputloop')
         emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
@@ -506,7 +508,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x08\x00\x00\x00')  # mov edx, 8 (sizeof input_event)
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
-        branch(b'\x0f\x8e', 'inputdone')  # jle inputdone (eax <= 0: drained/error)
+        branch(b'\x7e', 'inputwait')  # jle inputwait (eax <= 0: no events yet)
         # Read event type (u16 at offset 0 of the 8-byte input_event).
         emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
         emit(b'\x83\xfb\x01')  # cmp ecx, 1 (EV_KEY)
@@ -525,6 +527,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('inputabs')
         emit(b'\x41\x83\xcd\x04')  # or r13d, 4
         branch(b'\xe9', 'inputloop')  # jmp inputloop
+        label('inputwait')
+        emit(b'\x41\xff\xc6')  # inc r14d (retry counter)
+        emit(b'\x41\x83\xfe\x10')  # cmp r14d, 16 (max 16 waits)
+        branch(b'\x0f\x8d', 'fail')  # jge fail (counter exceeded, no events)
+        emit(b'\xf4')  # hlt — yield vCPU; engine injects events + asserts IRQ9
+        branch(b'\xe9', 'inputloop')  # jmp inputloop (retry read)
         label('inputdone')
         emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
         branch(b'\x0f\x85', 'fail')  # jne fail (missing event type)
