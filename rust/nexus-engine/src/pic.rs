@@ -82,10 +82,12 @@ impl PicPair {
         self.irq8_high=high;
     }
     /// IRQ9 line for the VirtIO-input device (slave PIC IRQ1, cascaded to master
-    /// IRQ2). Edge-triggered (no ELCR level mode). Requires the slave controller
-    /// to be initialized; delivery goes through the master cascade line.
+    /// IRQ2). Level-triggered: directly set/clear the slave IRR bit so the
+    /// interrupt can be re-asserted after the guest acknowledges it. Requires
+    /// the slave controller to be initialized; delivery goes through the
+    /// master cascade line.
     pub fn set_irq9(&mut self,high:bool) {
-        if high&&!self.irq9_high {self.slave.irr|=2;}
+        if high {self.slave.irr|=2;} else {self.slave.irr&=!2;}
         self.irq9_high=high;
     }
     fn pending_irq(&self)->Option<u8> {
