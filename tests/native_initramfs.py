@@ -393,12 +393,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x41\x89\xc4')  # r12d = binder fd
         binder_open_marker=b'NEXUS_BINDER_OPEN_OK\n'
         log('binderopenmarker',binder_open_marker)
-        # ioctl(fd, BINDER_GET_PROTOCOL_VERSION=_IO(0x66,0), &version)
+        # ioctl(fd, BINDER_GET_PROTOCOL_VERSION=_IO('b',0), &version)
         # Verifies the binder driver's ioctl handler is reachable.
-        # BINDER_GET_PROTOCOL_VERSION = _IO('b', 0) = 0x40660000
+        # BINDER_GET_PROTOCOL_VERSION = _IO('b', 0) = 0x6200
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        emit(b'\xbe\x00\x00\x66\x40')  # mov esi, 0x40660000 (BINDER_GET_PROTOCOL_VERSION)
+        emit(b'\xbe\x00\x62\x00\x00')  # mov esi, 0x6200 (BINDER_GET_PROTOCOL_VERSION)
         address(b'\x48\xba','binderversion')  # mov rdx, &version
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x84','binder_ioctl_ok')  # je binder_ioctl_ok
@@ -419,12 +419,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x41\x89\xc4')  # r12d = ashmem fd
         ashmem_open_marker=b'NEXUS_ASHMEM_OPEN_OK\n'
         log('ashmemopenmarker',ashmem_open_marker)
-        # ioctl(fd, ASHMEM_SET_SIZE=_IOW(0x77,3,size_t)=0x40770003, 4096)
-        # Sets the ashmem region size to 4KB. ASHMEM_SET_SIZE = _IOW(0x77, 3, size_t)
-        # _IOW dir=1, size=8<<16=0x80000, type=0x77, nr=3 -> 0x40770003
+        # ioctl(fd, ASHMEM_SET_SIZE=_IOW('a',3,size_t)=0x40086103, 4096)
+        # Sets the ashmem region size to 4KB. ASHMEM_SET_SIZE = _IOW('a', 3, size_t)
+        # _IOW dir=1, size=8<<16=0x80000, type='a'=0x61, nr=3 -> 0x40086103
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        emit(b'\xbe\x03\x00\x77\x40')  # mov esi, 0x40770003 (ASHMEM_SET_SIZE)
+        emit(b'\xbe\x03\x61\x08\x40')  # mov esi, 0x40086103 (ASHMEM_SET_SIZE)
         emit(b'\xba\x00\x10\x00\x00')  # mov edx, 4096
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x84','ashmem_set_ok')  # je ashmem_set_ok
@@ -432,11 +432,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('ashmem_set_ok')
         ashmem_set_marker=b'NEXUS_ASHMEM_SET_SIZE_OK\n'
         log('ashmemsetmarker',ashmem_set_marker)
-        # ioctl(fd, ASHMEM_GET_SIZE=_IO(0x77,4)=0x40007704, &size)
+        # ioctl(fd, ASHMEM_GET_SIZE=_IO('a',4)=0x6104, &size)
         # Verifies the ashmem driver reads back the size we just set.
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        emit(b'\xbe\x04\x00\x77\x40')  # mov esi, 0x40007704 (ASHMEM_GET_SIZE)
+        emit(b'\xbe\x04\x61\x00\x00')  # mov esi, 0x6104 (ASHMEM_GET_SIZE)
         address(b'\x48\xba','ashmemsize')  # mov rdx, &size
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x84','ashmem_get_ok')  # je ashmem_get_ok
