@@ -530,7 +530,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('inputwait')
         emit(b'\x41\xff\xc6')  # inc r14d (retry counter)
         emit(b'\x41\x83\xfe\x10')  # cmp r14d, 16 (max 16 waits)
-        branch(b'\x0f\x8d', 'fail')  # jge fail (counter exceeded, no events)
+        branch(b'\x0f\x8d', 'inputdone')  # jge inputdone (counter exhausted — check r13d)
         emit(b'\xf4')  # hlt — yield vCPU; engine injects events + asserts IRQ9
         branch(b'\xe9', 'inputloop')  # jmp inputloop (retry read)
         label('inputdone')

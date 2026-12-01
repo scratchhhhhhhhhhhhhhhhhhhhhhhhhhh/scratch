@@ -238,13 +238,13 @@ impl InputMmio {
                 if self.queue_sel>1||self.status_reg&FEATURES_OK==0 {return Err("Unavailable queue or features not accepted".into());}
                 if offset==0x44&&value==0 {let q=self.queue_mut();q.ready=false;q.active=None;self.pending=false;return Ok(());}
                 if self.queue().ready {
-                    if offset==0x44&&value==1 {return Ok(());}
+                    if offset==0x44&&value==1 {self.pending=true;return Ok(());}
                     return Err("Live queue cannot be reprogrammed".into());
                 }
                 let q=self.queue_mut();
                 match offset {
                     0x38=>{if value==0||value>u32::from(MAX_QUEUE_INPUT)||!value.is_power_of_two() {return Err("Invalid queue size".into());}q.size=value as u16;}
-                    0x44=>{if value>1 {return Err("QueueReady must be 0 or 1".into());}q.ready=value!=0;}
+                    0x44=>{if value>1 {return Err("QueueReady must be 0 or 1".into());}q.ready=value!=0;if q.ready {self.pending=true;}}
                     _=>{
                         let address=match offset {0x80|0x84=>&mut q.desc,0x90|0x94=>&mut q.avail,_=>&mut q.used};
                         if offset&4==0 {*address=(*address&0xffff_ffff_0000_0000)|u64::from(value);} else {*address=(*address&0xffff_ffff)|(u64::from(value)<<32);}

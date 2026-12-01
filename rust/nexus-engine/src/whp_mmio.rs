@@ -309,6 +309,18 @@ impl LiveInput {
         }
         Ok(())
     }
+
+    /// Service the input device without an MMIO exit. Called while the vCPU
+    /// is halted so the scripted backend can inject events into guest buffers
+    /// and assert IRQ9, waking the vCPU to deliver them.
+    fn service(&mut self)->Result<(),String> {
+        if self.context.device.work_pending() {
+            let ram=unsafe {std::slice::from_raw_parts_mut(self.context.ram,self.context.bytes)};
+            let mut memory=crate::guest_memory::GuestMemory::new(vec![crate::guest_memory::RamRegion{gpa:0,bytes:ram,writable:true}])?;
+            if let MmioDevice::Input(device)=&mut self.context.device {device.service(&mut memory,&mut self.backend,256)?;}
+        }
+        Ok(())
+    }
 }
 
 /// Live null device: services MMIO accesses to slots without a configured
