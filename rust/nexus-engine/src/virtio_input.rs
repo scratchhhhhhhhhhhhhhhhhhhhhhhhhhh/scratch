@@ -98,7 +98,7 @@ impl ScriptedInputBackend {
             InputEvent::new(EV_KEY,KEY_A,1),
             InputEvent::new(EV_KEY,KEY_A,0),
             InputEvent::new(EV_REL,REL_X,10),
-            InputEvent::new(EV_REL,REL_Y,u32::try_from(i32::from(-5i32)).unwrap_or(0)),
+            InputEvent::new(EV_REL,REL_Y,u32::try_from(-5i32).unwrap_or(0)),
             InputEvent::new(EV_ABS,ABS_MT_SLOT,0),
             InputEvent::new(EV_ABS,ABS_MT_TRACKING_ID,1),
             InputEvent::new(EV_ABS,ABS_MT_POSITION_X,100),

@@ -9,7 +9,7 @@
 //! bytes (string/bitmap/absinfo/devids) from the union at offset 0x108. This
 //! requires byte-level (1/2/4-byte) config access, unlike the GPU's aligned
 //! 32-bit scanout geometry.
-use crate::{guest_memory::GuestMemory,virtio_input::{self,Completion,InputBackend,InputEvent,OFFERED,KEY_A,KEY_F1,KEY_LEFTCTRL,service_events,service_status},virtqueue::{SplitQueue,MAX_QUEUE}};
+use crate::{guest_memory::GuestMemory,virtio_input::{self,KEY_A,KEY_F1,KEY_LEFTCTRL,service_events,service_status},virtqueue::{SplitQueue,MAX_QUEUE}};
 const MAX_QUEUE_INPUT:u16=MAX_QUEUE;
 
 const ACK:u32=1;
@@ -128,11 +128,11 @@ impl InputMmio {
             }
             virtio_input::CFG_ABS_INFO=>{
                 // struct virtio_input_absinfo: min(u32), max(u32), fuzz(u32), flat(u32), res(u32)
-                let (min,max)=(match subsel as u16 {
+                let (min,max)=match subsel as u16 {
                     virtio_input::ABS_MT_SLOT=>(0u32,7u32),
                     virtio_input::ABS_MT_TRACKING_ID=>(0u32,0x7fff_ffff),
                     _=>(0u32,32767u32),
-                });
+                };
                 let vals=[min,max,0u32,0u32,0u32];
                 for (i,v) in vals.iter().enumerate() {
                     self.config_response[i*4..i*4+4].copy_from_slice(&v.to_le_bytes());
