@@ -622,12 +622,15 @@ def newc(name, mode, body=b'', rmajor=0, rminor=0, inode=1):
 
 
 def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False):
+    # NOTE: binder/ashmem device nodes are NOT created statically here. The
+    # kernel's boot-time devtmpfs creates them with the correct major/minor
+    # when the binder/ashmem drivers register. Static nodes with wrong
+    # minor numbers would overwrite the devtmpfs nodes and cause open()
+    # to fail with -ENODEV.
     return (newc('dev', 0o40755, inode=1) + newc('dev/console', 0o20600, rmajor=5, rminor=1, inode=2)
             + newc('dev/kmsg', 0o20600, rmajor=1, rminor=11, inode=3)
             + (newc('dev/ttyS1',0o20600,rmajor=4,rminor=65,inode=7) if bridge else b'')
             + (newc('dev/dri', 0o40755, inode=8) if gpu else b'')
-            + (newc('dev/binder',0o20600,rmajor=10,rminor=62,inode=9) if binder_ashmem else b'')
-            + (newc('dev/ashmem',0o20600,rmajor=10,rminor=55,inode=10) if binder_ashmem else b'')
             + (newc('mnt', 0o40755, inode=6) if filesystem else b'')
             + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem), inode=4) + newc('TRAILER!!!', 0, inode=5))
 
