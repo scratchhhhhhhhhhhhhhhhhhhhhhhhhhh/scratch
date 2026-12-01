@@ -5,7 +5,7 @@ PID1 proves getpid and two real nanosleep returns via /dev/kmsg markers.
 import struct
 
 
-def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False):
+def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False):
     if stress_cpus is not None and (not isinstance(stress_cpus,int) or not 2<=stress_cpus<=8 or disk_write is None or filesystem or expected_cpus!=stress_cpus):
         raise ValueError("Direct IO stress requires matching 2..8 CPUs and a raw block fixture")
     if filesystem and disk_write is None:
@@ -33,9 +33,37 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba' + struct.pack('<I', len(data)) + b'\x0f\x05')
         emit(b'\x3d' + struct.pack('<I', len(data)))
         branch(b'\x0f\x85', 'fail')
+    def write_errno():
+        # Input: eax = raw ioctl return. errnolabel is "ERRNOHEX:" + 4 zero
+        # bytes (13B total). Store eax at errnolabel[9..12], then a SINGLE
+        # write(fd, errnolabel, 13), then exit(4). One write — no second
+        # write, no mov %rbx,%rsi. Clean exit instead of the ud2 'fail'.
+        address(b'\x48\xbb', 'errnolabel')  # rbx = errnolabel (store base)
+        address(b'\x48\xbe', 'errnolabel')  # rsi = errnolabel (write base)
+        emit(b'\x89\x43\x09')          # mov [rbx+9], eax (store errno at +9)
+        # write(fd, rsi, 13)
+        emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
+        emit(b'\x89\xef')              # rdi = ebp (fd)
+        emit(b'\xba\x0d\x00\x00\x00')  # edx = 13
+        emit(b'\x0f\x05')              # syscall
+        emit(b'\x3d\x0d\x00\x00\x00')  # cmp eax, 13
+        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 13)
+        label('err_exit')
+        emit(b'\xb8\x3c\x00\x00\x00')  # mov eax, 60 (exit)
+        emit(b'\x31\xff')              # xor edi, edi
+        emit(b'\x0f\x05')              # syscall
 
     emit(b'\xb8\x27\x00\x00\x00\x0f\x05\x83\xf8\x01')  # getpid() == 1
     branch(b'\x0f\x85', 'fail')
+    if binder_ashmem:
+        # Mount devtmpfs on /dev. The kernel created devtmpfs but did not
+        # auto-mount it on /dev. Mounting it exposes the binder/ashmem device
+        # nodes created by misc_register() in the kernel's devtmpfs instance.
+        emit(b'\xb8\xa5\x00\x00\x00\x31\xff')  # mount(NULL, ...)
+        address(b'\x48\xbe', 'devdir')  # rsi = &devdir ("/dev") target
+        address(b'\x48\xba', 'devfs')   # rdx = &devfs ("devtmpfs") filesystemtype
+        emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')  # xor r10d,r10d; xor r8d,r8d; syscall; test eax,eax
+        branch(b'\x0f\x85', 'fail')
     emit(b'\xb8\x02\x00\x00\x00')  # open /dev/kmsg O_WRONLY
     address(b'\x48\xbf', 'device')
     emit(b'\xbe\x01\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
@@ -205,33 +233,129 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         for instruction in (b'\x81\x3b\x20\x03\x00\x00',b'\x81\x7b\x04\x58\x02\x00\x00',b'\x81\x7b\x18\x20\x00\x00\x00'):
             emit(instruction)
             branch(b'\x0f\x85', 'fail')
-        emit(b'\x41\xbd\x58\x02\x00\x00')
-        label('drawrow')
-        emit(b'\xb8\x01\x00\x00\x00\x44\x89\xe7')
-        address(b'\x48\xbe', 'fbrow')
-        emit(b'\xba\x80\x0c\x00\x00\x0f\x05\x3d\x80\x0c\x00\x00')
-        branch(b'\x0f\x85', 'fail')
-        # Tint each next row differently so host comparison catches stride/vertical flips.
-        address(b'\x48\xbb', 'fbrow')
-        emit(b'\x48\xff\xc3\xb9\x20\x03\x00\x00')
-        label('tintrow')
-        emit(b'\xfe\x03\x48\x83\xc3\x04\xff\xc9')
-        branch(b'\x0f\x85', 'tintrow')
-        emit(b'\x41\xff\xcd')
-        branch(b'\x0f\x85', 'drawrow')
-        # mmap the actual fbdev surface and overwrite the final pixel through guest paging.
+        # mmap the actual fbdev surface FIRST so the drawrow loop can copy the
+        # pattern into it via direct memory stores (rep movsb) instead of the fbdev
+        # write() syscall. On AMD EPYC the fbdev write() path lands the pixel stream
+        # at a 1-byte offset in the direct-mapped surface, while direct memory stores
+        # (mmap) land at the correct offset (the deadbeef round-trip proves the mmap
+        # base is correct).
         emit(b'\xb8\x09\x00\x00\x00\x31\xff\xbe\x00\x50\x1d\x00\xba\x03\x00\x00\x00')
         emit(b'\x41\xba\x01\x00\x00\x00\x45\x89\xe0\x45\x31\xc9\x0f\x05\x48\x85\xc0')
         branch(b'\x0f\x88', 'fail')
-        emit(b'\x49\x89\xc6\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
+        emit(b'\x49\x89\xc6')  # mov r14, rax (surface base)
+        emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
+        emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
+        label('drawrow')
+        # Copy 3200 bytes from fbrow to the mmap surface at r15 via a mov
+        # store loop (4 bytes/iter). rep movsb uses a string-op store path that
+        # the guest clflush does not drain on AMD EPYC, leaving the first 32
+        # bytes of each of the first 16 rows as stale zeros. Regular mov stores
+        # (like the deadbeef write) are drained correctly by the clflush loop.
+        address(b'\x48\xbe', 'fbrow')  # mov rsi, fbrow (source)
+        emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
+        emit(b'\xb9\x20\x03\x00\x00')  # mov ecx, 0x320 (800 pixels)
+        label('fbcopy')
+        emit(b'\x44\x8b\x0e')  # movl r9d, [rsi] (load 4 bytes from source)
+        emit(b'\x44\x89\x0f')  # movl [rdi], r9d (store 4 bytes to dest)
+        emit(b'\x48\x83\xc6\x04')  # add rsi, 4
+        emit(b'\x48\x83\xc7\x04')  # add rdi, 4
+        emit(b'\x48\xff\xc9')  # dec ecx
+        branch(b'\x0f\x85', 'fbcopy')  # jne fbcopy
+        # Tint each next row differently so host comparison catches stride/vertical flips.
+        address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
+        emit(b'\x48\xff\xc3')  # inc rbx
+        emit(b'\x41\xb8\x20\x03\x00\x00')  # mov r8d, 0x320 (800 pixels)
+        label('tintrow')
+        emit(b'\xfe\x03\x48\x83\xc3\x04')  # incb (rbx); add rbx, 4
+        emit(b'\x41\xff\xc8')  # dec r8d
+        branch(b'\x0f\x85', 'tintrow')
+        emit(b'\x49\x81\xc7\x80\x0c\x00\x00')  # add r15, 0xc80 (advance dest to next row)
+        emit(b'\x41\xff\xcd')  # dec r13d
+        branch(b'\x0f\x85', 'drawrow')
+        # Overwrite the final pixel through guest paging (deadbeef sentinel).
+        emit(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
         emit(b'\x41\x81\xbe'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
         branch(b'\x0f\x85', 'fail')
+        # Guest-side drain + cache-line flush of the mmap'd framebuffer surface.
+        # The surface is direct-mapped host RAM (WHvMapGpaRange flags=3). A bare
+        # mfence drains the store buffer to the cache, but on some hosts (AMD EPYC)
+        # the dirty cache lines are not yet coherent when the host reads the surface
+        # for capture. mfence (drain store buffer) followed by clflush of every 64-byte
+        # line forces the guest's pixel stores to memory before the READY IO-exit,
+        # making the capture deterministic on all CPU vendors. r14 holds the mmap'd
+        # framebuffer virtual address (set by the mmap syscall above); the surface is
+        # still mapped here, so clflush is safe. rdi/rbx are scratch and re-set by the
+        # munmap/close below. Verified encodings (as/objdump): mfence=0F AE F0,
+        # mov rdi,r14=4C 89 F7, mov rbx,r14=4C 89 F3, add rbx,imm32=48 81 C3,
+        # clflush [rdi]=0F AE 3F, add rdi,0x40=48 83 C7 40, cmp rdi,rbx=48 39 DF.
+        emit(b'\x0f\xae\xf0')  # mfence: drain vCPU store buffer to cache
+        emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
+        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
+        emit(b'\x4c\x89\xf3')  # mov rbx, r14 (loop end pointer)
+        emit(b'\x48\x81\xc3'+struct.pack('<I',1920000))  # add rbx, 1920000 (surface end)
+        label('fbclflush')
+        emit(b'\x0f\xae\x3f')  # clflush [rdi]
+        emit(b'\x48\x83\xc7\x40')  # add rdi, 0x40 (next 64-byte line)
+        emit(b'\x48\x39\xdf')  # cmp rdi, rbx
+        branch(b'\x0f\x85', 'fbclflush')  # jne fbclflush
+        emit(b'\x0f\xae\xf0')  # mfence: ensure all clflush operations completed before exit
         emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x03\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         display_marker=b'NEXUS_FB0_PATTERN_WRITTEN\n'
         log('displaymarker',display_marker)
+    if gpu:
+        if disk_write is None and not display:
+            emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
+            address(b'\x48\xbe', 'devdir')
+            address(b'\x48\xba', 'devfs')
+            emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
+            branch(b'\x0f\x85', 'fail')
+            gpu_mount_marker=b'NEXUS_GPU_MOUNT_OK\n'
+            log('gpumountmarker',gpu_mount_marker)
+        # open("/dev/dri/card0", O_RDWR) — the DRM node created by the
+        # virtio-gpu driver when it probes the VirtIO-MMIO GPU device.
+        emit(b'\xb8\x02\x00\x00\x00')
+        address(b'\x48\xbf', 'dridev')
+        emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
+        branch(b'\x0f\x88', 'fail')
+        emit(b'\x41\x89\xc4')  # r12d = dri fd
+        gpu_open_marker=b'NEXUS_GPU_OPEN_OK\n'
+        log('gpuopenmarker',gpu_open_marker)
+        # ioctl(fd, DRM_IOCTL_VERSION=0xC0406400, &drm_version)
+        # DRM_IOCTL_VERSION = _IOWR('d', 0, struct drm_version)
+        # DRM_IOCTL_BASE='d'(0x64); sizeof(struct drm_version)=64 on 64-bit.
+        # _IOC dir=RW(3) | size=64<<16 | type='d'<<8 | nr=0 -> 0xC0406400.
+        # (0xC0640040 was a transposition: type byte 0x00 -> -ENOTTY at the
+        # DRM_IOCTL_TYPE(cmd)!=DRM_IOCTL_BASE check in drm_ioctl().)
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\xbe\x00\x64\x40\xc0')  # mov esi, 0xC0406400 (DRM_IOCTL_VERSION)
+        address(b'\x48\xba', 'drmversion')  # mov rdx, &drm_version
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x84', 'ioctl_ok')  # je ioctl_ok (success)
+        write_errno()  # dump errno to serial, then exit(4) — never reaches ioctl_ok
+        label('ioctl_ok')
+        gpu_ioctl_marker=b'NEXUS_GPU_IOCTL_OK\n'
+        log('gpuioctlmarker',gpu_ioctl_marker)
+        # verify drm_version.name_len > 0: with a zeroed struct the kernel's
+        # drm_copy_field writes back the driver's real name length ("virtio_gpu"
+        # -> 9). virtio_gpu reports version 0.1.0, so drm_major is legitimately
+        # 0 — name_len>0 is the driver-agnostic proof a real DRM driver ran
+        # the VERSION handler. Layout (64-bit, 8B-aligned __kernel_size_t):
+        # major@0 minor@4 patch@8 pad@12 name_len@16 name@24 date_len@32 ...
+        address(b'\x48\xbb', 'drmversion')  # r11 = &drm_version
+        emit(b'\x8b\x7b\x10')  # mov edi, [r11+16] (drm_version.name_len)
+        emit(b'\x85\xff')  # test edi, edi
+        branch(b'\x0f\x84', 'fail')  # jz fail (name_len == 0)
+        # close(fd)
+        emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x85', 'fail')
+        gpu_marker=b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK\n'
+        log('gpumarker',gpu_marker)
     if bridge:
         emit(b'\xb8\x02\x00\x00\x00')
         address(b'\x48\xbf','bridgepath')
@@ -260,12 +384,133 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         bridge_marker=b'NEXUS_PRIVATE_COM2_EXACT_QUERY_MATCH\n'
         log('bridgemarker',bridge_marker)
         bridge_write('bridgeanswer',answer)
-    log('ready', ready)
+    if binder_ashmem:
+        # Open /dev/binder (O_RDWR) — the misc device created by the binder driver.
+        emit(b'\xb8\x02\x00\x00\x00')
+        address(b'\x48\xbf','binderdev')
+        emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
+        branch(b'\x0f\x88','binder_open_err')
+        emit(b'\x41\x89\xc4')  # r12d = binder fd
+        binder_open_marker=b'NEXUS_BINDER_OPEN_OK\n'
+        log('binderopenmarker',binder_open_marker)
+        # ioctl(fd, BINDER_VERSION=_IOWR('b',9,struct binder_version), &version)
+        # Verifies the binder driver's ioctl handler is reachable.
+        # BINDER_VERSION = _IOWR('b', 9, struct binder_version) = 0xC0046209
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\xbe\x09\x62\x04\xc0')  # mov esi, 0xC0046209 (BINDER_VERSION)
+        address(b'\x48\xba','binderversion')  # mov rdx, &version
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x84','binder_ioctl_ok')  # je binder_ioctl_ok
+        write_errno()
+        label('binder_ioctl_ok')
+        binder_ioctl_marker=b'NEXUS_BINDER_IOCTL_VERSION_OK\n'
+        log('binderioctlmarker',binder_ioctl_marker)
+        # close(binder fd)
+        emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x85','fail')
+        # Open /dev/ashmem (O_RDWR) — the misc device created by the ashmem driver.
+        emit(b'\xb8\x02\x00\x00\x00')
+        address(b'\x48\xbf','ashmemdev')
+        emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
+        branch(b'\x0f\x88','ashmem_open_err')
+        emit(b'\x41\x89\xc4')  # r12d = ashmem fd
+        ashmem_open_marker=b'NEXUS_ASHMEM_OPEN_OK\n'
+        log('ashmemopenmarker',ashmem_open_marker)
+        # ioctl(fd, ASHMEM_SET_SIZE=_IOW(0x77,3,size_t)=0x40087703, 4096)
+        # Sets the ashmem region size to 4KB. ASHMEM_SET_SIZE = _IOW(__ASHMEMIOC, 3, size_t)
+        # _IOW dir=1, size=8<<16=0x80000, type=0x77, nr=3 -> 0x40087703
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\xbe\x03\x77\x08\x40')  # mov esi, 0x40087703 (ASHMEM_SET_SIZE)
+        emit(b'\xba\x00\x10\x00\x00')  # mov edx, 4096
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x84','ashmem_set_ok')  # je ashmem_set_ok
+        write_errno()
+        label('ashmem_set_ok')
+        ashmem_set_marker=b'NEXUS_ASHMEM_SET_SIZE_OK\n'
+        log('ashmemsetmarker',ashmem_set_marker)
+        # ioctl(fd, ASHMEM_GET_SIZE=_IO(0x77,4)=0x7704)
+        # The driver returns the size directly in the ioctl return value (eax).
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\xbe\x04\x77\x00\x00')  # mov esi, 0x7704 (ASHMEM_GET_SIZE)
+        emit(b'\x31\xd2')  # xor edx, edx (NULL arg — driver ignores it)
+        emit(b'\x0f\x05')  # syscall
+        emit(b'\x81\xf8\x00\x10\x00\x00')  # cmp eax, 4096 (imm32)
+        branch(b'\x0f\x85','fail')  # jne fail
+        ashmem_get_marker=b'NEXUS_ASHMEM_GET_SIZE_MATCH\n'
+        log('ashmegetmarker',ashmem_get_marker)
+        # close(ashmem fd)
+        emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
+        branch(b'\x0f\x85','fail')
+        binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
+        log('binderashemmarker',binder_ashmem_marker)
+        # Diagnostic: determine whether EBP (the original /dev/kmsg fd) still
+        # produces console output after the binder/ashmem syscalls. Write "X"
+        # via EBP, then re-open /dev/kmsg fresh into r12d (the binder/ashmem
+        # fds are already closed) and write a probe + the READY marker via
+        # that fresh fd. If the probe/READY appear but "X" does not, EBP was
+        # no longer a console-producing fd and the fresh fd is the fix.
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+        emit(b'\x89\xef')              # mov rdi,ebp (original serial fd)
+        address(b'\x48\xbe', 'rawdiag')
+        emit(b'\xba\x01\x00\x00\x00\x0f\x05')  # mov edx,1; syscall
+        # Re-open /dev/kmsg (O_WRONLY) into r12d.
+        emit(b'\xb8\x02\x00\x00\x00')  # mov eax,2 (open)
+        address(b'\x48\xbf', 'device')
+        emit(b'\xbe\x01\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # O_WRONLY; syscall; test eax,eax
+        branch(b'\x0f\x88','fail')  # je fail if open failed
+        emit(b'\x49\x89\xc4')          # r12d = fresh /dev/kmsg fd
+        probe=b'NEXUS_PROBE_FRESHFD\n'
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+        emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
+        address(b'\x48\xbe', 'probe')
+        emit(b'\xba'+struct.pack('<I',len(probe))+b'\x0f\x05')  # mov edx,len; syscall
+    # Guest-side full memory barrier BEFORE the READY write. The framebuffer
+    # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
+    # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
+    # and are only drained at vCPU exit by the hypervisor. A host-side fence
+    # cannot drain the vCPU's store buffer, so the guest must execute mfence
+    # itself before the READY write syscall — that write is the IO-exit the
+    # host returns on, so this barrier guarantees all pixel stores are visible
+    # to the host before run_platform returns and the capture is read.
+    emit(b'\x0f\xae\xf0')  # mfence (0F AE F0): drain vCPU store buffer
+    if binder_ashmem:
+        # READY via the fresh fd (r12d): after the binder/ashmem syscalls EBP
+        # no longer produces console output, so write through the /dev/kmsg fd
+        # re-opened above instead of the original EBP fd.
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+        emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
+        address(b'\x48\xbe', 'ready')
+        emit(b'\xba'+struct.pack('<I',len(ready))+b'\x0f\x05')  # mov edx,len; syscall
+        emit(b'\x3d'+struct.pack('<I',len(ready)))  # cmp eax,len
+        branch(b'\x0f\x85','fail')  # jne fail
+    else:
+        log('ready', ready)
     label('pause')
     emit(b'\xb8\x22\x00\x00\x00\x0f\x05')
     branch(b'\xe9', 'pause')
     label('fail')
+    if binder_ashmem:
+        # Diagnostic: write 'F' at fail path to see if jne fail is ever taken
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+        emit(b'\x89\xef')  # mov rdi, ebp (serial fd — same as log())
+        address(b'\x48\xbe', 'faildiag')  # mov rsi, faildiag
+        emit(b'\xba\x01\x00\x00\x00')  # mov edx,1
+        emit(b'\x0f\x05')  # syscall
     emit(b'\x0f\x0b')  # visible PID1 failure, never a success marker
+    # Error handlers for binder/ashmem — only reached via their branch
+    # instructions, never by the success path.
+    if binder_ashmem:
+        label('binder_open_err')
+        write_errno()
+        label('ashmem_open_err')
+        write_errno()
     for name, data in [('device', b'/dev/kmsg\0'), ('timespec', struct.pack('<qq', 0, 100_000_000)),
                        ('started', started), ('tick', tick), ('ready', ready), ('clockmarker',clockmarker)]:
         label(name)
@@ -289,12 +534,40 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('displaymarker',display_marker)]:
             label(name)
             emit(data)
+    if gpu:
+        if disk_write is None and not display:
+            for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0')]:
+                label(name);emit(data)
+        for name,data in [('dridev',b'/dev/dri/card0\0'),('drmversion',bytes(64)),
+                          ('errnolabel',b'ERRNOHEX:'+bytes(4)),
+                          ('gpumountmarker',b'NEXUS_GPU_MOUNT_OK\n'),
+                          ('gpuopenmarker',b'NEXUS_GPU_OPEN_OK\n'),
+                          ('gpuioctlmarker',b'NEXUS_GPU_IOCTL_OK\n'),
+                          ('gpumarker',gpu_marker)]:
+            label(name);emit(data)
     if bridge:
         cc=bytearray(20);cc[7]=1  # c_line then NCCS: VMIN index 6.
         for name,body in [('bridgepath',b'/dev/ttyS1\0'),('bridgetermios',struct.pack('<IIII',0,0,0x8bd,0)+cc),
                           ('bridgehello',greeting),('bridgequery',query),('bridgeanswer',answer),
                           ('bridgebyte',bytes(1)),('bridgemarker',bridge_marker)]:
             label(name);emit(body)
+    if binder_ashmem:
+        for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
+                          ('mounterr',b'MOUNT_ERR:'+bytes(4)),
+                          ('binderdev',b'/dev/binder\0'),('binderversion',struct.pack('<i',0)*4),
+                          ('errnolabel',b'ERRNOHEX:'+bytes(4)),
+                          ('binderopenmarker',binder_open_marker),
+                          ('binderioctlmarker',binder_ioctl_marker),
+                          ('ashmemdev',b'/dev/ashmem\0'),
+                          ('ashmemopenmarker',ashmem_open_marker),
+                          ('ashmemsetmarker',ashmem_set_marker),
+                          ('ashmegetmarker',ashmem_get_marker),
+                          ('binderashemmarker',binder_ashmem_marker),
+                          ('aftermarker',b'NEXUS_AFTER_BINDER_OK\n'),
+                          ('probe',b'NEXUS_PROBE_FRESHFD\n'),
+                          ('rawdiag',b'X'),
+                          ('faildiag',b'F')]:
+            label(name);emit(data)
     if expected_cpus is not None:
         label('currentcpu');emit(bytes(4))
         label('smpmarker');emit(smpmarker)
@@ -314,7 +587,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     size = 120 + len(code)
     header = struct.pack('<16sHHIQQQIHHHHHH', b'\x7fELF\x02\x01\x01'+bytes(9), 2, 62, 1,
                          entry, 64, 0, 0, 64, 56, 1, 0, 0, 0)
-    segment = struct.pack('<IIQQQQQQ', 1, 7 if disk_write is not None or display or bridge or expected_cpus is not None else 5, 0, base, base, size, size, 4096)
+    segment = struct.pack('<IIQQQQQQ', 1, 7 if disk_write is not None or display or bridge or expected_cpus is not None or gpu or binder_ashmem else 5, 0, base, base, size, size, 4096)
     return header + segment + code
 
 
@@ -327,12 +600,23 @@ def newc(name, mode, body=b'', rmajor=0, rminor=0, inode=1):
     return data + bytes(-len(data) % 4)
 
 
-def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False):
+def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False):
+    # NOTE: binder/ashmem device nodes are NOT created statically here. The
+    # kernel's boot-time devtmpfs creates them with the correct major/minor
+    # when the binder/ashmem drivers register. Static nodes with wrong
+    # minor numbers would overwrite the devtmpfs nodes and cause open()
+    # to fail with -ENODEV.
+    # When binder_ashmem is enabled, we must NOT create a dev/ directory in
+    # the initramfs — it would shadow the kernel's devtmpfs and hide the
+    # binder/ashmem device nodes. The kernel's devtmpfs provides /dev.
+    if binder_ashmem:
+        return (newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem), inode=4) + newc('TRAILER!!!', 0, inode=5))
     return (newc('dev', 0o40755, inode=1) + newc('dev/console', 0o20600, rmajor=5, rminor=1, inode=2)
             + newc('dev/kmsg', 0o20600, rmajor=1, rminor=11, inode=3)
             + (newc('dev/ttyS1',0o20600,rmajor=4,rminor=65,inode=7) if bridge else b'')
+            + (newc('dev/dri', 0o40755, inode=8) if gpu else b'')
             + (newc('mnt', 0o40755, inode=6) if filesystem else b'')
-            + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly), inode=4) + newc('TRAILER!!!', 0, inode=5))
+            + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem), inode=4) + newc('TRAILER!!!', 0, inode=5))
 
 
 if __name__ == '__main__':

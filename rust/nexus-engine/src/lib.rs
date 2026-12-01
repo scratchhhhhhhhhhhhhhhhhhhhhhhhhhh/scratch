@@ -6,9 +6,18 @@ pub mod overlay;
 pub mod guest_memory;
 pub mod virtqueue;
 pub mod virtio_block;
+pub mod virtio_net;
+pub mod virtio_net_mmio;
+pub mod virtio_audio;
+pub mod virtio_audio_mmio;
 pub mod virtio_mmio;
+pub mod virtio_gpu;
+pub mod virtio_gpu_mmio;
 #[cfg(test)]
 mod virtio_mmio_tests;
+pub mod gpio;
+pub mod i2c;
+pub mod spi;
 pub mod kernel;
 pub mod framebuffer;
 pub mod uart;
@@ -22,6 +31,7 @@ pub mod timing;
 pub mod cpu;
 pub mod boot;
 pub mod io;
+pub mod i8042;
 pub mod whp;
 
 #[cfg(all(windows,not(target_arch="x86_64")))]

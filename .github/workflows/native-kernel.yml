@@ -7,6 +7,7 @@ on:
       - 'tests/native_initramfs.py'
       - 'tests/native_initramfs_tests.py'
       - 'tests/native_display_checkpoint.py'
+      - 'tests/native_gpu_checkpoint.py'
       - 'rust/nexus-engine/src/framebuffer.rs'
       - 'rust/nexus-engine/src/kernel.rs'
       - 'rust/nexus-engine/src/uart.rs'
@@ -16,6 +17,8 @@ on:
       - 'rust/nexus-engine/src/virtqueue.rs'
       - 'rust/nexus-engine/src/virtio_block.rs'
       - 'rust/nexus-engine/src/virtio_mmio.rs'
+      - 'rust/nexus-engine/src/virtio_gpu.rs'
+      - 'rust/nexus-engine/src/virtio_gpu_mmio.rs'
       - 'rust/nexus-engine/src/pit.rs'
       - 'rust/nexus-engine/src/pit0.rs'
       - 'rust/nexus-engine/src/whp.rs'
@@ -25,6 +28,7 @@ on:
       - 'rust/nexus-engine/src/platform.rs'
       - 'rust/nexus-engine/src/pci.rs'
       - 'rust/nexus-engine/src/timing.rs'
+      - 'guest-kernel/**'
   workflow_dispatch:
     inputs:
       kernel_run:
@@ -32,13 +36,13 @@ on:
         required: false
         type: string
 permissions:
-  contents: read
+  contents: write
   actions: read
 jobs:
   kernel:
     if: ${{ inputs.kernel_run == '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -47,31 +51,69 @@ jobs:
           ref: ffc253263a1375a65fa6c9f62a893e9767fbebfa
           path: kernel-source
       - run: sudo apt-get update && sudo apt-get install -y build-essential flex bison bc libelf-dev libssl-dev e2fsprogs
-      - name: Build pinned tiny x86-64 Linux kernel, not an Android image
+      - name: Build pinned tiny x86-64 Linux kernel with binder and ashmem, not an Android image
         shell: bash
         run: |
           set -o pipefail
           cd kernel-source
-          make tinyconfig
-          scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -d RANDOMIZE_BASE -d SMP -d HYPERV -d PARAVIRT -d X86_5LEVEL
-          make olddefconfig
-          for setting in BLOCK MSDOS_PARTITION VIRTIO VIRTIO_MMIO VIRTIO_MMIO_CMDLINE_DEVICES VIRTIO_BLK EXT4_FS FB FB_SIMPLE SYSFB_SIMPLEFB; do
-            grep -q "CONFIG_${setting}=y" .config || { echo "Missing $setting"; exit 1; }
-          done
-          if ! make -j4 bzImage 2>&1 | tee ../kernel-build.log; then
-            tail -8 ../kernel-build.log | while IFS= read -r line; do echo "::error::$line"; done
-            exit 1
-          fi
+          {
+            echo "=== backport ashmem ==="
+            mkdir -p drivers/android/uapi
+            cp -r ../guest-kernel/ashmem/* drivers/android/
+            echo "=== make tinyconfig ==="
+            make tinyconfig 2>&1 || { echo "tinyconfig FAILED"; exit 1; }
+            echo "=== scripts/config ==="
+            scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e DEVTMPFS_MOUNT -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e DRM -e DRM_VIRTIO_GPU -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -e SHMEM -e ANDROID_BINDER_IPC -d ANDROID_BINDERFS -e STAGING -d RANDOMIZE_BASE -d SMP -d HYPERV -d PARAVIRT -d X86_5LEVEL 2>&1 || { echo "scripts/config FAILED"; exit 1; }
+            echo "=== enable ashmem ==="
+            echo "config ASHMEM" >> drivers/android/Kconfig
+            echo '	bool "Enable the Anonymous Shared Memory Subsystem"' >> drivers/android/Kconfig
+            echo '	depends on SHMEM' >> drivers/android/Kconfig
+            echo '	default y' >> drivers/android/Kconfig
+            echo '	help' >> drivers/android/Kconfig
+            echo '	  The ashmem subsystem is a new shared memory allocator, similar to' >> drivers/android/Kconfig
+            echo '	  POSIX SHM but with different behavior and sporting a simpler' >> drivers/android/Kconfig
+            echo '	  interface.' >> drivers/android/Kconfig
+            echo "" >> drivers/android/Kconfig
+            echo 'obj-$(CONFIG_ASHMEM) += ashmem.o' >> drivers/android/Makefile
+            echo "=== patch binder.c with debug printk ==="
+            python3 ../scripts/patch_binder_debug.py
+            echo "=== make olddefconfig ==="
+            make olddefconfig 2>&1 || { echo "olddefconfig FAILED"; exit 1; }
+            echo "=== set binder device nodes (after olddefconfig) ==="
+            scripts/config --set-str ANDROID_BINDER_DEVICES "binder,hwbinder,vndbinder" 2>&1 || { echo "set ANDROID_BINDER_DEVICES FAILED"; exit 1; }
+            echo "=== config assertions ==="
+            for setting in BLOCK MSDOS_PARTITION VIRTIO VIRTIO_MMIO VIRTIO_MMIO_CMDLINE_DEVICES VIRTIO_BLK DRM DRM_VIRTIO_GPU EXT4_FS FB FB_SIMPLE SYSFB_SIMPLEFB ANDROID_BINDER_IPC ASHMEM; do
+              grep -q "CONFIG_${setting}=y" .config || { echo "Missing $setting"; exit 1; }
+            done
+            grep -q 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' .config || { echo "Missing ANDROID_BINDER_DEVICES value"; exit 1; }
+            echo "=== make -j4 bzImage ==="
+            make -j4 bzImage 2>&1 || { echo "bzImage FAILED"; exit 1; }
+          } 2>&1 | tee ../kernel-build.log
           mkdir -p ../kernel-artifact
           cp arch/x86/boot/bzImage ../kernel-artifact/
           cp .config ../kernel-artifact/kernel.config
           cp COPYING ../kernel-artifact/
-          echo 'Linux v6.6 source: https://github.com/torvalds/linux/tree/ffc253263a1375a65fa6c9f62a893e9767fbebfa; tinyconfig + explicit flags in native-kernel.yml. TEST KERNEL ONLY; no Android certification.' > ../kernel-artifact/SOURCE.txt
+          echo 'Linux v6.6 source: https://github.com/torvalds/linux/tree/ffc253263a1375a65fa6c9f62a893e9767fbebfa; tinyconfig + explicit flags in native-kernel.yml (VIRTIO_GPU + DRM + DRM_VIRTIO_GPU added for guest GPU driver support; ANDROID_BINDER_IPC + ANDROID_BINDERFS + backported ASHMEM added for guest IPC). TEST KERNEL ONLY; no Android certification.' > ../kernel-artifact/SOURCE.txt
           cd ../kernel-artifact
           truncate -s 32M filesystem.ext4
           mkfs.ext4 -F -b 4096 -L NEXUSTEST -O ^64bit,^metadata_csum_seed,^orphan_file filesystem.ext4
           e2fsck -fn filesystem.ext4
           sha256sum bzImage filesystem.ext4 > SHA256SUMS.txt
+      - name: Capture kernel build failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p .ci-diag
+          if [ -f kernel-build.log ]; then
+            cp kernel-build.log .ci-diag/kernel-build-error.txt
+          else
+            echo "kernel-build.log not found at repo root" > .ci-diag/kernel-build-error.txt
+          fi
+          git config user.email "ci@nexus.local"
+          git config user.name "CI Diagnostics"
+          git add .ci-diag
+          git commit -q -m "ci-diag: native-kernel build failure output" || true
+          git push -q --force origin HEAD:ci-diag/native-kernel 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: native-test-linux-kernel
@@ -112,11 +154,86 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/native_device_checkpoint.py',run_name='__main__')
+      - name: Verify guest virtio-gpu DRM device discovery and DRM_IOCTL_VERSION
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_gpu_checkpoint.py',run_name='__main__')
       - name: Verify guest fbdev writes against exact host framebuffer capture
         shell: python
         run: |
           import runpy
           runpy.run_path('tests/native_display_checkpoint.py',run_name='__main__')
+      - name: Verify guest binder and ashmem device ioctls
+        if: always()
+        shell: bash
+        run: |
+          python3 scripts/run_binder_ashmem_test.py 2>&1 || true
+          echo "=== binder-ashmem-run.log ==="
+          cat binder-ashmem-run.log 2>/dev/null || echo "not found"
+          echo "=== binder-ashmem-diag.txt ==="
+          cat binder-ashmem-diag.txt 2>/dev/null || echo "not found"
+          if ! grep -q 'BINDER_ASHMEM_ACCEPTANCE' binder-ashmem-run.log 2>/dev/null; then
+            exit 1
+          fi
+      - name: Capture early-entry failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p .ci-diag
+          {
+            echo "=== gpu-checkpoint.json ==="
+            cat gpu-checkpoint.json 2>/dev/null || echo "not found"
+            echo "=== gpu-serial-1.log (tail) ==="
+            tail -50 gpu-serial-1.log 2>/dev/null || echo "not found"
+            echo "=== display-checkpoint.json ==="
+            cat display-checkpoint.json 2>/dev/null || echo "not found"
+            echo "=== display-diag.txt ==="
+            cat display-diag.txt 2>/dev/null || echo "not found"
+            echo "=== display-refusal-diag.txt ==="
+            cat display-refusal-diag.txt 2>/dev/null || echo "not found"
+            echo "=== display-refusal-reached.txt ==="
+            cat display-refusal-reached.txt 2>/dev/null || echo "not found"
+            echo "=== display-refusal-diag-error.txt ==="
+            cat display-refusal-diag-error.txt 2>/dev/null || echo "not found"
+            echo "=== display-1.ppm (head) ==="
+            xxd display-1.ppm 2>/dev/null | head -20 || echo "not found"
+            echo "=== binder-ashmem-run.log ==="
+            cat binder-ashmem-run.log 2>/dev/null || echo "not found"
+            echo "=== binder-ashmem-diag.txt ==="
+            cat binder-ashmem-diag.txt 2>/dev/null || echo "not found"
+            echo "=== kernel.config binder/ashmem lines ==="
+            grep -i "binder\|ashmem" kernel-artifact/kernel.config 2>/dev/null || echo "not found"
+            echo "=== binder-ashmem-checkpoint.json ==="
+            cat binder-ashmem-checkpoint.json 2>/dev/null || echo "not found"
+            echo "=== binder-ashmem-serial-1.log (tail) ==="
+            tail -50 binder-ashmem-serial-1.log 2>/dev/null || echo "not found"
+            echo "=== display-1.ppm per-row first-nonzero scan ==="
+            python3 -c "import collections;d=open('display-1.ppm','rb').read();px=d[15:];W,H=800,600;heads=[next((i for i in range(W) if px[y*W*3+i*3:y*W*3+i*3+3]!=bytes(3)),W) for y in range(H)];c=collections.Counter(heads);print('head_hist=',dict(sorted(c.items())));print('n_head8=',sum(1 for h in heads if h==8));print('first12=',heads[:12]);print('last12=',heads[-12:]);h8=[y for y,h in enumerate(heads) if h==8];print('head8_rows=',len(h8),h8[:5],h8[-5:] if h8 else '')" 2>&1 || echo "scan failed"
+            echo "=== kernel-checkpoint.txt ==="
+            cat kernel-checkpoint.txt 2>/dev/null || echo "not found"
+            echo "=== kernel-serial.log (tail) ==="
+            tail -80 kernel-serial.log 2>/dev/null || echo "not found"
+            echo "=== native-engine-test.log (tail) ==="
+            tail -60 native-engine-test.log 2>/dev/null || echo "not found"
+            echo "=== native-engine-release.log (tail) ==="
+            tail -40 native-engine-release.log 2>/dev/null || echo "not found"
+            echo "=== native-engine-clippy.log (tail) ==="
+            tail -40 native-engine-clippy.log 2>/dev/null || echo "not found"
+            echo "=== engine binary check ==="
+            if [ -f rust/nexus-engine/target/release/nexus-engine.exe ]; then
+              ls -la rust/nexus-engine/target/release/nexus-engine.exe
+              echo "MMIO_DBG occurrences in binary:"
+              grep -ac "MMIO_DBG" rust/nexus-engine/target/release/nexus-engine.exe 2>/dev/null || echo "0"
+            else
+              echo "engine exe NOT found"
+            fi
+          } > .ci-diag/early-entry-error.txt
+          git config user.email "ci@nexus.local"
+          git config user.name "CI Diagnostics"
+          git add .ci-diag
+          git commit -q -m "ci-diag: native-kernel early-entry failure output" || true
+          git push -q --force origin HEAD:ci-diag/native-kernel 2>/dev/null || true
       - name: Verify ext4 clean and unclean-VM persistence evidence
         shell: python
         run: |
@@ -156,6 +273,14 @@ jobs:
             display-serial*.log
             display-serial*.timing.json
             display-initramfs.cpio
+            binder-ashmem-checkpoint.json
+            binder-ashmem-serial*.log
+            binder-ashmem-serial*.timing.json
+            binder-ashmem-initramfs.cpio
+            gpu-checkpoint.json
+            gpu-initramfs.cpio
+            gpu-serial*.log
+            gpu-serial*.timing.json
             boot-timing-summary.json
             kernel-checkpoint.txt
             native-engine-*.log

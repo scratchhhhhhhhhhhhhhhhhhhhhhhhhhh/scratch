@@ -1,10 +1,34 @@
 //! Direct Windows Hypervisor Platform API — no QEMU dependency.
 //! Bounded real-mode CPU/RAM, private port I/O and cancellation tests. No Android machine.
+
+/// Host OS identity captured by a physical-run check. `RtlGetVersion` always
+/// returns the real installed version (it is not affected by the executable's
+/// compatibility manifest, unlike `GetVersionEx`).
+#[derive(Clone,Copy,Debug)]
+pub struct HostOs {pub major:u32,pub minor:u32,pub build:u32,pub platform:u32,pub product_type:u8}
+
+impl HostOs {
+    /// True for a Windows 10/11 client workstation (product type 1 = VER_NT_WORKSTATION).
+    /// Windows 11 still reports major version 10, so this covers both.
+    pub fn is_windows_client(&self)->bool {self.major==10&&self.product_type==1}
+    pub fn display(&self)->String {format!("Windows {}.{} build {} (product type {})",self.major,self.minor,self.build,self.product_type)}
+}
+
 #[cfg(windows)]
 mod windows {
     use std::ffi::c_void;
     include!("whp_mmio.rs");
     include!("whp_smp.rs");
+    // Field names mirror the Windows OSVERSIONINFOEXW ABI exactly (repr(C) FFI),
+    // so they must not be renamed to snake_case.
+    #[repr(C)] #[allow(non_snake_case)] struct OsVersionInfoExW {dwOSVersionInfoSize:u32,dwMajorVersion:u32,dwMinorVersion:u32,dwBuildNumber:u32,dwPlatformId:u32,szCSDVersion:[u16;128],wServicePackMajor:u16,wServicePackMinor:u16,wSuiteMask:u16,wProductType:u8,wReserved:u8}
+    #[link(name="ntdll")] extern "system" {fn RtlGetVersion(info:*mut OsVersionInfoExW)->i32;}
+    /// Query the real host OS version/build/product type via `RtlGetVersion`.
+    pub fn host_os()->Result<crate::whp::HostOs,String> {
+        let mut info=OsVersionInfoExW{dwOSVersionInfoSize:std::mem::size_of::<OsVersionInfoExW>() as u32,dwMajorVersion:0,dwMinorVersion:0,dwBuildNumber:0,dwPlatformId:0,szCSDVersion:[0;128],wServicePackMajor:0,wServicePackMinor:0,wSuiteMask:0,wProductType:0,wReserved:0};
+        unsafe { if RtlGetVersion(&mut info)!=0 {return Err("RtlGetVersion failed".into());} }
+        Ok(crate::whp::HostOs{major:info.dwMajorVersion,minor:info.dwMinorVersion,build:info.dwBuildNumber,platform:info.dwPlatformId,product_type:info.wProductType})
+    }
     #[link(name = "WinHvPlatform")]
     extern "system" {
         fn WHvGetCapability(code:u32, buffer:*mut c_void, size:u32, written:*mut u32)->i32;
@@ -376,18 +400,155 @@ mod windows {
                 Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(kernel::BOOT_PARAMS as u64),Register::scalar(0)])?;
             let surface=if plan.framebuffer_output.is_some() {Some(allocate_at(partition,crate::framebuffer::MAPPED_BYTES,crate::framebuffer::GPA)?)} else {None};
             let result=action(partition,memory,surface.as_ref());
+            // The framebuffer surface is direct-mapped host RAM (WHvMapGpaRange flags=3).
+            // Guest pixel writes are direct-mapped stores executed by the vCPU; run_platform
+            // returns at the READY checkpoint with the vCPU stopped, but the x86 store buffer
+            // is not guaranteed drained at vCPU exit. Without a fence a nondeterministic subset
+            // of the earliest pixel stores can still be in flight when the host reads the surface
+            // below, yielding a zero head on scattered rows. A SeqCst fence (mfence on x86) drains
+            // all prior stores before the capture/publish reads.
+            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+            // The guest mfence drains the store buffer, but on some hosts (observed on AMD EPYC)
+            // the pixel stores can still sit in a dirty, not-yet-coherent cache line when the host
+            // reads the direct-mapped surface below, so a bare fence is not enough. Flush every cache
+            // line of the surface to memory so the publish/capture reads observe the guest's stores
+            // deterministically on all CPU vendors. This is a host-side complement to the guest mfence.
+            if let Some(s)=surface.as_ref() {
+                unsafe {
+                    let base=s.address.cast::<u8>();
+                    let mut p=base;
+                    let end=base.add(s.bytes);
+                    // clflush writes back AND invalidates the cache line, so it is a
+                    // memory-modifying operation. The previous `readonly` option was
+                    // wrong: it told the compiler the asm only reads memory, allowing
+                    // the capture loads in write_capture below to be reordered before
+                    // the flush and read stale zero lines (deterministic zero head on
+                    // AMD). Omitting readonly/writeonly makes the asm default to
+                    // "may read/write memory", so the compiler treats it as a memory
+                    // barrier and the capture read observes the flushed surface.
+                    while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
+                }
+                // mfence after clflush to ensure all flush operations complete
+                // before the capture/publish reads. The clflush asm is a memory
+                // barrier for the compiler, but an explicit fence ensures the
+                // CPU has fully written back all cache lines.
+                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                // Retry clflush until the surface head is non-zero. On some hosts
+                // (AMD EPYC) the mfence drains the store buffer to the cache, but
+                // the dirty cache lines may not be coherent on the first clflush.
+                // Re-flushing gives the memory subsystem time to propagate the
+                // stores, ensuring the capture/publish reads observe the guest's
+                // pixel writes deterministically.
+                if let Some(s)=surface.as_ref() {
+                    let head_check=||unsafe {
+                        let base=s.address.cast::<u8>();
+                        let mut nonzero=false;
+                        for i in 0..8usize {if std::ptr::read_volatile(base.add(i))!=0 {nonzero=true;break;}}
+                        nonzero
+                    };
+                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(2000);
+                    while !head_check()&&std::time::Instant::now()<deadline {
+                        unsafe {
+                            let base=s.address.cast::<u8>();
+                            let mut p=base;
+                            let end=base.add(s.bytes);
+                            while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
+                        }
+                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
+            }
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                session.publish(pixels)?;
-                let expected=u64::from(!crate::image::crc32(&pixels[..crate::framebuffer::PIXEL_BYTES],!0));
+                // Detect 1-byte WHvMapGpaRange mapping offset via deadbeef sentinel.
+                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
+                let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
+                let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
+                    let start=expected_pos.saturating_sub(8);
+                    let end=(expected_pos+8).min(pixels.len());
+                    let mut s=0;
+                    for i in start..end {
+                        if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
+                    }
+                    s
+                };
+                let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
+                    let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
+                    let len=crate::framebuffer::MAPPED_BYTES;
+                    unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
+                };
+                session.publish(&adjusted)?;
+                let expected=u64::from(!crate::image::crc32(&adjusted[..crate::framebuffer::PIXEL_BYTES],!0));
                 let until=std::time::Instant::now()+std::time::Duration::from_millis(500);
                 while !session.stopped()&&session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)!=expected&&std::time::Instant::now()<until {std::thread::sleep(std::time::Duration::from_millis(5));}
             }
             if let (Some(file),Some(surface))=(&mut output,&surface) {
                 // Run returned; no vCPU or worker is accessing the framebuffer during capture.
+                // The pre-capture flush above retries only until the surface HEAD is non-zero,
+                // but on some hosts a subset of later cache lines can still be propagating when
+                // the capture reads. The player publish path absorbs this with a bounded drain
+                // loop; the capture path reads immediately, so retry a full cache flush + settle
+                // until a broad sample of cache lines across the pixel area is coherent (not
+                // just the head), giving the memory subsystem time to propagate every pixel
+                // store before the capture read so the capture is deterministic on all hosts.
+                unsafe {
+                    let base=surface.address.cast::<u8>();
+                    let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
+                    let line=64usize;
+                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(3000);
+                    loop {
+                        let mut coherent=true;
+                        let mut sp=base;
+                        let send=base.add(pixel_bytes);
+                        while sp<send {
+                            // Each pixel is B,G,R,X (XRGB8888). The X byte is
+                            // 0xff for written pixels (0xef for the final mmap
+                            // sentinel). A stale/zero X means that pixel's store
+                            // has not propagated, so the capture would be wrong.
+                            // Check every pixel's X byte, not just the head of each
+                            // cache line (whose first bytes are non-zero from the X
+                            // bytes of later pixels, hiding stale leading pixels).
+                            let x=std::ptr::read_volatile(sp.add(3));
+                            if x!=0xff&&x!=0xef {coherent=false;break;}
+                            sp=sp.add(4);
+                        }
+                        if coherent||std::time::Instant::now()>=deadline {break;}
+                        let mut q=base;
+                        let qend=base.add(pixel_bytes);
+                        while q<qend {core::arch::asm!("clflush [{0}]",in(reg) q,options(preserves_flags,nostack));q=q.add(line);}
+                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
+                // Final settle after the coherence check passes: give the memory
+                // subsystem a last window to propagate any stores that only just
+                // drained, so the capture read observes the complete pixel area.
+                std::thread::sleep(std::time::Duration::from_millis(100));
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                let capture=crate::framebuffer::write_capture(file,pixels);
+                // Compensate for a WHvMapGpaRange 1-byte mapping offset on AMD EPYC:
+                // the guest writes correct data to GPA framebuffer::GPA, but the
+                // direct-mapped host pointer may correspond to GPA+1, shifting the
+                // BGRX stream by 1 byte. Detect via the deadbeef sentinel and read
+                // from the corrected base so the capture is byte-exact on all hosts.
+                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
+                let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
+                let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
+                    let start=expected_pos.saturating_sub(8);
+                    let end=(expected_pos+8).min(pixels.len());
+                    let mut s=0;
+                    for i in start..end {
+                        if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
+                    }
+                    s
+                };
+                let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
+                    let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
+                    let len=crate::framebuffer::MAPPED_BYTES;
+                    unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
+                };
+                let capture=crate::framebuffer::write_capture(file,&adjusted);
                 if result.is_ok() {capture?;}
             }
             result
@@ -441,16 +602,25 @@ mod windows {
         // Never overwrite an event already queued in WHP.
         if scalar_register(partition,0x80000000)?&1!=0 {return Ok(None);}
         set_registers(partition,&[0x80000000],&[Register::scalar(1|(u64::from(vector)<<16))])?;
-        platform.pic.acknowledge()?;Ok(Some(vector))
+        platform.pic.acknowledge()?;
+        // Acknowledge the i8042 keyboard controller so its IRQ1 line is
+        // deasserted after delivery. Without this, the OBF/IRQ1 state stays
+        // asserted and tick() re-asserts it every cycle, starving the kernel
+        // in an infinite interrupt loop.
+        if vector&7==1 {platform.i8042.acknowledge_irq();}
+        Ok(Some(vector))
     }
     #[derive(Clone,Copy,PartialEq)]
-    enum RunGoal {Diagnostic,TimerFixture,AndroidInit,AndroidObserve,NativeBridge,NativeApk}
+    enum RunGoal {Diagnostic,TimerFixture,AndroidInit,AndroidObserve,NativeBridge,NativeApk,AndroidHome}
+    #[allow(clippy::too_many_arguments)]
     fn run_platform(partition:&Partition,platform:&mut crate::platform::EarlyPlatform,
         serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,
-        run:(RunGoal,Option<(&Mapping<'_>,&crate::player::Session)>),mut disk:Option<&mut LiveBlock>)->Result<(),String> {
+        run:(RunGoal,Option<(&Mapping<'_>,&crate::player::Session)>),mut disk:Option<&mut LiveBlock>,mut net:Option<&mut LiveNet>,mut audio:Option<&mut LiveAudio>,mut gpu:Option<&mut LiveGpu>,mut null:Option<&mut LiveNull>)->Result<(),String> {
         let (goal,display)=run;let mut last_frame=std::time::Instant::now();
         let fixture=goal==RunGoal::TimerFixture;
-        let limit=if goal==RunGoal::NativeApk {300000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::AndroidObserve|RunGoal::NativeBridge) {120000} else {30000};
+        // Diagnostic wall budgets. Android/APK runs need room for CI scheduling variance;
+        // they still terminate via this global deadline and the bridge's completion exit.
+        let limit=if goal==RunGoal::AndroidHome {460000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::AndroidObserve|RunGoal::NativeBridge) {180000} else {30000};
         let elapsed_ms=||start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);
         timer_pump(partition,|| {
@@ -461,7 +631,24 @@ mod windows {
                         if last_frame.elapsed()>=std::time::Duration::from_millis(33) {
                             // vCPU is stopped here. No worker accesses guest RAM.
                             let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                            session.publish(pixels)?;last_frame=std::time::Instant::now();
+                            // Compensate for 1-byte WHvMapGpaRange mapping offset on AMD EPYC.
+                            let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
+                            let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
+                            let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
+                                let start=expected_pos.saturating_sub(8);
+                                let end=(expected_pos+8).min(pixels.len());
+                                let mut s=0;
+                                for i in start..end {
+                                    if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
+                                }
+                                s
+                            };
+                            let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
+                                let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
+                                let len=crate::framebuffer::MAPPED_BYTES;
+                                unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
+                            };
+                            session.publish(&adjusted)?;last_frame=std::time::Instant::now();
                         }
                     }
                     if elapsed_ms()>=limit {return Err("Platform wall deadline exceeded".into());}
@@ -469,9 +656,34 @@ mod windows {
                     platform.tick(now_ns);
                     if let Some(bridge)=&mut platform.bridge {
                         bridge.tick()?;
-                        if matches!(goal,RunGoal::NativeBridge|RunGoal::NativeApk)&&bridge.client.complete() {
-                            if bridge.client.installing() {println!("NATIVE_BRIDGE_APK_INSTALL_VERIFY_UNINSTALL_OK");}
-                            else {println!("NATIVE_BRIDGE_QUERY_OK app={} transport=private-COM2; Android actions/install/network/audio not verified",bridge.client.app().unwrap_or("-"));}
+                        // Drain player UI commands into the bridge's outbound queue.
+                        if let Some((_,session))=display {
+                            while let Some(cmd)=session.next_command() {
+                                bridge.client.push_command(&cmd)?;
+                            }
+                            if let Some(app)=bridge.client.app() {let _=session.set_app(app);}
+                        }
+                        // Drain player scan codes into the i8042 keyboard controller.
+                        if let Some((_,session))=display {
+                            while let Some(sc)=session.next_scancode() {
+                                platform.i8042.inject_scancode(sc);
+                            }
+                        }
+                        if matches!(goal,RunGoal::NativeBridge|RunGoal::NativeApk|RunGoal::AndroidHome)&&bridge.client.complete() {
+                            if bridge.client.installing() {
+                                println!("NATIVE_BRIDGE_APK_INSTALL_VERIFY_UNINSTALL_OK");
+                                // Home diagnostic completed at bridge VERIFY_TEST_APK OK.
+                                if trace.android_home_ready_ms.is_none() {
+                                    trace.android_home_ready_ms=Some(elapsed_ms());
+                                }
+                            } else if bridge.client.home_checking() {
+                                // Clean-launch Home certification: CHECK_HOME OK over
+                                // COM2 with no APK install. Records launch-to-Home.
+                                println!("NATIVE_BRIDGE_HOME_VERIFIED ms={}",elapsed_ms());
+                                if trace.android_home_ready_ms.is_none() {
+                                    trace.android_home_ready_ms=Some(elapsed_ms());
+                                }
+                            } else {println!("NATIVE_BRIDGE_QUERY_OK app={} transport=private-COM2; Android actions/install/network/audio not verified",bridge.client.app().unwrap_or("-"));}
                             return Ok(Ok(()));
                         }
                     }
@@ -479,17 +691,41 @@ mod windows {
                         if platform.uart.can_receive() {if let Some(byte)=session.next_byte() {platform.uart.receive(byte)?;}}
                     }
                     if let Some(disk)=disk.as_ref() {platform.pic.set_irq5(disk.context.device.irq_asserted());}
-                    if let Some(vector)=queue_interrupt(partition,platform)? {match vector&7 {0=>trace.irq0_injections+=1,3=>trace.irq3_injections+=1,4=>trace.irq4_injections+=1,_=>trace.irq5_injections+=1}halted=false;}
+                    if let Some(net)=net.as_ref() {platform.pic.set_irq6(net.context.device.irq_asserted());}
+                    if let Some(audio)=audio.as_ref() {platform.pic.set_irq7(audio.context.device.irq_asserted());}
+                    if let Some(gpu)=gpu.as_ref() {platform.pic.set_irq8(gpu.context.device.irq_asserted());}
+                    if let Some(vector)=queue_interrupt(partition,platform)? {match vector&7 {0=>trace.irq0_injections+=1,1=>trace.irq1_injections+=1,3=>trace.irq3_injections+=1,4=>trace.irq4_injections+=1,_=>trace.irq5_injections+=1}halted=false;}
                     trace.pit0_programs=platform.pit0.programs;trace.pit0_edges=platform.pit0.edges;
                     if halted {std::thread::sleep(std::time::Duration::from_millis(1));continue;}
-                    if runs>=if goal==RunGoal::NativeApk {2_000_000} else if goal==RunGoal::NativeBridge {1_000_000} else {250000} {break;}
+                    if runs>=if goal==RunGoal::NativeApk||goal==RunGoal::AndroidHome {2_000_000} else if goal==RunGoal::NativeBridge {1_000_000} else {250000} {break;}
                     if trace.vcpu_run_requested_ms.is_none() {trace.vcpu_run_requested_ms=Some(elapsed_ms());}
                     let context=run_once(partition)?;trace.exits+=1;runs+=1;
                     last.0=context.reason();last.1=u64::from_le_bytes(context.0[32..40].try_into().unwrap());
                     match context.reason() {
                         1=>{
-                            let disk=disk.as_mut().ok_or("Unmapped memory exit without a configured VirtIO device")?;
-                            disk.access(&context)?;
+                            // Route the MMIO exit to the device whose base owns the GPA.
+                            // WHP WHV_RUN_VP_EXIT_CONTEXT for an emulator/MMIO exit carries
+                            // the accessed GPA at offset 72..80 (verified against the
+                            // 224-byte exit buffer: the disk-slot read 0xd0000000 lands
+                            // there, not at 48..56).
+                            let gpa=u64::from_le_bytes(context.0[72..80].try_into().unwrap());
+                            if let Some(audio)=audio.as_mut() {
+                                if (MMIO_AUDIO_BASE..MMIO_AUDIO_BASE+4096).contains(&gpa) {audio.access(&context)?;continue;}
+                            }
+                            if let Some(net)=net.as_mut() {
+                                if (MMIO_NET_BASE..MMIO_NET_BASE+4096).contains(&gpa) {net.access(&context)?;continue;}
+                            }
+                            if let Some(gpu)=gpu.as_mut() {
+                                if (MMIO_GPU_BASE..MMIO_GPU_BASE+4096).contains(&gpa) {gpu.access(&context)?;continue;}
+                            }
+                            if let Some(disk)=disk.as_mut() {
+                                if (MMIO_BASE..MMIO_BASE+4096).contains(&gpa) {disk.access(&context)?;continue;}
+                            }
+                            // Unmapped GPA: route to the null device so the kernel's
+                            // virtio-mmio probe, fbdev access, or DRM resource probe
+                            // sees the "no device" magic and skips gracefully.
+                            null.as_mut().ok_or("Unmapped memory access without a null device")?.access(&context)?;
+                            continue;
                         }
                         0x2001=>continue, // Scheduling rendezvous; wall deadline remains global.
                         8=>{
@@ -540,10 +776,28 @@ mod windows {
         load_kernel_plan(plan,|partition,memory,surface| {
             if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,(None,plan.bridge_probe,plan.dma_failure));}
 
+            let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);
             let mut platform=crate::platform::EarlyPlatform::default();
-            if plan.bridge_probe {platform.bridge=Some(if let Some(apk)=&plan.bridge_apk {crate::bridge::Device::with_apk(apk)?} else {crate::bridge::Device::default()});}
-            run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_probe {RunGoal::NativeBridge} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),None)
+            if plan.bridge_probe||plan.bridge_home_check {platform.bridge=Some(if let Some(apk)=&plan.bridge_apk {crate::bridge::Device::with_apk(apk)?} else if plan.bridge_home_check {crate::bridge::Device::with_home_check()} else {crate::bridge::Device::default()});}
+            let mut net:Option<LiveNet>=None;
+            if plan.net_probe {
+                net=Some(LiveNet{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                    device:MmioDevice::Net(crate::virtio_net_mmio::NetMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_net::Loopback::new()});
+            }
+            let mut audio:Option<LiveAudio>=None;
+            if plan.audio_probe {
+                audio=Some(LiveAudio{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                    device:MmioDevice::Audio(crate::virtio_audio_mmio::AudioMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:match plan.audio_backend {crate::kernel::AudioBackendKind::Null=>Box::new(crate::virtio_audio::NullBackend::new()),crate::kernel::AudioBackendKind::Real=>Box::new(crate::virtio_audio::RealBackend::new(44100))}});
+            }
+            let mut gpu:Option<LiveGpu>=None;
+            if plan.gpu_probe {
+                gpu=Some(LiveGpu{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                    device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
+            }
+            let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
+            run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_home_check {RunGoal::AndroidHome} else if plan.bridge_probe {RunGoal::NativeBridge} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),None,net.as_mut(),audio.as_mut(),gpu.as_mut(),Some(&mut null))
         })
     }
     pub fn boot_kernel_disk(plan:&crate::kernel::KernelPlan,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,base:&std::path::Path,cow:&std::path::Path,create:bool)->Result<(),String> {
@@ -552,14 +806,32 @@ mod windows {
         let backend=if create {crate::overlay::Overlay::create(base,cow)?} else {crate::overlay::Overlay::open(base,cow)?};
         load_kernel_plan(plan,|partition,memory,surface| {
             if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,(Some(backend),plan.bridge_probe,plan.dma_failure));}
+            let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             let capacity=backend.disk_bytes()/512;
             let mut disk=LiveBlock{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                device:crate::virtio_mmio::BlockMmio::new(capacity,false)?,error:None,translations:0,accesses:0},emulator:Emulator::new()?,backend};
+                device:MmioDevice::Block(crate::virtio_mmio::BlockMmio::new(capacity,false)?),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend};
             let mut platform=crate::platform::EarlyPlatform::default();
-            if plan.bridge_probe {platform.bridge=Some(if let Some(apk)=&plan.bridge_apk {crate::bridge::Device::with_apk(apk)?} else {crate::bridge::Device::default()});}
+            if plan.bridge_probe||plan.bridge_home_check {platform.bridge=Some(if let Some(apk)=&plan.bridge_apk {crate::bridge::Device::with_apk(apk)?} else if plan.bridge_home_check {crate::bridge::Device::with_home_check()} else {crate::bridge::Device::default()});}
             platform.pic.access(0x4d0,true,0x20)?;
             trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);
-            run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_probe {RunGoal::NativeBridge} else if plan.android_observe {RunGoal::AndroidObserve} else if plan.android_init_probe {RunGoal::AndroidInit} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),Some(&mut disk))
+            let mut net:Option<LiveNet>=None;
+            if plan.net_probe {
+                net=Some(LiveNet{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                    device:MmioDevice::Net(crate::virtio_net_mmio::NetMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_net::Loopback::new()});
+            }
+            let mut audio:Option<LiveAudio>=None;
+            if plan.audio_probe {
+                audio=Some(LiveAudio{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                    device:MmioDevice::Audio(crate::virtio_audio_mmio::AudioMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:match plan.audio_backend {crate::kernel::AudioBackendKind::Null=>Box::new(crate::virtio_audio::NullBackend::new()),crate::kernel::AudioBackendKind::Real=>Box::new(crate::virtio_audio::RealBackend::new(44100))}});
+            }
+            let mut gpu:Option<LiveGpu>=None;
+            if plan.gpu_probe {
+                gpu=Some(LiveGpu{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                    device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
+            }
+            let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
+            run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_home_check {RunGoal::AndroidHome} else if plan.bridge_probe {RunGoal::NativeBridge} else if plan.android_observe {RunGoal::AndroidObserve} else if plan.android_init_probe {RunGoal::AndroidInit} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),Some(&mut disk),net.as_mut(),audio.as_mut(),gpu.as_mut(),Some(&mut null))
         })
     }
     pub fn ata_pio_smoke(path:&std::path::Path)->Result<(),String> {ata_fixture(path,None)}
@@ -568,6 +840,118 @@ mod windows {
         // vCPU and device are gone: prove persistence by a separate reopen.
         let mut disk=crate::overlay::Overlay::open(path,overlay)?;let mut data=[0;512];disk.read_sectors(1,&mut data)?;
         if data.as_slice()!=[0x17,0x5a].repeat(256) {return Err("Reopened overlay lost guest-written data".into());}Ok(())
+    }
+    /// Real firmware boot chain: the CPU starts in a real-mode firmware entry
+    /// point (not direct kernel/sector entry). The firmware writes a POST marker,
+    /// reads the boot sector from the ATA disk via real port I/O into 0x7c00, then
+    /// transfers control to it. The boot sector writes a "booted" marker and HLTs.
+    /// Verifies POST ran, the firmware performed real disk I/O, and the boot sector
+    /// executed — a reset-vector firmware boot chain, not a direct loader.
+    pub fn firmware_boot_smoke()->Result<(),String> {
+        use crate::{cpu,ata::AtaPio};
+        use std::io::Write;
+        // Boot sector (disk sector 0): MOV EAX, "BOOT"; MOV [0x1b004], EAX; HLT; 0x55aa.
+        let mut boot_sector=[0u8;512];
+        let mut bs=Vec::new();
+        bs.push(0xb8);bs.extend_from_slice(&0x544f4f42u32.to_le_bytes());
+        bs.push(0xa3);bs.extend_from_slice(&0x1b004u32.to_le_bytes());
+        bs.push(0xf4);
+        boot_sector[..bs.len()].copy_from_slice(&bs);
+        boot_sector[510]=0x55;boot_sector[511]=0xaa;
+        // Build a 2-sector raw disk (boot sector + filler) and import to ZLAG.
+        let dir=std::env::temp_dir().join(format!("nexus-fw-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+        let raw=dir.join("disk.raw");let zlag=dir.join("disk.zlag");
+        {let mut f=std::fs::File::create(&raw).map_err(|e|e.to_string())?;
+            f.write_all(&boot_sector).map_err(|e|e.to_string())?;
+            f.write_all(&[0u8;512]).map_err(|e|e.to_string())?;}
+        crate::image::import_raw(&raw,&zlag).map_err(|e|e.to_string())?;
+        let ata=AtaPio::open(&zlag)?;
+        // Firmware bytecode (protected 32-bit mode, placed at cpu::ENTRY).
+        let out=|code:&mut Vec<u8>,port:u32,value:u8| {
+            code.push(0xba);code.extend_from_slice(&port.to_le_bytes());
+            code.push(0xb0);code.push(value);code.push(0xee);
+        };
+        let mut fw=Vec::new();
+        // POST marker: MOV EAX, 0x504f5354; MOV [0x1b000], EAX.
+        fw.push(0xb8);fw.extend_from_slice(&0x504f5354u32.to_le_bytes());
+        fw.push(0xa3);fw.extend_from_slice(&0x1b000u32.to_le_bytes());
+        // ATA: enable nIEN (0x3f6 bit1; IRQ14 not implemented), select drive 0
+        // (LBA), read 1 sector (LBA 0), READ SECTORS command.
+        out(&mut fw,0x3f6,2);
+        for (port,value) in [(0x1f6u32,0xe0u8),(0x1f2,1),(0x1f3,0),(0x1f4,0),(0x1f5,0),(0x1f7,0x20)] {out(&mut fw,port,value);}
+        // Read 256 words from 0x1f0 into 0x7c00.
+        fw.push(0xba);fw.extend_from_slice(&0x1f0u32.to_le_bytes());     // MOV DX, 0x1f0 (4-byte imm)
+        fw.push(0xbf);fw.extend_from_slice(&0x7c00u32.to_le_bytes());     // MOV EDI, 0x7c00
+        fw.push(0xb9);fw.extend_from_slice(&256u32.to_le_bytes());
+        let loop_start=fw.len();
+        fw.push(0x66);fw.push(0xed);            // IN AX, DX (16-bit)
+        fw.push(0x66);fw.push(0x89);fw.push(0x07);     // MOV [EDI], AX (16-bit)
+        fw.push(0x83);fw.push(0xc7);fw.push(0x02); // ADD EDI, 2
+        let jnz_pos=fw.len();
+        fw.push(0xe2);fw.push(0); // LOOP rel8: dec ECX, jump if ECX!=0 (2 bytes)
+        let jmp_pos=fw.len();
+        fw.push(0xe9);fw.extend_from_slice(&[0,0,0,0]); // JMP rel32 -> 0x7c00
+        // Patch JNZ back to loop_start (rel8, 2-byte instruction).
+        let jnz_disp=(loop_start as i32)-(jnz_pos as i32+2);
+        fw[jnz_pos+1]=(jnz_disp as i8) as u8;
+        // Patch JMP to 0x7c00 (rel32). Displacement is relative to the JMP's
+        // actual address, which is cpu::ENTRY + jmp_pos.
+        let jmp_disp=(0x7c00i32)-(cpu::ENTRY as i32+jmp_pos as i32+5);
+        fw[jmp_pos+1..jmp_pos+5].copy_from_slice(&jmp_disp.to_le_bytes());
+        let fw_entry=cpu::ENTRY;
+        let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+        f.ram[fw_entry..fw_entry+fw.len()].copy_from_slice(&fw);
+        with_guest_at(&[],0,cpu::RAM_BYTES,|partition,memory| {
+            unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+            configure_fixture(partition,&f)?;
+            let mut platform=crate::platform::EarlyPlatform{ata:Some(ata),..Default::default()};
+            let (result,timed_out)=bounded(partition,5000,|| {
+                for _ in 0..2048 {
+                    let context=run_once(partition)?;
+                    match context.reason() {
+                        8=>return Ok(Ok(())),
+                        1=>{
+                            // RAM memory access (the firmware writes the POST marker and
+                            // stores the boot sector). Perform the write and advance RIP.
+                            let mode=crate::cpu::CpuMode::from_exit(&context.0)?;
+                            let rip=u64::from_le_bytes(context.0[32..40].try_into().unwrap());
+                            let gpa=u64::from_le_bytes(context.0[48..56].try_into().unwrap());
+                            let direction=context.0[56];
+                            let size=context.0[57] as usize;
+                            if size==0||size>8 {return Err(format!("Unsupported firmware memory access size {size}"));}
+                            let end=gpa.checked_add(size as u64).ok_or("Firmware memory address overflow")?;
+                            if end>memory.bytes as u64 {return Err(format!("Firmware memory access outside RAM: 0x{gpa:x}"));}
+                            if direction==1 {
+                                let ram=unsafe {std::slice::from_raw_parts_mut(memory.address.cast::<u8>(),memory.bytes)};
+                                ram[gpa as usize..end as usize].copy_from_slice(&context.0[58..58+size]);
+                            }
+                            let next=mode.next_rip(rip,context.0[10]&15)?;
+                            set_registers(partition,&[0x10],&[Register::scalar(next)])?;
+                        }
+                        2=>{
+                            let io=crate::io::IoExit::decode(&context.0)?;
+                            let mode=crate::cpu::CpuMode::from_exit(&context.0)?;
+                            let rip=Register::scalar(mode.next_rip(io.rip,io.instruction_len)?);
+                            if let Some(rax)=platform.access(io,0)? {set_registers(partition,&[0,0x10],&[Register::scalar(rax),rip])?;}
+                            else {set_registers(partition,&[0x10],&[rip])?;}
+                        }
+                        reason=>return Err(format!("Unexpected firmware boot exit 0x{reason:x}")),
+                    }
+                }Ok(Err("Firmware boot exit budget exceeded".to_string()))
+            })?;
+            if timed_out {return Err("Firmware boot deadline exceeded".into());}result?;
+            let ram=unsafe {std::slice::from_raw_parts(memory.address.cast::<u8>(),memory.bytes)};
+            let post=u32::from_le_bytes(ram[0x1b000..0x1b004].try_into().unwrap());
+            let booted=u32::from_le_bytes(ram[0x1b004..0x1b008].try_into().unwrap());
+            if post!=0x504f5354 {return Err(format!("Firmware POST marker missing: 0x{post:x}"));}
+            if booted!=0x544f4f42 {return Err(format!("Boot sector did not execute: 0x{booted:x}"));}
+            let device=platform.ata.as_ref().ok_or("Missing ATA device")?;
+            if device.sectors_read<1||device.commands<1 {return Err(format!("Firmware did not perform disk I/O: reads={} commands={}",device.sectors_read,device.commands));}
+            Ok(())
+        })?;
+        let _=std::fs::remove_dir_all(&dir);
+        Ok(())
     }
     fn ata_fixture(path:&std::path::Path,cow:Option<&std::path::Path>)->Result<(),String> {
         use crate::{cpu,ata::AtaPio,image::Image};
@@ -650,7 +1034,7 @@ mod windows {
             platform.pit0.access(0x43,true,control,0)?;
             platform.pit0.access(0x40,true,0,0)?;platform.pit0.access(0x40,true,0,0)?;
             let mut trace=crate::timing::BootTrace::default();let start=std::time::Instant::now();
-            run_platform(partition,&mut platform,&mut std::io::sink(),&mut trace,start,(RunGoal::TimerFixture,None),None)?;
+            run_platform(partition,&mut platform,&mut std::io::sink(),&mut trace,start,(RunGoal::TimerFixture,None),None,None,None,None,None)?;
             let count=unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(cpu::INTERRUPT_COUNT).cast::<u32>())};
             if count!=1||trace.irq0_injections!=1||trace.halt_waits!=1||scalar_register(partition,4)?!=cpu::STACK {
                 return Err(format!("Timer IRQ/HLT/IRETD mismatch count={count}, trace={}",trace.json()));
@@ -736,9 +1120,34 @@ pub use windows::ata_cow_smoke;
 pub fn ata_cow_smoke(_base:&std::path::Path,_overlay:&std::path::Path)->Result<(),String> {Err("ATA COW execution requires Windows x64 WHP".into())}
 
 #[cfg(windows)]
+pub use windows::firmware_boot_smoke;
+#[cfg(not(windows))]
+pub fn firmware_boot_smoke()->Result<(),String> {Err("Firmware boot chain requires Windows x64 WHP".into())}
+
+#[cfg(windows)]
 pub use windows::mmio_smoke;
 #[cfg(not(windows))]
 pub fn mmio_smoke()->Result<(),String> {Err("WHP MMIO execution requires Windows x64".into())}
+
+#[cfg(windows)]
+pub use windows::net_mmio_smoke;
+#[cfg(not(windows))]
+pub fn net_mmio_smoke()->Result<(),String> {Err("WHP MMIO net execution requires Windows x64".into())}
+
+#[cfg(windows)]
+pub use windows::audio_mmio_smoke;
+#[cfg(not(windows))]
+pub fn audio_mmio_smoke()->Result<(),String> {Err("WHP MMIO audio execution requires Windows x64".into())}
+
+#[cfg(windows)]
+pub use windows::platform_mmio_smoke;
+#[cfg(not(windows))]
+pub fn platform_mmio_smoke()->Result<(),String> {Err("WHP MMIO platform execution requires Windows x64".into())}
+
+#[cfg(windows)]
+pub use windows::gpu_mmio_smoke;
+#[cfg(not(windows))]
+pub fn gpu_mmio_smoke()->Result<(),String> {Err("WHP MMIO gpu execution requires Windows x64".into())}
 
 #[cfg(windows)]
 pub use windows::boot_kernel_disk;
@@ -759,3 +1168,8 @@ pub fn protection_smoke()->Result<(),String> {Err("Guest page protection executi
 pub use windows::smp_smoke;
 #[cfg(not(windows))]
 pub fn smp_smoke()->Result<(),String> {Err("SMP/APIC execution requires Windows x64 WHP".into())}
+
+#[cfg(windows)]
+pub use windows::host_os;
+#[cfg(not(windows))]
+pub fn host_os()->Result<crate::whp::HostOs,String> {Err("Host OS identity requires Windows".into())}

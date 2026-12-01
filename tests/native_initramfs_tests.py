@@ -117,12 +117,32 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'/dev/fb0\0',blob)
         self.assertIn(b'\xbe\x00\x46\x00\x00',blob)  # FBIOGET_VSCREENINFO
         self.assertIn(b'\x41\xbd\x58\x02\x00\x00',blob)  # 600 rows
-        self.assertIn(b'\x3d\x80\x0c\x00\x00',blob)  # exact write length
+        self.assertIn(b'\xb9\x20\x03\x00\x00',blob)  # mov ecx, 0x320 (800-pixel copy loop)
+        self.assertIn(b'\x44\x8b\x0e',blob)  # movl r9d,[rsi] (mmap surface mov-store copy load, not fbdev write)
+        self.assertIn(b'\x44\x89\x0f',blob)  # movl [rdi],r9d (mmap surface mov-store copy store)
         self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',blob)
-        self.assertIn(b'\x49\x89\xc6\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef',blob)
+        self.assertIn(b'\x49\x89\xc6',blob)  # mov r14, rax (mmap surface base)
+        self.assertIn(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef',blob)
         self.assertIn(bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,255)),blob)
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
         self.assertEqual(unpack_archive(initramfs(display=True))['init'][1],blob)
+
+    def test_gpu_fixture_opens_drm_device_and_runs_version_ioctl(self):
+        blob=init_elf(gpu=True)
+        self.assertIn(b'/dev/dri/card0\x00',blob)
+        self.assertIn(b'\xbe\x00\x64\x40\xc0',blob)  # DRM_IOCTL_VERSION=0xC0406400
+        self.assertNotIn(b'\xbe\x40\x00\x64\xc0',blob)  # never the transposed 0xC0640040 (-> -ENOTTY)
+        self.assertIn(b'\x8b\x7b\x10',blob)  # mov edi,[r11+16] drm_version.name_len readback
+        self.assertNotIn(b'\x8b\x3b',blob)  # never the old drm_major readback
+        self.assertIn(b'\x85\xff',blob)  # test edi,edi
+        self.assertIn(b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK\n',blob)
+        self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
+        self.assertEqual(unpack_archive(initramfs(gpu=True))['init'][1],blob)
+        # GPU + display combined must not duplicate devdir/devfs labels.
+        combined=init_elf(display=True,gpu=True)
+        self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',combined)
+        self.assertIn(b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK\n',combined)
+        self.assertEqual(unpack_archive(initramfs(display=True,gpu=True))['init'][1],combined)
 
     def test_unclean_stop_does_not_unmount_but_still_fsyncs(self):
         clean = init_elf(True, True, True)

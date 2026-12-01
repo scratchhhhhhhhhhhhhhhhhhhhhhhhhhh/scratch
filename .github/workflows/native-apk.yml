@@ -74,6 +74,8 @@ jobs:
   apk:
     needs: assets
     if: ${{ always() && (needs.assets.result == 'success' || inputs.assets_run != '') }}
+    permissions:
+      contents: write
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -90,11 +92,33 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/build_native_engine.py',run_name='__main__')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-engine-exe
+          path: rust/nexus-engine/target/release/nexus-engine.exe
+          if-no-files-found: error
+          retention-days: 14
       - name: Require real Android install, package presence and uninstall over native COM2
         shell: python
         run: |
           import runpy
           runpy.run_path('tests/native_android_apk_checkpoint.py',run_name='__main__')
+      - name: Physical Windows host evidence (OS identity + WHP + real vCPU)
+        shell: python
+        run: |
+          import subprocess,sys,runpy,os
+          engine=os.path.join('rust','nexus-engine','target','release','nexus-engine')
+          proc=subprocess.run([engine,'physical-check'],capture_output=True,text=True,timeout=120)
+          if proc.stdout.strip(): print(proc.stdout.strip())
+          if proc.stderr.strip(): print(proc.stderr.strip())
+          # `physical-check` exits nonzero when the WHP/vCPU gate fails (e.g. a nested-virt
+          # CI VM). It always writes the evidence JSON first, so we still run the structural
+          # verifier and let THAT decide pass/fail. The strict --require-win10 --require-whp
+          # gate is applied on a physical Windows 10/11 host, not on this Windows Server runner.
+          if not os.path.isfile('native-win10-physical.json'):
+              sys.exit('physical-check did not write native-win10-physical.json')
+          runpy.run_path('tests/native_win10_physical_check.py',run_name='__main__')
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -103,6 +127,142 @@ jobs:
             native-apk-serial.log
             native-apk-serial.log.timing.json
             native-apk-checkpoint.json
+            native-win10-physical.json
             native-apk-artifact/*manifest.json
             native-apk-artifact/SHA256.json
             native-engine-*.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-apk-gate-summary
+          path: native-apk-gate-summary.json
+          if-no-files-found: ignore
+      - name: Extract native-apk diagnostics
+        if: failure()
+        shell: python
+        run: |
+          import json,re,os
+          from pathlib import Path
+          os.makedirs('.ci-diag',exist_ok=True)
+          lines=[]
+          try:
+              summary=json.loads(Path('native-apk-gate-summary.json').read_text())
+              lines.append('GATE_SUMMARY='+json.dumps(summary))
+          except Exception as e:
+              lines.append('GATE_SUMMARY_UNAVAILABLE='+str(e))
+          try:
+              serial=Path('native-apk-serial.log').read_text(errors='replace')
+              for marker in ['NEXUS_HOME_SELECTED','NEXUS_HOME_PROCESS_READY','NEXUS_HOME_PID_BEFORE','NEXUS_HOME_PID_AFTER','NEXUS_HOME_PROCESS_RETAINED','NEXUS_HOME_WINDOW_VISIBLE','NEXUS_HOME_FRAME_STATS_BEGIN','NEXUS_HOME_ACTIVITY_STATE_BEGIN','NEXUS_HOME_CRASH_LOG_BEGIN','NEXUS_ANR_BASELINE_BEGIN','NEXUS_ANR_AFTER_HOME_BEGIN','NATIVE_BRIDGE_EVENT HELLO','NATIVE_BRIDGE_EVENT NEXUS 1 READY 1','NATIVE_BRIDGE_APK_INSTALL_VERIFY_UNINSTALL_OK','NEXUS_ANDROID_REAL_APK_PRESENT','NEXUS_ANDROID_REAL_APK_UNINSTALLED']:
+                  if marker in serial: lines.append('MARKER '+marker)
+              anr=re.findall(r'(?m)^.*(?:ANR in|Not responding).*$',serial)
+              lines.append('ANR_DEFINITIVE_LINES='+repr(anr[:20]) if anr else 'ANR_DEFINITIVE_LINES=none')
+              for m in re.findall(r'(?m)^NEXUS_HOME_SELECTED (.+)$',serial): lines.append('HOME_SELECTED='+m)
+              for m in re.findall(r'(?m)^(?:mResumedActivity|topResumedActivity|ResumedActivity):.*$',serial): lines.append('RESUMED='+m)
+              for m in re.findall(r'(?m)^NEXUS_HOME_PID_(?:BEFORE|AFTER) (\d+)$',serial): lines.append('PID='+m)
+          except Exception as e:
+              lines.append('SERIAL_READ_FAILED='+str(e))
+          Path('.ci-diag/native-apk-diag.txt').write_text('\n'.join(lines)+'\n')
+      - name: Commit native-apk diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          git config user.email "ci@nexus.local"
+          git config user.name "Nexus CI"
+          git add .ci-diag
+          git commit -q -m "ci-diag: native-apk failure diagnostics" || true
+          git push -q origin HEAD:${{ github.ref }} || true
+  home:
+    needs: [assets, apk]
+    if: ${{ always() && (needs.assets.result == 'success' || inputs.assets_run != '') }}
+    permissions:
+      contents: write
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-android-apk-disk
+          path: native-apk-artifact
+          run-id: ${{ inputs.assets_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build independent Rust engine
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/build_native_engine.py',run_name='__main__')
+      - name: Clean-launch usable-Home certification (no APK install)
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_android_home_checkpoint.py',run_name='__main__')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-android-home-evidence
+          path: |
+            native-home-serial.log
+            native-home-serial.log.timing.json
+            native-home-checkpoint.json
+            native-home-software.ppm
+            native-home-gate-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-home-gate-summary
+          path: native-home-gate-summary.json
+          if-no-files-found: ignore
+      - name: Extract native-home diagnostics
+        if: failure()
+        shell: python
+        run: |
+          import json,re,os
+          from pathlib import Path
+          os.makedirs('.ci-diag',exist_ok=True)
+          lines=[]
+          # Read the checkpoint JSON (written before asserts; not overwritten).
+          ckpt={}
+          try:
+              ckpt=json.loads(Path('native-home-checkpoint.json').read_text())
+              lines.append('CHECKPOINT_ENGINE_EXIT='+str(ckpt.get('engine_exit')))
+              lines.append('CHECKPOINT_BRIDGE_VERIFIED='+str(ckpt.get('bridge_home_verified')))
+              stdout=ckpt.get('stdout','') or ''
+              for marker in ['NATIVE_BRIDGE_EVENT HELLO','NATIVE_BRIDGE_EVENT NEXUS 1 READY 1','NATIVE_BRIDGE_EVENT NEXUS 1 CHECK_HOME_SENT','NATIVE_BRIDGE_EVENT NEXUS 1 HOME_CHECK_OK','NATIVE_BRIDGE_HOME_VERIFIED','NATIVE_BRIDGE_QUERY_OK']:
+                  if marker in stdout: lines.append('ENGINE_STDOUT_MARKER '+marker)
+              lines.append('ENGINE_STDERR_TAIL='+repr((ckpt.get('stderr','') or '')[-800:]))
+              lines.append('METRICS='+json.dumps(ckpt.get('metrics',{})))
+          except Exception as e:
+              lines.append('CHECKPOINT_READ_FAILED='+str(e))
+          try:
+              summary=json.loads(Path('native-home-gate-summary.json').read_text())
+              lines.append('HOME_GATE_SUMMARY='+json.dumps(summary))
+          except Exception as e:
+              lines.append('HOME_GATE_SUMMARY_UNAVAILABLE='+str(e))
+          try:
+              serial=Path('native-home-serial.log').read_text(errors='replace')
+              lines.append('SERIAL_LEN='+str(len(serial)))
+              lines.append('SERIAL_HEAD='+repr(serial[:1500]))
+              lines.append('SERIAL_TAIL='+repr(serial[-1500:]))
+              for marker in ['NEXUS_HOME_SELECTED','NEXUS_HOME_NO_CANDIDATE','NEXUS_HOME_PROCESS_READY','NEXUS_HOME_PID_BEFORE','NEXUS_HOME_PID_AFTER','NEXUS_HOME_PROCESS_RETAINED','NEXUS_HOME_WINDOW_VISIBLE','NEXUS_HOME_FRAME_STATS_BEGIN','NEXUS_HOME_ACTIVITY_STATE_BEGIN','NEXUS_HOME_CRASH_LOG_BEGIN','NEXUS_HOME_ANR_BEGIN','NATIVE_BRIDGE_EVENT HELLO','NATIVE_BRIDGE_EVENT NEXUS 1 READY 1','NATIVE_BRIDGE_HOME_VERIFIED']:
+                  if marker in serial: lines.append('MARKER '+marker)
+              # Capture the candidates section to see what query-activities returned.
+              if 'NEXUS_HOME_CANDIDATES_BEGIN' in serial:
+                  cand=serial.split('NEXUS_HOME_CANDIDATES_BEGIN',1)[1].split('NEXUS_HOME_CANDIDATES_END',1)[0]
+                  lines.append('CANDIDATES_SECTION='+repr(cand[:2000]))
+              anr=re.findall(r'(?m)^.*(?:ANR in|Not responding).*$',serial)
+              lines.append('ANR_DEFINITIVE_LINES='+repr(anr[:20]) if anr else 'ANR_DEFINITIVE_LINES=none')
+              for m in re.findall(r'(?m)^NEXUS_HOME_SELECTED (.+)$',serial): lines.append('HOME_SELECTED='+m)
+              for m in re.findall(r'(?m)^(?:mResumedActivity|topResumedActivity|ResumedActivity):.*$',serial): lines.append('RESUMED='+m)
+          except Exception as e:
+              lines.append('SERIAL_READ_FAILED='+str(e))
+          Path('.ci-diag/native-home-diag.txt').write_text('\n'.join(lines)+'\n')
+      - name: Commit native-home diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          git config user.email "ci@nexus.local"
+          git config user.name "Nexus CI"
+          git add .ci-diag
+          git commit -q -m "ci-diag: native-home failure diagnostics" || true
+          git push -q origin HEAD:${{ github.ref }} || true

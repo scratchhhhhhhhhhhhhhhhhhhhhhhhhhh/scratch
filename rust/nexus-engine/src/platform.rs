@@ -1,11 +1,12 @@
 //! Early bring-up platform; not a complete PC chipset. Host ports never exposed.
-use crate::{ata::AtaPio,io::IoExit,pit::Pit2,pit0::Pit0,pic::PicPair,rtc::Rtc,uart::EarlyUart};
+use crate::{ata::AtaPio,io::IoExit,i8042::I8042,pit::Pit2,pit0::Pit0,pic::PicPair,rtc::Rtc,uart::EarlyUart};
 #[derive(Default)]
-pub struct EarlyPlatform {pub bridge:Option<crate::bridge::Device>,pub pci:crate::pci::EmptyPci,pub uart:EarlyUart,pub pit:Pit2,pub pit0:Pit0,pub pic:PicPair,pub rtc:Rtc,pub ata:Option<AtaPio>}
+pub struct EarlyPlatform {pub bridge:Option<crate::bridge::Device>,pub pci:crate::pci::EmptyPci,pub uart:EarlyUart,pub pit:Pit2,pub pit0:Pit0,pub pic:PicPair,pub rtc:Rtc,pub ata:Option<AtaPio>,pub i8042:I8042}
 impl EarlyPlatform {
     pub fn tick(&mut self,now_ns:u64) {
         if let Some(bridge)=&self.bridge {self.pic.set_irq3(bridge.uart.irq_asserted());}
         self.pic.set_irq4(self.uart.irq_asserted());
+        self.pic.set_irq1(self.i8042.irq1());
         if self.pit0.poll(now_ns) {self.pic.raise_irq0();}
     }
     /// Mirror real platform sources into the APIC profile. PIC state may still
@@ -16,6 +17,7 @@ impl EarlyPlatform {
             io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;
             *pit_edges=self.pit0.edges;
         }
+        io.set_line(1,self.i8042.irq1())?;
         io.set_line(3,self.bridge.as_ref().is_some_and(|bridge|bridge.uart.irq_asserted()))?;
         io.set_line(4,self.uart.irq_asserted())?;
         io.set_line(5,block_irq)?;Ok(())
@@ -52,14 +54,29 @@ impl EarlyPlatform {
         if [0x81,0x82,0x83,0x87,0x89,0x8a,0x8b,0x8f].contains(&io.port)&&!io.write&&io.size==1 {
             return Ok(Some(io.input_register(0xff)));
         }
-        // No i8042 controller/PS2 devices are populated. Open-bus status/data
-        // makes the Linux probe decline them; future input needs its own device ABI.
+        // i8042 PS/2 keyboard controller.
         if [0x60,0x64].contains(&io.port)&&io.size==1 {
-            return Ok(if io.write {None} else {Some(io.input_register(0xff))});
+            if io.port==0x60 {
+                if io.write {
+                    self.i8042.write_data(io.rax as u8);
+                    return Ok(None);
+                }
+                return Ok(Some(io.input_register(u32::from(self.i8042.read_data_with_pending()))));
+            }
+            if io.write {
+                self.i8042.write_command(io.rax as u8)?;
+                return Ok(None);
+            }
+            return Ok(Some(io.input_register(u32::from(self.i8042.read_status()))));
         }
         // Only COM1 is populated; absent COM2/3/4 ports have open-bus reads.
         if ((0x2f8..=0x2ff).contains(&io.port)||(0x3e8..=0x3ef).contains(&io.port)||(0x2e8..=0x2ef).contains(&io.port))&&io.size==1 {
             return Ok(if io.write {None} else {Some(io.input_register(0xff))});
+        }
+        // Port 0x0 (motherboard system control): the Linux kernel's early
+        // real-mode setup reads this during boot. Open-bus read returns 0xFF.
+        if io.port==0x0&&!io.write {
+            return Ok(Some(io.input_register(0xff)));
         }
         self.uart.access(io)
     }

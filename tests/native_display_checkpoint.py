@@ -39,6 +39,17 @@ def main():
         Path('display-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
         print(json.dumps(sample,indent=2),flush=True)
         assert p.returncode==0,(p.stderr,serial[-3500:])
+        # Pixel-level diagnostics for CI debugging when exact_pixels is false.
+        if pixels!=reference:
+            diag=[]
+            diag.append(f'capture_len={len(pixels)} ref_len={len(reference)}')
+            diag.append(f'capture[:64]={pixels[:64]!r}')
+            diag.append(f'ref    [:64]={reference[:64]!r}')
+            for i in range(min(len(pixels),len(reference))):
+                if pixels[i]!=reference[i]:
+                    diag.append(f'first_diff_at={i} capture={pixels[i]:#04x} ref={reference[i]:#04x}')
+                    break
+            Path('display-diag.txt').write_text('\n'.join(diag)+'\n')
         player=json.loads(next(line.split('=',1)[1] for line in p.stdout.splitlines() if line.startswith('NATIVE_PLAYER_JSON=')))
         # Independently derive BGRX data actually submitted to GDI from RGB reference.
         rgb=reference.split(b'\n',3)[3]
@@ -54,7 +65,33 @@ def main():
         assert metrics.get('linux_userspace_ready_ms') is not None
         assert metrics['total_boot_verified'] is False and metrics['android_home_ready_ms'] is None
         refusal=Path(f'display-refusal-{index+1}.log')
-        blocked=subprocess.run([exe,'boot-kernel',str(kernel),str(refusal),cmd,str(rd),f'--framebuffer={capture}'],capture_output=True,text=True,timeout=15)
+        Path('display-refusal-reached.txt').write_text(f'reached index={index} capture={capture} exists={capture.exists()}\n')
+        try:
+            blocked=subprocess.run([exe,'boot-kernel',str(kernel),str(refusal),cmd,str(rd),f'--framebuffer={capture}'],capture_output=True,text=True,timeout=15)
+            exc_info='NO_EXCEPTION'
+            rc=blocked.returncode; se=(blocked.stderr or '')[-2000:]; so=(blocked.stdout or '')[-2000:]
+        except BaseException as exc:
+            blocked=None
+            exc_info=f'{type(exc).__name__}: {exc}'
+            rc='N/A'; se='N/A'; so='N/A'
+        _td=Path(str(refusal)+'.timing.json')
+        try:
+            Path('display-refusal-diag.txt').write_text(
+                f'exception={exc_info}\n'
+                f'returncode={rc}\n'
+                f'stderr={se}\n'
+                f'stdout={so}\n'
+                f'refusal_exists={refusal.exists()} refusal_size={refusal.stat().st_size if refusal.exists() else -1}\n'
+                f'timing_exists={_td.exists()}\n'
+                f'timing_vcpu_run_requested_ms={json.loads(_td.read_text()).get("vcpu_run_requested_ms") if _td.exists() else "NO_FILE"}\n'
+                f'capture_exists={capture.exists()} capture_size={capture.stat().st_size if capture.exists() else -1}\n'
+                f'capture_sha={hashlib.sha256(capture.read_bytes()).hexdigest() if capture.exists() else "NO_FILE"}\n'
+                f'ref_sha={hashlib.sha256(reference).hexdigest()}\n'
+                f'capture_eq_ref={capture.read_bytes()==reference if capture.exists() else "NO_FILE"}\n')
+        except BaseException as dex:
+            Path('display-refusal-diag-error.txt').write_text(f'diag write raised: {type(dex).__name__}: {dex}\n')
+        if blocked is None:
+            raise RuntimeError(f'refusal run raised: {exc_info}')
         assert blocked.returncode!=0 and capture.read_bytes()==reference
         refused_metrics=json.loads(Path(str(refusal)+'.timing.json').read_text())
         assert refused_metrics['vcpu_run_requested_ms'] is None and refusal.read_bytes()==b''
@@ -69,5 +106,9 @@ if __name__=='__main__':
     try:
         main()
     except Exception as error:
+        try:
+            Path('display-error.txt').write_text(f'ERROR: {error}\n')
+        except Exception:
+            pass
         print('::error::'+str(error)[-3000:].replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
         raise

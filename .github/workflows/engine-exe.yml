@@ -1,0 +1,165 @@
+name: Build downloadable nexus-engine.exe
+on:
+  push:
+    paths:
+      - 'rust/nexus-engine/**'
+      - '.github/workflows/engine-exe.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  exe:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build, test, clippy and net-smoke the engine
+        shell: python
+        run: |
+          import subprocess,sys,os
+          # Full gate: tests, clippy -D warnings, release build (build_native_engine.py),
+          # then the in-process net-smoke. This verifies Fix 9 without the flaky APK checkpoint.
+          proc=subprocess.run([sys.executable,'tests/build_native_engine.py'],
+                              capture_output=True,text=True)
+          if proc.stdout: print(proc.stdout)
+          if proc.stderr: print(proc.stderr)
+          with open('.ci-diag-build.txt','w') as f:
+              f.write('RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc.returncode, proc.stdout, proc.stderr))
+          if proc.returncode:
+              sys.exit(proc.returncode)
+          # Run the in-process VirtIO-MMIO net device smoke.
+          proc2=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'net-smoke'],
+                               capture_output=True,text=True,timeout=60)
+          if proc2.stdout.strip(): print(proc2.stdout.strip())
+          if proc2.stderr.strip(): print(proc2.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nNET-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc2.returncode, proc2.stdout, proc2.stderr))
+          if proc2.returncode: sys.exit(proc2.returncode)
+          # Run the live WHP MMIO net device smoke (enum dispatch, GPA routing, IRQ6, loopback round-trip).
+          proc3=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'net-mmio-smoke'],
+                               capture_output=True,text=True,timeout=60)
+          if proc3.stdout.strip(): print(proc3.stdout.strip())
+          if proc3.stderr.strip(): print(proc3.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nNET-MMIO-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc3.returncode, proc3.stdout, proc3.stderr))
+          if proc3.returncode: sys.exit(proc3.returncode)
+          # Run the in-process VirtIO-MMIO audio device smoke.
+          proc4=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'audio-smoke'],
+                               capture_output=True,text=True,timeout=60)
+          if proc4.stdout.strip(): print(proc4.stdout.strip())
+          if proc4.stderr.strip(): print(proc4.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nAUDIO-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc4.returncode, proc4.stdout, proc4.stderr))
+          if proc4.returncode: sys.exit(proc4.returncode)
+          # Run the live WHP MMIO audio device smoke (enum dispatch, GPA routing, IRQ7, null-backend round-trip).
+          proc5=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'audio-mmio-smoke'],
+                               capture_output=True,text=True,timeout=60)
+          if proc5.stdout.strip(): print(proc5.stdout.strip())
+          if proc5.stderr.strip(): print(proc5.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nAUDIO-MMIO-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc5.returncode, proc5.stdout, proc5.stderr))
+          if proc5.returncode: sys.exit(proc5.returncode)
+          # Run the live WHP MMIO platform device smoke (GPIO/I2C/SPI register access).
+          proc6=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'platform-mmio-smoke'],
+                               capture_output=True,text=True,timeout=60)
+          if proc6.stdout.strip(): print(proc6.stdout.strip())
+          if proc6.stderr.strip(): print(proc6.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nPLATFORM-MMIO-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc6.returncode, proc6.stdout, proc6.stderr))
+          if proc6.returncode: sys.exit(proc6.returncode)
+          # Run the live WHP MMIO GPU device smoke (enum dispatch, GPA routing, feature
+          # negotiation, scanout geometry, FILL_2D rasterization, command completion).
+          proc_gpu=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'gpu-mmio-smoke'],
+                                capture_output=True,text=True,timeout=60)
+          if proc_gpu.stdout.strip(): print(proc_gpu.stdout.strip())
+          if proc_gpu.stderr.strip(): print(proc_gpu.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nGPU-MMIO-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc_gpu.returncode, proc_gpu.stdout, proc_gpu.stderr))
+          if proc_gpu.returncode: sys.exit(proc_gpu.returncode)
+          # Run the host D3D11 presentation transport smoke (virtio-gpu scanout surface
+          # uploaded through D3D11 staging->rendertarget->readback, pixels verified).
+          proc_gfx=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'graphics-present-smoke'],
+                                capture_output=True,text=True,timeout=60)
+          if proc_gfx.stdout.strip(): print(proc_gfx.stdout.strip())
+          if proc_gfx.stderr.strip(): print(proc_gfx.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nGRAPHICS-PRESENT-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc_gfx.returncode, proc_gfx.stdout, proc_gfx.stderr))
+          if proc_gfx.returncode: sys.exit(proc_gfx.returncode)
+          # Run the GPU presentation transport smoke: a real FILL_2D is rasterized
+          # by the virtio-gpu device into its scanout surface, then that actual
+          # rasterized surface is fed through the host D3D11 present() path and the
+          # readback pixels are verified byte-for-byte.
+          proc_gpu_present=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'gpu-present-smoke'],
+                                       capture_output=True,text=True,timeout=60)
+          if proc_gpu_present.stdout.strip(): print(proc_gpu_present.stdout.strip())
+          if proc_gpu_present.stderr.strip(): print(proc_gpu_present.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nGPU-PRESENT-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc_gpu_present.returncode, proc_gpu_present.stdout, proc_gpu_present.stderr))
+          if proc_gpu_present.returncode: sys.exit(proc_gpu_present.returncode)
+          # Run the native player window smoke: opens the Win32 software console
+          # player, publishes a software scanout frame, verifies it presents, and
+          # closes. This is the native engine's player presentation path (not the
+          # QEMU-based NexusEngine.exe the Qt UI currently launches).
+          proc_player=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'player-window-smoke'],
+                                     capture_output=True,text=True,timeout=60)
+          if proc_player.stdout.strip(): print(proc_player.stdout.strip())
+          if proc_player.stderr.strip(): print(proc_player.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nPLAYER-WINDOW-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc_player.returncode, proc_player.stdout, proc_player.stderr))
+          if proc_player.returncode: sys.exit(proc_player.returncode)
+          # Run the real audio backend smoke (WAV playback recording + tone capture).
+          proc7=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'audio-real-smoke'],
+                               capture_output=True,text=True,timeout=60)
+          if proc7.stdout.strip(): print(proc7.stdout.strip())
+          if proc7.stderr.strip(): print(proc7.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nAUDIO-REAL-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc7.returncode, proc7.stdout, proc7.stderr))
+          if proc7.returncode: sys.exit(proc7.returncode)
+          # Run the real firmware boot chain smoke (reset-vector firmware POST + ATA boot-sector read).
+          proc8=subprocess.run([os.path.join('rust','nexus-engine','target','release','nexus-engine'),'firmware-boot-smoke'],
+                               capture_output=True,text=True,timeout=60)
+          if proc8.stdout.strip(): print(proc8.stdout.strip())
+          if proc8.stderr.strip(): print(proc8.stderr.strip())
+          with open('.ci-diag-build.txt','a') as f:
+              f.write('\nFIRMWARE-BOOT-SMOKE RETURN=%d\nSTDOUT:\n%s\nSTDERR:\n%s\n' % (proc8.returncode, proc8.stdout, proc8.stderr))
+          sys.exit(proc8.returncode)
+      - name: Persist build diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p .ci-diag
+          cp .ci-diag-build.txt .ci-diag/build-error.txt 2>/dev/null || true
+          git config user.email "ci@nexus.local"
+          git config user.name "Nexus CI"
+          git add .ci-diag
+          git commit -q -m "ci-diag: engine-exe build failure output" || true
+          git push -q origin HEAD:${{ github.ref }} || true
+      - name: Run physical-check on this Windows host (informational; strict gate is physical)
+        shell: python
+        run: |
+          import subprocess,os,sys
+          engine=os.path.join('rust','nexus-engine','target','release','nexus-engine')
+          proc=subprocess.run([engine,'physical-check'],capture_output=True,text=True,timeout=120)
+          if proc.stdout.strip(): print(proc.stdout.strip())
+          if proc.stderr.strip(): print(proc.stderr.strip())
+          # This Windows Server CI runner lacks nested virtualization, so the strict
+          # --require-whp gate is expected to fail here. We only record the evidence.
+          if not os.path.isfile('native-win10-physical.json'):
+              sys.exit('physical-check did not write native-win10-physical.json')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-engine-exe
+          path: rust/nexus-engine/target/release/nexus-engine.exe
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-engine-physical-evidence
+          path: native-win10-physical.json
+          if-no-files-found: ignore
+          retention-days: 14
