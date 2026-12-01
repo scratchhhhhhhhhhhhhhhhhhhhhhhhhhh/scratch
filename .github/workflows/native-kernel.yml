@@ -191,6 +191,8 @@ jobs:
             cat display-refusal-diag-error.txt 2>/dev/null || echo "not found"
             echo "=== display-1.ppm (head) ==="
             xxd display-1.ppm 2>/dev/null | head -20 || echo "not found"
+            echo "=== binder-ashmem-run.log ==="
+            cat binder-ashmem-run.log 2>/dev/null || echo "not found"
             echo "=== binder-ashmem-diag.txt ==="
             cat binder-ashmem-diag.txt 2>/dev/null || echo "not found"
             echo "=== kernel.config binder/ashmem lines ==="
