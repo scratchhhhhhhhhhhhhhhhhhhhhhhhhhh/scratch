@@ -176,6 +176,16 @@ jobs:
           if ! grep -q 'BINDER_ASHMEM_ACCEPTANCE' binder-ashmem-run.log 2>/dev/null; then
             exit 1
           fi
+      - name: Build packaged guest.zlag image (Milestone 1)
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('scripts/build_guest_zlag.py',run_name='__main__')
+      - name: Verify nexus-engine boots directly from packaged guest.zlag to NEXUS_USERSPACE_READY (Milestone 1)
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_guest_zlag_checkpoint.py',run_name='__main__')
       - name: Capture early-entry failure diagnostics
         if: failure()
         shell: bash
@@ -208,6 +218,12 @@ jobs:
             cat binder-ashmem-checkpoint.json 2>/dev/null || echo "not found"
             echo "=== binder-ashmem-serial-1.log (tail) ==="
             tail -50 binder-ashmem-serial-1.log 2>/dev/null || echo "not found"
+            echo "=== guest-zlag-checkpoint.json ==="
+            cat guest-zlag-checkpoint.json 2>/dev/null || echo "not found"
+            echo "=== guest-zlag-manifest.json ==="
+            cat guest-zlag-manifest.json 2>/dev/null || echo "not found"
+            echo "=== guest-zlag-serial-1.log (tail) ==="
+            tail -80 guest-zlag-serial-1.log 2>/dev/null || echo "not found"
             echo "=== display-1.ppm per-row first-nonzero scan ==="
             python3 -c "import collections;d=open('display-1.ppm','rb').read();px=d[15:];W,H=800,600;heads=[next((i for i in range(W) if px[y*W*3+i*3:y*W*3+i*3+3]!=bytes(3)),W) for y in range(H)];c=collections.Counter(heads);print('head_hist=',dict(sorted(c.items())));print('n_head8=',sum(1 for h in heads if h==8));print('first12=',heads[:12]);print('last12=',heads[-12:]);h8=[y for y,h in enumerate(heads) if h==8];print('head8_rows=',len(h8),h8[:5],h8[-5:] if h8 else '')" 2>&1 || echo "scan failed"
             echo "=== kernel-checkpoint.txt ==="
@@ -277,6 +293,13 @@ jobs:
             binder-ashmem-serial*.log
             binder-ashmem-serial*.timing.json
             binder-ashmem-initramfs.cpio
+            guest.zlag
+            guest-zlag-manifest.json
+            guest-zlag-checkpoint.json
+            guest-zlag-initramfs.cpio
+            guest-zlag-serial*.log
+            guest-zlag-serial*.timing.json
+            guest-zlag-checkpoint-initramfs.cpio
             gpu-checkpoint.json
             gpu-initramfs.cpio
             gpu-serial*.log
