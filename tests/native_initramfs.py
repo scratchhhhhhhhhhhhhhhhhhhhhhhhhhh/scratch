@@ -450,6 +450,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
         log('binderashemmarker',binder_ashmem_marker)
+        # Write READY before pausing — the engine detects userspace is ready
+        # when it sees NEXUS_USERSPACE_READY on the serial console.
+        emit(b'\x0f\xae\xf0')  # mfence: drain store buffer
+        log('ready', ready)
         # Infinite pause — PID1 must not exit, or the kernel panics.
         emit(b'\xb8\x22\x00\x00\x00\x0f\x05')  # pause()
         branch(b'\xe9', 'pause_loop')
