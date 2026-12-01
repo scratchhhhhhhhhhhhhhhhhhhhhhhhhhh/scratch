@@ -413,20 +413,34 @@ mod windows {
             // reads the direct-mapped surface below, so a bare fence is not enough. Flush every cache
             // line of the surface to memory so the publish/capture reads observe the guest's stores
             // deterministically on all CPU vendors. This is a host-side complement to the guest mfence.
+            //
+            // CAPTURE-PATH ONLY (Step 2 requirement): the per-line `clflush` loop below runs only when
+            // a framebuffer capture/diagnostic output file is configured (`output.is_some()`), which is
+            // exactly when `surface` is allocated (see line ~401: `surface=Some(...)` iff
+            // `plan.framebuffer_output.is_some()`). The live D3D11/DX12 frame presentation path
+            // (capture-less `plan.player` runs) has NO surface and therefore takes NO per-line clflush;
+            // it stays zero-copy. The only memory ordering the live path needs is the guest's own
+            // mfence plus a SeqCst fence here, so we keep that fence unconditional while the flush
+            // loop itself is gated to the capture path.
+            let capture=output.is_some();
             if let Some(s)=surface.as_ref() {
-                unsafe {
-                    let base=s.address.cast::<u8>();
-                    let mut p=base;
-                    let end=base.add(s.bytes);
-                    // clflush writes back AND invalidates the cache line, so it is a
-                    // memory-modifying operation. The previous `readonly` option was
-                    // wrong: it told the compiler the asm only reads memory, allowing
-                    // the capture loads in write_capture below to be reordered before
-                    // the flush and read stale zero lines (deterministic zero head on
-                    // AMD). Omitting readonly/writeonly makes the asm default to
-                    // "may read/write memory", so the compiler treats it as a memory
-                    // barrier and the capture read observes the flushed surface.
-                    while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
+                // Guard the per-line clflush with `capture` explicitly so the flush never runs on a
+                // capture-less live presentation path, even if `surface` were ever allocated there.
+                if capture {
+                    unsafe {
+                        let base=s.address.cast::<u8>();
+                        let mut p=base;
+                        let end=base.add(s.bytes);
+                        // clflush writes back AND invalidates the cache line, so it is a
+                        // memory-modifying operation. The previous `readonly` option was
+                        // wrong: it told the compiler the asm only reads memory, allowing
+                        // the capture loads in write_capture below to be reordered before
+                        // the flush and read stale zero lines (deterministic zero head on
+                        // AMD). Omitting readonly/writeonly makes the asm default to
+                        // "may read/write memory", so the compiler treats it as a memory
+                        // barrier and the capture read observes the flushed surface.
+                        while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
+                    }
                 }
                 // mfence after clflush to ensure all flush operations complete
                 // before the capture/publish reads. The clflush asm is a memory
@@ -439,7 +453,11 @@ mod windows {
                 // Re-flushing gives the memory subsystem time to propagate the
                 // stores, ensuring the capture/publish reads observe the guest's
                 // pixel writes deterministically.
-                if let Some(s)=surface.as_ref() {
+                //
+                // CAPTURE-PATH ONLY: this retry re-flushes cache lines, so gate it with `capture`
+                // just like the initial flush above — the live presentation path never enters it.
+                if capture {
+                    let s=surface.as_ref().unwrap();
                     let head_check=||unsafe {
                         let base=s.address.cast::<u8>();
                         let mut nonzero=false;
