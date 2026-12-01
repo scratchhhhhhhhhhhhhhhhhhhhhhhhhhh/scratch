@@ -450,9 +450,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
         log('binderashemmarker',binder_ashmem_marker)
-        # Diagnostic: verify the success path falls through here
-        after_marker=b'NEXUS_AFTER_BINDER_OK\n'
-        log('aftermarker',after_marker)
+        # Diagnostic: raw inline write "X" to verify execution reaches here
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+        emit(b'\x89\xef')              # mov rdi,ebp (fd)
+        address(b'\x48\xbe', 'rawdiag')
+        emit(b'\xba\x01\x00\x00\x00\x0f\x05')  # mov edx,1; syscall
+        emit(b'\x3d\x01\x00\x00\x00')  # cmp eax,1
+        branch(b'\x0f\x85', 'fail')
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
@@ -527,7 +531,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('ashmemsetmarker',ashmem_set_marker),
                           ('ashmegetmarker',ashmem_get_marker),
                           ('binderashemmarker',binder_ashmem_marker),
-                          ('aftermarker',b'NEXUS_AFTER_BINDER_OK\n')]:
+                          ('aftermarker',b'NEXUS_AFTER_BINDER_OK\n'),
+                          ('rawdiag',b'X')]:
             label(name);emit(data)
     if expected_cpus is not None:
         label('currentcpu');emit(bytes(4))
