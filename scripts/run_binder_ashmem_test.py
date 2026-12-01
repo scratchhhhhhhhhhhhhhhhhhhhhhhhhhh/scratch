@@ -1,4 +1,5 @@
 """Run the binder-ashmem checkpoint and capture all output to a log."""
+import contextlib
 import sys
 import traceback
 from pathlib import Path
@@ -20,10 +21,14 @@ with log.open('w') as f:
         write_diag('wrapper: before runpy')
         import runpy
         write_diag('wrapper: runpy imported')
-        runpy.run_path(
-            str(Path(__file__).resolve().parent.parent / 'tests' / 'native_binder_ashmem_checkpoint.py'),
-            run_name='__main__'
-        )
+        # Redirect the test's stdout/stderr into the log file so the
+        # ::notice::BINDER_ASHMEM_ACCEPTANCE marker it prints lands in
+        # binder-ashmem-run.log, which the workflow greps for acceptance.
+        with contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):
+            runpy.run_path(
+                str(Path(__file__).resolve().parent.parent / 'tests' / 'native_binder_ashmem_checkpoint.py'),
+                run_name='__main__'
+            )
         write_diag('wrapper: runpy returned normally')
     except SystemExit as e:
         write_diag(f'wrapper: SystemExit {e}')
