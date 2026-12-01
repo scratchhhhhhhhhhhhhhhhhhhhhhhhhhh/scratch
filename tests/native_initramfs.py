@@ -450,13 +450,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
         log('binderashemmarker',binder_ashmem_marker)
-        # Diagnostic: raw inline write "X" to verify execution reaches here
+        # Diagnostic: raw inline write "X" without cmp/jne
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
         emit(b'\x89\xef')              # mov rdi,ebp (fd)
         address(b'\x48\xbe', 'rawdiag')
         emit(b'\xba\x01\x00\x00\x00\x0f\x05')  # mov edx,1; syscall
-        emit(b'\x3d\x01\x00\x00\x00')  # cmp eax,1
-        branch(b'\x0f\x85', 'fail')
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
@@ -471,6 +469,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     emit(b'\xb8\x22\x00\x00\x00\x0f\x05')
     branch(b'\xe9', 'pause')
     label('fail')
+    # Diagnostic: write 'F' at fail path to see if jne fail is ever taken
+    emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
+    emit(b'\x44\x89\xf7')  # mov rdi, r14d (serial fd)
+    address(b'\x48\xbe', 'faildiag')  # mov rsi, faildiag
+    emit(b'\xba\x01\x00\x00\x00')  # mov edx,1
+    emit(b'\x0f\x05')  # syscall
     emit(b'\x0f\x0b')  # visible PID1 failure, never a success marker
     # Error handlers for binder/ashmem — only reached via their branch
     # instructions, never by the success path.
@@ -532,7 +536,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('ashmegetmarker',ashmem_get_marker),
                           ('binderashemmarker',binder_ashmem_marker),
                           ('aftermarker',b'NEXUS_AFTER_BINDER_OK\n'),
-                          ('rawdiag',b'X')]:
+                          ('rawdiag',b'X'),
+                          ('faildiag',b'F')]:
             label(name);emit(data)
     if expected_cpus is not None:
         label('currentcpu');emit(bytes(4))
