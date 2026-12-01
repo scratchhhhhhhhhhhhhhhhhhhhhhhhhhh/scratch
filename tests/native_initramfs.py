@@ -55,6 +55,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
 
     emit(b'\xb8\x27\x00\x00\x00\x0f\x05\x83\xf8\x01')  # getpid() == 1
     branch(b'\x0f\x85', 'fail')
+    if binder_ashmem:
+        # Mount devtmpfs on /dev. The kernel created devtmpfs but did not
+        # auto-mount it on /dev. Mounting it exposes the binder/ashmem device
+        # nodes created by misc_register() in the kernel's devtmpfs instance.
+        emit(b'\xb8\xa5\x00\x00\x00\x31\xff')  # mount(NULL, ...)
+        address(b'\x48\xbe', 'devdir')  # rsi = &devdir ("/dev") target
+        address(b'\x48\xba', 'devfs')   # rdx = &devfs ("devtmpfs") filesystemtype
+        emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')  # xor r10d,r10d; xor r8d,r8d; syscall; test eax,eax
+        branch(b'\x0f\x85', 'fail')
     emit(b'\xb8\x02\x00\x00\x00')  # open /dev/kmsg O_WRONLY
     address(b'\x48\xbf', 'device')
     emit(b'\xbe\x01\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
@@ -376,11 +385,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         log('bridgemarker',bridge_marker)
         bridge_write('bridgeanswer',answer)
     if binder_ashmem:
-        # The kernel's boot-time devtmpfs already provides /dev with binder/ashmem
-        # device nodes. Mounting a NEW devtmpfs on /dev would wipe the static
-        # device nodes and create an empty instance — open("/dev/binder") would
-        # fail with -ENOENT. Skip the mount entirely.
-        label('mount_ok')
         # Open /dev/binder (O_RDWR) — the misc device created by the binder driver.
         emit(b'\xb8\x02\x00\x00\x00')
         address(b'\x48\xbf','binderdev')
