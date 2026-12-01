@@ -15,12 +15,6 @@
 
 /// Status register bits (read from port 0x64).
 const STATUS_OBF: u8 = 0x01; // Output buffer full
-#[allow(dead_code)]
-const STATUS_IBF: u8 = 0x02; // Input buffer full
-#[allow(dead_code)]
-const STATUS_PARITY: u8 = 0x20; // Parity error (never set in this model)
-#[allow(dead_code)]
-const STATUS_TIMEOUT: u8 = 0x40; // Timeout (never set in this model)
 
 /// Command bytes the Linux ps2 core sends during probe.
 const CMD_SELF_TEST: u8 = 0xAA;
@@ -28,7 +22,6 @@ const CMD_DISABLE_KEYBOARD: u8 = 0xAD;
 const CMD_ENABLE_KEYBOARD: u8 = 0xAE;
 const CMD_READ_CONFIG: u8 = 0x20;
 const CMD_WRITE_CONFIG: u8 = 0x60;
-const CMD_TEST_KEYBOARD: u8 = 0xAB;
 const CMD_DISABLE_MOUSE: u8 = 0xA7;
 const CMD_ENABLE_MOUSE: u8 = 0xA8;
 
@@ -138,10 +131,6 @@ impl I8042 {
             CMD_WRITE_CONFIG => {
                 // Next write to port 0x60 sets the config byte.
                 self.pending_cmd = Some(CMD_WRITE_CONFIG);
-            }
-            CMD_TEST_KEYBOARD => {
-                // 0xAB: test keyboard/mouse. Next read of 0x60 returns 0x00 (pass).
-                self.self_test_pending = true;
             }
             _ => {
                 // Unknown commands are accepted silently; the Linux driver
