@@ -458,9 +458,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('ashmem_open_err')
         write_errno()
         label('skip_binder_err')
-    # Diagnostic marker to verify the e9 jump lands here
-    diag = b'NEXUS_BINDER_SKIP_OK\n'
-    log('diagskip', diag)
+        # Diagnostic marker to verify the e9 jump lands here
+        diag = b'NEXUS_BINDER_SKIP_OK\n'
+        log('diagskip', diag)
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
