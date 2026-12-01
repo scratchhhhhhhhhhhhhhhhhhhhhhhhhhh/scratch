@@ -489,16 +489,33 @@ mod windows {
                 // The pre-capture flush above retries only until the surface HEAD is non-zero,
                 // but on some hosts a subset of later cache lines can still be propagating when
                 // the capture reads. The player publish path absorbs this with a bounded drain
-                // loop; the capture path reads immediately, so do a final full cache flush and
-                // settle here so every pixel is coherent and the capture is deterministic.
+                // loop; the capture path reads immediately, so retry a full cache flush + settle
+                // until a broad sample of cache lines across the pixel area is coherent (not
+                // just the head), giving the memory subsystem time to propagate every pixel
+                // store before the capture read so the capture is deterministic on all hosts.
                 unsafe {
                     let base=surface.address.cast::<u8>();
-                    let mut p=base;
-                    let end=base.add(surface.bytes);
-                    while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
+                    let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
+                    let line=64usize;
+                    let sample_step=(pixel_bytes/64).max(line);
+                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(500);
+                    loop {
+                        let mut coherent=true;
+                        let mut sp=base;
+                        for _ in 0..64 {
+                            let mut nz=false;
+                            for i in 0..8usize {if std::ptr::read_volatile(sp.add(i))!=0 {nz=true;break;}}
+                            if !nz {coherent=false;break;}
+                            sp=sp.add(sample_step);
+                        }
+                        if coherent||std::time::Instant::now()>=deadline {break;}
+                        let mut q=base;
+                        let qend=base.add(pixel_bytes);
+                        while q<qend {core::arch::asm!("clflush [{0}]",in(reg) q,options(preserves_flags,nostack));q=q.add(line);}
+                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
                 }
-                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                std::thread::sleep(std::time::Duration::from_millis(20));
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
                 // Compensate for a WHvMapGpaRange 1-byte mapping offset on AMD EPYC:
                 // the guest writes correct data to GPA framebuffer::GPA, but the
