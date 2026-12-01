@@ -452,8 +452,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         log('binderashemmarker',binder_ashmem_marker)
         # Write READY before pausing — the engine detects userspace is ready
         # when it sees NEXUS_USERSPACE_READY on the serial console.
-        emit(b'\x0f\xae\xf0')  # mfence: drain store buffer
-        log('ready', ready)
+        # Use a direct write (no cmp check) so a partial write doesn't kill init.
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
+        emit(b'\x89\xef')              # mov rdi, ebp (fd)
+        address(b'\x48\xbe', 'ready')  # mov rsi, &ready
+        emit(b'\xba\x16\x00\x00\x00')  # mov edx, 22 (len("NEXUS_USERSPACE_READY\n"))
+        emit(b'\x0f\x05')              # syscall
         # Infinite pause — PID1 must not exit, or the kernel panics.
         emit(b'\xb8\x22\x00\x00\x00\x0f\x05')  # pause()
         branch(b'\xe9', 'pause_loop')
