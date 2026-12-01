@@ -450,17 +450,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         binder_ashmem_marker=b'NEXUS_BINDER_ASHMEM_DEVICES_OK\n'
         log('binderashemmarker',binder_ashmem_marker)
-        # Write READY before pausing — the engine detects userspace is ready
-        # when it sees NEXUS_USERSPACE_READY on the serial console.
-        log('ready', ready)
-        # Infinite pause — PID1 must not exit, or the kernel panics.
-        label('pause_loop')
-        emit(b'\xb8\x22\x00\x00\x00\x0f\x05')  # pause()
-        branch(b'\xe9', 'pause_loop')
+        # Skip past the error handlers so the success path falls through
+        # to the normal READY write and pause loop at the end of init.
+        branch(b'\xe9','skip_binder_err')
         label('binder_open_err')
         write_errno()
         label('ashmem_open_err')
         write_errno()
+        label('skip_binder_err')
     # Guest-side full memory barrier BEFORE the READY write. The framebuffer
     # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
     # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
