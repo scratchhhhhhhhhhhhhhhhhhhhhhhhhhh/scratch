@@ -486,6 +486,19 @@ mod windows {
             }
             if let (Some(file),Some(surface))=(&mut output,&surface) {
                 // Run returned; no vCPU or worker is accessing the framebuffer during capture.
+                // The pre-capture flush above retries only until the surface HEAD is non-zero,
+                // but on some hosts a subset of later cache lines can still be propagating when
+                // the capture reads. The player publish path absorbs this with a bounded drain
+                // loop; the capture path reads immediately, so do a final full cache flush and
+                // settle here so every pixel is coherent and the capture is deterministic.
+                unsafe {
+                    let base=surface.address.cast::<u8>();
+                    let mut p=base;
+                    let end=base.add(surface.bytes);
+                    while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
+                }
+                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(20));
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
                 // Compensate for a WHvMapGpaRange 1-byte mapping offset on AMD EPYC:
                 // the guest writes correct data to GPA framebuffer::GPA, but the
