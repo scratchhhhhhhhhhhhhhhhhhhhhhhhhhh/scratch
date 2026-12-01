@@ -75,7 +75,6 @@ jobs:
             echo '	  interface.' >> drivers/staging/android/Kconfig
             echo "" >> drivers/staging/android/Kconfig
             echo 'obj-$(CONFIG_ASHMEM) += ashmem.o' >> drivers/staging/android/Makefile
-            scripts/config -e ASHMEM 2>&1 || { echo "ashmem config FAILED"; exit 1; }
             echo "=== make olddefconfig ==="
             make olddefconfig 2>&1 || { echo "olddefconfig FAILED"; exit 1; }
             echo "=== config assertions ==="
