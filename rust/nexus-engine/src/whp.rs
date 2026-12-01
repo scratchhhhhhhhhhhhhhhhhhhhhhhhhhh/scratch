@@ -497,7 +497,7 @@ mod windows {
                     let base=surface.address.cast::<u8>();
                     let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
                     let line=64usize;
-                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(1000);
+                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(3000);
                     loop {
                         let mut coherent=true;
                         let mut sp=base;
@@ -516,6 +516,10 @@ mod windows {
                         std::thread::sleep(std::time::Duration::from_millis(10));
                     }
                 }
+                // Final settle after the coherence check passes: give the memory
+                // subsystem a last window to propagate any stores that only just
+                // drained, so the capture read observes the complete pixel area.
+                std::thread::sleep(std::time::Duration::from_millis(100));
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
                 // Compensate for a WHvMapGpaRange 1-byte mapping offset on AMD EPYC:
                 // the guest writes correct data to GPA framebuffer::GPA, but the
