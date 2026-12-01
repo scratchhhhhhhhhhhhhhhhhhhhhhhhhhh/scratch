@@ -286,8 +286,8 @@ impl InputMmio {
                 if drained>0 {done.push(Completion{head:0,events:drained,notify:asserted});}
             }
             // Recompute pending: any queue with an available chain keeps work pending.
-            let events_pending=self.events.active.as_ref().map_or(false,|q|q.peek(m).ok().flatten().is_some());
-            let status_pending=self.status.active.as_ref().map_or(false,|q|q.peek(m).ok().flatten().is_some());
+            let events_pending=self.events.active.as_ref().is_some_and(|q|q.peek(m).ok().flatten().is_some());
+            let status_pending=self.status.active.as_ref().is_some_and(|q|q.peek(m).ok().flatten().is_some());
             self.pending=events_pending||status_pending;
             Ok(done)
         })();

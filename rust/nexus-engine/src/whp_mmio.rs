@@ -162,7 +162,7 @@ extern "system" fn emu_memory(context:*mut c_void,access:*mut EmulatorMemory)->i
             // VirtIO devices; platform controllers (GPIO/I2C/SPI) own their register map and
             // reject writes to their own read-only registers via ctx.device.write.
             let (is_net,is_audio,is_platform,is_input)=(matches!(ctx.device,MmioDevice::Net(_)),matches!(ctx.device,MmioDevice::Audio(_)),matches!(ctx.device,MmioDevice::Gpio(_)|MmioDevice::I2c(_)|MmioDevice::Spi(_)),matches!(ctx.device,MmioDevice::Input(_)));
-            let config_end=if is_net {0x106u64} else if is_audio||is_platform {0u64} else if is_input {0x200u64} else {0x200u64};
+            let config_end=if is_net {0x106u64} else if is_audio||is_platform {0u64} else {0x200u64};
             let config=(0x100..config_end).contains(&offset)&&end<=(if is_net {MMIO_NET_BASE} else if is_audio {MMIO_AUDIO_BASE} else {MMIO_BASE})+config_end&&[1,2,4].contains(&a.size)&&!is_input;
             let readonly=!is_platform&&!is_input&&[0,4,8,0xc,0x10,0x34,0x60,0xfc].contains(&offset)&&a.size==4&&offset%4==0;
             if !config&&!readonly {
