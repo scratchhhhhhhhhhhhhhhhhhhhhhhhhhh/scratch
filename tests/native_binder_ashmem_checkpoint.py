@@ -18,26 +18,48 @@ def notice(text):
     print('::notice::'+text.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
 
 
+def diag(text):
+    Path('binder-ashmem-diag.txt').write_text(text,encoding='utf-8')
+
 def main():
+    diag('step: start')
     exe=str(Path('rust/nexus-engine/target/release/nexus-engine.exe').resolve())
+    diag(f'step: exe={exe} exists={Path(exe).exists()}')
     kernel=Path('kernel-artifact/bzImage').resolve()
+    diag(f'step: kernel={kernel} exists={kernel.exists()}')
     expected=Path('kernel-artifact/SHA256SUMS.txt').read_text().split()[0]
+    diag(f'step: expected_sha={expected}')
     assert hashlib.sha256(kernel.read_bytes()).hexdigest()==expected
     config=Path('kernel-artifact/kernel.config').read_text()
+    diag(f'step: config checks')
     assert 'CONFIG_ANDROID_BINDER_IPC=y' in config,'Binder not in kernel config'
     assert 'CONFIG_ANDROID_BINDERFS=y' in config,'Binderfs not in kernel config'
     assert 'CONFIG_ASHMEM=y' in config,'Ashmem not in kernel config'
     cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1'
     rd=Path('binder-ashmem-initramfs.cpio')
+    diag(f'step: generating initramfs')
     rd.write_bytes(initramfs(binder_ashmem=True))
     rd_sha=hashlib.sha256(rd.read_bytes()).hexdigest()
+    diag(f'step: initramfs_sha={rd_sha} size={rd.stat().st_size}')
     samples=[]
     for index in range(3):
         log=Path(f'binder-ashmem-serial-{index+1}.log')
-        start=0
-        p=subprocess.run([exe,'boot-kernel',str(kernel),str(log),cmd,str(rd)],
-                         capture_output=True,text=True,timeout=45)
+        diag(f'step: sample {index+1} starting engine')
+        try:
+            p=subprocess.run([exe,'boot-kernel',str(kernel),str(log),cmd,str(rd)],
+                             capture_output=True,text=True,timeout=45)
+        except subprocess.TimeoutExpired as exc:
+            diag(f'step: sample {index+1} TIMEOUT after {exc.timeout}s')
+            raw=log.read_bytes() if log.exists() else b''
+            serial=raw.decode(errors='replace')
+            sample={'sample':index+1,'engine_exit':-1,'timeout':True,
+                'serial_tail':serial[-3000:],'stderr':str(exc)}
+            samples.append(sample)
+            Path('binder-ashmem-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
+            raise
+        diag(f'step: sample {index+1} engine_exit={p.returncode}')
         raw=log.read_bytes() if log.exists() else b''
+        diag(f'step: sample {index+1} log_exists={log.exists()} log_size={len(raw)}')
         serial=raw.decode(errors='replace')
         timing=Path(str(log)+'.timing.json')
         metrics=json.loads(timing.read_text()) if timing.exists() else {}
