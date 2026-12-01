@@ -472,7 +472,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if binder_ashmem:
         # Diagnostic: write 'F' at fail path to see if jne fail is ever taken
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
-        emit(b'\x44\x89\xf7')  # mov rdi, r14d (serial fd)
+        emit(b'\x89\xef')  # mov rdi, ebp (serial fd — same as log())
         address(b'\x48\xbe', 'faildiag')  # mov rsi, faildiag
         emit(b'\xba\x01\x00\x00\x00')  # mov edx,1
         emit(b'\x0f\x05')  # syscall
