@@ -503,10 +503,16 @@ mod windows {
                         let mut sp=base;
                         let send=base.add(pixel_bytes);
                         while sp<send {
-                            let mut nz=false;
-                            for i in 0..8usize {if std::ptr::read_volatile(sp.add(i))!=0 {nz=true;break;}}
-                            if !nz {coherent=false;break;}
-                            sp=sp.add(line);
+                            // Each pixel is B,G,R,X (XRGB8888). The X byte is
+                            // 0xff for written pixels (0xef for the final mmap
+                            // sentinel). A stale/zero X means that pixel's store
+                            // has not propagated, so the capture would be wrong.
+                            // Check every pixel's X byte, not just the head of each
+                            // cache line (whose first bytes are non-zero from the X
+                            // bytes of later pixels, hiding stale leading pixels).
+                            let x=std::ptr::read_volatile(sp.add(3));
+                            if x!=0xff&&x!=0xef {coherent=false;break;}
+                            sp=sp.add(4);
                         }
                         if coherent||std::time::Instant::now()>=deadline {break;}
                         let mut q=base;
