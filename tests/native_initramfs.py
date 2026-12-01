@@ -55,10 +55,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
 
     emit(b'\xb8\x27\x00\x00\x00\x0f\x05\x83\xf8\x01')  # getpid() == 1
     branch(b'\x0f\x85', 'fail')
-    if binder_ashmem:
+    if binder_ashmem or virtio_input:
         # Mount devtmpfs on /dev. The kernel created devtmpfs but did not
-        # auto-mount it on /dev. Mounting it exposes the binder/ashmem device
-        # nodes created by misc_register() in the kernel's devtmpfs instance.
+        # auto-mount it on /dev. Mounting it exposes the binder/ashmem/input
+        # device nodes created by misc_register() in the kernel's devtmpfs
+        # instance.
         emit(b'\xb8\xa5\x00\x00\x00\x31\xff')  # mount(NULL, ...)
         address(b'\x48\xbe', 'devdir')  # rsi = &devdir ("/dev") target
         address(b'\x48\xba', 'devfs')   # rdx = &devfs ("devtmpfs") filesystemtype
@@ -608,9 +609,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('gpumarker',gpu_marker)]:
             label(name);emit(data)
     if virtio_input:
-        for name,data in [('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(8)),
-                          ('inputopenmarker',b'NEXUS_VIRTIO_INPUT_OPEN_OK\\n'),
-                          ('inputmarker',b'NEXUS_VIRTIO_INPUT_OK\\n')]:
+        for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
+                          ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(8)),
+                          ('inputopenmarker',b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'),
+                          ('inputmarker',b'NEXUS_VIRTIO_INPUT_OK\n')]:
             label(name);emit(data)
     if bridge:
         cc=bytearray(20);cc[7]=1  # c_line then NCCS: VMIN index 6.
