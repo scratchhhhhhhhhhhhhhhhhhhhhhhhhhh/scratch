@@ -76,7 +76,7 @@ jobs:
             echo "" >> drivers/android/Kconfig
             echo 'obj-$(CONFIG_ASHMEM) += ashmem.o' >> drivers/android/Makefile
             echo "=== patch binder.c with debug printk ==="
-            python3 scripts/patch_binder_debug.py
+            python3 ../scripts/patch_binder_debug.py
             echo "=== make olddefconfig ==="
             make olddefconfig 2>&1 || { echo "olddefconfig FAILED"; exit 1; }
             echo "=== set binder device nodes (after olddefconfig) ==="
