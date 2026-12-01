@@ -668,15 +668,15 @@ def newc(name, mode, body=b'', rmajor=0, rminor=0, inode=1):
 
 
 def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False):
-    # NOTE: binder/ashmem device nodes are NOT created statically here. The
+    # NOTE: binder/ashmem/input device nodes are NOT created statically here. The
     # kernel's boot-time devtmpfs creates them with the correct major/minor
-    # when the binder/ashmem drivers register. Static nodes with wrong
-    # minor numbers would overwrite the devtmpfs nodes and cause open()
+    # when the binder/ashmem/virtio-input drivers register. Static nodes with
+    # wrong minor numbers would overwrite the devtmpfs nodes and cause open()
     # to fail with -ENODEV.
-    # When binder_ashmem is enabled, we must NOT create a dev/ directory in
-    # the initramfs — it would shadow the kernel's devtmpfs and hide the
-    # binder/ashmem device nodes. The kernel's devtmpfs provides /dev.
-    if binder_ashmem:
+    # When binder_ashmem or virtio_input is enabled, we must NOT create a
+    # dev/ directory in the initramfs — it would shadow the kernel's devtmpfs
+    # and hide the device nodes. The kernel's devtmpfs provides /dev.
+    if binder_ashmem or virtio_input:
         return (newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input), inode=4) + newc('TRAILER!!!', 0, inode=5))
     return (newc('dev', 0o40755, inode=1) + newc('dev/console', 0o20600, rmajor=5, rminor=1, inode=2)
             + newc('dev/kmsg', 0o20600, rmajor=1, rminor=11, inode=3)
