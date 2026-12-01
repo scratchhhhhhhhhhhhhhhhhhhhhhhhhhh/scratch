@@ -562,7 +562,13 @@ mod windows {
         // Never overwrite an event already queued in WHP.
         if scalar_register(partition,0x80000000)?&1!=0 {return Ok(None);}
         set_registers(partition,&[0x80000000],&[Register::scalar(1|(u64::from(vector)<<16))])?;
-        platform.pic.acknowledge()?;Ok(Some(vector))
+        platform.pic.acknowledge()?;
+        // Acknowledge the i8042 keyboard controller so its IRQ1 line is
+        // deasserted after delivery. Without this, the OBF/IRQ1 state stays
+        // asserted and tick() re-asserts it every cycle, starving the kernel
+        // in an infinite interrupt loop.
+        if vector&7==1 {platform.i8042.acknowledge_irq();}
+        Ok(Some(vector))
     }
     #[derive(Clone,Copy,PartialEq)]
     enum RunGoal {Diagnostic,TimerFixture,AndroidInit,AndroidObserve,NativeBridge,NativeApk,AndroidHome}
