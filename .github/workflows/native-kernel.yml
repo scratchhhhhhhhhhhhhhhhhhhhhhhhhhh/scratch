@@ -191,6 +191,8 @@ jobs:
             xxd display-1.ppm 2>/dev/null | head -20 || echo "not found"
             echo "=== binder-ashmem-diag.txt ==="
             cat binder-ashmem-diag.txt 2>/dev/null || echo "not found"
+            echo "=== kernel.config binder/ashmem lines ==="
+            grep -i "binder\|ashmem" kernel-artifact/kernel.config 2>/dev/null || echo "not found"
             echo "=== binder-ashmem-checkpoint.json ==="
             cat binder-ashmem-checkpoint.json 2>/dev/null || echo "not found"
             echo "=== binder-ashmem-serial-1.log (tail) ==="
