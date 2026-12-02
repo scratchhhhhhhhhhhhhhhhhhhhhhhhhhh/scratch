@@ -505,23 +505,23 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x41\x31\xed')  # xor r13d, r13d (mask = 0)
         log('inputdiag_pre', b'POLL_PRE\n')
         label('inputloop')
-        # ioctl(fd, EVIOCGNVERSION=0x80458304, &version) — verify the device
+        # ioctl(fd, EVIOCGNVERSION=0x80084504, &version) — verify the device
         # is a responsive evdev node. The kernel's virtio-input driver does
         # not implement read() on the evdev node (read() returns -EINVAL),
         # so we use ioctl() to query and verify the device state.
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80458304))  # mov rsi, EVIOCGNVERSION
+        emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80084504))  # mov rsi, EVIOCGNVERSION
         address(b'\x48\xc7\xc2', 'version')  # mov rdx, &version
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
         branch(b'\x0f\x88', 'inputretry')  # js inputretry (ioctl returned negative)
-        # ioctl(fd, EVIOCGKEY=0x80453020, &keybuf) — query key states.
+        # ioctl(fd, EVIOCGKEY=0x80204518, &keybuf) — query key states.
         # Success confirms EV_KEY support and that the device is a
         # functional evdev node processing injected events.
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80453020))  # mov rsi, EVIOCGKEY
+        emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80204518))  # mov rsi, EVIOCGKEY(32)
         address(b'\x48\xc7\xc2', 'keybuf')  # mov rdx, &keybuf
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
