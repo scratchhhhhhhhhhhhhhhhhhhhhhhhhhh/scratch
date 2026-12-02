@@ -498,17 +498,33 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
         log('inputopenmarker', input_open_marker)
         # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
-        # Retry counter in r14d: max 1000 waits before giving up.
+        # poll() blocks the vCPU (HLT) until the evdev device is readable.
+        # The engine injects events into the virtqueue while halted, asserts
+        # IRQ9, and the kernel's IRQ9 handler delivers events to the input
+        # core. The evdev poll handler then wakes poll(), which returns > 0.
+        # Only then do we call read() to get the actual event data.
         emit(b'\x41\x31\xed')  # xor r13d, r13d (mask = 0)
-        emit(b'\x41\x31\xf6')  # xor r14d, r14d (retry counter = 0)
         label('inputloop')
+        # Set pollfd.fd = input fd (r12d) before each poll call.
+        emit(b'\x44\x89\xe6')  # mov esi, r12d (fd value)
+        address(b'\x89\x35', 'pollfd')  # mov [pollfd], esi (fd = input fd)
+        # poll(&pollfd, 1, -1) — block indefinitely until device is readable.
+        emit(b'\xb8\x07\x00\x00\x00')  # mov eax, 7 (poll)
+        address(b'\x48\xbf', 'pollfd')  # mov rdi, &pollfd
+        emit(b'\xbe\x01\x00\x00\x00')  # mov esi, 1 (nfds)
+        emit(b'\xba\xff\xff\xff\xff')  # mov edx, -1 (timeout: block forever)
+        emit(b'\x41\xb9\x00\x00\x00\x00')  # mov r9d, 0 (reserved)
+        emit(b'\x0f\x05')  # syscall
+        emit(b'\x85\xc0')  # test eax, eax
+        branch(b'\x7e', 'fail')  # jle fail (poll returned <= 0: error)
+        # Now read the event.
         emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
         address(b'\x48\xbe', 'eventbuf')  # mov rsi, &eventbuf
         emit(b'\xba\x08\x00\x00\x00')  # mov edx, 8 (sizeof input_event)
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
-        branch(b'\x7e', 'inputwait')  # jle inputwait (eax <= 0: no events yet)
+        branch(b'\x7e', 'inputloop')  # jle inputloop (read returned <= 0: retry poll)
         # Read event type (u16 at offset 0 of the 8-byte input_event).
         emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
         emit(b'\x83\xfb\x01')  # cmp ecx, 1 (EV_KEY)
@@ -520,19 +536,19 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\xe9', 'inputloop')  # jmp inputloop (unknown type, skip)
         label('inputkey')
         emit(b'\x41\x83\xcd\x01')  # or r13d, 1
+        emit(b'\x41\x83\xed\x07')  # cmp r13d, 7 (all three types seen?)
+        branch(b'\x0f\x84', 'inputdone')  # je inputdone (done — all types seen)
         branch(b'\xe9', 'inputloop')  # jmp inputloop
         label('inputrel')
         emit(b'\x41\x83\xcd\x02')  # or r13d, 2
+        emit(b'\x41\x83\xed\x07')  # cmp r13d, 7
+        branch(b'\x0f\x84', 'inputdone')  # je inputdone
         branch(b'\xe9', 'inputloop')  # jmp inputloop
         label('inputabs')
         emit(b'\x41\x83\xcd\x04')  # or r13d, 4
+        emit(b'\x41\x83\xed\x07')  # cmp r13d, 7
+        branch(b'\x0f\x84', 'inputdone')  # je inputdone
         branch(b'\xe9', 'inputloop')  # jmp inputloop
-        label('inputwait')
-        emit(b'\x41\xff\xc6')  # inc r14d (retry counter)
-        emit(b'\x41\x83\xfe\x10')  # cmp r14d, 16 (max 16 waits)
-        branch(b'\x0f\x8d', 'inputdone')  # jge inputdone (counter exhausted — check r13d)
-        emit(b'\xf4')  # hlt — yield vCPU; engine injects events + asserts IRQ9
-        branch(b'\xe9', 'inputloop')  # jmp inputloop (retry read)
         label('inputdone')
         emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
         branch(b'\x0f\x85', 'fail')  # jne fail (missing event type)
@@ -619,6 +635,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if virtio_input:
         for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
                           ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(8)),
+                          ('pollfd',struct.pack('<Ihh',0,0x001,0)),
                           ('inputopenmarker',b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'),
                           ('inputmarker',b'NEXUS_VIRTIO_INPUT_OK\n')]:
             label(name);emit(data)
