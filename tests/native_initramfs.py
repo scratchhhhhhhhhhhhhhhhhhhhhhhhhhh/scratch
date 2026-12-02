@@ -257,16 +257,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # the guest clflush does not drain on AMD EPYC, leaving the first 32
         # bytes of each of the first 16 rows as stale zeros. Regular mov stores
         # (like the deadbeef write) are drained correctly by the clflush loop.
-        #
-        # WHP vCPU store-buffer warm-up: on AMD EPYC the first ~3 stores to a
-        # newly-mapped GPA surface are dropped regardless of fence strength
-        # (mfence/lfence/sfence/cpuid all verified ineffective). Do a dummy
-        # store + read-back to force the store buffer to drain before the real
-        # copy loop, so the first pixel stores land correctly.
-        emit(b'\xb8\xef\xbe\xad\xde')  # mov eax, 0xDEADBEEF (dummy value)
-        emit(b'\x49\x89\x07')  # mov [r15], rax (dummy store to surface[0..8])
-        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base for read-back)
-        emit(b'\x48\x8b\x07')  # mov rax, [rdi] (read-back: forces store drain)
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xb9\x90\x01\x00\x00')  # mov ecx, 0x190 (400 iterations = 800 pixels × 4B / 8B)
@@ -334,6 +324,23 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xf0')  # mfence: ensure all read-backs completed before exit
         emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: full serializer, drains ALL stores before the marker
         emit(b'\x0f\xae\xe8')  # lfence: drain remaining stores before the frame-complete marker
+        # Re-copy the first cache line (64 bytes = 8 × 8-byte stores) after the drain
+        # sequence. On AMD EPYC the first ~3 stores to the newly-mapped surface are
+        # deterministically dropped regardless of fence strength or store width.
+        # The first copy pass warms the store buffer; this second pass's stores land
+        # correctly because the buffer is no longer "cold".
+        address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
+        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
+        emit(b'\xb9\x08\x00\x00\x00')  # mov ecx, 8 (8 iterations × 8 bytes = 64 bytes)
+        label('fbrecopy')
+        emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load 8 bytes)
+        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store 8 bytes)
+        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
+        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
+        emit(b'\x48\xff\xc9')  # dec ecx
+        branch(b'\x0f\x85', 'fbrecopy')  # jne fbrecopy
+        emit(b'\x0f\xae\xf0')  # mfence: drain the re-copy stores
+        emit(b'\x31\xc0\x0f\xa2')  # cpuid: serialize before the marker
         # Frame-complete handshake (Phase 0): print NEXUS_FRAME_COMPLETE to serial.
         # The engine detects this marker in the serial output and performs a host-side
         # sfence+clflush of the entire framebuffer surface before capture. This replaces
