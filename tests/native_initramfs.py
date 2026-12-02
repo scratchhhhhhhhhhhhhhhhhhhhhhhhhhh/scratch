@@ -260,7 +260,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4c\x8b\x13')  # movq r10, [rbx] (word 0)
         emit(b'\x4c\x8b\x5b\x08')  # movq r11, [rbx+8] (word 1)
         emit(b'\x4c\x8b\x63\x10')  # movq r12, [rbx+0x10] (word 2)
-        emit(b'\x48\x83\xec\x08')  # sub rsp, 8 (stack space for word 3)
+        emit(b'\x48\x83\xec\x10')  # sub rsp, 16 (stack space for word 3, maintain 16B alignment)
         emit(b'\x4c\x8b\x4b\x18')  # movq r9, [rbx+0x18] (word 3)
         emit(b'\x4c\x89\x0c\x24')  # movq [rsp], r9 (save word 3 to stack)
         label('drawrow')
@@ -335,7 +335,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4c\x89\x4f\x18')  # movq [rdi+0x18], r9 (word 3)
         emit(b'\x48\xff\xc9')  # dec ecx
         branch(b'\x0f\x85', 'fbrestore')  # jne fbrestore
-        emit(b'\x48\x83\xc4\x08')  # add rsp, 8 (restore stack)
+        emit(b'\x48\x83\xc4\x10')  # add rsp, 16 (restore stack)
         emit(b'\x0f\xae\xf0')  # mfence: drain re-store stores to cache
         # clflush loop: flushes the re-stored data (and all other pixel data) to memory
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
