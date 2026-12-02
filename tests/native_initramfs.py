@@ -519,12 +519,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\x05')  # syscall
         emit(b'\x49\x89\xc1')  # mov r9, eax (save read return value)
         # Diagnostic: store read() return value at rddiag+6 and write "RDRET:XXXX\n"
-        address(b'\x48\xbb', 'rddiag')  # mov rbx, &rddiag
+        address(b'\x49\xc7\xc7', 'rddiag')  # mov rbx, &rddiag (imm32, REX.W+REX.B)
         emit(b'\x45\x89\x4b\x06')  # mov [rbx+6], r9d (store return value)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
         emit(b'\x89\xef')  # mov rdi, ebp (serial fd)
         emit(b'\x89\xde')  # mov rsi, rbx (buf)
         emit(b'\xba\x0a\x00\x00\x00\x0f\x05')  # mov edx, 10; syscall
+        # Reload rsi = &eventbuf (write() syscall clobbered rsi)
+        address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
         # read() must return 24 (one full struct input_event). -EAGAIN (0xFFFFFFFF)
         # or 0 means no event yet — nanosleep and retry.
         emit(b'\x41\x83\xf9\x18')  # cmp r9d, 24
