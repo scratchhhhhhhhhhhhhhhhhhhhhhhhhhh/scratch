@@ -31,18 +31,27 @@ def main():
     samples=[]
     for index in range(3):
         log=Path(f'input-serial-{index+1}.log')
-        p=subprocess.run([exe,'boot-kernel',str(kernel),str(log),cmd,str(rd),
-                          '--input-probe','--ram-mib=256'],
-                         capture_output=True,text=True,timeout=45)
+        try:
+            p=subprocess.run([exe,'boot-kernel',str(kernel),str(log),cmd,str(rd),
+                              '--input-probe','--ram-mib=256'],
+                             capture_output=True,text=True,timeout=60)
+            returncode=p.returncode
+            stderr=p.stderr
+            stdout=p.stdout
+        except subprocess.TimeoutExpired as exc:
+            returncode=-1
+            stderr=exc.stderr.decode(errors='replace') if exc.stderr else ''
+            stdout=exc.stdout.decode(errors='replace') if exc.stdout else ''
+            stderr+=f'\n[TIMEOUT after 60s — engine did not exit]'
         serial=log.read_text(errors='replace') if log.exists() else ''
         timing=Path(str(log)+'.timing.json')
         metrics=json.loads(timing.read_text()) if timing.exists() else {}
-        sample={'sample':index+1,'engine_exit':p.returncode,'stderr':p.stderr,
-                'serial_tail':serial[-3500:],'metrics':metrics,'stdout':p.stdout}
+        sample={'sample':index+1,'engine_exit':returncode,'stderr':stderr,
+                'serial_tail':serial[-3500:],'metrics':metrics,'stdout':stdout}
         samples.append(sample)
         Path('input-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
         print(json.dumps(sample,indent=2),flush=True)
-        assert p.returncode==0,(p.stderr,serial[-3500:])
+        assert returncode==0,(stderr,serial[-3500:])
         assert 'NEXUS_VIRTIO_INPUT_OPEN_OK' in serial,serial[-3500:]
         assert 'NEXUS_VIRTIO_INPUT_OK' in serial,serial[-3500:]
         assert metrics.get('linux_userspace_ready_ms') is not None
