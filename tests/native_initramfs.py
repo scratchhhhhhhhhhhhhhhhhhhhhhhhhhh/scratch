@@ -22,7 +22,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     def address(prefix, name):
         emit(prefix)
         absolute.append((len(code), name))
-        emit(bytes(8))
+        emit(bytes(4))
     def branch(op, name):
         emit(op)
         relative.append((len(code), name))
@@ -686,7 +686,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             emit(bytes((n*37+cpu*17+11)%256 for n in range(512)))
         emit(bytes(-(entry+len(code))%4096));label('stressbuffer');emit(bytes(512))
     for offset, name in absolute:
-        struct.pack_into('<Q', code, offset, entry + labels[name])
+        struct.pack_into('<I', code, offset, entry + labels[name])
     for offset, name in relative:
         struct.pack_into('<i', code, offset, labels[name] - offset - 4)
     size = 120 + len(code)
