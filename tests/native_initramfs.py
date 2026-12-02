@@ -516,18 +516,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80084520))  # mov rsi, EVIOCGBIT(0,8)
         address(b'\x48\xc7\xc2', 'bitbuf')  # mov rdx, &bitbuf
         emit(b'\x0f\x05')  # syscall
-        # Diagnostic: store raw ioctl return value and write 4 bytes to serial.
-        address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
-        emit(b'\x89\x06')  # mov [rsi], eax (store ioctl return value)
-        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xef')  # mov rdi, ebp (fd)
-        address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
-        emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
-        emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
         branch(b'\x0f\x88', 'inputretry')  # js inputretry (ioctl returned negative)
         # ioctl succeeded. Load the lower 32 bits of the event-type bitmask
-        # and verify EV_KEY (bit1=2), EV_REL (bit2=4), EV_ABS (bit3=8).
+        # from bitbuf (rdx still holds &bitbuf) BEFORE the diagnostic store
+        # clobbers rdx. Verify EV_KEY (bit1=2), EV_REL (bit2=4), EV_ABS (bit3=8).
         emit(b'\x8b\x0a')  # mov ecx, [rdx] (load bitmask low 32 bits from bitbuf)
         emit(b'\x83\xe1\x02')  # and ecx, 2 (check EV_KEY bit)
         branch(b'\x0f\x84', 'inputretry')  # je inputretry (EV_KEY not supported)
@@ -535,6 +528,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x84', 'inputretry')  # je inputretry (EV_REL not supported)
         emit(b'\x83\xe1\x08')  # and ecx, 8 (check EV_ABS bit)
         branch(b'\x0f\x84', 'inputretry')  # je inputretry (EV_ABS not supported)
+        # Diagnostic: store raw ioctl return value and write 4 bytes to serial.
+        # (Moved after bitmask load so the write syscall's rdx clobber is safe.)
+        address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
+        emit(b'\x89\x06')  # mov [rsi], eax (store ioctl return value)
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
+        emit(b'\x89\xef')  # mov rdi, ebp (fd)
+        address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
+        emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
+        emit(b'\x0f\x05')  # syscall
         # All three event types confirmed via EVIOCGBIT ioctl.
         emit(b'\x41\xc7\xcd\x07\x00\x00\x00')  # mov r13d, 7 (all three event types verified)
         label('inputdone')
