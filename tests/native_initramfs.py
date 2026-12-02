@@ -29,7 +29,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(bytes(4))
     def log(name, data):
         emit(b'\xb8\x01\x00\x00\x00\x89\xef')  # write(fd saved in EBP)
-        address(b'\x48\xc7\xf6', name)
+        address(b'\x48\xc7\xc6', name)
         emit(b'\xba' + struct.pack('<I', len(data)) + b'\x0f\x05')
         emit(b'\x3d' + struct.pack('<I', len(data)))
         branch(b'\x0f\x85', 'fail')
@@ -39,7 +39,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # write(fd, errnolabel, 13), then exit(4). One write — no second
         # write, no mov %rbx,%rsi. Clean exit instead of the ud2 'fail'.
         address(b'\x48\xbb', 'errnolabel')  # rbx = errnolabel (store base)
-        address(b'\x48\xc7\xf6', 'errnolabel')  # rsi = errnolabel (write base)
+        address(b'\x48\xc7\xc6', 'errnolabel')  # rsi = errnolabel (write base)
         emit(b'\x89\x43\x09')          # mov [rbx+9], eax (store errno at +9)
         # write(fd, rsi, 13)
         emit(b'\xb8\x01\x00\x00\x00')  # write(fd)
@@ -61,12 +61,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # device nodes created by misc_register() in the kernel's devtmpfs
         # instance.
         emit(b'\xb8\xa5\x00\x00\x00\x31\xff')  # mount(NULL, ...)
-        address(b'\x48\xc7\xf6', 'devdir')  # rsi = &devdir ("/dev") target
+        address(b'\x48\xc7\xc6', 'devdir')  # rsi = &devdir ("/dev") target
         address(b'\x48\xc7\xc2', 'devfs')   # rdx = &devfs ("devtmpfs") filesystemtype
         emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')  # xor r10d,r10d; xor r8d,r8d; syscall; test eax,eax
         branch(b'\x0f\x85', 'fail')
     emit(b'\xb8\x02\x00\x00\x00')  # open /dev/kmsg O_WRONLY
-    address(b'\x48\xc7\xfb', 'device')
+    address(b'\x48\xc7\xc7', 'device')
     emit(b'\xbe\x01\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
     branch(b'\x0f\x88', 'fail')
     emit(b'\x89\xc5')  # EBP=fd
@@ -82,7 +82,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             emit(b'\xb8\xcb\x00\x00\x00\x31\xff\xbe\x08\x00\x00\x00')
             address(b'\x48\xc7\xc2',f'cpumask{cpu}')
             emit(b'\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
-            emit(b'\xb8\x35\x01\x00\x00');address(b'\x48\xc7\xfb','currentcpu')
+            emit(b'\xb8\x35\x01\x00\x00');address(b'\x48\xc7\xc7','currentcpu')
             emit(b'\x31\xf6\x31\xd2\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
             address(b'\x48\xb8','currentcpu');emit(b'\x83\x38'+bytes([cpu]));branch(b'\x0f\x85','fail')
         smpmarker=f'NEXUS_SMP_AFFINITY_OK cpus={expected_cpus}\n'.encode()
@@ -113,7 +113,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     emit(b'\xbb\x02\x00\x00\x00')  # two successful sleeps
     label('sleep')
     emit(b'\xb8\x23\x00\x00\x00')
-    address(b'\x48\xc7\xfb', 'timespec')
+    address(b'\x48\xc7\xc7', 'timespec')
     emit(b'\x31\xf6\x0f\x05\x83\xf8\xfc')  # EINTR: retry, never count as success
     branch(b'\x0f\x84', 'sleep')
     emit(b'\x85\xc0')
@@ -124,37 +124,37 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if disk_write is not None:
         # Mount devtmpfs instead of guessing virtio-blk's dynamically assigned major.
         emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
-        address(b'\x48\xc7\xf6', 'devdir')
+        address(b'\x48\xc7\xc6', 'devdir')
         address(b'\x48\xc7\xc2', 'devfs')
         emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         if filesystem:
             emit(b'\xb8\xa5\x00\x00\x00')
-            address(b'\x48\xc7\xfb', 'blockdev')
-            address(b'\x48\xc7\xf6', 'mountpoint')
+            address(b'\x48\xc7\xc7', 'blockdev')
+            address(b'\x48\xc7\xc6', 'mountpoint')
             address(b'\x48\xc7\xc2', 'fstype')
             emit(b'\x41\xba'+struct.pack('<I', 0 if disk_write else 1))
             emit(b'\x45\x31\xc0\x0f\x05\x85\xc0')
             branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x02\x00\x00\x00')
-        address(b'\x48\xc7\xfb', 'filename' if filesystem else 'blockdev')
+        address(b'\x48\xc7\xc7', 'filename' if filesystem else 'blockdev')
         emit(b'\xbe'+struct.pack('<I', (0x242 if disk_write else 0) if filesystem else 2))
         emit(b'\xba\x80\x01\x00\x00\x0f\x05\x85\xc0')
         branch(b'\x0f\x88', 'fail')
         emit(b'\x41\x89\xc4')  # r12d = block fd, ebp still holds kmsg fd
         if disk_write:
             emit(b'\xb8\x12\x00\x00\x00\x44\x89\xe7')  # pwrite64
-            address(b'\x48\xc7\xf6', 'pattern')
+            address(b'\x48\xc7\xc6', 'pattern')
             emit(b'\xba\x00\x02\x00\x00\x41\xba'+struct.pack('<I', 0 if filesystem else 4096)+b'\x0f\x05\x3d\x00\x02\x00\x00')
             branch(b'\x0f\x85', 'fail')
             emit(b'\xb8\x4a\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0')  # fsync
             branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x11\x00\x00\x00\x44\x89\xe7')  # pread64
-        address(b'\x48\xc7\xf6', 'readbuffer')
+        address(b'\x48\xc7\xc6', 'readbuffer')
         emit(b'\xba\x00\x02\x00\x00\x41\xba'+struct.pack('<I', 0 if filesystem else 4096)+b'\x0f\x05\x3d\x00\x02\x00\x00')
         branch(b'\x0f\x85', 'fail')
-        address(b'\x48\xc7\xf6', 'pattern')
-        address(b'\x48\xc7\xfb', 'readbuffer')
+        address(b'\x48\xc7\xc6', 'pattern')
+        address(b'\x48\xc7\xc7', 'readbuffer')
         emit(b'\xb9\x00\x02\x00\x00\xfc\xf3\xa6')
         branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x03\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0')
@@ -163,7 +163,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             if disk_write:
                 # fsync the parent directory as well as the file, then cleanly unmount.
                 emit(b'\xb8\x02\x00\x00\x00')
-                address(b'\x48\xc7\xfb', 'mountpoint')
+                address(b'\x48\xc7\xc7', 'mountpoint')
                 emit(b'\xbe\x00\x00\x01\x00\x31\xd2\x0f\x05\x85\xc0')
                 branch(b'\x0f\x88', 'fail')
                 emit(b'\x41\x89\xc4\x89\xc7\xb8\x4a\x00\x00\x00\x0f\x05\x85\xc0')
@@ -172,7 +172,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                 branch(b'\x0f\x85', 'fail')
             if clean_unmount:
                 emit(b'\xb8\xa6\x00\x00\x00')
-                address(b'\x48\xc7\xfb', 'mountpoint')
+                address(b'\x48\xc7\xc7', 'mountpoint')
                 emit(b'\x31\xf6\x0f\x05\x85\xc0')
                 branch(b'\x0f\x85', 'fail')
         disk_marker=(b'NEXUS_EXT4_FILE_FSYNC_UNMOUNT_MATCH\n' if disk_write else b'NEXUS_EXT4_REBOOT_FILE_MATCH\n') if filesystem else (b'NEXUS_VDA_WRITE_FLUSH_READ_MATCH\n' if disk_write else b'NEXUS_VDA_REBOOT_READ_MATCH\n')
@@ -187,7 +187,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xbb'+struct.pack('<I',stress_cpus))
         label('stresswait')
         emit(b'\xb8\x3d\x00\x00\x00\x48\xc7\xc7\xff\xff\xff\xff')
-        address(b'\x48\xc7\xf6','stressstatus');emit(b'\x31\xd2\x45\x31\xd2\x0f\x05\x48\x85\xc0')
+        address(b'\x48\xc7\xc6','stressstatus');emit(b'\x31\xd2\x45\x31\xd2\x0f\x05\x48\x85\xc0')
         branch(b'\x0f\x8e','fail')
         address(b'\x48\xb8','stressstatus');emit(b'\x83\x38\x00');branch(b'\x0f\x85','fail')
         emit(b'\xff\xcb');branch(b'\x0f\x85','stresswait')
@@ -197,19 +197,19 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             label(f'stresschild{cpu}')
             emit(b'\xb8\xcb\x00\x00\x00\x31\xff\xbe\x08\x00\x00\x00')
             address(b'\x48\xc7\xc2',f'cpumask{cpu}');emit(b'\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
-            emit(b'\xb8\x02\x00\x00\x00');address(b'\x48\xc7\xfb','blockdev')
+            emit(b'\xb8\x02\x00\x00\x00');address(b'\x48\xc7\xc7','blockdev')
             emit(b'\xbe\x02\x40\x00\x00\x31\xd2\x0f\x05\x85\xc0');branch(b'\x0f\x88','fail')
             emit(b'\x41\x89\xc4\xbb'+struct.pack('<I',1 if stress_readonly else 16))
             label(f'stressloop{cpu}')
             if not stress_readonly:
-                emit(b'\xb8\x12\x00\x00\x00\x44\x89\xe7');address(b'\x48\xc7\xf6',f'stresspattern{cpu}')
+                emit(b'\xb8\x12\x00\x00\x00\x44\x89\xe7');address(b'\x48\xc7\xc6',f'stresspattern{cpu}')
                 emit(b'\xba\x00\x02\x00\x00\x41\xba'+struct.pack('<I',8192+cpu*4096)+b'\x0f\x05\x3d\x00\x02\x00\x00')
                 branch(b'\x0f\x85','fail')
                 emit(b'\xb8\x4a\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
-            emit(b'\xb8\x11\x00\x00\x00\x44\x89\xe7');address(b'\x48\xc7\xf6','stressbuffer')
+            emit(b'\xb8\x11\x00\x00\x00\x44\x89\xe7');address(b'\x48\xc7\xc6','stressbuffer')
             emit(b'\xba\x00\x02\x00\x00\x41\xba'+struct.pack('<I',8192+cpu*4096)+b'\x0f\x05\x3d\x00\x02\x00\x00')
             branch(b'\x0f\x85','fail')
-            address(b'\x48\xc7\xf6',f'stresspattern{cpu}');address(b'\x48\xc7\xfb','stressbuffer')
+            address(b'\x48\xc7\xc6',f'stresspattern{cpu}');address(b'\x48\xc7\xc7','stressbuffer')
             emit(b'\xb9\x00\x02\x00\x00\xfc\xf3\xa6');branch(b'\x0f\x85','fail')
             emit(b'\xff\xcb');branch(b'\x0f\x85',f'stressloop{cpu}')
             emit(b'\xb8\x03\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
@@ -218,12 +218,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if display:
         if disk_write is None:
             emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
-            address(b'\x48\xc7\xf6', 'devdir')
+            address(b'\x48\xc7\xc6', 'devdir')
             address(b'\x48\xc7\xc2', 'devfs')
             emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
             branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x02\x00\x00\x00')
-        address(b'\x48\xc7\xfb', 'fbdev')
+        address(b'\x48\xc7\xc7', 'fbdev')
         emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
         branch(b'\x0f\x88', 'fail')
         emit(b'\x41\x89\xc4\x89\xc7\xb8\x10\x00\x00\x00\xbe\x00\x46\x00\x00')
@@ -252,7 +252,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # the guest clflush does not drain on AMD EPYC, leaving the first 32
         # bytes of each of the first 16 rows as stale zeros. Regular mov stores
         # (like the deadbeef write) are drained correctly by the clflush loop.
-        address(b'\x48\xc7\xf6', 'fbrow')  # mov rsi, fbrow (source)
+        address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xb9\x20\x03\x00\x00')  # mov ecx, 0x320 (800 pixels)
         label('fbcopy')
@@ -324,7 +324,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if gpu:
         if disk_write is None and not display:
             emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
-            address(b'\x48\xc7\xf6', 'devdir')
+            address(b'\x48\xc7\xc6', 'devdir')
             address(b'\x48\xc7\xc2', 'devfs')
             emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
             branch(b'\x0f\x85', 'fail')
@@ -333,7 +333,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # open("/dev/dri/card0", O_RDWR) — the DRM node created by the
         # virtio-gpu driver when it probes the VirtIO-MMIO GPU device.
         emit(b'\xb8\x02\x00\x00\x00')
-        address(b'\x48\xc7\xfb', 'dridev')
+        address(b'\x48\xc7\xc7', 'dridev')
         emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
         branch(b'\x0f\x88', 'fail')
         emit(b'\x41\x89\xc4')  # r12d = dri fd
@@ -374,7 +374,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         log('gpumarker',gpu_marker)
     if bridge:
         emit(b'\xb8\x02\x00\x00\x00')
-        address(b'\x48\xc7\xfb','bridgepath')
+        address(b'\x48\xc7\xc7','bridgepath')
         emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
         branch(b'\x0f\x88','fail')
         emit(b'\x41\x89\xc4')  # r12d=private tty fd
@@ -383,7 +383,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
         def bridge_write(name,body):
             emit(b'\xb8\x01\x00\x00\x00\x44\x89\xe7')
-            address(b'\x48\xc7\xf6',name)
+            address(b'\x48\xc7\xc6',name)
             emit(b'\xba'+struct.pack('<I',len(body))+b'\x0f\x05\x3d'+struct.pack('<I',len(body)))
             branch(b'\x0f\x85','fail')
         greeting=b'NEXUS 1 HELLO READY NAV VOLUME SHUTDOWN HOME_CHECK APP APK\n'
@@ -393,7 +393,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x49\xbe','bridgequery')  # r14 expected pointer
         emit(b'\x41\xbf'+struct.pack('<I',len(query)))
         label('bridgeread')
-        emit(b'\x31\xc0\x44\x89\xe7');address(b'\x48\xc7\xf6','bridgebyte')
+        emit(b'\x31\xc0\x44\x89\xe7');address(b'\x48\xc7\xc6','bridgebyte')
         emit(b'\xba\x01\x00\x00\x00\x0f\x05\x48\x83\xf8\x01');branch(b'\x0f\x85','fail')
         address(b'\x48\xbb','bridgebyte');emit(b'\x8a\x03\x41\x3a\x06');branch(b'\x0f\x85','fail')
         emit(b'\x49\xff\xc6\x41\xff\xcf');branch(b'\x0f\x85','bridgeread')
@@ -403,7 +403,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if binder_ashmem:
         # Open /dev/binder (O_RDWR) — the misc device created by the binder driver.
         emit(b'\xb8\x02\x00\x00\x00')
-        address(b'\x48\xc7\xfb','binderdev')
+        address(b'\x48\xc7\xc7','binderdev')
         emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
         branch(b'\x0f\x88','binder_open_err')
         emit(b'\x41\x89\xc4')  # r12d = binder fd
@@ -429,7 +429,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85','fail')
         # Open /dev/ashmem (O_RDWR) — the misc device created by the ashmem driver.
         emit(b'\xb8\x02\x00\x00\x00')
-        address(b'\x48\xc7\xfb','ashmemdev')
+        address(b'\x48\xc7\xc7','ashmemdev')
         emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
         branch(b'\x0f\x88','ashmem_open_err')
         emit(b'\x41\x89\xc4')  # r12d = ashmem fd
@@ -474,18 +474,18 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # no longer a console-producing fd and the fresh fd is the fix.
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
         emit(b'\x89\xef')              # mov rdi,ebp (original serial fd)
-        address(b'\x48\xc7\xf6', 'rawdiag')
+        address(b'\x48\xc7\xc6', 'rawdiag')
         emit(b'\xba\x01\x00\x00\x00\x0f\x05')  # mov edx,1; syscall
         # Re-open /dev/kmsg (O_WRONLY) into r12d.
         emit(b'\xb8\x02\x00\x00\x00')  # mov eax,2 (open)
-        address(b'\x48\xc7\xfb', 'device')
+        address(b'\x48\xc7\xc7', 'device')
         emit(b'\xbe\x01\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # O_WRONLY; syscall; test eax,eax
         branch(b'\x0f\x88','fail')  # je fail if open failed
         emit(b'\x49\x89\xc4')          # r12d = fresh /dev/kmsg fd
         probe=b'NEXUS_PROBE_FRESHFD\n'
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
         emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
-        address(b'\x48\xc7\xf6', 'probe')
+        address(b'\x48\xc7\xc6', 'probe')
         emit(b'\xba'+struct.pack('<I',len(probe))+b'\x0f\x05')  # mov edx,len; syscall
     if virtio_input:
         # Open /dev/input/event0 O_RDONLY|O_NONBLOCK — the evdev node created
@@ -493,7 +493,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # loop with sleep instead of blocking in poll(), which the kernel's
         # virtio-input IRQ handler doesn't wake reliably.
         emit(b'\xb8\x02\x00\x00\x00')  # mov eax, 2 (open)
-        address(b'\x48\xc7\xfb', 'inputdev')
+        address(b'\x48\xc7\xc7', 'inputdev')
         emit(b'\xbe\x80\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # O_RDONLY|O_NONBLOCK=0x800; rdx=0x800; syscall; test eax,eax
         branch(b'\x0f\x88', 'fail')  # js fail (open returned negative)
         emit(b'\x41\x89\xc4')  # r12d = input fd
@@ -509,7 +509,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # read(fd, &eventbuf, 8) — non-blocking; returns -1 (EAGAIN) if no data.
         emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        address(b'\x48\xc7\xf6', 'eventbuf')  # mov rsi, &eventbuf
+        address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
         emit(b'\xba\x08\x00\x00\x00')  # mov edx, 8 (sizeof input_event)
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
@@ -522,7 +522,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x88\x0d', 'inputdiag')  # mov [inputdiag], cl (store type char)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
         emit(b'\x89\xe8')  # mov rdi, ebp (fd)
-        address(b'\x48\xc7\xf6', 'inputdiag')  # mov rsi, &inputdiag
+        address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
         emit(b'\xba\x02\x00\x00\x00')  # mov edx, 2 (type char + newline)
         emit(b'\x0f\x05')  # syscall
         emit(b'\x83\xc1\x0f')  # sub ecx, 0x30 (restore type for comparison)
@@ -552,7 +552,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # nanosleep(&timespec, NULL) — sleep 1ms to let the kernel process events.
         # Syscall 35 (nanosleep): rdi=&timespec, rsi=NULL (rem).
         emit(b'\xb8\x35\x00\x00\x00')  # mov eax, 35 (nanosleep)
-        address(b'\x48\xc7\xfb', 'timespec')  # mov rdi, &timespec
+        address(b'\x48\xc7\xc7', 'timespec')  # mov rdi, &timespec
         emit(b'\x31\xf6')  # xor esi, esi (rem = NULL)
         emit(b'\x0f\x05')  # syscall
         branch(b'\xe9', 'inputloop')  # jmp inputloop (retry read)
@@ -580,7 +580,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # re-opened above instead of the original EBP fd.
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
         emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
-        address(b'\x48\xc7\xf6', 'ready')
+        address(b'\x48\xc7\xc6', 'ready')
         emit(b'\xba'+struct.pack('<I',len(ready))+b'\x0f\x05')  # mov edx,len; syscall
         emit(b'\x3d'+struct.pack('<I',len(ready)))  # cmp eax,len
         branch(b'\x0f\x85','fail')  # jne fail
@@ -594,7 +594,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # Diagnostic: write 'F' at fail path to see if jne fail is ever taken
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
         emit(b'\x89\xef')  # mov rdi, ebp (serial fd — same as log())
-        address(b'\x48\xc7\xf6', 'faildiag')  # mov rsi, faildiag
+        address(b'\x48\xc7\xc6', 'faildiag')  # mov rsi, faildiag
         emit(b'\xba\x01\x00\x00\x00')  # mov edx,1
         emit(b'\x0f\x05')  # syscall
     emit(b'\x0f\x0b')  # visible PID1 failure, never a success marker
