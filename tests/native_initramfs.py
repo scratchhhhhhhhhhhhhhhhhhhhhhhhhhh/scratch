@@ -488,45 +488,32 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xbe', 'probe')
         emit(b'\xba'+struct.pack('<I',len(probe))+b'\x0f\x05')  # mov edx,len; syscall
     if virtio_input:
-        # Open /dev/input/event0 O_RDONLY — the evdev node created by the
-        # virtio-input driver when it probes the VirtIO-MMIO input device.
+        # Open /dev/input/event0 O_RDONLY|O_NONBLOCK — the evdev node created
+        # by the virtio-input driver. O_NONBLOCK lets us retry read() in a
+        # loop with sleep instead of blocking in poll(), which the kernel's
+        # virtio-input IRQ handler doesn't wake reliably.
         emit(b'\xb8\x02\x00\x00\x00')  # mov eax, 2 (open)
         address(b'\x48\xbf', 'inputdev')
-        emit(b'\xbe\x00\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # O_RDONLY=0; rdx=0; syscall; test eax,eax
+        emit(b'\xbe\x80\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # O_RDONLY|O_NONBLOCK=0x800; rdx=0x800; syscall; test eax,eax
         branch(b'\x0f\x88', 'fail')  # js fail (open returned negative)
         emit(b'\x41\x89\xc4')  # r12d = input fd
         input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
         log('inputopenmarker', input_open_marker)
         # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
-        # poll() blocks the vCPU (HLT) until the evdev device is readable.
-        # The engine injects events into the virtqueue while halted, asserts
-        # IRQ9, and the kernel's IRQ9 handler delivers events to the input
-        # core. The evdev poll handler then wakes poll(), which returns > 0.
-        # Only then do we call read() to get the actual event data.
+        # Use O_NONBLOCK read() in a loop with nanosleep instead of poll().
+        # The kernel's IRQ9 handler processes the used ring and makes events
+        # available; a non-blocking read() returns the event data directly.
         emit(b'\x41\x31\xed')  # xor r13d, r13d (mask = 0)
         log('inputdiag_pre', b'POLL_PRE\n')
         label('inputloop')
-        # Set pollfd.fd = input fd (r12d) before each poll call.
-        emit(b'\x44\x89\xe6')  # mov esi, r12d (fd value)
-        branch(b'\x89\x35', 'pollfd')  # mov [pollfd], esi (fd = input fd) — RIP-relative disp32
-        # poll(&pollfd, 1, -1) — block indefinitely until device is readable.
-        emit(b'\xb8\x07\x00\x00\x00')  # mov eax, 7 (poll)
-        address(b'\x48\xbf', 'pollfd')  # mov rdi, &pollfd
-        emit(b'\xbe\x01\x00\x00\x00')  # mov esi, 1 (nfds)
-        emit(b'\xba\xff\xff\xff\xff')  # mov edx, -1 (timeout: block forever)
-        emit(b'\x41\xb9\x00\x00\x00\x00')  # mov r9d, 0 (reserved)
-        emit(b'\x0f\x05')  # syscall
-        emit(b'\x85\xc0')  # test eax, eax
-        branch(b'\x7e', 'fail')  # jle fail (poll returned <= 0: error)
-        log('inputdiag_post', b'POLL_POST\n')
-        # Now read the event.
+        # read(fd, &eventbuf, 8) — non-blocking; returns -1 (EAGAIN) if no data.
         emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
         address(b'\x48\xbe', 'eventbuf')  # mov rsi, &eventbuf
         emit(b'\xba\x08\x00\x00\x00')  # mov edx, 8 (sizeof input_event)
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
-        branch(b'\x7e', 'inputloop')  # jle inputloop (read returned <= 0: retry poll)
+        branch(b'\x7e', 'inputretry')  # jle inputretry (read returned <= 0: no data, retry)
         log('inputdiag_read', b'READ_POST\n')
         # Read event type (u16 at offset 0 of the 8-byte input_event).
         emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
@@ -561,6 +548,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x41\x83\xed\x07')  # cmp r13d, 7
         branch(b'\x0f\x84', 'inputdone')  # je inputdone
         branch(b'\xe9', 'inputloop')  # jmp inputloop
+        label('inputretry')
+        # nanosleep(&timespec, NULL) — sleep 1ms to let the kernel process events.
+        # Syscall 35 (nanosleep): rdi=&timespec, rsi=NULL (rem).
+        emit(b'\xb8\x35\x00\x00\x00')  # mov eax, 35 (nanosleep)
+        address(b'\x48\xbf', 'timespec')  # mov rdi, &timespec
+        emit(b'\x31\xf6')  # xor esi, esi (rem = NULL)
+        emit(b'\x0f\x05')  # syscall
+        branch(b'\xe9', 'inputloop')  # jmp inputloop (retry read)
         label('inputdone')
         emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
         branch(b'\x0f\x85', 'fail')  # jne fail (missing event type)
@@ -610,7 +605,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         write_errno()
         label('ashmem_open_err')
         write_errno()
-    for name, data in [('device', b'/dev/kmsg\0'), ('timespec', struct.pack('<qq', 0, 100_000_000)),
+    for name, data in [('device', b'/dev/kmsg\0'), ('timespec', struct.pack('<qq', 0, 1_000_000)),
                        ('started', started), ('tick', tick), ('ready', ready), ('clockmarker',clockmarker)]:
         label(name)
         emit(data)
