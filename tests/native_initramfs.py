@@ -325,9 +325,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # of the entire framebuffer surface, then lets the guest proceed. This is
         # the explicit "frame is drawn and flushed" signal that replaces the
         # post-halt coherence retry (which raced on AMD EPYC in run 589).
-        # Encoding verified by objdump: 66 ba 55 00 = mov $0x55,%dx;
-        # b0 fb = mov $0xfb,%al; ee = out %al,(%dx).
-        emit(b'\x66\xba\x55\x00\xb0\xfb\xee')  # out 0x55, 0xFB (frame-complete handshake)
+        # Encoding verified by objdump: b0 fb = mov $0xfb,%al; e6 55 = out %al,$0x55.
+        emit(b'\xb0\xfb\xe6\x55')  # out 0x55, 0xFB (frame-complete handshake)
         log('framecompletemarker', b'NEXUS_FRAME_COMPLETE\n')
         emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
