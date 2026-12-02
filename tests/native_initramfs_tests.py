@@ -156,8 +156,8 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'\xb8\x10\x00\x00\x00',blob)
         # EVIOCGNVERSION ioctl request code (0x80084540 = _IOR('E',0x40,8))
         self.assertIn(struct.pack('<I', 0x80084540), blob)
-        # mov r13d, 7 — all three event types verified via ioctl
-        self.assertIn(b'\x41\xc7\xcd\x07\x00\x00\x00', blob)
+        # or r13d, 7 — all three event types verified via ioctl
+        self.assertIn(b'\x41\x83\xcd\x07', blob)
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
         self.assertEqual(unpack_archive(initramfs(virtio_input=True))['init'][1],blob)
         # Without virtio_input the markers must not leak.

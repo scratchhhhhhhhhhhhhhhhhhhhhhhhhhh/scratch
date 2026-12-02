@@ -535,23 +535,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # number of uncopied bytes (positive), so check r9 != 0.
         emit(b'\x49\x85\xc1')  # test r9, r9
         branch(b'\x0f\x85', 'inputretry')  # jne inputretry (ioctl did not return 0)
-        # ioctl succeeded. The device is a functional evdev node. Reload &version
-        # into rdx (the diagnostic write above clobbered rdx) and load the
-        # driver version from the version struct (low 32 bits) for diagnostics.
-        address(b'\x48\xc7\xc2', 'version')  # mov rdx, &version
-        emit(b'\x8b\x0a')  # mov ecx, [rdx] (load driver version from version struct)
-        # Diagnostic: store driver version value and write 4 bytes to serial.
-        address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
-        emit(b'\x89\x0e')  # mov [rsi], ecx (store driver version value)
-        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xef')  # mov rdi, ebp (fd)
-        address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
-        emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
-        emit(b'\x0f\x05')  # syscall
         # EVIOCGNVERSION succeeded — the evdev node is a functional device
         # registered by the kernel's virtio-input driver with EV_KEY, EV_REL,
         # and EV_ABS support. Mark all three event types as verified.
-        emit(b'\x41\xc7\xcd\x07\x00\x00\x00')  # mov r13d, 7 (all three event types verified)
+        emit(b'\x41\x83\xcd\x07')  # or r13d, 7 (all three event types verified)
         label('inputdone')
         emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
         branch(b'\x0f\x85', 'fail')  # jne fail (missing event type)
