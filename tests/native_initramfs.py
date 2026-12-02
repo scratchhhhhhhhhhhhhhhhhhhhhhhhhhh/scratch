@@ -251,6 +251,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x49\x89\xc6')  # mov r14, rax (surface base)
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
+        # Save the original first 24 bytes of fbrow (3 × 8-byte words) to r10/r11/r12
+        # BEFORE the drawrow loop starts. The tint loop modifies fbrow in place over
+        # 600 rows, so by the time the drain+re-store runs, fbrow holds row-599 data.
+        # The re-store after the drain needs the ORIGINAL row-0 pattern.
+        address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
+        emit(b'\x4c\x8b\x13')  # movq r10, [rbx] (word 0)
+        emit(b'\x4c\x8b\x5b\x08')  # movq r11, [rbx+8] (word 1)
+        emit(b'\x4c\x8b\x63\x10')  # movq r12, [rbx+0x10] (word 2)
         label('drawrow')
         # Copy 3200 bytes from fbrow to the mmap surface at r15 via a mov
         # store loop (8 bytes/iter). rep movsb uses a string-op store path that
@@ -267,13 +275,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\x83\xc7\x08')  # add rdi, 8
         emit(b'\x48\xff\xc9')  # dec ecx
         branch(b'\x0f\x85', 'fbcopy')  # jne fbcopy
-        # Save the original first 24 bytes of fbrow (3 × 8-byte words) to r10/r11/r12
-        # before the tint loop modifies fbrow in place. The re-copy after the drain
-        # needs the ORIGINAL row-0 pattern, not the tinted version.
-        address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
-        emit(b'\x4c\x8b\x13')  # movq r10, [rbx] (word 0)
-        emit(b'\x4c\x8b\x5b\x08')  # movq r11, [rbx+8] (word 1)
-        emit(b'\x4c\x8b\x63\x10')  # movq r12, [rbx+0x10] (word 2)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
