@@ -25,6 +25,7 @@ struct QueueConfig {size:u16,ready:bool,desc:u64,avail:u64,used:u64,active:Optio
 pub struct InputMmio {
     features_sel:u32,driver_sel:u32,driver_features:u64,invalid_feature_page:bool,
     queue_sel:u32,events:QueueConfig,status:QueueConfig,status_reg:u32,interrupt:u32,pending:bool,
+    isr_diag:u32,
     // Config-space select/subsel state (mirrors `struct virtio_input_config`).
     config_select:u8,config_subsel:u8,config_size:u8,
     // Response payload for the current (select, subsel): string/bitmap/absinfo/devids.
@@ -35,7 +36,7 @@ impl InputMmio {
     pub fn new()->Self {
         Self{features_sel:0,driver_sel:0,driver_features:0,invalid_feature_page:false,
             queue_sel:0,events:QueueConfig::default(),status:QueueConfig::default(),
-            status_reg:0,interrupt:0,pending:false,
+            status_reg:0,interrupt:0,pending:false,isr_diag:0,
             config_select:virtio_input::CFG_UNSET,config_subsel:0,config_size:0,
             config_response:[0;128]}
     }
@@ -173,7 +174,7 @@ impl InputMmio {
             0x10=>if self.features_sel<2 {(self.offered()>>(self.features_sel*32)) as u32} else {0},
             0x34=>u32::from(MAX_QUEUE_INPUT), // two queues (events, status)
             0x44=>u32::from(self.queue().ready),0x48=>0,0x58=>0,
-            0x60=>self.interrupt,0x70=>self.status_reg,0xfc=>0,
+            0x60=>{let v=self.interrupt;if self.isr_diag<20 {eprintln!("NEXUS_INPUT_DIAG ISR read value=0x{:x}",v);self.isr_diag+=1;}v},0x70=>self.status_reg,0xfc=>0,
             // Shared-memory (SHM) region registers: no shared memory.
             0xac=>0,0xb0=>0xffff_ffff,0xb4=>0xffff_ffff,0xb8=>0,0xbc=>0,
             _=>return Err(format!("Unsupported VirtIO-MMIO input read 0x{offset:x}")),
@@ -218,7 +219,7 @@ impl InputMmio {
         }
         if size!=4||offset%4!=0 {return Err("VirtIO registers require aligned 32-bit access".into());}
         if offset==0x70 {return self.set_status(value);}
-        if offset==0x64 {self.interrupt&=!(value&3);return Ok(());}
+        if offset==0x64 {if self.isr_diag<40 {eprintln!("NEXUS_INPUT_DIAG ISR_ACK write value=0x{:x}",value);}self.interrupt&=!(value&3);return Ok(());}
         if self.status_reg&(FAILED|NEEDS_RESET)!=0 {return Err("VirtIO device requires reset".into());}
         match offset {
             0x14=>self.features_sel=value,
