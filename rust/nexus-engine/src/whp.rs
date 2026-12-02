@@ -716,8 +716,14 @@ mod windows {
                     if let Some(input)=input.as_ref() {platform.pic.set_irq9(input.context.device.irq_asserted());}
                     if let Some(vector)=queue_interrupt(partition,platform)? {match vector&7 {0=>trace.irq0_injections+=1,1=>trace.irq1_injections+=1,3=>trace.irq3_injections+=1,4=>trace.irq4_injections+=1,_=>trace.irq5_injections+=1}halted=false;}
                     trace.pit0_programs=platform.pit0.programs;trace.pit0_edges=platform.pit0.edges;
+                    // Service input events every iteration BEFORE run_once so the
+                    // kernel can process IRQ9 and make events available to the
+                    // evdev read() path. The guest's O_NONBLOCK read() + nanosleep
+                    // retry loop produces IO exits (reason 2), not HLT (reason 8).
+                    // Injecting events before the vCPU runs lets the kernel process
+                    // them and queue them for the next read() syscall.
+                    if let Some(input_dev)=input.as_mut() {input_dev.service()?;}
                     if halted {
-                        if let Some(input)=input.as_mut() {input.service()?;}
                         std::thread::sleep(std::time::Duration::from_millis(1));
                         continue;
                     }
@@ -783,12 +789,6 @@ mod windows {
                             }
                             if let Some(rax)=input_resp {set_registers(partition,&[0,0x10],&[Register::scalar(rax),rip])?;}
                             else {set_registers(partition,&[0x10],&[rip])?;}
-                            // Service input events during IO exits (syscall loop), not
-                            // just when halted. The guest's O_NONBLOCK read() + nanosleep
-                            // retry loop produces IO exits (reason 2), not HLT (reason 8).
-                            // Without this, events are never injected and read() always
-                            // returns EAGAIN, causing the engine to time out.
-                            if let Some(input_dev)=input.as_mut() {input_dev.service()?;}
                             if (goal==RunGoal::Diagnostic&&trace.linux_userspace_ready_ms.is_some())||(goal==RunGoal::AndroidInit&&trace.android_init_second_stage_ms.is_some()) {return Ok(Ok(()));}
                         }
                         reason=>{
