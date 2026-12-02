@@ -62,7 +62,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # instance.
         emit(b'\xb8\xa5\x00\x00\x00\x31\xff')  # mount(NULL, ...)
         address(b'\x48\xbe', 'devdir')  # rsi = &devdir ("/dev") target
-        address(b'\x48\xba', 'devfs')   # rdx = &devfs ("devtmpfs") filesystemtype
+        address(b'\x48\xc7\xc2', 'devfs')   # rdx = &devfs ("devtmpfs") filesystemtype
         emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')  # xor r10d,r10d; xor r8d,r8d; syscall; test eax,eax
         branch(b'\x0f\x85', 'fail')
     emit(b'\xb8\x02\x00\x00\x00')  # open /dev/kmsg O_WRONLY
@@ -80,7 +80,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         for cpu in range(expected_cpus):
             # Linux sched_setaffinity(0,8,&mask), then getcpu(&cpu,NULL,NULL).
             emit(b'\xb8\xcb\x00\x00\x00\x31\xff\xbe\x08\x00\x00\x00')
-            address(b'\x48\xba',f'cpumask{cpu}')
+            address(b'\x48\xc7\xc2',f'cpumask{cpu}')
             emit(b'\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
             emit(b'\xb8\x35\x01\x00\x00');address(b'\x48\xbf','currentcpu')
             emit(b'\x31\xf6\x31\xd2\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
@@ -125,14 +125,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # Mount devtmpfs instead of guessing virtio-blk's dynamically assigned major.
         emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
         address(b'\x48\xbe', 'devdir')
-        address(b'\x48\xba', 'devfs')
+        address(b'\x48\xc7\xc2', 'devfs')
         emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         if filesystem:
             emit(b'\xb8\xa5\x00\x00\x00')
             address(b'\x48\xbf', 'blockdev')
             address(b'\x48\xbe', 'mountpoint')
-            address(b'\x48\xba', 'fstype')
+            address(b'\x48\xc7\xc2', 'fstype')
             emit(b'\x41\xba'+struct.pack('<I', 0 if disk_write else 1))
             emit(b'\x45\x31\xc0\x0f\x05\x85\xc0')
             branch(b'\x0f\x85', 'fail')
@@ -196,7 +196,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         for cpu in range(stress_cpus):
             label(f'stresschild{cpu}')
             emit(b'\xb8\xcb\x00\x00\x00\x31\xff\xbe\x08\x00\x00\x00')
-            address(b'\x48\xba',f'cpumask{cpu}');emit(b'\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
+            address(b'\x48\xc7\xc2',f'cpumask{cpu}');emit(b'\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
             emit(b'\xb8\x02\x00\x00\x00');address(b'\x48\xbf','blockdev')
             emit(b'\xbe\x02\x40\x00\x00\x31\xd2\x0f\x05\x85\xc0');branch(b'\x0f\x88','fail')
             emit(b'\x41\x89\xc4\xbb'+struct.pack('<I',1 if stress_readonly else 16))
@@ -219,7 +219,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         if disk_write is None:
             emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
             address(b'\x48\xbe', 'devdir')
-            address(b'\x48\xba', 'devfs')
+            address(b'\x48\xc7\xc2', 'devfs')
             emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
             branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x02\x00\x00\x00')
@@ -227,7 +227,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xbe\x02\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')
         branch(b'\x0f\x88', 'fail')
         emit(b'\x41\x89\xc4\x89\xc7\xb8\x10\x00\x00\x00\xbe\x00\x46\x00\x00')
-        address(b'\x48\xba', 'fbinfo')
+        address(b'\x48\xc7\xc2', 'fbinfo')
         emit(b'\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         address(b'\x48\xbb', 'fbinfo')
@@ -325,7 +325,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         if disk_write is None and not display:
             emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
             address(b'\x48\xbe', 'devdir')
-            address(b'\x48\xba', 'devfs')
+            address(b'\x48\xc7\xc2', 'devfs')
             emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
             branch(b'\x0f\x85', 'fail')
             gpu_mount_marker=b'NEXUS_GPU_MOUNT_OK\n'
@@ -348,7 +348,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
         emit(b'\xbe\x00\x64\x40\xc0')  # mov esi, 0xC0406400 (DRM_IOCTL_VERSION)
-        address(b'\x48\xba', 'drmversion')  # mov rdx, &drm_version
+        address(b'\x48\xc7\xc2', 'drmversion')  # mov rdx, &drm_version
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x84', 'ioctl_ok')  # je ioctl_ok (success)
         write_errno()  # dump errno to serial, then exit(4) — never reaches ioctl_ok
@@ -379,7 +379,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x88','fail')
         emit(b'\x41\x89\xc4')  # r12d=private tty fd
         emit(b'\xb8\x10\x00\x00\x00\x44\x89\xe7\xbe\x02\x54\x00\x00')
-        address(b'\x48\xba','bridgetermios')
+        address(b'\x48\xc7\xc2','bridgetermios')
         emit(b'\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
         def bridge_write(name,body):
             emit(b'\xb8\x01\x00\x00\x00\x44\x89\xe7')
@@ -415,7 +415,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
         emit(b'\xbe\x09\x62\x04\xc0')  # mov esi, 0xC0046209 (BINDER_VERSION)
-        address(b'\x48\xba','binderversion')  # mov rdx, &version
+        address(b'\x48\xc7\xc2','binderversion')  # mov rdx, &version
         emit(b'\x0f\x05\x85\xc0')  # syscall; test eax,eax
         branch(b'\x0f\x84','binder_ioctl_ok')  # je binder_ioctl_ok
         write_errno()
