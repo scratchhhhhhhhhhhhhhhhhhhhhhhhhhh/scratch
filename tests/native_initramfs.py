@@ -516,7 +516,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x8e', 'inputretry')  # jle inputretry (read returned <= 0: no data, retry) — 0f 8e is rel32 jle
         # Diagnostic: log the raw read() return value (positive = bytes read).
         # Store eax into inputdiag[0..4] and write 4 bytes to serial.
-        address(b'\x48\xc7\xf8', 'inputdiag')  # mov rax, &inputdiag
+        address(b'\x48\xc7\xc0', 'inputdiag')  # mov rax, &inputdiag
         emit(b'\x89\x00')  # mov [rax], eax (store read() return value)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
         emit(b'\x89\xef')  # mov rdi, ebp (fd)
@@ -528,10 +528,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
         # Diagnostic: log event type to /dev/kmsg (type char + newline).
         emit(b'\x83\xc1\x30')  # add ecx, 0x30 (1->'1', 2->'2', 3->'3')
-        address(b'\x48\xc7\xf8', 'inputdiag')  # mov rax, &inputdiag
+        address(b'\x48\xc7\xc0', 'inputdiag')  # mov rax, &inputdiag
         emit(b'\x88\x08')  # mov [rax], cl (store type char)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xe8')  # mov rdi, ebp (fd)
+        emit(b'\x89\xef')  # mov rdi, ebp (fd)
         address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
         emit(b'\xba\x02\x00\x00\x00')  # mov edx, 2 (type char + newline)
         emit(b'\x0f\x05')  # syscall
@@ -561,7 +561,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('inputretry')
         # Diagnostic: log the raw read() return value (<= 0, likely -1/EAGAIN).
         # eax still holds the read() return value here (test/jle don't modify it).
-        address(b'\x48\xc7\xf8', 'readdiag')  # mov rax, &readdiag
+        address(b'\x48\xc7\xc0', 'readdiag')  # mov rax, &readdiag
         emit(b'\x89\x00')  # mov [rax], eax (store raw read() return value)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
         emit(b'\x89\xef')  # mov rdi, ebp (fd)
