@@ -500,7 +500,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xc7\xc7', 'inputdev')
         emit(b'\xbe\x80\x08\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # mov esi,0x800 (O_RDONLY|O_NONBLOCK); xor edx,edx (mode); syscall; test eax,eax
         branch(b'\x0f\x88', 'fail')  # js fail (open returned negative)
-        emit(b'\x41\x89\xc4')  # r12d = input fd
+        emit(b'\x41\x89\xc4')  # r4d = input fd (REX.W=1,B=0: r/m=100→r4; loaded back via 44 89 e7)
         input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
         log('inputopenmarker', input_open_marker)
         # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
@@ -520,11 +520,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x49\x89\xc1')  # mov r9, eax (save read return value)
         # Diagnostic: check read() return value and print a marker.
         # 0 = no data available, negative = error (e.g. -EAGAIN), 24 = full event.
-        emit(b'\x41\x83\xf9\x00')  # cmp r9d, 0
+        emit(b'\x48\x83\xf9\x00')  # cmp r9d, 0 (REX.B=1: r/m=001→r9)
         branch(b'\x0f\x84', 'rdzero')  # je rdzero (read returned 0)
-        emit(b'\x41\xf7\xf9')  # test r9d, r9d (sign bit)
-        branch(b'\x0f\x88', 'rderr')  # js rderr (read returned negative)
-        emit(b'\x41\x83\xf9\x18')  # cmp r9d, 24
+        branch(b'\x0f\x8c', 'rderr')  # jl rderr (read returned negative)
+        emit(b'\x48\x83\xf9\x18')  # cmp r9d, 24 (REX.B=1: r/m=001→r9)
         branch(b'\x0f\x84', 'gotevent')  # je gotevent (got a full event)
         branch(b'\xe9', 'rdother')  # jmp rdother (read returned other value)
         label('rdzero')
