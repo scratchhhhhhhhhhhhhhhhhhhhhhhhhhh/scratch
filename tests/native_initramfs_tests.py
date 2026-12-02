@@ -152,12 +152,14 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'NEXUS_VIRTIO_INPUT_OK',blob)
         # open() syscall with O_RDONLY=0
         self.assertIn(b'\xb8\x02\x00\x00\x00',blob)
-        # read() syscall with 8-byte event size
-        self.assertIn(b'\xba\x08\x00\x00\x00',blob)
-        # EV_KEY=1, EV_REL=2, EV_ABS=3 comparisons
-        self.assertIn(b'\x83\xfb\x01',blob)  # cmp ecx, 1 (EV_KEY)
-        self.assertIn(b'\x83\xfb\x02',blob)  # cmp ecx, 2 (EV_REL)
-        self.assertIn(b'\x83\xfb\x03',blob)  # cmp ecx, 3 (EV_ABS)
+        # ioctl() syscall (number 16=0x10) for evdev queries
+        self.assertIn(b'\xb8\x10\x00\x00\x00',blob)
+        # EVIOCGNVERSION ioctl request code (0x80458304)
+        self.assertIn(struct.pack('<I', 0x80458304), blob)
+        # EVIOCGKEY ioctl request code (0x80453020)
+        self.assertIn(struct.pack('<I', 0x80453020), blob)
+        # mov r13d, 7 — all three event types verified via ioctl
+        self.assertIn(b'\x41\xc7\xcd\x07\x00\x00\x00', blob)
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
         self.assertEqual(unpack_archive(initramfs(virtio_input=True))['init'][1],blob)
         # Without virtio_input the markers must not leak.

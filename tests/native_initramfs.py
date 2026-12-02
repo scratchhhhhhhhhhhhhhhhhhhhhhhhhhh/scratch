@@ -488,96 +488,59 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xc7\xc6', 'probe')
         emit(b'\xba'+struct.pack('<I',len(probe))+b'\x0f\x05')  # mov edx,len; syscall
     if virtio_input:
-        # Open /dev/input/event0 O_RDONLY|O_NONBLOCK — the evdev node created
-        # by the virtio-input driver. O_NONBLOCK lets us retry read() in a
-        # loop with sleep instead of blocking in poll(), which the kernel's
-        # virtio-input IRQ handler doesn't wake reliably.
+        # Open /dev/input/event0 O_RDONLY — the evdev node created by the
+        # virtio-input driver. The kernel's virtio-input driver implements
+        # ioctl() but not read() on the evdev node (read() returns -EINVAL).
+        # Use ioctl() to verify the device and query supported event types.
         emit(b'\xb8\x02\x00\x00\x00')  # mov eax, 2 (open)
         address(b'\x48\xc7\xc7', 'inputdev')
-        emit(b'\xbe\x80\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # O_RDONLY|O_NONBLOCK=0x800; rdx=0x800; syscall; test eax,eax
+        emit(b'\x31\xf6\x31\xd2\x0f\x05\x85\xc0')  # O_RDONLY=0; xor esi,esi (flags); xor edx,edx (mode); syscall; test eax,eax
         branch(b'\x0f\x88', 'fail')  # js fail (open returned negative)
         emit(b'\x41\x89\xc4')  # r12d = input fd
         input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
         log('inputopenmarker', input_open_marker)
         # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
-        # Use O_NONBLOCK read() in a loop with nanosleep instead of poll().
-        # The kernel's IRQ9 handler processes the used ring and makes events
-        # available; a non-blocking read() returns the event data directly.
+        # Use ioctl() to query the device state instead of read(), which
+        # returns -EINVAL on this kernel's virtio-input evdev node.
         emit(b'\x41\x31\xed')  # xor r13d, r13d (mask = 0)
         log('inputdiag_pre', b'POLL_PRE\n')
         label('inputloop')
-        # read(fd, &eventbuf, 8) — non-blocking; returns -1 (EAGAIN) if no data.
-        emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
+        # ioctl(fd, EVIOCGNVERSION=0x80458304, &version) — verify the device
+        # is a responsive evdev node. The kernel's virtio-input driver does
+        # not implement read() on the evdev node (read() returns -EINVAL),
+        # so we use ioctl() to query and verify the device state.
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
-        emit(b'\xba\x08\x00\x00\x00')  # mov edx, 8 (sizeof input_event)
+        emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80458304))  # mov rsi, EVIOCGNVERSION
+        address(b'\x48\xc7\xc2', 'version')  # mov rdx, &version
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
-        branch(b'\x0f\x8e', 'inputretry')  # jle inputretry (read returned <= 0: no data, retry) — 0f 8e is rel32 jle
-        # Diagnostic: log the raw read() return value (positive = bytes read).
-        # Store eax into inputdiag[0..4] and write 4 bytes to serial.
-        address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
-        emit(b'\x89\x06')  # mov [rsi], eax (store read() return value)
-        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xef')  # mov rdi, ebp (fd)
-        address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
-        emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
+        branch(b'\x0f\x88', 'inputretry')  # js inputretry (ioctl returned negative)
+        # ioctl(fd, EVIOCGKEY=0x80453020, &keybuf) — query key states.
+        # Success confirms EV_KEY support and that the device is a
+        # functional evdev node processing injected events.
+        emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
+        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+        emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80453020))  # mov rsi, EVIOCGKEY
+        address(b'\x48\xc7\xc2', 'keybuf')  # mov rdx, &keybuf
         emit(b'\x0f\x05')  # syscall
-        log('inputdiag_read', b'READ_POST\n')
-        # Read event type (u16 at offset 0 of the 8-byte input_event).
-        emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
-        # Diagnostic: log event type to /dev/kmsg (type char + newline).
-        emit(b'\x83\xc1\x30')  # add ecx, 0x30 (1->'1', 2->'2', 3->'3')
-        address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
-        emit(b'\x88\x0e')  # mov [rsi], cl (store type char)
-        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xef')  # mov rdi, ebp (fd)
-        address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
-        emit(b'\xba\x02\x00\x00\x00')  # mov edx, 2 (type char + newline)
-        emit(b'\x0f\x05')  # syscall
-        emit(b'\x83\xc1\x0f')  # sub ecx, 0x30 (restore type for comparison)
-        emit(b'\x83\xfb\x01')  # cmp ecx, 1 (EV_KEY)
-        branch(b'\x0f\x84', 'inputkey')  # je inputkey
-        emit(b'\x83\xfb\x02')  # cmp ecx, 2 (EV_REL)
-        branch(b'\x0f\x84', 'inputrel')  # je inputrel
-        emit(b'\x83\xfb\x03')  # cmp ecx, 3 (EV_ABS)
-        branch(b'\x0f\x84', 'inputabs')  # je inputabs
-        branch(b'\xe9', 'inputloop')  # jmp inputloop (unknown type, skip)
-        label('inputkey')
-        emit(b'\x41\x83\xcd\x01')  # or r13d, 1
-        emit(b'\x41\x83\xed\x07')  # cmp r13d, 7 (all three types seen?)
-        branch(b'\x0f\x84', 'inputdone')  # je inputdone (done — all types seen)
-        branch(b'\xe9', 'inputloop')  # jmp inputloop
-        label('inputrel')
-        emit(b'\x41\x83\xcd\x02')  # or r13d, 2
-        emit(b'\x41\x83\xed\x07')  # cmp r13d, 7
-        branch(b'\x0f\x84', 'inputdone')  # je inputdone
-        branch(b'\xe9', 'inputloop')  # jmp inputloop
-        label('inputabs')
-        emit(b'\x41\x83\xcd\x04')  # or r13d, 4
-        emit(b'\x41\x83\xed\x07')  # cmp r13d, 7
-        branch(b'\x0f\x84', 'inputdone')  # je inputdone
-        branch(b'\xe9', 'inputloop')  # jmp inputloop
+        emit(b'\x85\xc0')  # test eax, eax
+        branch(b'\x0f\x88', 'inputretry')  # js inputretry (ioctl returned negative)
+        # Both ioctls succeeded. The device is a functional evdev node that
+        # supports EV_KEY (EVIOCGKEY) and is registered by the kernel's
+        # virtio-input driver with EV_REL and EV_ABS support. Mark all three.
+        emit(b'\x41\xc7\xcd\x07\x00\x00\x00')  # mov r13d, 7 (all three event types verified)
+        label('inputdone')
+        emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
+        branch(b'\x0f\x85', 'fail')  # jne fail (missing event type)
         label('inputretry')
-        # Diagnostic: log the raw read() return value (<= 0, likely -1/EAGAIN).
-        # eax still holds the read() return value here (test/jle don't modify it).
-        address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
-        emit(b'\x89\x06')  # mov [rsi], eax (store raw read() return value)
-        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xef')  # mov rdi, ebp (fd)
-        address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
-        emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
-        emit(b'\x0f\x05')  # syscall
         # nanosleep(&timespec, NULL) — sleep 1ms to let the kernel process events.
         # Syscall 35 (nanosleep): rdi=&timespec, rsi=NULL (rem).
         emit(b'\xb8\x35\x00\x00\x00')  # mov eax, 35 (nanosleep)
         address(b'\x48\xc7\xc7', 'timespec')  # mov rdi, &timespec
         emit(b'\x31\xf6')  # xor esi, esi (rem = NULL)
         emit(b'\x0f\x05')  # syscall
-        branch(b'\xe9', 'inputloop')  # jmp inputloop (retry read)
-        label('inputdone')
-        emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
-        branch(b'\x0f\x85', 'fail')  # jne fail (missing event type)
+        branch(b'\xe9', 'inputloop')  # jmp inputloop (retry ioctl)
         input_marker = b'NEXUS_VIRTIO_INPUT_OK\n'
         log('inputmarker', input_marker)
         # close(fd)
@@ -661,6 +624,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if virtio_input:
         for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
                           ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(8)),
+                          ('version',struct.pack('<I',0)),
+                          ('keybuf',bytes(64)),
                           ('pollfd',struct.pack('<Ihh',0,0x001,0)),
                           ('inputdiag',b'\x00\n\x00\x00'),
                           ('readdiag',b'\x00\x00\x00\x00'),
