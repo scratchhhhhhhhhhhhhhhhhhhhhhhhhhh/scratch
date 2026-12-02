@@ -504,6 +504,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # core. The evdev poll handler then wakes poll(), which returns > 0.
         # Only then do we call read() to get the actual event data.
         emit(b'\x41\x31\xed')  # xor r13d, r13d (mask = 0)
+        log('inputdiag_pre', b'POLL_PRE\n')
         label('inputloop')
         # Set pollfd.fd = input fd (r12d) before each poll call.
         emit(b'\x44\x89\xe6')  # mov esi, r12d (fd value)
@@ -517,6 +518,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
         branch(b'\x7e', 'fail')  # jle fail (poll returned <= 0: error)
+        log('inputdiag_post', b'POLL_POST\n')
         # Now read the event.
         emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
@@ -525,6 +527,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
         branch(b'\x7e', 'inputloop')  # jle inputloop (read returned <= 0: retry poll)
+        log('inputdiag_read', b'READ_POST\n')
         # Read event type (u16 at offset 0 of the 8-byte input_event).
         emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
         # Diagnostic: log event type to /dev/kmsg (type char + newline).
@@ -646,6 +649,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(8)),
                           ('pollfd',struct.pack('<Ihh',0,0x001,0)),
                           ('inputdiag',b'\x00\n\x00\x00'),
+                          ('inputdiag_pre',b'POLL_PRE\n'),
+                          ('inputdiag_post',b'POLL_POST\n'),
+                          ('inputdiag_read',b'READ_POST\n'),
                           ('inputopenmarker',b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'),
                           ('inputmarker',b'NEXUS_VIRTIO_INPUT_OK\n')]:
             label(name);emit(data)
