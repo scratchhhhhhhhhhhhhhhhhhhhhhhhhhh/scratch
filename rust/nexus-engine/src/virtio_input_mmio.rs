@@ -275,7 +275,7 @@ impl InputMmio {
                 if m.read(self.events.used+2,&mut ub).is_ok() {
                     let ui=u16::from_le_bytes(ub);
                     if VQ_DIAG.load(std::sync::atomic::Ordering::Relaxed)<30 {
-                        eprintln!("NEXUS_INPUT_DIAG vq_state avail_idx={} used_idx={} next_used={} status=0x{:x} irq={}",ai,ui,q.next_used,self.status_reg,self.interrupt);
+                        eprintln!("NEXUS_INPUT_DIAG vq_state avail_idx={} used_idx={} next_used={} status=0x{:x} irq={}",ai,ui,q.next_used(),self.status_reg,self.interrupt);
                         VQ_DIAG.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
                     }
                 }
