@@ -518,6 +518,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x18\x00\x00\x00')  # mov edx, 24 (sizeof struct input_event)
         emit(b'\x0f\x05')  # syscall
         emit(b'\x49\x89\xc1')  # mov r9, eax (save read return value)
+        # Diagnostic: store read() return value at rddiag+6 and write "RDRET:XXXX\n"
+        address(b'\x48\xbb', 'rddiag')  # mov rbx, &rddiag
+        emit(b'\x44\x89\x5b\x06')  # mov [rbx+6], r9d (store return value)
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
+        emit(b'\x89\xef')  # mov rdi, ebp (serial fd)
+        emit(b'\x89\xde')  # mov rsi, rbx (buf)
+        emit(b'\xba\x0a\x00\x00\x00\x0f\x05')  # mov edx, 10; syscall
         # read() must return 24 (one full struct input_event). -EAGAIN (0xFFFFFFFF)
         # or 0 means no event yet — nanosleep and retry.
         emit(b'\x41\x83\xf9\x18')  # cmp r9d, 24
@@ -646,6 +653,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if virtio_input:
         for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
                           ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(24)),
+                          ('rddiag',b'RDRET:'+bytes(4)),
                           ('version',struct.pack('<I',0)),
                           ('bitbuf',bytes(8)),
                           ('keybuf',bytes(64)),
