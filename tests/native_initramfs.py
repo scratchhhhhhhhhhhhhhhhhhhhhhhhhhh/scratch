@@ -279,17 +279,21 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\x83\xc7\x08')  # add rdi, 8
         emit(b'\x48\xff\xc9')  # dec ecx
         branch(b'\x0f\x85', 'fbcopy')  # jne fbcopy
-        # Re-store first 16 bytes (2 words) of this row: the first store to each
-        # new cache line (3200-byte row boundary is 64-byte aligned) is dropped
-        # by the store buffer. The copy loop already stored 398 other words to
-        # this cache line, so these re-stores land (line is warm in store buffer).
-        # Reload from fbrow (still holds current row data) and store to r15
-        # (current row dest) before the tint loop modifies fbrow.
+        # Re-store first 16 bytes (2 words) of this row with double-store
+        # interleaved pattern. The first store to each new cache line (3200-byte
+        # row boundary is 64-byte aligned) is dropped by the store buffer.
+        # The copy loop already stored 398 other words to this cache line, but
+        # the re-store's first store to the line is still cold. Store each word
+        # TWICE, interleaved (w0, w1, w0, w1), so the store buffer doesn't merge
+        # them. Reload from fbrow (still holds current row data) and store to
+        # r15 (current row dest) before the tint loop modifies fbrow.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
-        emit(b'\x4c\x8b\x0b')  # movq r9, [rbx] (load word 0 of row)
-        emit(b'\x4d\x89\x0f')  # movq [r15], r9 (store word 0)
+        emit(b'\x4c\x8b\x03')  # movq r8, [rbx] (load word 0 of row)
         emit(b'\x4c\x8b\x4b\x08')  # movq r9, [rbx+8] (load word 1 of row)
-        emit(b'\x4d\x89\x4f\x08')  # movq [r15+8], r9 (store word 1)
+        emit(b'\x4d\x89\x07')  # movq [r15], r8 (store word 0, 1st)
+        emit(b'\x4d\x89\x4f\x08')  # movq [r15+8], r9 (store word 1, 1st)
+        emit(b'\x4d\x89\x07')  # movq [r15], r8 (store word 0, 2nd)
+        emit(b'\x4d\x89\x4f\x08')  # movq [r15+8], r9 (store word 1, 2nd)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
