@@ -1,24 +1,23 @@
 RETURN=101
 STDOUT:
    Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-error[E0616]: field `next_used` of struct `virtqueue::SplitQueue` is private
-   --> src\virtio_input.rs:163:123
+error[E0594]: cannot assign to `self.isr_diag`, which is behind a `&` reference
+   --> src\virtio_input_mmio.rs:177:116
     |
-163 |             eprintln!("NEXUS_INPUT_DIAG complete head={} used_addr=0x{:x} used_idx={}",chain.head,queue.used_addr(),queue.next_used);
-    |                                                                                                                           ^^^^^^^^^ private field
-
-error[E0616]: field `next_used` of struct `SplitQueue` is private
-   --> src\virtio_input.rs:163:123
+177 | ...AG ISR read value=0x{:x}",v);self.isr_diag+=1;}v},0x70=>self.status_reg,0xfc=>0,
+    |                                 ^^^^^^^^^^^^^^^^ `self` is a `&` reference, so it cannot be written to
     |
-163 |             eprintln!("NEXUS_INPUT_DIAG complete head={} used_addr=0x{:x} used_idx={}",chain.head,queue.used_addr(),queue.next_used);
-    |                                                                                                                           ^^^^^^^^^ private field
+help: consider changing this to be a mutable reference
+    |
+149 |     pub fn read(&mut self,offset:u64,size:u8)->Result<u32,String> {
+    |                  +++
 
-For more information about this error, try `rustc --explain E0616`.
+For more information about this error, try `rustc --explain E0594`.
 error: could not compile `nexus-engine` (lib) due to 1 previous error
 warning: build failed, waiting for other jobs to finish...
 error: could not compile `nexus-engine` (lib test) due to 1 previous error
 
-::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0616]: field `next_used` of struct `virtqueue::SplitQueue` is private%0A   --> src\virtio_input.rs:163:123%0A    |%0A163 |             eprintln!("NEXUS_INPUT_DIAG complete head={} used_addr=0x{:x} used_idx={}",chain.head,queue.used_addr(),queue.next_used);%0A    |                                                                                                                           ^^^^^^^^^ private field%0A%0Aerror[E0616]: field `next_used` of struct `SplitQueue` is private%0A   --> src\virtio_input.rs:163:123%0A    |%0A163 |             eprintln!("NEXUS_INPUT_DIAG complete head={} used_addr=0x{:x} used_idx={}",chain.head,queue.used_addr(),queue.next_used);%0A    |                                                                                                                           ^^^^^^^^^ private field%0A%0AFor more information about this error, try `rustc --explain E0616`.%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
+::error::   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror[E0594]: cannot assign to `self.isr_diag`, which is behind a `&` reference%0A   --> src\virtio_input_mmio.rs:177:116%0A    |%0A177 | ...AG ISR read value=0x{:x}",v);self.isr_diag+=1;}v},0x70=>self.status_reg,0xfc=>0,%0A    |                                 ^^^^^^^^^^^^^^^^ `self` is a `&` reference, so it cannot be written to%0A    |%0Ahelp: consider changing this to be a mutable reference%0A    |%0A149 |     pub fn read(&mut self,offset:u64,size:u8)->Result<u32,String> {%0A    |                  +++%0A%0AFor more information about this error, try `rustc --explain E0594`.%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
 
 STDERR:
 
