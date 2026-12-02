@@ -788,9 +788,9 @@ mod windows {
                             // the post-halt coherence retry (which raced on AMD EPYC in run 589).
                             if io.port==0x55&&io.write&&io.size==1&&(io.rax as u8)==0xFB {
                                 if let Some((surface,_))=display {
-                                    let base=surface.address.cast::<u8>();
-                                    let end=base.add(surface.bytes);
                                     unsafe {
+                                        let base=surface.address.cast::<u8>();
+                                        let end=base.add(surface.bytes);
                                         let mut p=base;
                                         while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
                                         core::arch::asm!("sfence",options(preserves_flags,nostack));
