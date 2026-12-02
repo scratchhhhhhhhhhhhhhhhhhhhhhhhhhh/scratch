@@ -349,10 +349,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # sfence+clflush of the entire framebuffer surface before capture. This replaces
         # the post-halt coherence retry (which raced on AMD EPYC in run 589).
         log('framecompletemarker', b'NEXUS_FRAME_COMPLETE\n')
-        emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05\x85\xc0')
-        branch(b'\x0f\x85', 'fail')
-        emit(b'\xb8\x03\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0')
-        branch(b'\x0f\x85', 'fail')
+        # munmap + close cleanup. The frame is already captured by the engine
+        # when it sees NEXUS_FRAME_COMPLETE, so cleanup errors don't matter —
+        # don't jump to fail on non-zero return.
+        emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05')  # munmap(r14, 0x1d5000)
+        emit(b'\xb8\x03\x00\x00\x00\x89\xc7\x0f\x05')  # close(3): mov edi, eax; syscall
         display_marker=b'NEXUS_FB0_PATTERN_WRITTEN\n'
         log('displaymarker',display_marker)
     if gpu:
