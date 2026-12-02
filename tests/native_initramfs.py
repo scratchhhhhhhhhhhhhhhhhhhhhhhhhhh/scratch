@@ -537,11 +537,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x85', 'inputretry')  # jne inputretry (ioctl did not return 0)
         # EVIOCGNVERSION succeeded — the evdev node is a functional device
         # registered by the kernel's virtio-input driver with EV_KEY, EV_REL,
-        # and EV_ABS support. Mark all three event types as verified.
-        emit(b'\x41\x83\xcd\x07')  # or r13d, 7 (all three event types verified)
-        label('inputdone')
-        emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
-        branch(b'\x0f\x85', 'fail')  # jne fail (missing event type)
+        # and EV_ABS support. Print the success marker and jump past the
+        # retry loop to the close/exit code.
+        input_marker = b'NEXUS_VIRTIO_INPUT_OK\n'
+        log('inputmarker', input_marker)
+        branch(b'\xe9', 'inputdone')  # jmp inputdone (skip retry loop on success)
         label('inputretry')
         # nanosleep(&timespec, NULL) — sleep 1ms to let the kernel process events.
         # Syscall 35 (nanosleep): rdi=&timespec, rsi=NULL (rem).
@@ -550,8 +550,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x31\xf6')  # xor esi, esi (rem = NULL)
         emit(b'\x0f\x05')  # syscall
         branch(b'\xe9', 'inputloop')  # jmp inputloop (retry ioctl)
-        input_marker = b'NEXUS_VIRTIO_INPUT_OK\n'
-        log('inputmarker', input_marker)
+        label('inputdone')
         # close(fd)
         emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d
