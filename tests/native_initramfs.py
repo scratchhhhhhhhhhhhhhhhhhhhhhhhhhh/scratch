@@ -535,8 +535,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # number of uncopied bytes (positive), so check r9 != 0.
         emit(b'\x49\x85\xc1')  # test r9, r9
         branch(b'\x0f\x85', 'inputretry')  # jne inputretry (ioctl did not return 0)
-        # ioctl succeeded. The device is a functional evdev node. Load the
+        # ioctl succeeded. The device is a functional evdev node. Reload &version
+        # into rdx (the diagnostic write above clobbered rdx) and load the
         # driver version from the version struct (low 32 bits) for diagnostics.
+        address(b'\x48\xc7\xc2', 'version')  # mov rdx, &version
         emit(b'\x8b\x0a')  # mov ecx, [rdx] (load driver version from version struct)
         # Diagnostic: store driver version value and write 4 bytes to serial.
         address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
