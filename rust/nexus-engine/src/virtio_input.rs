@@ -160,7 +160,7 @@ pub fn service_events(
             queue.complete(m,chain.head,8)?;
             injected=injected.checked_add(chain_events).ok_or("Event count overflow")?;
             asserted=true;
-            eprintln!("NEXUS_INPUT_DIAG complete head={} used_addr=0x{:x} used_idx={}",chain.head,queue.used_addr(),queue.next_used);
+            eprintln!("NEXUS_INPUT_DIAG complete head={} used_addr=0x{:x}",chain.head,queue.used_addr());
         } else {
             break;
         }
