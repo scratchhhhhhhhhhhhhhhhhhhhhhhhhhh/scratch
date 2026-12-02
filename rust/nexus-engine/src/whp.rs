@@ -713,7 +713,10 @@ mod windows {
                     if let Some(net)=net.as_ref() {platform.pic.set_irq6(net.context.device.irq_asserted());}
                     if let Some(audio)=audio.as_ref() {platform.pic.set_irq7(audio.context.device.irq_asserted());}
                     if let Some(gpu)=gpu.as_ref() {platform.pic.set_irq8(gpu.context.device.irq_asserted());}
-                    if let Some(input)=input.as_ref() {platform.pic.set_irq9(input.context.device.irq_asserted());}
+                    // Input IRQ9 is set AFTER service() (see below) so the IRQ
+                    // reflects the post-injection state. Setting it before
+                    // service() causes a 1-iteration delay where the kernel sees
+                    // IRQ9 but the used ring hasn't been written yet.
                     if let Some(vector)=queue_interrupt(partition,platform)? {match vector&7 {0=>trace.irq0_injections+=1,1=>trace.irq1_injections+=1,3=>trace.irq3_injections+=1,4=>trace.irq4_injections+=1,_=>trace.irq5_injections+=1}halted=false;}
                     trace.pit0_programs=platform.pit0.programs;trace.pit0_edges=platform.pit0.edges;
                     // Service input events every iteration BEFORE run_once so the
@@ -723,6 +726,7 @@ mod windows {
                     // Injecting events before the vCPU runs lets the kernel process
                     // them and queue them for the next read() syscall.
                     if let Some(input_dev)=input.as_mut() {input_dev.service()?;}
+                    if let Some(input)=input.as_ref() {platform.pic.set_irq9(input.context.device.irq_asserted());}
                     if halted {
                         std::thread::sleep(std::time::Duration::from_millis(1));
                         continue;
