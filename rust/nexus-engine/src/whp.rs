@@ -774,15 +774,21 @@ mod windows {
                             let response=platform.access(io,io_ns);
                             trace.pit_programs=platform.pit.programs;trace.pit_accesses=platform.pit.accesses;
                             trace.pic_accesses=platform.pic.accesses;trace.pic_initializations=platform.pic.initializations;
-                            let input=response.map_err(|e|format!("{e}; mode={mode:?}, RIP=0x{:x}",io.rip))?;
+                            let input_resp=response.map_err(|e|format!("{e}; mode={mode:?}, RIP=0x{:x}",io.rip))?;
                             let emitted=&platform.uart.output[before..];
                             if !emitted.is_empty() {
                                 serial.write_all(emitted).map_err(|e|e.to_string())?;
                                 trace.observe_serial(emitted,elapsed_ms());
                                 if emitted.contains(&b'\n') {serial.flush().map_err(|e|e.to_string())?;}
                             }
-                            if let Some(rax)=input {set_registers(partition,&[0,0x10],&[Register::scalar(rax),rip])?;}
+                            if let Some(rax)=input_resp {set_registers(partition,&[0,0x10],&[Register::scalar(rax),rip])?;}
                             else {set_registers(partition,&[0x10],&[rip])?;}
+                            // Service input events during IO exits (syscall loop), not
+                            // just when halted. The guest's O_NONBLOCK read() + nanosleep
+                            // retry loop produces IO exits (reason 2), not HLT (reason 8).
+                            // Without this, events are never injected and read() always
+                            // returns EAGAIN, causing the engine to time out.
+                            if let Some(input_dev)=input.as_mut() {input_dev.service()?;}
                             if (goal==RunGoal::Diagnostic&&trace.linux_userspace_ready_ms.is_some())||(goal==RunGoal::AndroidInit&&trace.android_init_second_stage_ms.is_some()) {return Ok(Ok(()));}
                         }
                         reason=>{
