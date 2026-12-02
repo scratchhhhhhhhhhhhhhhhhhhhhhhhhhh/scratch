@@ -320,6 +320,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\x39\xdf')  # cmp rdi, rbx
         branch(b'\x0f\x85', 'fbread')  # jne fbread
         emit(b'\x0f\xae\xf0')  # mfence: ensure all read-backs completed before exit
+        # Frame-complete handshake (Phase 0): write magic 0xFB to port 0x55.
+        # The engine intercepts this I/O exit, performs a host-side sfence+clflush
+        # of the entire framebuffer surface, then lets the guest proceed. This is
+        # the explicit "frame is drawn and flushed" signal that replaces the
+        # post-halt coherence retry (which raced on AMD EPYC in run 589).
+        # Encoding verified by objdump: 66 ba 55 00 = mov $0x55,%dx;
+        # b0 fb = mov $0xfb,%al; ee = out %al,(%dx).
+        emit(b'\x66\xba\x55\x00\xb0\xfb\xee')  # out 0x55, 0xFB (frame-complete handshake)
+        log('framecompletemarker', b'NEXUS_FRAME_COMPLETE\n')
         emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05\x85\xc0')
         branch(b'\x0f\x85', 'fail')
         emit(b'\xb8\x03\x00\x00\x00\x44\x89\xe7\x0f\x05\x85\xc0')
@@ -629,6 +638,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                 emit(data)
         for name,data in [('fbdev',b'/dev/fb0\0'),('fbinfo',bytes(160)),
                           ('fbrow',bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,255))),
+                          ('framecompletemarker',b'NEXUS_FRAME_COMPLETE\n'),
                           ('displaymarker',display_marker)]:
             label(name)
             emit(data)

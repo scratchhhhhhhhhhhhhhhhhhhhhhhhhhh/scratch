@@ -779,6 +779,27 @@ mod windows {
                             let io=crate::io::IoExit::decode(&context.0)?;last.2=io.port;
                             let mode=crate::cpu::CpuMode::from_exit(&context.0)?;
                             let rip=Register::scalar(mode.next_rip(io.rip,io.instruction_len)?);
+                            // Frame-complete handshake (Phase 0): the guest writes magic 0xFB
+                            // to port 0x55 AFTER the draw + clflush + read-back sequence, before
+                            // printing NEXUS_FB0_PATTERN_WRITTEN. This I/O exit is the explicit
+                            // "frame is drawn and flushed" signal. The engine performs a host-side
+                            // sfence + clflush of the entire framebuffer surface so the capture
+                            // path reads coherent data deterministically, instead of relying on
+                            // the post-halt coherence retry (which raced on AMD EPYC in run 589).
+                            if io.port==0x55&&io.write&&io.size==1&&(io.rax as u8)==0xFB {
+                                if let Some((surface,_))=display {
+                                    let base=surface.address.cast::<u8>();
+                                    let end=base.add(surface.bytes);
+                                    unsafe {
+                                        let mut p=base;
+                                        while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
+                                        core::arch::asm!("sfence",options(preserves_flags,nostack));
+                                    }
+                                    std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                                }
+                                set_registers(partition,&[0x10],&[rip])?;
+                                continue;
+                            }
                             let before=platform.uart.output.len();
                             let io_ns=start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
                             let response=platform.access(io,io_ns);

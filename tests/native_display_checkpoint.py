@@ -60,6 +60,7 @@ def main():
         assert player['software_blits']>0
         assert player['last_submitted_bgrx_crc32']==zlib.crc32(bgrx),player
 
+        assert 'NEXUS_FRAME_COMPLETE' in serial,('Frame-complete handshake not seen',serial[-3500:])
         assert 'NEXUS_FB0_PATTERN_WRITTEN' in serial,serial[-3500:]
         assert pixels==reference,('Guest/host framebuffer pixel mismatch',len(pixels))
         assert metrics.get('linux_userspace_ready_ms') is not None
