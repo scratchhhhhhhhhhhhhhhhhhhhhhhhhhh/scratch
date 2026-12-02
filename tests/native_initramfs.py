@@ -507,7 +507,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('inputloop')
         # Set pollfd.fd = input fd (r12d) before each poll call.
         emit(b'\x44\x89\xe6')  # mov esi, r12d (fd value)
-        address(b'\x89\x35', 'pollfd')  # mov [pollfd], esi (fd = input fd)
+        branch(b'\x89\x35', 'pollfd')  # mov [pollfd], esi (fd = input fd) — RIP-relative disp32
         # poll(&pollfd, 1, -1) — block indefinitely until device is readable.
         emit(b'\xb8\x07\x00\x00\x00')  # mov eax, 7 (poll)
         address(b'\x48\xbf', 'pollfd')  # mov rdi, &pollfd
