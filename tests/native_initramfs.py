@@ -294,6 +294,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # munmap/close below. Verified encodings (as/objdump): mfence=0F AE F0,
         # mov rdi,r14=4C 89 F7, mov rbx,r14=4C 89 F3, add rbx,imm32=48 81 C3,
         # clflush [rdi]=0F AE 3F, add rdi,0x40=48 83 C7 40, cmp rdi,rbx=48 39 DF.
+        emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: full serializer, drains ALL stores on AMD EPYC
         emit(b'\x0f\xae\xf0')  # mfence: drain vCPU store buffer to cache
         emit(b'\x0f\xae\xe8')  # lfence: on AMD EPYC, drains stores more aggressively than mfence alone
         emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
@@ -321,6 +322,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\x39\xdf')  # cmp rdi, rbx
         branch(b'\x0f\x85', 'fbread')  # jne fbread
         emit(b'\x0f\xae\xf0')  # mfence: ensure all read-backs completed before exit
+        emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: full serializer, drains ALL stores before the marker
         emit(b'\x0f\xae\xe8')  # lfence: drain remaining stores before the frame-complete marker
         # Frame-complete handshake (Phase 0): print NEXUS_FRAME_COMPLETE to serial.
         # The engine detects this marker in the serial output and performs a host-side
