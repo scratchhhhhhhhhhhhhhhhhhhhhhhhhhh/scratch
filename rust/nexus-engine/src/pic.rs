@@ -78,7 +78,7 @@ impl PicPair {
     /// IRQ2). Edge-triggered (no ELCR level mode). Requires the slave controller
     /// to be initialized; delivery goes through the master cascade line.
     pub fn set_irq8(&mut self,high:bool) {
-        if high&&!self.irq8_high {self.slave.irr|=1;}
+        if high&&!self.irq8_high {self.slave.irr|=1;self.master.irr|=4;}
         self.irq8_high=high;
     }
     /// IRQ9 line for the VirtIO-input device (slave PIC IRQ1, cascaded to master
@@ -87,7 +87,7 @@ impl PicPair {
     /// the slave controller to be initialized; delivery goes through the
     /// master cascade line.
     pub fn set_irq9(&mut self,high:bool) {
-        if high {self.slave.irr|=2;} else {self.slave.irr&=!2;}
+        if high {self.slave.irr|=2;self.master.irr|=4;} else {self.slave.irr&=!2;self.master.irr&=!4;}
         self.irq9_high=high;
     }
     fn pending_irq(&self)->Option<u8> {
@@ -108,7 +108,18 @@ impl PicPair {
         }
         None
     }
-    pub fn pending_vector(&self)->Option<u8> {self.pending_irq().map(|irq|self.master.vector+irq)}
+    pub fn pending_vector(&self)->Option<u8> {
+        let irq=self.pending_irq()?;
+        if irq==2 {
+            // Cascade: deliver the slave vector directly so the kernel calls
+            // do_IRQ(slave_irq) instead of do_IRQ(2). The kernel's cascade
+            // handler for IRQ2 doesn't properly read the slave PIC, so
+            // bypassing it ensures the virtio-input IRQ9 handler is called.
+            let slave_irq=self.slave.irr.trailing_zeros() as u8;
+            return Some(self.slave.vector+slave_irq);
+        }
+        Some(self.master.vector+irq)
+    }
     /// Acknowledge the selected request only after WHP accepted external injection.
     pub fn acknowledge(&mut self)->Result<(),String> {
         let irq=self.pending_irq().ok_or("PIC acknowledged without a deliverable request")?;
@@ -123,9 +134,16 @@ impl PicPair {
             let s_irq=self.slave.irr.trailing_zeros() as u8;
             if !self.irq9_high {self.slave.irr&=!(1<<s_irq);}
             if !self.slave.auto_eoi {self.slave.isr|=1<<s_irq;}
+            // Do NOT clear the master IRR (IRQ2) for cascade interrupts.
+            // The kernel's cascade handler reads the master PIC IRR to
+            // see IRQ2 pending, then reads the slave PIC IRR to find
+            // the slave IRQ. Clearing it here makes the kernel's handler
+            // find nothing and skip the slave IRQ entirely.
+        } else {
+            self.master.irr&=!(1<<irq);
+            if !self.master.auto_eoi {self.master.isr|=1<<irq;}
+            else if irq==5&&self.elcr&0x20!=0&&self.irq5_high {self.master.irr|=0x20;}
         }
-        self.master.irr&=!(1<<irq);if !self.master.auto_eoi {self.master.isr|=1<<irq;}
-        else if irq==5&&self.elcr&0x20!=0&&self.irq5_high {self.master.irr|=0x20;}
         Ok(())
     }
     pub fn acknowledge_irq0(&mut self)->Result<(),String> {
