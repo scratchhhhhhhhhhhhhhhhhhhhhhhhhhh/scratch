@@ -519,10 +519,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\x05')  # syscall
         emit(b'\x49\x89\xc1')  # mov r9, eax (save read return value)
         # Diagnostic: check read() return value and print a marker.
-        # 0 = no data available, negative = error (e.g. -EAGAIN), 24 = full event.
+        # 0 = no data, negative = error, 8 = raw virtio event (no evdev wrap),
+        # 24 = full struct input_event, other = unexpected positive value.
         emit(b'\x48\x83\xf9\x00')  # cmp r9d, 0 (REX.B=1: r/m=001→r9)
         branch(b'\x0f\x84', 'rdzero')  # je rdzero (read returned 0)
         branch(b'\x0f\x8c', 'rderr')  # jl rderr (read returned negative)
+        emit(b'\x48\x83\xf9\x08')  # cmp r9d, 8 (REX.B=1: r/m=001→r9)
+        branch(b'\x0f\x84', 'rd8')  # je rd8 (read returned 8 = raw event)
+        emit(b'\x48\x83\xf9\x10')  # cmp r9d, 16 (REX.B=1: r/m=001→r9)
+        branch(b'\x0f\x84', 'rd16')  # je rd16 (read returned 16 = timeval only)
         emit(b'\x48\x83\xf9\x18')  # cmp r9d, 24 (REX.B=1: r/m=001→r9)
         branch(b'\x0f\x84', 'gotevent')  # je gotevent (got a full event)
         branch(b'\xe9', 'rdother')  # jmp rdother (read returned other value)
@@ -531,6 +536,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\xe9', 'inputretry')
         label('rderr')
         log('rderrmarker', b'RDERR\n')
+        branch(b'\xe9', 'inputretry')
+        label('rd8')
+        log('rd8marker', b'RDV8\n')
+        branch(b'\xe9', 'inputretry')
+        label('rd16')
+        log('rd16marker', b'RDV16\n')
         branch(b'\xe9', 'inputretry')
         label('rdother')
         log('rdothermarker', b'RDOTH\n')
@@ -661,6 +672,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('version',struct.pack('<I',0)),
                           ('rdzeromarker',b'RDZERO\n'),
                           ('rderrmarker',b'RDERR\n'),
+                          ('rd8marker',b'RDV8\n'),
+                          ('rd16marker',b'RDV16\n'),
                           ('rdothermarker',b'RDOTH\n'),
                           ('bitbuf',bytes(8)),
                           ('keybuf',bytes(64)),
