@@ -527,6 +527,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x7e', 'inputloop')  # jle inputloop (read returned <= 0: retry poll)
         # Read event type (u16 at offset 0 of the 8-byte input_event).
         emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
+        # Diagnostic: log event type to /dev/kmsg (type char + newline).
+        emit(b'\x83\xc1\x30')  # add ecx, 0x30 (1->'1', 2->'2', 3->'3')
+        branch(b'\x88\x0d', 'inputdiag')  # mov [inputdiag], cl (store type char)
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
+        emit(b'\x89\xe8')  # mov rdi, ebp (fd)
+        address(b'\x48\xbe', 'inputdiag')  # mov rsi, &inputdiag
+        emit(b'\xba\x02\x00\x00\x00')  # mov edx, 2 (type char + newline)
+        emit(b'\x0f\x05')  # syscall
+        emit(b'\x83\xc1\x0f')  # sub ecx, 0x30 (restore type for comparison)
         emit(b'\x83\xfb\x01')  # cmp ecx, 1 (EV_KEY)
         branch(b'\x0f\x84', 'inputkey')  # je inputkey
         emit(b'\x83\xfb\x02')  # cmp ecx, 2 (EV_REL)
@@ -636,6 +645,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
                           ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(8)),
                           ('pollfd',struct.pack('<Ihh',0,0x001,0)),
+                          ('inputdiag',b'\x00\n\x00\x00'),
                           ('inputopenmarker',b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'),
                           ('inputmarker',b'NEXUS_VIRTIO_INPUT_OK\n')]:
             label(name);emit(data)
