@@ -22,7 +22,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     def address(prefix, name):
         emit(prefix)
         absolute.append((len(code), name))
-        emit(bytes(4))
+        # C7 group (mov r/m64, imm32, e.g. 48 c7 c6) uses a 4-byte immediate.
+        # B8+rd (mov r64, imm64, e.g. 48 bb) uses an 8-byte immediate.
+        if len(prefix) == 3 and prefix[1] == 0xc7:
+            emit(bytes(4))
+        else:
+            emit(bytes(8))
     def branch(op, name):
         emit(op)
         relative.append((len(code), name))
