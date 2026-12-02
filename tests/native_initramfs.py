@@ -259,12 +259,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # (like the deadbeef write) are drained correctly by the clflush loop.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
-        emit(b'\xb9\x20\x03\x00\x00')  # mov ecx, 0x320 (800 pixels)
+        emit(b'\xb9\x90\x01\x00\x00')  # mov ecx, 0x190 (400 iterations = 800 pixels × 4B / 8B)
         label('fbcopy')
-        emit(b'\x44\x8b\x0e')  # movl r9d, [rsi] (load 4 bytes from source)
-        emit(b'\x44\x89\x0f')  # movl [rdi], r9d (store 4 bytes to dest)
-        emit(b'\x48\x83\xc6\x04')  # add rsi, 4
-        emit(b'\x48\x83\xc7\x04')  # add rdi, 4
+        emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load 8 bytes from source)
+        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store 8 bytes to dest)
+        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
+        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
         emit(b'\x48\xff\xc9')  # dec ecx
         branch(b'\x0f\x85', 'fbcopy')  # jne fbcopy
         # Tint each next row differently so host comparison catches stride/vertical flips.
