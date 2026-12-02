@@ -251,14 +251,18 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x49\x89\xc6')  # mov r14, rax (surface base)
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
-        # Save the original first 24 bytes of fbrow (3 × 8-byte words) to r10/r11/r12
-        # BEFORE the drawrow loop starts. The tint loop modifies fbrow in place over
-        # 600 rows, so by the time the drain+re-store runs, fbrow holds row-599 data.
-        # The re-store after the drain needs the ORIGINAL row-0 pattern.
+        # Save the original first 32 bytes of fbrow (4 × 8-byte words) to r10/r11/r12
+        # and the stack BEFORE the drawrow loop starts. The tint loop modifies fbrow
+        # in place over 600 rows, so by the time the drain+re-store runs, fbrow holds
+        # row-599 data. The re-store needs the ORIGINAL row-0 pattern. The 4th word
+        # goes to the stack (r13 is the row counter, r14=surface, r15=dest).
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x4c\x8b\x13')  # movq r10, [rbx] (word 0)
         emit(b'\x4c\x8b\x5b\x08')  # movq r11, [rbx+8] (word 1)
         emit(b'\x4c\x8b\x63\x10')  # movq r12, [rbx+0x10] (word 2)
+        emit(b'\x48\x83\xec\x08')  # sub rsp, 8 (stack space for word 3)
+        emit(b'\x4c\x8b\x4b\x18')  # movq r9, [rbx+0x18] (word 3)
+        emit(b'\x4c\x89\x0c\x24')  # movq [rsp], r9 (save word 3 to stack)
         label('drawrow')
         # Copy 3200 bytes from fbrow to the mmap surface at r15 via a mov
         # store loop (8 bytes/iter). rep movsb uses a string-op store path that
@@ -306,10 +310,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xf0')  # mfence: drain vCPU store buffer to cache
         emit(b'\x0f\xae\xe8')  # lfence: on AMD EPYC, drains stores more aggressively than mfence alone
         emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
-        # Re-store the first 24 bytes (3 × 8-byte words) of the ORIGINAL row-0
-        # pattern from r10/r11/r12 (saved before the tint loop). This MUST happen
-        # BEFORE the clflush loop: the cache line is still valid from the copy
-        # loop, so stores land in the cache. The clflush then flushes them to
+        # Re-store the first 32 bytes (4 × 8-byte words) of the ORIGINAL row-0
+        # pattern from r10/r11/r12/stack (saved before the tint loop). This MUST
+        # happen BEFORE the clflush loop: the cache line is still valid from the
+        # copy loop, so stores land in the cache. The clflush then flushes them to
         # memory. If done after clflush, the first store to the invalidated line
         # is dropped (write-allocate failure on AMD EPYC WHP vCPU).
         # Store each word TWICE per iteration, loop 4 times, no mfence in the
@@ -321,12 +325,17 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
         emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
         emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
+        emit(b'\x4c\x8b\x0c\x24')  # movq r9, [rsp] (load word 3 from stack)
+        emit(b'\x4c\x89\x4f\x18')  # movq [rdi+0x18], r9 (word 3)
         # Second pass
         emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
         emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
         emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
+        emit(b'\x4c\x8b\x0c\x24')  # movq r9, [rsp] (load word 3 from stack)
+        emit(b'\x4c\x89\x4f\x18')  # movq [rdi+0x18], r9 (word 3)
         emit(b'\x48\xff\xc9')  # dec ecx
         branch(b'\x0f\x85', 'fbrestore')  # jne fbrestore
+        emit(b'\x48\x83\xc4\x08')  # add rsp, 8 (restore stack)
         emit(b'\x0f\xae\xf0')  # mfence: drain re-store stores to cache
         # clflush loop: flushes the re-stored data (and all other pixel data) to memory
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
