@@ -517,7 +517,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
         emit(b'\xba\x18\x00\x00\x00')  # mov edx, 24 (sizeof struct input_event)
         emit(b'\x0f\x05')  # syscall
-        emit(b'\x48\x89\xc1')  # mov r9, rax (save read return value; REX.W+REX.B: r/m=001→r9)
+        emit(b'\x49\x89\xc1')  # mov r9, rax (save read return value; REX.W+REX.B: 64-bit, r/m=001→r9)
         # Diagnostic: store raw return value in rdval+6 and write "RDRET:XXXX\n"
         # Uses write_errno pattern. MUST use 48 c7 c3 (mov rbx, imm32) for
         # address load — 48 bb (mov rbx, imm64) is broken: address() patches
@@ -531,13 +531,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # Reload rsi = &eventbuf (write syscall clobbered rsi)
         address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
         # Check read() return value in r9.
-        # 0 = no data, negative = error, 8 = raw virtio event, 24 = full struct input_event.
-        emit(b'\x48\x83\xf9\x00')  # cmp r9d, 0 (REX.B=1: r/m=001→r9)
+        # 0 = no data, negative = error (e.g. -EAGAIN=-11), 24 = full struct input_event.
+        # MUST use 0x49 (REX.W+REX.B) for r9 — 0x48 is REX.B only (32-bit),
+        # which zero-extends and makes negative values appear positive.
+        emit(b'\x49\x83\xf9\x00')  # cmp r9, 0 (REX.W+REX.B: 64-bit, r/m=001→r9)
         branch(b'\x0f\x84', 'rdzero')  # je rdzero (read returned 0)
         branch(b'\x0f\x8c', 'rderr')  # jl rderr (read returned negative)
-        emit(b'\x48\x83\xf9\x08')  # cmp r9d, 8 (REX.B=1: r/m=001→r9)
-        branch(b'\x0f\x84', 'rd8')  # je rd8 (read returned 8 = raw event)
-        emit(b'\x48\x83\xf9\x18')  # cmp r9d, 24 (REX.B=1: r/m=001→r9)
+        emit(b'\x49\x83\xf9\x18')  # cmp r9, 24 (REX.W+REX.B: 64-bit, r/m=001→r9)
         branch(b'\x0f\x84', 'gotevent')  # je gotevent (got a full event)
         branch(b'\xe9', 'rdother')  # jmp rdother (read returned other value)
         label('rdzero')
@@ -545,9 +545,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\xe9', 'inputretry')
         label('rderr')
         log('rderrmarker', b'RDERR\n')
-        branch(b'\xe9', 'inputretry')
-        label('rd8')
-        log('rd8marker', b'RDV8\n')
         branch(b'\xe9', 'inputretry')
         label('rdother')
         log('rdothermarker', b'RDOTH\n')
@@ -679,7 +676,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('rdval',b'RDRET:'+bytes(4)),
                           ('rdzeromarker',b'RDZERO\n'),
                           ('rderrmarker',b'RDERR\n'),
-                          ('rd8marker',b'RDV8\n'),
                           ('rdothermarker',b'RDOTH\n'),
                           ('bitbuf',bytes(8)),
                           ('keybuf',bytes(64)),
