@@ -113,17 +113,15 @@ impl PicPair {
     pub fn acknowledge(&mut self)->Result<(),String> {
         let irq=self.pending_irq().ok_or("PIC acknowledged without a deliverable request")?;
         if irq==2 {
-            // Cascade line: DO NOT clear the slave IRR here. The kernel's
-            // cascade handler must read the slave PIC IRR to discover the
-            // slave IRQ and dispatch to the correct handler. Clearing it
-            // here would make the cascade handler find nothing and skip
-            // the slave IRQ entirely. Only clear the master IRR to prevent
-            // re-delivery; the slave IRR is cleared later when the device
-            // deasserts the line (set_irq9(false) after the kernel ACKs
-            // the virtio ISR via the 0x64 write).
-            // Set the slave ISR so the kernel's EOI has an in-service bit
-            // to clear, matching the 8259 cascade flow.
+            // Cascade line. For level-triggered IRQ9, leave the slave IRR
+            // intact so the kernel's cascade handler can read it and
+            // dispatch to the IRQ9 handler. For edge-triggered IRQs
+            // (IRQ8), clear the slave IRR since the edge has been
+            // delivered. The slave IRR for IRQ9 is cleared later by
+            // set_irq9(false) after the kernel ACKs the virtio ISR
+            // via the 0x64 write.
             let s_irq=self.slave.irr.trailing_zeros() as u8;
+            if !self.irq9_high {self.slave.irr&=!(1<<s_irq);}
             if !self.slave.auto_eoi {self.slave.isr|=1<<s_irq;}
         }
         self.master.irr&=!(1<<irq);if !self.master.auto_eoi {self.master.isr|=1<<irq;}
