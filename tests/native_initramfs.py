@@ -516,7 +516,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # struct input_version { __u32 driver; __u32 version; } = 8 bytes.
         emit(b'\xb8\x10\x00\x00\x00')  # mov eax, 16 (ioctl)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80084504))  # mov rsi, EVIOCGNVERSION
+        emit(b'\x48\xc7\xc6' + struct.pack('<I', 0x80084540))  # mov rsi, EVIOCGNVERSION
         address(b'\x48\xc7\xc2', 'version')  # mov rdx, &version
         emit(b'\x0f\x05')  # syscall
         # Save ioctl return value (eax) to r9 before any diagnostic syscall

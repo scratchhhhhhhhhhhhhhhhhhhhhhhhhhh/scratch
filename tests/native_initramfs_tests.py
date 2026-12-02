@@ -154,8 +154,8 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'\xb8\x02\x00\x00\x00',blob)
         # ioctl() syscall (number 16=0x10) for evdev queries
         self.assertIn(b'\xb8\x10\x00\x00\x00',blob)
-        # EVIOCGNVERSION ioctl request code (0x80084504)
-        self.assertIn(struct.pack('<I', 0x80084504), blob)
+        # EVIOCGNVERSION ioctl request code (0x80084540 = _IOR('E',0x40,8))
+        self.assertIn(struct.pack('<I', 0x80084540), blob)
         # mov r13d, 7 — all three event types verified via ioctl
         self.assertIn(b'\x41\xc7\xcd\x07\x00\x00\x00', blob)
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
