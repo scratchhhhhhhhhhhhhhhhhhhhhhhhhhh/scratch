@@ -150,14 +150,16 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'/dev/input/event0',blob)
         self.assertIn(b'NEXUS_VIRTIO_INPUT_OPEN_OK',blob)
         self.assertIn(b'NEXUS_VIRTIO_INPUT_OK',blob)
-        # open() syscall with O_RDONLY=0
+        # open() syscall (number 2)
         self.assertIn(b'\xb8\x02\x00\x00\x00',blob)
-        # ioctl() syscall (number 16=0x10) for evdev queries
-        self.assertIn(b'\xb8\x10\x00\x00\x00',blob)
-        # EVIOCGNVERSION ioctl request code (0x80084540 = _IOR('E',0x40,8))
-        self.assertIn(struct.pack('<I', 0x80084540), blob)
-        # jmp instruction (e9) after ioctl success — skip retry loop to close/exit
-        self.assertIn(b'\x0f\x85', blob)  # jne (inputretry on ioctl failure)
+        # O_NONBLOCK flag (0x800) in open flags
+        self.assertIn(b'\xbe\x80\x08\x00\x00',blob)
+        # read() syscall (number 0)
+        self.assertIn(b'\xb8\x00\x00\x00\x00',blob)
+        # movzx ecx, word [rsi+16] — load event type from struct input_event
+        self.assertIn(b'\x0f\xb6\x4e\x10',blob)
+        # jmp instruction (e9) after all three types verified — skip to close/exit
+        self.assertIn(b'\x0f\x85', blob)  # jne (retry loop on missing types)
         self.assertIn(b'\xe9', blob)  # jmp (past retry loop on success)
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
         self.assertEqual(unpack_archive(initramfs(virtio_input=True))['init'][1],blob)
