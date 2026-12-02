@@ -334,25 +334,24 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xe8')  # lfence: drain remaining stores before the frame-complete marker
         # Re-store the first 24 bytes (3 × 8-byte words) of the ORIGINAL row-0
         # pattern from r10/r11/r12 (saved before the tint loop). On AMD EPYC the
-        # first store to each cache line after clflush invalidation is
-        # intermittently dropped. Store each word TWICE per iteration: the first
-        # 3 stores (one per cache line) may be dropped, but the 2nd 3 stores land
-        # because the store buffer is now warm for each line. Loop 4 iterations
-        # for redundancy.
-        emit(b'\xb9\x04\x00\x00\x00')  # mov ecx, 4 (4 re-store iterations)
+        # first few stores after the clflush drain are intermittently dropped.
+        # NO mfence in the loop: stores accumulate in the store buffer so only the
+        # very first few are dropped. Store each word TWICE per iteration for
+        # redundancy, loop 8 times. The final cpuid drains the entire store buffer.
+        emit(b'\xb9\x08\x00\x00\x00')  # mov ecx, 8 (8 re-store iterations)
         label('fbrestore')
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
-        # First pass: may be dropped (one store per cache line)
+        # First pass
         emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
         emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
         emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
-        # Second pass: store buffer is warm, stores land
+        # Second pass
         emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
         emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
         emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
-        emit(b'\x0f\xae\xf0')  # mfence: drain this iteration's stores
         emit(b'\x48\xff\xc9')  # dec ecx
         branch(b'\x0f\x85', 'fbrestore')  # jne fbrestore
+        emit(b'\x0f\xae\xf0')  # mfence: drain all re-store stores
         emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: serialize before the marker
         # Frame-complete handshake (Phase 0): print NEXUS_FRAME_COMPLETE to serial.
         # The engine detects this marker in the serial output and performs a host-side
