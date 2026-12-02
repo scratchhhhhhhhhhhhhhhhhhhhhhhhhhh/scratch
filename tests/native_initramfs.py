@@ -519,7 +519,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xc7\xf8', 'inputdiag')  # mov rax, &inputdiag
         emit(b'\x89\x00')  # mov [rax], eax (store read() return value)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xe8')  # mov rdi, ebp (fd)
+        emit(b'\x89\xef')  # mov rdi, ebp (fd)
         address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
         emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
         emit(b'\x0f\x05')  # syscall
@@ -564,7 +564,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xc7\xf8', 'readdiag')  # mov rax, &readdiag
         emit(b'\x89\x00')  # mov [rax], eax (store raw read() return value)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xe8')  # mov rdi, ebp (fd)
+        emit(b'\x89\xef')  # mov rdi, ebp (fd)
         address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
         emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
         emit(b'\x0f\x05')  # syscall
