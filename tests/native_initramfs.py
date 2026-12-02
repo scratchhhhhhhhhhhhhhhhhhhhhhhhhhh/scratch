@@ -519,8 +519,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\x05')  # syscall
         emit(b'\x48\x89\xc1')  # mov r9, rax (save read return value; REX.W+REX.B: r/m=001→r9)
         # Diagnostic: store raw return value in rdval+6 and write "RDRET:XXXX\n"
-        # Uses write_errno pattern: mov rbx,&rdval; mov [rbx+6],eax; write(fd,rdval,10)
-        address(b'\x48\xbb', 'rdval')  # mov rbx, &rdval (store base)
+        # Uses write_errno pattern. MUST use 48 c7 c3 (mov rbx, imm32) for
+        # address load — 48 bb (mov rbx, imm64) is broken: address() patches
+        # only 4 of 8 immediate bytes, producing garbage.
+        address(b'\x48\xc7\xc3', 'rdval')  # mov rbx, &rdval (store base)
         emit(b'\x89\x43\x06')          # mov [rbx+6], eax (store return value)
         address(b'\x48\xc7\xc6', 'rdval')  # mov rsi, &rdval (write base)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
