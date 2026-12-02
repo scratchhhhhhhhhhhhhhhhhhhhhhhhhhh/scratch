@@ -203,6 +203,8 @@ jobs:
             tail -50 gpu-serial-1.log 2>/dev/null || echo "not found"
             echo "=== input-checkpoint.json ==="
             cat input-checkpoint.json 2>/dev/null || echo "not found"
+            echo "=== input-diag.txt ==="
+            cat input-diag.txt 2>/dev/null || echo "not found"
             echo "=== input-serial-1.log (tail) ==="
             tail -50 input-serial-1.log 2>/dev/null || echo "not found"
             echo "=== display-checkpoint.json ==="
@@ -314,6 +316,7 @@ jobs:
             gpu-serial*.log
             gpu-serial*.timing.json
             input-checkpoint.json
+            input-diag.txt
             input-initramfs.cpio
             input-serial*.log
             input-serial*.timing.json
