@@ -259,16 +259,16 @@ mod tests {
         for (port,value) in [(0x20,0x11),(0x21,0x20),(0x21,4),(0x21,1),(0x21,0),(0xa0,0x11),(0xa1,0x28),(0xa1,2),(0xa1,1),(0xa1,0)] {
             p.access(port,true,value).unwrap();
         }
-        // GPU IRQ8 (slave IRQ0) edge-asserts; master cascade delivers IRQ2 (vector 0x22).
+        // GPU IRQ8 (slave IRQ0) edge-asserts; slave vector delivered directly (0x28).
         p.set_irq8(true);
-        assert_eq!(p.pending_vector(),Some(0x22));
+        assert_eq!(p.pending_vector(),Some(0x28));
         p.acknowledge().unwrap();
         assert_eq!(p.pending_vector(),None);
         // EOI the master to clear the in-service cascade bit before the next edge.
         p.access(0x20,true,0x20).unwrap();
         // Deassert then re-assert: a fresh edge delivers again.
         p.set_irq8(false);p.set_irq8(true);
-        assert_eq!(p.pending_vector(),Some(0x22));
+        assert_eq!(p.pending_vector(),Some(0x28));
         p.acknowledge().unwrap();
         // Slave request cleared; master IRQ2 no longer pending.
         assert_eq!(p.slave.irr,0);
