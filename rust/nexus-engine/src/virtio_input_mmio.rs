@@ -20,6 +20,7 @@ const NEEDS_RESET:u32=64;
 const FAILED:u32=128;
 
 static ISR_DIAG:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+static VQ_DIAG:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
 
 #[derive(Default)]
 struct QueueConfig {size:u16,ready:bool,desc:u64,avail:u64,used:u64,active:Option<SplitQueue>}
@@ -266,6 +267,20 @@ impl InputMmio {
     pub fn service(&mut self,m:&mut GuestMemory<'_>,backend:&mut dyn InputBackend,budget:usize)->Result<Vec<Completion>,String> {
         if budget==0||budget>MAX_QUEUE_INPUT as usize {return Err("Service budget must be 1..256".into());}
         if self.status_reg&DRIVER_OK!=DRIVER_OK {return Ok(Vec::new());}
+        // Diagnostic: log virtqueue state before servicing.
+        if let Some(q)=self.events.active.as_ref() {
+            let mut ab=[0u8;2]; let mut ub=[0u8;2];
+            if m.read(self.events.avail+2,&mut ab).is_ok() {
+                let ai=u16::from_le_bytes(ab);
+                if m.read(self.events.used+2,&mut ub).is_ok() {
+                    let ui=u16::from_le_bytes(ub);
+                    if VQ_DIAG.load(std::sync::atomic::Ordering::Relaxed)<30 {
+                        eprintln!("NEXUS_INPUT_DIAG vq_state avail_idx={} used_idx={} next_used={} status=0x{:x} irq={}",ai,ui,q.next_used,self.status_reg,self.interrupt);
+                        VQ_DIAG.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
+        }
         // No pending gate: the kernel may re-post buffers without re-setting
         // QueueReady or the notify register. Always check the avail ring.
         let result=(|| {

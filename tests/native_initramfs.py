@@ -514,6 +514,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\x05')  # syscall
         emit(b'\x85\xc0')  # test eax, eax
         branch(b'\x0f\x8e', 'inputretry')  # jle inputretry (read returned <= 0: no data, retry) — 0f 8e is rel32 jle
+        # Diagnostic: log the raw read() return value (positive = bytes read).
+        # Store eax into inputdiag[0..4] and write 4 bytes to serial.
+        address(b'\x48\xc7\xf8', 'inputdiag')  # mov rax, &inputdiag
+        emit(b'\x89\x00')  # mov [rax], eax (store read() return value)
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
+        emit(b'\x89\xe8')  # mov rdi, ebp (fd)
+        address(b'\x48\xc7\xc6', 'inputdiag')  # mov rsi, &inputdiag
+        emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
+        emit(b'\x0f\x05')  # syscall
         log('inputdiag_read', b'READ_POST\n')
         # Read event type (u16 at offset 0 of the 8-byte input_event).
         emit(b'\x0f\xb6\x0e\x24')  # movzx ecx, word [rsi] (type) — SIB byte 0x24 for [rsi]
