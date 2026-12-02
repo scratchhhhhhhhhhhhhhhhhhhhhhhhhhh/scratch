@@ -253,10 +253,20 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
         # Copy 3200 bytes from fbrow to the mmap surface at r15 via a mov
-        # store loop (4 bytes/iter). rep movsb uses a string-op store path that
+        # store loop (8 bytes/iter). rep movsb uses a string-op store path that
         # the guest clflush does not drain on AMD EPYC, leaving the first 32
         # bytes of each of the first 16 rows as stale zeros. Regular mov stores
         # (like the deadbeef write) are drained correctly by the clflush loop.
+        #
+        # WHP vCPU store-buffer warm-up: on AMD EPYC the first ~3 stores to a
+        # newly-mapped GPA surface are dropped regardless of fence strength
+        # (mfence/lfence/sfence/cpuid all verified ineffective). Do a dummy
+        # store + read-back to force the store buffer to drain before the real
+        # copy loop, so the first pixel stores land correctly.
+        emit(b'\xb8\xef\xbe\xad\xde')  # mov eax, 0xDEADBEEF (dummy value)
+        emit(b'\x49\x89\x07')  # mov [r15], rax (dummy store to surface[0..8])
+        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base for read-back)
+        emit(b'\x48\x8b\x07')  # mov rax, [rdi] (read-back: forces store drain)
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xb9\x90\x01\x00\x00')  # mov ecx, 0x190 (400 iterations = 800 pixels × 4B / 8B)
