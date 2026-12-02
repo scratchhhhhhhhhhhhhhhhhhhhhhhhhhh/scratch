@@ -138,7 +138,7 @@ pub fn service_events(
     let mut injected=0u32;
     let mut asserted=false;
     for _ in 0..budget.max(1) {
-        let Some(chain)=queue.peek(m)? else {break};
+        let Some(chain)=queue.peek(m)? else {eprintln!("NEXUS_INPUT_DIAG peek none — no guest buffers");break;};
         let mut chain_events=0u32;
         for descriptor in &chain.descriptors {
             // Events-queue descriptors are writable (device writes into them).
@@ -150,6 +150,7 @@ pub fn service_events(
                 if length==0 {continue;}
                 m.write(descriptor.address,&encoded[..length as usize])?;
                 chain_events=chain_events.checked_add(1).ok_or("Event count overflow")?;
+                eprintln!("NEXUS_INPUT_DIAG inject type={} code={} value={} addr=0x{:x} len={}",event.event_type,event.code,event.value,descriptor.address,length);
             } else {
                 // Backend exhausted: leave this chain for a later notify.
                 break;
@@ -159,6 +160,7 @@ pub fn service_events(
             queue.complete(m,chain.head,8)?;
             injected=injected.checked_add(chain_events).ok_or("Event count overflow")?;
             asserted=true;
+            eprintln!("NEXUS_INPUT_DIAG complete head={} used_addr=0x{:x} used_idx={}",chain.head,queue.used_addr(),queue.next_used);
         } else {
             break;
         }
