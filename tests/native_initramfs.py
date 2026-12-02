@@ -334,13 +334,19 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xe8')  # lfence: drain remaining stores before the frame-complete marker
         # Re-store the first 24 bytes (3 × 8-byte words) of the ORIGINAL row-0
         # pattern from r10/r11/r12 (saved before the tint loop). On AMD EPYC the
-        # first ~3 stores to a cache line after clflush invalidation are
-        # intermittently dropped. Loop 4 times: the first iteration's stores may
-        # be dropped (cold store buffer for the invalidated lines), but subsequent
-        # iterations land because the store buffer is now warm for each line.
+        # first store to each cache line after clflush invalidation is
+        # intermittently dropped. Store each word TWICE per iteration: the first
+        # 3 stores (one per cache line) may be dropped, but the 2nd 3 stores land
+        # because the store buffer is now warm for each line. Loop 4 iterations
+        # for redundancy.
         emit(b'\xb9\x04\x00\x00\x00')  # mov ecx, 4 (4 re-store iterations)
         label('fbrestore')
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
+        # First pass: may be dropped (one store per cache line)
+        emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
+        emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
+        emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
+        # Second pass: store buffer is warm, stores land
         emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
         emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
         emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
