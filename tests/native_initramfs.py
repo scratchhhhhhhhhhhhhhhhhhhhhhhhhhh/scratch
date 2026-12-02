@@ -518,20 +518,24 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x18\x00\x00\x00')  # mov edx, 24 (sizeof struct input_event)
         emit(b'\x0f\x05')  # syscall
         emit(b'\x49\x89\xc1')  # mov r9, eax (save read return value)
-        # Diagnostic: store read() return value at rddiag+6 and write "RDRET:XXXX\n"
-        address(b'\x49\xc7\xc7', 'rddiag')  # mov rbx, &rddiag (imm32, REX.W+REX.B)
-        emit(b'\x45\x89\x4b\x06')  # mov [rbx+6], r9d (store return value)
-        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xef')  # mov rdi, ebp (serial fd)
-        emit(b'\x89\xde')  # mov rsi, rbx (buf)
-        emit(b'\xba\x0a\x00\x00\x00\x0f\x05')  # mov edx, 10; syscall
-        # Reload rsi = &eventbuf (write() syscall clobbered rsi)
-        address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
-        # read() must return 24 (one full struct input_event). -EAGAIN (0xFFFFFFFF)
-        # or 0 means no event yet — nanosleep and retry.
+        # Diagnostic: check read() return value and print a marker.
+        # 0 = no data available, negative = error (e.g. -EAGAIN), 24 = full event.
+        emit(b'\x41\x83\xf9\x00')  # cmp r9d, 0
+        branch(b'\x0f\x84', 'rdzero')  # je rdzero (read returned 0)
+        emit(b'\x41\xf7\xf9')  # test r9d, r9d (sign bit)
+        branch(b'\x0f\x88', 'rderr')  # js rderr (read returned negative)
         emit(b'\x41\x83\xf9\x18')  # cmp r9d, 24
         branch(b'\x0f\x84', 'gotevent')  # je gotevent (got a full event)
-        branch(b'\xe9', 'inputretry')  # jmp inputretry (no event yet)
+        branch(b'\xe9', 'rdother')  # jmp rdother (read returned other value)
+        label('rdzero')
+        log('rdzeromarker', b'RDZERO\n')
+        branch(b'\xe9', 'inputretry')
+        label('rderr')
+        log('rderrmarker', b'RDERR\n')
+        branch(b'\xe9', 'inputretry')
+        label('rdother')
+        log('rdothermarker', b'RDOTH\n')
+        branch(b'\xe9', 'inputretry')
         label('gotevent')
         # Read the event type at offset 16 in struct input_event
         # (timeval is 16 bytes, then type:u16 at offset 16).
@@ -655,8 +659,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     if virtio_input:
         for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
                           ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(24)),
-                          ('rddiag',b'RDRET:'+bytes(4)),
                           ('version',struct.pack('<I',0)),
+                          ('rdzeromarker',b'RDZERO\n'),
+                          ('rderrmarker',b'RDERR\n'),
+                          ('rdothermarker',b'RDOTH\n'),
                           ('bitbuf',bytes(8)),
                           ('keybuf',bytes(64)),
                           ('pollfd',struct.pack('<Ihh',0,0x001,0)),
