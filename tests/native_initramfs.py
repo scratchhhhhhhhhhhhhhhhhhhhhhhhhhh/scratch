@@ -267,6 +267,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\x83\xc7\x08')  # add rdi, 8
         emit(b'\x48\xff\xc9')  # dec ecx
         branch(b'\x0f\x85', 'fbcopy')  # jne fbcopy
+        # Save the original first 24 bytes of fbrow (3 × 8-byte words) to r10/r11/r12
+        # before the tint loop modifies fbrow in place. The re-copy after the drain
+        # needs the ORIGINAL row-0 pattern, not the tinted version.
+        address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
+        emit(b'\x4c\x8b\x13')  # movq r10, [rbx] (word 0)
+        emit(b'\x4c\x8b\x5b\x08')  # movq r11, [rbx+8] (word 1)
+        emit(b'\x4c\x8b\x63\x10')  # movq r12, [rbx+0x10] (word 2)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
@@ -324,22 +331,17 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xf0')  # mfence: ensure all read-backs completed before exit
         emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: full serializer, drains ALL stores before the marker
         emit(b'\x0f\xae\xe8')  # lfence: drain remaining stores before the frame-complete marker
-        # Re-copy the first cache line (64 bytes = 8 × 8-byte stores) after the drain
-        # sequence. On AMD EPYC the first ~3 stores to the newly-mapped surface are
-        # deterministically dropped regardless of fence strength or store width.
-        # The first copy pass warms the store buffer; this second pass's stores land
-        # correctly because the buffer is no longer "cold".
-        address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
+        # Re-store the first 24 bytes (3 × 8-byte words) of the ORIGINAL row-0
+        # pattern from r10/r11/r12 (saved before the tint loop). On AMD EPYC the
+        # first ~3 stores to the newly-mapped surface are deterministically dropped
+        # regardless of fence strength or store width. The first copy pass warms
+        # the store buffer; this re-store after the drain lands correctly because
+        # the buffer is no longer cold.
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
-        emit(b'\xb9\x08\x00\x00\x00')  # mov ecx, 8 (8 iterations × 8 bytes = 64 bytes)
-        label('fbrecopy')
-        emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load 8 bytes)
-        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store 8 bytes)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
-        emit(b'\x48\xff\xc9')  # dec ecx
-        branch(b'\x0f\x85', 'fbrecopy')  # jne fbrecopy
-        emit(b'\x0f\xae\xf0')  # mfence: drain the re-copy stores
+        emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
+        emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
+        emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
+        emit(b'\x0f\xae\xf0')  # mfence: drain the re-store stores
         emit(b'\x31\xc0\x0f\xa2')  # cpuid: serialize before the marker
         # Frame-complete handshake (Phase 0): print NEXUS_FRAME_COMPLETE to serial.
         # The engine detects this marker in the serial output and performs a host-side
