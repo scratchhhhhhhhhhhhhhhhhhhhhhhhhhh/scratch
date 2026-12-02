@@ -306,6 +306,29 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xf0')  # mfence: drain vCPU store buffer to cache
         emit(b'\x0f\xae\xe8')  # lfence: on AMD EPYC, drains stores more aggressively than mfence alone
         emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
+        # Re-store the first 24 bytes (3 × 8-byte words) of the ORIGINAL row-0
+        # pattern from r10/r11/r12 (saved before the tint loop). This MUST happen
+        # BEFORE the clflush loop: the cache line is still valid from the copy
+        # loop, so stores land in the cache. The clflush then flushes them to
+        # memory. If done after clflush, the first store to the invalidated line
+        # is dropped (write-allocate failure on AMD EPYC WHP vCPU).
+        # Store each word TWICE per iteration, loop 4 times, no mfence in the
+        # loop (stores accumulate). The mfence after drains them to the cache.
+        emit(b'\xb9\x04\x00\x00\x00')  # mov ecx, 4 (4 re-store iterations)
+        label('fbrestore')
+        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
+        # First pass
+        emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
+        emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
+        emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
+        # Second pass
+        emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
+        emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
+        emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
+        emit(b'\x48\xff\xc9')  # dec ecx
+        branch(b'\x0f\x85', 'fbrestore')  # jne fbrestore
+        emit(b'\x0f\xae\xf0')  # mfence: drain re-store stores to cache
+        # clflush loop: flushes the re-stored data (and all other pixel data) to memory
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
         emit(b'\x4c\x89\xf3')  # mov rbx, r14 (loop end pointer)
         emit(b'\x48\x81\xc3'+struct.pack('<I',1920000))  # add rbx, 1920000 (surface end)
@@ -332,27 +355,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xf0')  # mfence: ensure all read-backs completed before exit
         emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: full serializer, drains ALL stores before the marker
         emit(b'\x0f\xae\xe8')  # lfence: drain remaining stores before the frame-complete marker
-        # Re-store the first 24 bytes (3 × 8-byte words) of the ORIGINAL row-0
-        # pattern from r10/r11/r12 (saved before the tint loop). On AMD EPYC the
-        # first few stores after the clflush drain are intermittently dropped.
-        # NO mfence in the loop: stores accumulate in the store buffer so only the
-        # very first few are dropped. Store each word TWICE per iteration for
-        # redundancy, loop 8 times. The final cpuid drains the entire store buffer.
-        emit(b'\xb9\x08\x00\x00\x00')  # mov ecx, 8 (8 re-store iterations)
-        label('fbrestore')
-        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
-        # First pass
-        emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
-        emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
-        emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
-        # Second pass
-        emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
-        emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
-        emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
-        emit(b'\x48\xff\xc9')  # dec ecx
-        branch(b'\x0f\x85', 'fbrestore')  # jne fbrestore
-        emit(b'\x0f\xae\xf0')  # mfence: drain all re-store stores
-        emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: serialize before the marker
         # Frame-complete handshake (Phase 0): print NEXUS_FRAME_COMPLETE to serial.
         # The engine detects this marker in the serial output and performs a host-side
         # sfence+clflush of the entire framebuffer surface before capture. This replaces
