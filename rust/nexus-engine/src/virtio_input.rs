@@ -111,6 +111,18 @@ impl ScriptedInputBackend {
 
 impl InputBackend for ScriptedInputBackend {
     fn next_event(&mut self)->Option<InputEvent> {
+        // Loop the script indefinitely. The kernel's evdev layer only
+        // allocates a client ring buffer when userspace calls open() on
+        // /dev/input/event0. If we inject all 10 events once at DRIVER_OK
+        // time (before open()), the virtio-input ISR consumes them and
+        // evdev_events() silently discards them — read() then returns
+        // -EAGAIN forever. By looping, every guest-posted buffer gets a
+        // fresh copy of the full event sequence, so events arrive after
+        // PID1 logs NEXUS_VIRTIO_INPUT_OPEN_OK.
+        if self.index>=self.events.len() {
+            self.index=0;
+            eprintln!("NEXUS_INPUT_DIAG script loop — re-injecting event sequence");
+        }
         let event=self.events.get(self.index).copied()?;
         self.index+=1;
         Some(event)

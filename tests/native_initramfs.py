@@ -504,7 +504,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
         log('inputopenmarker', input_open_marker)
         # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
-        emit(b'\x41\x31\xed')  # xor r13d, r13d (mask = 0)
+        emit(b'\x45\x31\xed')  # xor r13d, r13d (REX.R|REX.B: reg=101→r13, r/m=101→r13; zero the mask)
         log('inputdiag_pre', b'POLL_PRE\n')
         label('inputloop')
         # read(fd, &eventbuf, 24) — read one struct input_event from the evdev
@@ -517,38 +517,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
         emit(b'\xba\x18\x00\x00\x00')  # mov edx, 24 (sizeof struct input_event)
         emit(b'\x0f\x05')  # syscall
-        emit(b'\x49\x89\xc1')  # mov r9, rax (save read return value; REX.W+REX.B: 64-bit, r/m=001→r9)
-        # Diagnostic: store raw return value in rdval+6 and write "RDRET:XXXX\n"
-        # Uses write_errno pattern. MUST use 48 c7 c3 (mov rbx, imm32) for
-        # address load — 48 bb (mov rbx, imm64) is broken: address() patches
-        # only 4 of 8 immediate bytes, producing garbage.
-        address(b'\x48\xc7\xc3', 'rdval')  # mov rbx, &rdval (store base)
-        emit(b'\x89\x43\x06')          # mov [rbx+6], eax (store return value)
-        address(b'\x48\xc7\xc6', 'rdval')  # mov rsi, &rdval (write base)
-        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
-        emit(b'\x89\xef')              # mov rdi, ebp (serial fd)
-        emit(b'\xba\x0a\x00\x00\x00\x0f\x05')  # mov edx, 10; syscall
-        # Reload rsi = &eventbuf (write syscall clobbered rsi)
-        address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
-        # Check read() return value in r9.
-        # 0 = no data, negative = error (e.g. -EAGAIN=-11), 24 = full struct input_event.
-        # MUST use 0x49 (REX.W+REX.B) for r9 — 0x48 is REX.B only (32-bit),
-        # which zero-extends and makes negative values appear positive.
-        emit(b'\x49\x83\xf9\x00')  # cmp r9, 0 (REX.W+REX.B: 64-bit, r/m=001→r9)
-        branch(b'\x0f\x84', 'rdzero')  # je rdzero (read returned 0)
-        branch(b'\x0f\x8c', 'rderr')  # jl rderr (read returned negative)
-        emit(b'\x49\x83\xf9\x18')  # cmp r9, 24 (REX.W+REX.B: 64-bit, r/m=001→r9)
+        # Check read() return value directly in eax (no r9 needed).
+        # 24 = got a full struct input_event. Anything else (0, -EAGAIN=-11,
+        # etc.) means no event yet — sleep and retry.
+        emit(b'\x83\xf8\x18')  # cmp eax, 24
         branch(b'\x0f\x84', 'gotevent')  # je gotevent (got a full event)
-        branch(b'\xe9', 'rdother')  # jmp rdother (read returned other value)
-        label('rdzero')
-        log('rdzeromarker', b'RDZERO\n')
-        branch(b'\xe9', 'inputretry')
-        label('rderr')
-        log('rderrmarker', b'RDERR\n')
-        branch(b'\xe9', 'inputretry')
-        label('rdother')
-        log('rdothermarker', b'RDOTH\n')
-        branch(b'\xe9', 'inputretry')
+        branch(b'\xe9', 'inputretry')  # jmp inputretry (no event yet, sleep+retry)
         label('gotevent')
         # Read the event type at offset 16 in struct input_event
         # (timeval is 16 bytes, then type:u16 at offset 16).
@@ -673,10 +647,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
                           ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(24)),
                           ('version',struct.pack('<I',0)),
-                          ('rdval',b'RDRET:'+bytes(4)),
-                          ('rdzeromarker',b'RDZERO\n'),
-                          ('rderrmarker',b'RDERR\n'),
-                          ('rdothermarker',b'RDOTH\n'),
                           ('bitbuf',bytes(8)),
                           ('keybuf',bytes(64)),
                           ('pollfd',struct.pack('<Ihh',0,0x001,0)),
