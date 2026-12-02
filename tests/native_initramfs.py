@@ -559,6 +559,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x84', 'inputdone')  # je inputdone
         branch(b'\xe9', 'inputloop')  # jmp inputloop
         label('inputretry')
+        # Diagnostic: log the raw read() return value (<= 0, likely -1/EAGAIN).
+        # eax still holds the read() return value here (test/jle don't modify it).
+        address(b'\x48\xc7\xf8', 'readdiag')  # mov rax, &readdiag
+        emit(b'\x89\x00')  # mov [rax], eax (store raw read() return value)
+        emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
+        emit(b'\x89\xe8')  # mov rdi, ebp (fd)
+        address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
+        emit(b'\xba\x04\x00\x00\x00')  # mov edx, 4
+        emit(b'\x0f\x05')  # syscall
         # nanosleep(&timespec, NULL) — sleep 1ms to let the kernel process events.
         # Syscall 35 (nanosleep): rdi=&timespec, rsi=NULL (rem).
         emit(b'\xb8\x35\x00\x00\x00')  # mov eax, 35 (nanosleep)
@@ -654,6 +663,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(8)),
                           ('pollfd',struct.pack('<Ihh',0,0x001,0)),
                           ('inputdiag',b'\x00\n\x00\x00'),
+                          ('readdiag',b'\x00\x00\x00\x00'),
                           ('inputdiag_pre',b'POLL_PRE\n'),
                           ('inputdiag_post',b'POLL_POST\n'),
                           ('inputdiag_read',b'READ_POST\n'),
