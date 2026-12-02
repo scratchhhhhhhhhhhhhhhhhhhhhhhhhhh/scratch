@@ -525,7 +525,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # Diagnostic: store ioctl return value and write to serial BEFORE
         # the check, so we see it even when the ioctl fails.
         address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
-        emit(b'\x41\x89\x0e')  # mov [rsi], r9d (store ioctl return value from r9)
+        emit(b'\x4c\x89\x0e')  # mov [rsi], r9d (store ioctl return value from r9)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
         emit(b'\x89\xef')  # mov rdi, ebp (fd)
         address(b'\x48\xc7\xc6', 'readdiag')  # mov rsi, &readdiag
