@@ -520,7 +520,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x49\x89\xc1')  # mov r9, eax (save read return value)
         # Diagnostic: store read() return value at rddiag+6 and write "RDRET:XXXX\n"
         address(b'\x48\xbb', 'rddiag')  # mov rbx, &rddiag
-        emit(b'\x44\x89\x5b\x06')  # mov [rbx+6], r9d (store return value)
+        emit(b'\x45\x89\x4b\x06')  # mov [rbx+6], r9d (store return value)
         emit(b'\xb8\x01\x00\x00\x00')  # mov eax, 1 (write)
         emit(b'\x89\xef')  # mov rdi, ebp (serial fd)
         emit(b'\x89\xde')  # mov rsi, rbx (buf)
