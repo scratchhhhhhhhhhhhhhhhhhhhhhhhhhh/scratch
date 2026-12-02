@@ -135,6 +135,11 @@ impl PicPair {
             if port==0x4d0 {self.elcr=value;self.set_irq5(self.irq5_high);}
             return Ok(None);
         }
+        static SLAVE_DIAG:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+        if port==0xa0&&SLAVE_DIAG.load(std::sync::atomic::Ordering::Relaxed)<20 {
+            eprintln!("NEXUS_PIC_DIAG slave port=0xa0 write={} value=0x{:02x} irr=0x{:02x} isr=0x{:02x}",write,value,self.slave.irr,self.slave.isr);
+            SLAVE_DIAG.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        }
         let controller=match port {0x20|0x21=>&mut self.master,0xa0|0xa1=>&mut self.slave,_=>return Err(format!("Unsupported PIC port 0x{port:x}"))};
         self.accesses+=1;
         let result=controller.access(port&1!=0,write,value)?;
