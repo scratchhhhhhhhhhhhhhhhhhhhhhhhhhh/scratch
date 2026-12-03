@@ -250,3 +250,29 @@ The combined 1/2/4-vCPU COW/ext4 + GPU/display + live input + binder/ashmem
 checkpoint still does not exist. Three consecutive green runs on one SHA and
 green Emulator CI are still required; neither diagnostic matrices nor older
 separate-device runs count. Phase 2 remains open and Phase 3 has not begun.
+
+### Post-handoff interval instrumentation (in progress)
+
+The APIC fixture now brackets two guest `CLOCK_MONOTONIC` syscalls with
+serialized RDTSC reads on the last CPU selected by `sched_setaffinity`, with a
+200 ms nanosleep between samples. The oracle converts cycles with the WHP
+reported frequency, requires 100 ms–10 s elapsed, caps each read bracket at
+5 ms, and allows 1 ms outside the resulting TSC interval. This is not an
+independent clock comparison when Linux itself uses TSC for CLOCK_MONOTONIC,
+and the capability is not proof of invariance or safe migration.
+
+Serial-observer snapshots bound an approximate, slightly wider interval that
+includes marker output, not the precise guest instructions. They compare
+lifetime PIT active-coalescing and per-LAPIC elapsed-expiration/IRR-coalescing
+counters. Missing, malformed, reversed or inconsistent observations fail the
+strict oracle; PIT must be nonperiodic at the boundaries with no periodic
+restart between them and the selected CPU's LAPIC timer must be unmasked and
+programmed at both boundaries. The interval must contain a LAPIC expiration
+and at most four combined coalesced periods. The counts do **not** purport to
+measure IF-enabled windows and coalesced one-shot reprogramming is not
+invented or replayed. These checks are a post-handoff diagnostic on one short
+interval, not proof of all timer behavior or that Linux's watchdog ran. Strict
+checks also reject watchdog/skew output and clocksource instability. The 1/2/4
+CPU matrix and separate disk fixtures are not the required combined-device
+certification; GPU/display/live input on the APIC path and active initial TSC
+baseline synchronization remain unfinished.

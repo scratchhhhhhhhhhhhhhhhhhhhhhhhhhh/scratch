@@ -1090,7 +1090,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         fabric.lock().map_err(|_|"LAPIC lock poisoned")?.disk=Some(ApicDisk{device,backend,accesses:0,completions:0});
     }
     if bridge_probe {fabric.lock().map_err(|_|"LAPIC lock poisoned")?.platform.bridge=Some(crate::bridge::Device::default());}
-    let mut emitted=0;let mut clock_observed=[false;3];
+    let mut emitted=0;let mut clock_observed=[false;3];let mut timer_window_observed=[false;2];
     trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);trace.vcpu_run_requested_ms=trace.vm_ready_ms;
     let mut observe=|state:&mut ApicState|->Result<bool,String> {
         let bytes=&state.platform.uart.output[emitted..];
@@ -1112,6 +1112,18 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
                 eprintln!("NATIVE_PIT_STATE stage={stage} mode={mode:?} reload={reload} armed={armed} pic_irq0_masked={} ioapic_masked={} active_generated={} blocked_generated={} inactive_generated={} cpu0_irr={} cpu0_isr={} cpu0_highest_isr={:?} cpu0_tpr=0x{:x} cpu0_ppr=0x{:x} cpu0_svr=0x{:x} cpu0_lvt=0x{:x} cpu0_timer_initial={} cpu0_timer_current={} pit_injected={} if_blocked={} if_blocked_after_uart={} if_exit_kinds_uart_io_mmio_cancel_cpuid_other={:?} if_other_io_ports={:?} window_blocked={} max_run_ns={} cancel_exits={} notification_exits={}",
                     state.platform.pic.irq0_masked(),state.io.pit_masked(),state.pit.generated_active,state.pit.generated_blocked,state.pit.generated_inactive,
                     state[0].edge_pending(vector),state[0].read(0x100+u32::from(vector/32)*16)?&(1<<u32::from(vector%32))!=0,state[0].service_vector(),state[0].read(0x80)?,state[0].read(0xa0)?,state[0].read(0xf0)?,state[0].read(0x320)?,state[0].read(0x380)?,state[0].read(0x390)?,state.pit.injected,state.pit.window_if_blocked,state.pit.window_if_uart,state.pit.window_if_exits,state.pit.window_if_io_ports,state.pit.window_other_blocked,state.pit.max_run_ns,state.pit.cancel_exits,state.pit.window_exits);
+            }
+        }
+        // Serial-observer boundaries bracket, rather than coincide exactly
+        // with, the guest's timestamp reads. Counts include marker printing.
+        for (i,(stage,marker)) in [("begin",b"NEXUS_CLOCK_INTERVAL_BEGIN".as_slice()),
+                                   ("end",b"NEXUS_CLOCK_INTERVAL ns0=".as_slice())].iter().enumerate() {
+            if !timer_window_observed[i]&&state.platform.uart.output.windows(marker.len()).any(|window|window==*marker) {
+                timer_window_observed[i]=true;
+                let expirations=state.cpus.iter().map(|cpu|cpu.timer_diagnostics().0.to_string()).collect::<Vec<_>>().join(",");
+                let coalesced=state.cpus.iter().map(|cpu|cpu.timer_diagnostics().1.to_string()).collect::<Vec<_>>().join(",");
+                eprintln!("NATIVE_TIMER_WINDOW stage={stage} host_ns={} cpus={} pit_periodic={} pit_periodic_starts={} pit_coalesced={} lapic_lvt=0x{:x} lapic_initial={} lapic_expirations={expirations} lapic_coalesced={coalesced}",
+                    state.epoch.elapsed().as_nanos(),state.cpus.len(),state.platform.pit0.is_periodic(),state.platform.pit0.periodic_starts,state.pit.coalesced_active,state[state.cpus.len()-1].read(0x320)?,state[state.cpus.len()-1].read(0x380)?);
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}

@@ -10,7 +10,7 @@ on:
         required: false
         type: string
       diagnostic_clock_matrix:
-        description: 'Diagnostic only: collect 1/2/4/6/8 CPU clocks despite whole-boot PIT coalescing; never certifies'
+        description: 'Diagnostic only: collect 1/2/4/6/8 CPU clocks without gating the interval oracle; never certifies'
         type: boolean
         default: false
       diagnostic_noaux:

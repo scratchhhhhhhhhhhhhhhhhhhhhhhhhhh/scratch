@@ -117,6 +117,40 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     emit(b'\x48\x83\xc4\x10')
     clockmarker=b'NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\n'
     log('clockmarker',clockmarker)
+    if expected_cpus is not None:
+        # Measure CLOCK_MONOTONIC between RDTSC brackets on the current pinned
+        # vCPU. The host converts cycles using the WHP capability, validates
+        # both bracket widths, and compares the interval (never host invariance).
+        # Begin/end messages also delimit approximate observer snapshots of
+        # post-handoff timer counters; they are not exact guest instruction times.
+        clock_begin=b'NEXUS_CLOCK_INTERVAL_BEGIN\n'
+        clock_fields=('ns0','ns1','t0lo','t0hi','t1lo','t1hi')
+        clock_interval=('NEXUS_CLOCK_INTERVAL '+ ' '.join(name+'='+'0'*16 for name in clock_fields)+'\n').encode()
+        log('clock_begin',clock_begin)
+        def clock_store(name):
+            address(b'\x48\xbb',name);emit(b'\x48\x89\x03')  # [rbx]=rax
+        def clock_tsc():
+            emit(b'\x0f\xae\xe8\x0f\x31\x0f\xae\xe8\x48\xc1\xe2\x20\x48\x09\xd0')
+        emit(b'\x48\x83\xec\x10')
+        clock_tsc();clock_store('t0lo');clock_sample();clock_store('ns0');clock_tsc();clock_store('t0hi')
+        label('interval_sleep')
+        emit(b'\xb8\x23\x00\x00\x00');address(b'\x48\xc7\xc7','clock_wait')
+        emit(b'\x31\xf6\x0f\x05\x83\xf8\xfc');branch(b'\x0f\x84','interval_sleep')
+        emit(b'\x85\xc0');branch(b'\x0f\x85','fail')
+        clock_tsc();clock_store('t1lo');clock_sample();clock_store('ns1');clock_tsc();clock_store('t1hi')
+        emit(b'\x48\x83\xc4\x10')
+        for field in clock_fields:
+            position=clock_interval.index((field+'=').encode())+len(field)+1
+            address(b'\x48\xbb',field);emit(b'\x48\x8b\x03')  # rax = sample
+            address(b'\x48\xbf','clock_interval');emit(b'\x48\x81\xc7'+struct.pack('<I',position+15))
+            emit(b'\xb9\x10\x00\x00\x00')
+            label('hex_'+field)
+            emit(b'\x48\x89\xc2\x83\xe2\x0f\x83\xfa\x09')
+            branch(b'\x0f\x86','digit_'+field)
+            emit(b'\x83\xc2\x27');label('digit_'+field)
+            emit(b'\x83\xc2\x30\x88\x17\x48\xff\xcf\x48\xc1\xe8\x04\xff\xc9')
+            branch(b'\x0f\x85','hex_'+field)
+        log('clock_interval',clock_interval)
     emit(b'\xbb\x02\x00\x00\x00')  # two successful sleeps
     label('sleep')
     emit(b'\xb8\x23\x00\x00\x00')
@@ -727,6 +761,11 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                               ('clock_backward_fail_message', b'NEXUS_CLOCK_WENT_BACKWARD\n'),
                               ('clock_resolution_fail_message', b'NEXUS_CLOCK_NO_SUBMS_DELTA\n')]:
             label(name);emit(message)
+        label('clock_begin');emit(clock_begin)
+        label('clock_interval');emit(clock_interval)
+        label('clock_wait');emit(struct.pack('<qq',0,200_000_000))
+        for field in clock_fields:
+            label(field);emit(bytes(8))
         label('currentcpu');emit(bytes(4))
         label('smpmarker');emit(smpmarker)
         for cpu in range(expected_cpus):
