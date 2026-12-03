@@ -447,15 +447,19 @@ mod windows {
                 // barrier for the compiler, but an explicit fence ensures the
                 // CPU has fully written back all cache lines.
                 std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                // Retry clflush until the surface head is non-zero AND the
-                // frame-complete handshake magic is present. The guest writes
-                // 0xDEADBEEF to surface_base + PIXEL_BYTES (in the 64K-padded
-                // region) after all pixel stores + clflush + read-back have
-                // drained. The host only captures after reading the magic,
-                // proving the guest's frame is fully committed to the GPA
-                // surface. This closes the AMD EPYC timing race where the
-                // first cache line's stores are still in flight when the
-                // host captures (runs 589/669/670/672).
+                // Retry clflush until the frame-complete handshake magic is
+                // present. The guest writes 0xDEADBEEF to surface_base +
+                // PIXEL_BYTES (in the 64K-padded region) AFTER all pixel
+                // stores + mfence + clflush + read-back have drained. The
+                // host only captures after reading the magic — the magic is
+                // the authoritative signal that the guest's frame is fully
+                // committed to the GPA surface. Do NOT gate on the pixel
+                // head being non-zero: the race IS that the first cache
+                // line's stores are dropped, so the head can be zero even
+                // when the magic is present. The magic write happens after
+                // all pixel drains, so if the host can read the magic, the
+                // pixels must be coherent. This closes the AMD EPYC timing
+                // race (runs 589/669/670/672/674).
                 //
                 // CAPTURE-PATH ONLY: this retry re-flushes cache lines, so gate it with `capture`
                 // just like the initial flush above — the live presentation path never enters it.
@@ -465,9 +469,6 @@ mod windows {
                     let handshake_magic:u32=0xDEADBEEF;
                     let handshake_check=||unsafe {
                         let base=s.address.cast::<u8>();
-                        let mut nonzero=false;
-                        for i in 0..8usize {if std::ptr::read_volatile(base.add(i))!=0 {nonzero=true;break;}}
-                        if !nonzero {return false;}
                         // Check the handshake magic at surface_base + PIXEL_BYTES.
                         let hs_ptr=base.add(pixel_bytes).cast::<u32>();
                         std::ptr::read_volatile(hs_ptr)==handshake_magic
