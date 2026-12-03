@@ -13,6 +13,7 @@
 #include "resourceconfig.h"
 #include "guesttelemetry.h"
 #include "nativeguestbridge.h"
+#include "nativelaunch.h"
 #include <QUuid>
 #include "fpsbadge.h"
 #include "enginepresentation.h"
@@ -303,7 +304,7 @@ void MainWindow::launch() {
     const QSettings s;
     // Native engine launch path: when the "nativeEngine" setting is enabled,
     // launch the independent Rust engine (nexus-engine.exe) with boot-kernel
-    // + --window + --gpu-probe instead of the QEMU-based NexusEngine.exe. The
+    // + --window instead of the QEMU-based NexusEngine.exe. The
     // findGuestWindow()/attach() embed mechanism is process-ID based and works
     // unchanged for the native engine's Win32 player window.
     if (s.value("nativeEngine", false).toBool()) {
@@ -317,22 +318,25 @@ void MainWindow::launch() {
         if (!QFileInfo(initramfsPath).isFile()) { QMessageBox::critical(this, "Initramfs unavailable", "The native engine initramfs was not found at images/android-initramfs.cpio. Provide the initramfs or disable the native engine setting."); return; }
         const auto resources = selectedResources(s);
         const int ram = static_cast<int>(resources.memory_mb);
-        hideGuestBoot = s.value("hideBoot", true).toBool();
-        view->setGuestVisible(!hideGuestBoot);
+        // This is an experimental diagnostic, not Android Home. There is no
+        // Android bridge readiness signal to reveal a hidden native window.
+        hideGuestBoot = false;
+        view->setGuestVisible(true);
         selectAppKeymap(QString());
-        runningMultiTouch = s.value("multiTouch", false).toBool();
-        runningAdbForward = s.value("adbForward", false).toBool();
+        // The diagnostic has neither QMP multitouch nor ADB forwarding.
+        runningMultiTouch = false;
+        runningAdbForward = false;
         bootReady = false; telemetryConnected = false; telemetryFailures = 0; telemetryFailureTime.invalidate();
-        const QString serialLog = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/native-engine-serial.log";
-        const QString cmdline = "earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1";
-        QStringList args;
-        args << "boot-kernel" << kernelPath << serialLog << cmdline << initramfsPath;
-        args << QString("--ram-mib=%1").arg(ram);
-        args << "--window" << "--gpu-probe" << "--bridge-home-check";
-        view->setStartupStatus("Starting Android (native engine)", "Launching the independent Rust engine with the VirtIO-GPU device and native player window.", true);
+        const QString outputDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/native-diagnostics";
+        if (!QDir().mkpath(outputDir)) { QMessageBox::critical(this, "Native diagnostic unavailable", "Could not create the native diagnostic output directory."); return; }
+        // The engine refuses existing outputs. Unique names also preserve the
+        // serial/capture evidence from previous attempts.
+        const QString prefix = outputDir + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QStringList args = nativeDiagnosticArguments(kernelPath, prefix + ".log", initramfsPath, prefix + ".ppm", ram);
+        view->setStartupStatus("Starting native diagnostic", "Launching the experimental Rust engine with a native player and virtio-input. Android Home is not verified.", true);
         process->setProgram(enginePath); process->setArguments(args); qmp->reset(); setRunning(true); embedAttempts = 0; embedTimer->start(250); bootWait.start(); process->start();
-        setWindowTitle("Project Nexus · Native engine");
-        statusBar()->showMessage("Starting Android with the native Rust engine...");
+        setWindowTitle("Project Nexus · Native diagnostic");
+        statusBar()->showMessage("Starting experimental native diagnostic; Android Home is not verified.");
         return;
     }
     const QString base = root + "/images/android-base.qcow2";

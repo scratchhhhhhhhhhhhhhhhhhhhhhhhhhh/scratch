@@ -83,6 +83,10 @@ qt_add_resources(NexusImageStudio "studio_assets" PREFIX "/" FILES assets/nexus-
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(native_launch_tests tests/native_launch_tests.cpp)
+    target_include_directories(native_launch_tests PRIVATE src)
+    target_link_libraries(native_launch_tests PRIVATE Qt6::Core)
+    add_test(NAME native_launch_tests COMMAND native_launch_tests)
     add_executable(native_bridge_tests tests/native_bridge_tests.cpp)
     target_include_directories(native_bridge_tests PRIVATE src)
     target_link_libraries(native_bridge_tests PRIVATE Qt6::Core Qt6::Network)

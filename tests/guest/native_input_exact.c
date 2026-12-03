@@ -101,8 +101,18 @@ int main(int argc, char **argv)
     int ready;
     do { ready = poll(&pfd, 1, 300); } while (ready < 0 && errno == EINTR);
     if (ready != 0) {
-        if (ready < 0) perror("poll evdev");
-        else fprintf(stderr, "unexpected evdev readiness after sequence: 0x%x\n", pfd.revents);
+        if (ready < 0) {
+            fprintf(stdout, "NEXUS_LIVE_INPUT_POLL_ERROR errno=%d\n", errno);
+        } else if (pfd.revents & POLLIN) {
+            struct input_event event;
+            if (read_record(fd, &event) == 0) {
+                fprintf(stdout, "NEXUS_LIVE_INPUT_UNEXPECTED type=%u code=%u value=%d\n",
+                        event.type, event.code, event.value);
+            }
+        } else {
+            fprintf(stdout, "NEXUS_LIVE_INPUT_POLL_FLAGS revents=0x%x\n", pfd.revents);
+        }
+        fflush(stdout);
         close(fd);
         return 1;
     }

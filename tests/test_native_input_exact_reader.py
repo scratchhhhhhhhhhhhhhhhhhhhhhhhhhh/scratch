@@ -72,6 +72,14 @@ class ExactReaderTest(unittest.TestCase):
             for i, event in enumerate(EVENTS)
         ])
 
+    def test_unexpected_first_record_is_logged_and_rejected(self):
+        code, out, err = self.run_reader([(2, 0, -300)] + EVENTS)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(err, b'')
+        self.assertIn(b'NEXUS_LIVE_INPUT_EVENT index=0 type=2 code=0 value=-300\n', out)
+        self.assertIn(b'NEXUS_LIVE_INPUT_MISMATCH event 0: got (2,0,-300), expected (1,30,1)\n', out)
+        self.assertNotIn(b'EXACT_OK', out)
+
     def test_wrong_signed_delta_is_rejected(self):
         events = EVENTS.copy()
         events[9] = (2, 1, 0)
@@ -106,7 +114,8 @@ class ExactReaderTest(unittest.TestCase):
         code, out, err = self.run_reader(EVENTS + [(2, 0, 1)])
         self.assertNotEqual(code, 0)
         self.assertNotIn(b'EXACT_OK', out)
-        self.assertIn(b'unexpected evdev readiness', err)
+        self.assertEqual(err, b'')
+        self.assertIn(b'NEXUS_LIVE_INPUT_UNEXPECTED type=2 code=0 value=1\n', out)
 
 
 if __name__ == '__main__':
