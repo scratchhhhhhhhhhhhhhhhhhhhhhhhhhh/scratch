@@ -166,6 +166,10 @@ def main():
                 send('wheel up',0x20a,120<<16,point(110,95))
                 send('focus lost',0x0008,0,0)
                 resize(hwnd,600,328)
+                # Let ReleaseCapture/window-move messages settle, then clear
+                # the pointer baseline before moving the real desktop cursor.
+                time.sleep(0.2)
+                send('pre-park focus reset',0x0008,0,0)
                 park_cursor(hwnd,300,178)
                 send('post-resize focus reset',0x0008,0,0)
                 send('letterbox click ignored',0x201,1,point(10,178))
