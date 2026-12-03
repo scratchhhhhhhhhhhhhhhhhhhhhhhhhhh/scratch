@@ -44,7 +44,11 @@ on:
         required: false
         type: string
       evidence_run:
-        description: 'Inspect saved native-kernel-entry-evidence from this run; do not start a checkpoint'
+        description: 'Inspect saved evidence from this run; do not start a checkpoint'
+        required: false
+        type: string
+      evidence_kind:
+        description: 'Evidence artifact type: input (default) or apic'
         required: false
         type: string
 permissions:
@@ -57,15 +61,26 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: native-kernel-entry-evidence
+          name: ${{ inputs.evidence_kind == 'apic' && 'native-apic-os-evidence' || 'native-kernel-entry-evidence' }}
           path: evidence
           run-id: ${{ inputs.evidence_run }}
           github-token: ${{ github.token }}
       - name: Expose preserved diagnostics as bounded base64 annotations
         shell: python
+        env:
+          EVIDENCE_KIND: ${{ inputs.evidence_kind }}
         run: |
-          import base64
+          import base64, json, os
           from pathlib import Path
+          if os.environ.get('EVIDENCE_KIND') == 'apic':
+              source=list(Path('evidence').rglob('apic-ext4-unclean-checkpoint.json'))
+              if len(source)!=1: raise RuntimeError('missing APIC failure checkpoint')
+              sample=json.loads(source[0].read_text())['samples'][-1]
+              data=json.dumps({'checks':sample['checks'], 'stderr':sample['stderr'], 'serial_tail':sample['serial_tail'][-10000:]}).encode()
+              encoded=base64.b64encode(data).decode()
+              for index in range(0,len(encoded),3000):
+                  print(f'::notice::apic-failure-summary.json part={index//3000:04d} data={encoded[index:index+3000]}')
+              raise SystemExit(0)
           names=['negative-input-checkpoint.json','negative-input-stderr.log','live-input-checkpoint.json','live-input-stderr.log']
           for name in names:
               files=list(Path('evidence').rglob(name))
