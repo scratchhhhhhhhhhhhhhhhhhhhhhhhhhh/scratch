@@ -34,6 +34,25 @@ def unpack_archive(blob):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_combined_fixture_composes_devices_without_duplicate_mount_or_labels(self):
+        # Structural coverage only: this does not start a guest, a GPU, or live input.
+        for count in (1,2,4):
+            for write in (False,True):
+                options=dict(disk_write=write,filesystem=True,display=True,gpu=True,
+                             binder_ashmem=True,virtio_input=True,expected_cpus=count)
+                elf=init_elf(**options);archive=unpack_archive(initramfs(**options))
+                self.assertEqual(archive['init'][1],elf)
+                self.assertIn('mnt',archive)
+                # Exactly one devtmpfs mount plus the ext4 mount.
+                self.assertEqual(elf.count(b'\xb8\xa5\x00\x00\x00'),2)
+                self.assertEqual(elf.count(b'devtmpfs\0'),1)
+                self.assertEqual(elf.count(b'ERRNOHEX:'),1)
+                for marker in (b'NEXUS_EXT4_',b'NEXUS_FB0_PATTERN_WRITTEN',
+                               b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK',b'NEXUS_BINDER_ASHMEM_DEVICES_OK',
+                               b'NEXUS_VIRTIO_INPUT_OK',b'NEXUS_CLOCK_INTERVAL_BEGIN',
+                               f'NEXUS_SMP_AFFINITY_OK cpus={count}'.encode()):
+                    self.assertIn(marker,elf)
+
     def test_concurrent_direct_io_fixture_alignment_and_readonly_recovery(self):
         for count in (4,8):
             for readonly in (False,True):

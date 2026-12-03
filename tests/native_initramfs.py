@@ -20,7 +20,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     relative = []
 
     def emit(data): code.extend(data)
-    def label(name): labels[name] = len(code)
+    def label(name):
+        if name in labels: raise ValueError(f'Duplicate fixture label: {name}')
+        labels[name] = len(code)
     def address(prefix, name):
         emit(prefix)
         absolute.append((len(code), name))
@@ -54,8 +56,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x0d\x00\x00\x00')  # edx = 13
         emit(b'\x0f\x05')              # syscall
         emit(b'\x3d\x0d\x00\x00\x00')  # cmp eax, 13
-        branch(b'\x0f\x85', 'err_exit')  # jne err_exit (write != 13)
-        label('err_exit')
+        exit_label=f'err_exit_{len(code)}'
+        branch(b'\x0f\x85', exit_label)  # write != 13
+        label(exit_label)
         emit(b'\xb8\x3c\x00\x00\x00')  # mov eax, 60 (exit)
         emit(b'\x31\xff')              # xor edi, edi
         emit(b'\x0f\x05')              # syscall
@@ -163,12 +166,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     emit(b'\xff\xcb')
     branch(b'\x0f\x85', 'sleep')
     if disk_write is not None:
-        # Mount devtmpfs instead of guessing virtio-blk's dynamically assigned major.
-        emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
-        address(b'\x48\xc7\xc6', 'devdir')
-        address(b'\x48\xc7\xc2', 'devfs')
-        emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
-        branch(b'\x0f\x85', 'fail')
+        # Binder/input modes mounted it before opening kmsg.
+        if not (binder_ashmem or virtio_input):
+            emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
+            address(b'\x48\xc7\xc6', 'devdir')
+            address(b'\x48\xc7\xc2', 'devfs')
+            emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
+            branch(b'\x0f\x85', 'fail')
         if filesystem:
             emit(b'\xb8\xa5\x00\x00\x00')
             address(b'\x48\xc7\xc7', 'blockdev')
@@ -257,7 +261,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             emit(b'\xb8\xe7\x00\x00\x00\x31\xff\x0f\x05\x0f\x0b')
         label('stressdone')
     if display:
-        if disk_write is None:
+        if disk_write is None and not (binder_ashmem or virtio_input):
             emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
             address(b'\x48\xc7\xc6', 'devdir')
             address(b'\x48\xc7\xc2', 'devfs')
@@ -376,14 +380,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         display_marker=b'NEXUS_FB0_PATTERN_WRITTEN\n'
         log('displaymarker',display_marker)
     if gpu:
-        if disk_write is None and not display:
+        if disk_write is None and not display and not (binder_ashmem or virtio_input):
             emit(b'\xb8\xa5\x00\x00\x00\x31\xff')
             address(b'\x48\xc7\xc6', 'devdir')
             address(b'\x48\xc7\xc2', 'devfs')
             emit(b'\x45\x31\xd2\x45\x31\xc0\x0f\x05\x85\xc0')
             branch(b'\x0f\x85', 'fail')
-            gpu_mount_marker=b'NEXUS_GPU_MOUNT_OK\n'
-            log('gpumountmarker',gpu_mount_marker)
+        gpu_mount_marker=b'NEXUS_GPU_MOUNT_OK\n'
+        log('gpumountmarker',gpu_mount_marker)
         # open("/dev/dri/card0", O_RDWR) — the DRM node created by the
         # virtio-gpu driver when it probes the VirtIO-MMIO GPU device.
         emit(b'\xb8\x02\x00\x00\x00')
@@ -719,8 +723,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('gpumarker',gpu_marker)]:
             label(name);emit(data)
     if virtio_input:
-        for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
-                          ('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(24)),
+        if disk_write is None and not display and not gpu:
+            label('devdir');emit(b'/dev\0');label('devfs');emit(b'devtmpfs\0')
+        for name,data in [('inputdev',b'/dev/input/event0\0'),('eventbuf',bytes(24)),
                           ('version',struct.pack('<I',0)),
                           ('bitbuf',bytes(8)),
                           ('keybuf',bytes(64)),
@@ -740,10 +745,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('bridgebyte',bytes(1)),('bridgemarker',bridge_marker)]:
             label(name);emit(body)
     if binder_ashmem:
-        for name,data in [('devdir',b'/dev\0'),('devfs',b'devtmpfs\0'),
-                          ('mounterr',b'MOUNT_ERR:'+bytes(4)),
+        if disk_write is None and not display and not gpu and not virtio_input:
+            label('devdir');emit(b'/dev\0');label('devfs');emit(b'devtmpfs\0')
+        if not gpu:
+            label('errnolabel');emit(b'ERRNOHEX:'+bytes(4))
+        for name,data in [('mounterr',b'MOUNT_ERR:'+bytes(4)),
                           ('binderdev',b'/dev/binder\0'),('binderversion',struct.pack('<i',0)*4),
-                          ('errnolabel',b'ERRNOHEX:'+bytes(4)),
                           ('binderopenmarker',binder_open_marker),
                           ('binderioctlmarker',binder_ioctl_marker),
                           ('ashmemdev',b'/dev/ashmem\0'),
@@ -807,7 +814,7 @@ def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=Fal
     # dev/ directory in the initramfs — it would shadow the kernel's devtmpfs
     # and hide the device nodes. The kernel's devtmpfs provides /dev.
     if binder_ashmem or virtio_input:
-        return (newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input, display_sentinel_delta, display_x), inode=4) + newc('TRAILER!!!', 0, inode=5))
+        return ((newc('mnt', 0o40755, inode=6) if filesystem else b'') + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input, display_sentinel_delta, display_x), inode=4) + newc('TRAILER!!!', 0, inode=5))
     return (newc('dev', 0o40755, inode=1) + newc('dev/console', 0o20600, rmajor=5, rminor=1, inode=2)
             + newc('dev/kmsg', 0o20600, rmajor=1, rminor=11, inode=3)
             + (newc('dev/ttyS1',0o20600,rmajor=4,rminor=65,inode=7) if bridge else b'')

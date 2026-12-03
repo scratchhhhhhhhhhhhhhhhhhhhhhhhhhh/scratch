@@ -334,3 +334,18 @@ the VM. This is initialization and stopped-VP verification, not a measurement
 of simultaneous running-vCPU skew or evidence of migration safety. The real
 WHP/Linux gates must validate it across supported backends; no combined-device
 or Phase 2 certification is claimed by this change.
+
+[47116865215](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47116865215)
+on `ddb266f` failed the stricter unknown-coalescence gate on its first 1-vCPU
+baseline: 302 LAPIC expirations and eight coalescences during the observer
+window, none covered by the continuous-ISR proof; PIT coalescence was
+unchanged. The native WHP backend initialized and read back TSC zero on that
+CPU. The result does not establish IF at expiration or prove those eight were
+engine stalls. Foundation and executable build passed on that commit.
+
+The generated diagnostic initramfs can now compose ext4, display, GPU,
+Binder/ashmem and input fragments without duplicate labels or repeated
+`devtmpfs` mounts; its archive includes `/mnt` in IPC/input modes. Unit tests
+only check structure and do not demonstrate that the combined fixture boots,
+that live UI input reaches the guest, or that the APIC path supports those
+devices. Device wiring and the actual combined checkpoint remain outstanding.
