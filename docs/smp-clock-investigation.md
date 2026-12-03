@@ -357,3 +357,14 @@ exception, RIP, modeled ISR, and PPR. These are **after-interval samples**:
 none proves the IF/shadow state at the actual deadline or classifies an
 unknown period as blocked or as an engine stall. Logging itself can affect
 scheduling and the bounded sample list is not a complete event history.
+
+In [47117609755](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47117609755)
+on `f6dfa7a`, the 1-vCPU sample had five unclassified coalescences out of
+302 LAPIC expirations, and zero proved in-service coalescences. All five
+stopped-VP samples had IF clear and followed UART port exits (`0x3fd` or
+`0x3f8`); this is consistent with serial output with interrupts disabled,
+but is not a continuous-state measurement and does not prove the state at
+any expiration. The strict oracle correctly failed. The same run reported
+successful stopped-VP TSC initialization using the software MSR backend;
+the earlier `ddb266f` run observed it with the native backend on 1 CPU.
+Neither observation proves running-vCPU clock synchronization.
