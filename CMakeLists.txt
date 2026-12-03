@@ -45,8 +45,7 @@ add_library(nexus_download STATIC src/imagedownload.cpp src/imagedownload.h)
 target_link_libraries(nexus_download PUBLIC Qt6::Network)
 target_include_directories(nexus_download PUBLIC src)
 
-qt_add_executable(ProjectNexus WIN32
-    src/main.cpp
+set(NEXUS_PLAYER_SOURCES
     src/windowchrome.cpp src/windowchrome.h
     src/mainwindow.cpp
     src/mainwindow.h
@@ -70,6 +69,7 @@ qt_add_executable(ProjectNexus WIN32
     src/keymapoverlay.cpp
     src/keymapoverlay.h
 )
+qt_add_executable(ProjectNexus WIN32 src/main.cpp ${NEXUS_PLAYER_SOURCES})
 qt_add_resources(ProjectNexus "assets" PREFIX "/" FILES assets/nexus-wallpaper.png assets/nexus-engine.png)
 target_link_libraries(ProjectNexus PRIVATE Qt6::Widgets Qt6::Network nexus_controls user32 shell32 dxgi)
 
@@ -83,6 +83,11 @@ qt_add_resources(NexusImageStudio "studio_assets" PREFIX "/" FILES assets/nexus-
 
 include(CTest)
 if(BUILD_TESTING)
+    # Uses the actual MainWindow automatic launch/embedding path with a Linux
+    # diagnostic guest, driven externally by the WHP checkpoint (not Android).
+    qt_add_executable(native_qt_guest_driver tests/native_qt_guest_driver.cpp ${NEXUS_PLAYER_SOURCES})
+    target_include_directories(native_qt_guest_driver PRIVATE src)
+    target_link_libraries(native_qt_guest_driver PRIVATE Qt6::Widgets Qt6::Network nexus_controls user32 shell32 dxgi)
     add_executable(native_launch_tests tests/native_launch_tests.cpp)
     target_include_directories(native_launch_tests PRIVATE src)
     target_link_libraries(native_launch_tests PRIVATE Qt6::Core)

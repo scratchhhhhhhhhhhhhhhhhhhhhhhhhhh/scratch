@@ -173,11 +173,7 @@ jobs:
           else
             echo "kernel-build.log not found at repo root" > .ci-diag/kernel-build-error.txt
           fi
-          git config user.email "ci@nexus.local"
-          git config user.name "CI Diagnostics"
-          git add .ci-diag
-          git commit -q -m "ci-diag: native-kernel build failure output" || true
-          git push -q --force origin HEAD:ci-diag/native-kernel 2>/dev/null || true
+          echo "Kernel build diagnostics are preserved in the workflow artifact."
       - uses: actions/upload-artifact@v4
         with:
           name: native-test-linux-kernel
@@ -202,7 +198,7 @@ jobs:
     needs: [kernel, live-input-fixture]
     if: ${{ always() && inputs.evidence_run == '' && needs.live-input-fixture.result == 'success' && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -255,6 +251,22 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/native_live_input_checkpoint.py',run_name='__main__')
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+      - name: Build real Qt MainWindow guest-launch harness
+        shell: pwsh
+        run: |
+          cmake -S . -B build-native-qt -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-native-qt --config Release --target native_qt_guest_driver --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify actual Qt MainWindow launch and embedded input reaches evdev
+        shell: pwsh
+        run: |
+          python tests/native_live_input_checkpoint.py build-native-qt/Release/native_qt_guest_driver.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify guest logs and rejects an unexpected window event
         if: always()
         shell: python
@@ -358,11 +370,7 @@ jobs:
               echo "engine exe NOT found"
             fi
           } > .ci-diag/early-entry-error.txt
-          git config user.email "ci@nexus.local"
-          git config user.name "CI Diagnostics"
-          git add .ci-diag
-          git commit -q -m "ci-diag: native-kernel early-entry failure output" || true
-          git push -q --force origin HEAD:ci-diag/native-kernel 2>/dev/null || true
+          echo "Failure diagnostics are preserved in the workflow artifact."
       - name: Verify ext4 clean and unclean-VM persistence evidence
         shell: python
         run: |
@@ -417,6 +425,11 @@ jobs:
             gpu-initramfs.cpio
             gpu-serial*.log
             gpu-serial*.timing.json
+            qt-live-input-checkpoint.json
+            qt-live-input-serial.log
+            qt-live-input-stdout.log
+            qt-live-input-stderr.log
+            qt-live-input-initramfs.cpio
             negative-input-checkpoint.json
             negative-input-serial.log
             negative-input-serial.log.timing.json

@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -62,24 +63,36 @@ def main():
     user.GetWindowThreadProcessId.restype = wintypes.DWORD
     user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user.SendMessageW.restype = ctypes.c_ssize_t
+    qt_driver = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else None
+    if len(sys.argv) > 2: raise ValueError('usage: native_live_input_checkpoint.py [qt_driver.exe]')
+    prefix = 'qt-live-input' if qt_driver else 'live-input'
     kernel = Path('kernel-artifact/bzImage').resolve()
     digest = Path('kernel-artifact/SHA256SUMS.txt').read_text().split()[0]
     if hashlib.sha256(kernel.read_bytes()).hexdigest() != digest:
         raise RuntimeError('kernel digest mismatch')
-    rd = Path('live-input-initramfs.cpio')
+    rd = Path(prefix + '-initramfs.cpio')
     rd.write_bytes(initramfs(Path('live-input-fixture/native-live-input-init').read_bytes()))
-    log = Path('live-input-serial.log')
-    out = Path('live-input-stdout.log')
-    err = Path('live-input-stderr.log')
+    log = Path(prefix + '-serial.log')
+    out = Path(prefix + '-stdout.log')
+    err = Path(prefix + '-stderr.log')
     report = {'verified': False, 'automated_window_messages': True, 'physical_input_tested': False,
               'kernel_sha256': digest, 'initramfs_sha256': hashlib.sha256(rd.read_bytes()).hexdigest(),
               'messages': []}
-    result_path = Path('live-input-checkpoint.json')
+    result_path = Path(prefix + '-checkpoint.json')
+    report['qt_mainwindow_launch'] = bool(qt_driver)
     cmdline = ('earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic '
                'nolapic acpi=off pci=off maxcpus=1 fbcon=map:1 panic=-1')
     command = [str(Path('rust/nexus-engine/target/release/nexus-engine.exe').resolve()),
                'boot-kernel', str(kernel), str(log.resolve()), cmdline, str(rd.resolve()),
                '--framebuffer=live-input.ppm', '--ram-mib=256', '--window']
+    if qt_driver:
+        if not qt_driver.is_file(): raise FileNotFoundError(qt_driver)
+        root = qt_driver.parent
+        (root / 'images').mkdir(exist_ok=True)
+        shutil.copyfile(kernel, root / 'images' / 'kernel')
+        shutil.copyfile(rd, root / 'images' / 'android-initramfs.cpio')
+        shutil.copyfile(command[0], root / 'nexus-engine.exe')
+        command = [str(qt_driver)]
     proc = None
     def serial():
         return log.read_text(errors='replace') if log.exists() else ''
@@ -92,14 +105,27 @@ def main():
             deadline = time.monotonic() + 27
             hwnd = None
             sized = False
+            qt_info = None
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     raise RuntimeError('engine exited before guest opened evdev')
-                candidate = user.FindWindowW('NexusNativeScanout', None)
+                if qt_driver:
+                    match = re.search(r'^QT_NATIVE_LAUNCH=(\{[^\r\n]*\})',
+                                      out.read_text(errors='replace'), re.MULTILINE)
+                    if match and qt_info is None:
+                        qt_info = json.loads(match.group(1))
+                        if not qt_info['embedded']: raise AssertionError('Qt failed to embed guest')
+                        log = Path(qt_info['serial'])
+                        report['qt_launch'] = qt_info
+                    candidate = qt_info['hwnd'] if qt_info else None
+                    expected_pid = qt_info['pid'] if qt_info else None
+                else:
+                    candidate = user.FindWindowW('NexusNativeScanout', None)
+                    expected_pid = proc.pid
                 if candidate:
                     pid = wintypes.DWORD()
                     user.GetWindowThreadProcessId(candidate, ctypes.byref(pid))
-                    if pid.value == proc.pid:
+                    if pid.value == expected_pid:
                         hwnd = candidate
                         if not sized:
                             resize_client(hwnd, 800, 628)
@@ -155,6 +181,7 @@ def main():
             proc.wait(timeout=40)
             report['engine_exit'] = proc.returncode
             text = serial()
+            if qt_driver: Path(prefix + '-serial.log').write_text(text, encoding='utf-8')
             report['serial_tail'] = text[-12000:]
             records = [tuple(map(int, m.groups())) for m in re.finditer(
                 r'NEXUS_LIVE_INPUT_EVENT index=(\d+) type=(\d+) code=(\d+) value=(-?\d+)', text)]
@@ -174,6 +201,7 @@ def main():
         except BaseException as exc:
             report['error'] = repr(exc)
             report['serial_tail'] = serial()[-12000:]
+            if qt_driver and log.exists(): Path(prefix + '-serial.log').write_text(serial(), encoding='utf-8')
             save()
             raise
         finally:
