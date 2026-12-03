@@ -299,7 +299,13 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
             unsafe {check(WHvGetVirtualProcessorRegisters(ctx.partition,index,names.as_ptr(),2,state.as_mut_ptr()),"LAPIC HLT state")?;}
             let flags=u64::from_le_bytes(state[0].0[..8].try_into().unwrap());
             let pending=u64::from_le_bytes(state[1].0[..8].try_into().unwrap());
-            if flags&0x200==0 {return Ok((8,halt_waits));}
+            if flags&0x200==0 {
+                let name=0x10;let mut rip=Register::scalar(0);
+                let hr=unsafe {WHvGetVirtualProcessorRegisters(ctx.partition,index,&name,1,&mut rip)};
+                let stopped=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.stop;
+                eprintln!("NATIVE_APIC_CLI_HLT cpu={index} rip_hr=0x{:08x} rip=0x{:x} flags=0x{flags:x} stop={stopped}",hr as u32,u64::from_le_bytes(rip.0[..8].try_into().unwrap()));
+                return Ok((8,halt_waits));
+            }
             // HLT already advanced RIP. A scheduling cancel is not a wake IRQ.
             // If WHP already has a queued event, resume it instead of sleeping.
             if pending&1==0 {halted=true;halt_waits+=1;}
@@ -560,22 +566,21 @@ fn smp_cycle()->Result<u64,String> {
 // Diagnostic observations, not a synchronization algorithm. TSC register
 // samples are sequential; host timestamps bracket each API call so a reader
 // cannot mistake API scheduling latency for measured vCPU TSC skew.
-fn trace_initial_tsc(partition:&Partition) {
-    let start=std::time::Instant::now();
-    for cpu in 0..partition.2 {
-        for (label,name) in [("tsc",0x2000u32),("virtual_offset",0x2087),("adjust",0x2096)] {
-            let before=start.elapsed().as_nanos();let mut value=Register::scalar(0);
-            let hr=unsafe {WHvGetVirtualProcessorRegisters(partition.0,cpu,&name,1,&mut value)};
-            let after=start.elapsed().as_nanos();
-            eprintln!("NATIVE_TSC_OBSERVE cpu={cpu} register={label} hr=0x{:08x} value=0x{:x} before_ns={before} after_ns={after} hz={}",hr as u32,u64::from_le_bytes(value.0[..8].try_into().unwrap()),partition.1);
-        }
+fn trace_tsc_registers(handle:*mut c_void,cpu:u32,epoch:std::time::Instant,phase:&str,hz:u64) {
+    for (label,name) in [("tsc",0x2000u32),("virtual_offset",0x2087),("adjust",0x2096)] {
+        let before=epoch.elapsed().as_nanos();let mut value=Register::scalar(0);
+        let hr=unsafe {WHvGetVirtualProcessorRegisters(handle,cpu,&name,1,&mut value)};
+        let after=epoch.elapsed().as_nanos();
+        eprintln!("NATIVE_TSC_OBSERVE phase={phase} cpu={cpu} register={label} hr=0x{:08x} value=0x{:x} before_ns={before} after_ns={after} hz={hz}",hr as u32,u64::from_le_bytes(value.0[..8].try_into().unwrap()));
     }
 }
+
 fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:(Option<crate::overlay::Overlay>,bool,Option<crate::kernel::DmaFailure>))->Result<(),String> {
     let (backend,bridge_probe,dma_failure)=devices;
-    trace_initial_tsc(partition);
     let mut io=crate::ioapic::IoApic::new();io.write(0,0)?;io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;
     let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
+    let epoch=fabric.lock().map_err(|_|"LAPIC lock poisoned")?.epoch;
+    for cpu in 0..partition.2 {trace_tsc_registers(partition.0,cpu,epoch,"created",partition.1);}
     fabric.lock().map_err(|_|"LAPIC lock poisoned")?.dma_failure=dma_failure;
     let live=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     struct WorkerCount(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -693,6 +698,7 @@ fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Re
                     check(WHvCreateVirtualProcessor(handle as *mut c_void,index,0),"INIT recreate VP")?;
                 }
                 fabric[index as usize]=crate::lapic::LocalApic::new(index as u8);
+                if fabric.os {trace_tsc_registers(handle as *mut c_void,index,fabric.epoch,"after_init",0);}
                 let names=[0x1c,0x1e,0x1f,0x2001,0x20,0x13,0x15,0x12,0x14,0x10,0x11,0x1a];
                 let values=[Register::scalar(0x60000010),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),
                     Register::segment(0x9b),Register::segment(0x93),Register::segment(0x93),Register::segment(0x93),
@@ -711,7 +717,14 @@ fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Re
                 match reason {
                     0=>return Ok(waits),
                     0x3000=>reset_pending=true,
-                    8 if !state.lock().map_err(|_|"LAPIC lock poisoned")?.os=>{},
+                    8=>{
+                        let fabric=state.lock().map_err(|_|"LAPIC lock poisoned")?;
+                        // Completion may race a running VP's CLI/HLT exit. Only
+                        // accept this after an explicit stop; a mid-run OS halt
+                        // remains an error, never a guessed shutdown signal.
+                        if fabric.stop {return Ok(waits);}
+                        if fabric.os {return Err(format!("AP CPU{index} unexpected exit 0x8 before VM stop"));}
+                    },
                     _=>return Err(format!("AP CPU{index} unexpected exit 0x{reason:x}")),
                 }
             }
