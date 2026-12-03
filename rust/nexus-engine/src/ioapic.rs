@@ -108,9 +108,9 @@ impl IoApic {
             if level||e&0x700==0x100 {
                 for (index,cpu) in cpus.iter_mut().enumerate() {if owners&(1<<index)!=0 {if level {cpu.request_level(e as u8)?;} else {cpu.request_edge(e as u8)?;}}}
             } else if logical {send_fixed_logical(cpus,0,destination,0,e as u8)?;} else {send_fixed(cpus,0,destination,0,e as u8)?;}
-            for index in 0..cpus.len() {if owners&(1<<index)!=0 {
-                self.delivery_targets[pin][index]=self.delivery_targets[pin][index].saturating_add(1);
-            }}
+            for (index,count) in self.delivery_targets[pin].iter_mut().enumerate().take(cpus.len()) {
+                if owners&(1<<index)!=0 {*count=count.saturating_add(1);}
+            }
             self.deliveries[pin]=self.deliveries[pin].saturating_add(1);
             self.edges[pin]=false;if level {self.owners[pin]=owners;self.vectors[pin]=e as u8;}
         }Ok(())
