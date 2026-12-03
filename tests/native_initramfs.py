@@ -267,14 +267,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # Inline re-store for the first 2 words of each row. The first store
         # to each new cache line (3200-byte row boundary is 64-byte aligned)
         # fails at write-allocate on AMD EPYC WHP vCPU — the line isn't
-        # allocated, so the store is dropped. Double-stores and read-allocate
-        # both failed (the line is never allocated for double-stores; reads
-        # don't allocate for subsequent stores on this vCPU). Fix: store word 0
-        # (may be dropped), store word 1 (this allocates the cache line via
-        # write-allocate), then immediately re-store word 0 to the now-allocated
-        # line. No branch between the allocating store and the re-store, so the
-        # store buffer doesn't drain. Then the normal copy loop handles words
-        # 2+ (398 iterations, starting at offset 16).
+        # allocated, so the store is dropped. Double-stores, read-allocate,
+        # and 1-store-then-restore are all intermittent (write-allocate itself
+        # is intermittent). Fix: store 3 words (w0, w1, w2) to give 3 chances
+        # to allocate the cache line, then re-store w0 and w1 to the
+        # now-allocated line. No branch between the allocating stores and the
+        # re-stores, so the store buffer stays warm. Then the normal copy loop
+        # handles words 3+ (397 iterations, starting at offset 24).
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         # Word 0: load and store (may be dropped — line not yet allocated)
@@ -282,16 +281,22 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\x07')  # movq [rdi], r8 (store word 0, may be dropped)
         emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance source to word 1)
         emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance dest to word 1)
-        # Word 1: load and store (allocates the cache line via write-allocate)
+        # Word 1: load and store (2nd chance to allocate the cache line)
         emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load word 1)
-        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store word 1 — allocates line)
-        # Re-store word 0 to the now-allocated line (no branch between store
-        # and re-store, so store buffer stays warm)
-        emit(b'\x4c\x89\x47\xf8')  # movq [rdi-8], r8 (re-store word 0)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance to word 2)
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance to word 2)
-        # Copy words 2-399 (3200 - 16 = 3184 bytes / 8B = 398 iterations)
-        emit(b'\xb9\x8e\x01\x00\x00')  # mov ecx, 0x18e (398 iterations)
+        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store word 1 — may allocate line)
+        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance source to word 2)
+        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance dest to word 2)
+        # Word 2: load and store (3rd chance to allocate the cache line)
+        emit(b'\x4c\x8b\x16')  # movq r10, [rsi] (load word 2)
+        emit(b'\x4c\x89\x17')  # movq [rdi], r10 (store word 2 — should allocate line)
+        # Re-store word 0 and word 1 to the now-allocated line (no branch
+        # between the allocating stores and the re-stores, store buffer warm)
+        emit(b'\x4c\x89\x47\xf0')  # movq [rdi-16], r8 (re-store word 0)
+        emit(b'\x4c\x89\x4f\xf8')  # movq [rdi-8], r9 (re-store word 1)
+        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance to word 3)
+        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance to word 3)
+        # Copy words 3-399 (3200 - 24 = 3176 bytes / 8B = 397 iterations)
+        emit(b'\xb9\x8d\x01\x00\x00')  # mov ecx, 0x18d (397 iterations)
         label('fbcopy')
         emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load 8 bytes from source)
         emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store 8 bytes to dest)
