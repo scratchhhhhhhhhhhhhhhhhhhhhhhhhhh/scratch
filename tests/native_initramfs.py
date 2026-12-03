@@ -252,17 +252,25 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
-        # Force write-allocation of the first cache line with a locked no-op
-        # store before rep movsb. On this AMD EPYC WHP vCPU, the first store to
-        # a new cache line is dropped — both regular and NT stores. A locked
-        # operation (lock addl $0) MUST complete atomically and cannot be
-        # dropped, so it forces the cache line into the cache. The subsequent
-        # rep movsb stores then hit an already-allocated line and succeed.
+        # Hybrid row copy: (1) lock addl $0 forces write-allocation of the first
+        # cache line — a locked op MUST complete and cannot be dropped on this
+        # AMD EPYC WHP vCPU. (2) Regular movq stores for the first 64 bytes (8
+        # words) hit the now-allocated cache line and succeed. (3) rep movsb for
+        # the remaining 3136 bytes — its NT stores work because the first cache
+        # line is already allocated, so no write-allocate drop occurs.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xf0\x83\x07\x00')  # lock addl $0, [rdi] (force write-allocate, cannot be dropped)
-        emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes per row)
-        emit(b'\xf3\xa4')  # rep movsb (copy entire row; first cache line already allocated)
+        emit(b'\x41\xb8\x08\x00\x00\x00')  # mov r8d, 8 (8 words = 64 bytes = 1 cache line)
+        label('regpre')
+        emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load word from source)
+        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (regular store to already-allocated line)
+        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance source)
+        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance dest)
+        emit(b'\x41\xff\xc8')  # dec r8d
+        branch(b'\x0f\x85', 'regpre')  # jne regpre
+        emit(b'\xb9\x40\x0c\x00\x00')  # mov ecx, 0xc40 (3136 bytes remaining)
+        emit(b'\xf3\xa4')  # rep movsb (copy remaining 3136 bytes)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
