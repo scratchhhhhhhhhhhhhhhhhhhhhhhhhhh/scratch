@@ -82,7 +82,7 @@ def main():
                                   virtio_input=True,bridge=True,expected_cpus=cpus,live_input_elf=helper_bytes))
         log,out,err,image=[Path(prefix+suffix) for suffix in ('.log','.stdout.log','.stderr.log','.ppm')]
         commandline=('earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr acpi=off pci=off '
-                     'nmi_watchdog=0 panic=-1 apic=verbose printk.devkmsg=on fbcon=map:1 '
+                     'nmi_watchdog=0 panic=-1 apic=verbose printk.devkmsg=on fbcon=map:9 '
                      f'maxcpus={cpus} virtio_mmio.device=4K@0xd0000000:5 '
                      'virtio_mmio.device=4K@0xd0006000:7')
         command=[exe,'boot-kernel-disk-create',str(kernel),str(log.resolve()),commandline,str(rd.resolve()),str(base),str(cow),
@@ -134,7 +134,7 @@ def main():
             text=serial();so=out.read_text(errors='replace');se=err.read_text(errors='replace')
             records=[tuple(map(int,m.groups())) for m in re.finditer(r'NEXUS_LIVE_INPUT_EVENT index=(\d+) type=(\d+) code=(\d+) value=(-?\d+)',text)]
             markers=('NEXUS_EXT4_FILE_FSYNC_UNMOUNT_MATCH','NEXUS_FRAME_COMPLETE','NEXUS_FB0_PATTERN_WRITTEN',
-                     'NEXUS_DRM_VIRTIO_GPU_VERSION_OK','NEXUS_BINDER_ASHMEM_DEVICES_OK',
+                     'NEXUS_DRM_VIRTIO_GPU_VERSION_OK','NEXUS_DRM_KMS_PATTERN_SUBMITTED','NEXUS_BINDER_ASHMEM_DEVICES_OK',
                      'NEXUS_PRIVATE_COM2_EXACT_QUERY_MATCH','NEXUS_USERSPACE_READY',
                      'NEXUS_LIVE_INPUT_DEVICE name=Nexus Input id=0006:5358:454e:0001',
                      'NEXUS_TOUCH_BOUNDS_OK min=0 max=32767','NEXUS_LIVE_INPUT_EXACT_OK',

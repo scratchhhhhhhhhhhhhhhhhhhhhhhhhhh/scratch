@@ -41,7 +41,7 @@ def main():
                                  binder_ashmem=True, virtio_input=True, bridge=True, expected_cpus=cpus))
         log, image = Path(prefix+'.log'), Path(prefix+'.ppm')
         cmd = ('earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr acpi=off pci=off '
-               'nmi_watchdog=0 panic=-1 apic=verbose printk.devkmsg=on fbcon=map:1 '
+               'nmi_watchdog=0 panic=-1 apic=verbose printk.devkmsg=on fbcon=map:9 '
                f'maxcpus={cpus} virtio_mmio.device=4K@0xd0000000:5 '
                'virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9')
         proc = subprocess.run([exe, 'boot-kernel-disk-create', str(kernel), str(log), cmd, str(rd), str(base), str(cow),

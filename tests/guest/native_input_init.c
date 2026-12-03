@@ -7,6 +7,9 @@
 #undef main
 
 #include <sys/mount.h>
+#ifdef NEXUS_GPU_KMS_CHILD
+#include "native_gpu_kms.c"
+#endif
 
 int main(void)
 {
@@ -27,6 +30,9 @@ int main(void)
         perror("mount devtmpfs");
         return 1;
     }
+#endif
+#ifdef NEXUS_GPU_KMS_CHILD
+    if (start_kms_worker() != 0) return 1;
 #endif
     char path[64];
     int found = 0;
