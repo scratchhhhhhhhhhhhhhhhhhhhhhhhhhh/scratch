@@ -33,7 +33,7 @@ jobs:
             'selinux':r'(?i)selinux|avc: denied',
             'ueventd':r'(?i)ueventd',
             'binder_services':r"(?i)starting service '(?:hwservicemanager|servicemanager|vndservicemanager)'|binder:.*failed",
-            'startup_errors':r'(?i)boringssl|exec format error|cannot create parent ptty|/dev/cpuset',
+            'startup_errors':r'(?i)boringssl|bpf|exec format error|cannot create parent ptty|/dev/cpuset',
             'graphics':r'(?i)surfaceflinger|hwcomposer|composer|/dev/dri',
           }
           def escape(s): return s.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
