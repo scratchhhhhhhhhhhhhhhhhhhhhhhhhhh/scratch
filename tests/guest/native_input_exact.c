@@ -26,9 +26,19 @@ static const struct expected_event expected[] = {
     {EV_KEY, KEY_A, 0}, {EV_SYN, SYN_REPORT, 0},
     {EV_KEY, KEY_A, 1}, {EV_SYN, SYN_REPORT, 0},
     {EV_REL, REL_X, 10}, {EV_REL, REL_Y, -5}, {EV_SYN, SYN_REPORT, 0},
+    {EV_KEY, BTN_TOUCH, 1}, {EV_ABS, ABS_MT_TRACKING_ID, 1},
+    {EV_ABS, ABS_X, 4511}, {EV_ABS, ABS_Y, 3665},
+    {EV_ABS, ABS_MT_POSITION_X, 4511}, {EV_ABS, ABS_MT_POSITION_Y, 3665},
     {EV_KEY, BTN_LEFT, 1}, {EV_SYN, SYN_REPORT, 0},
     {EV_REL, REL_WHEEL, 1}, {EV_SYN, SYN_REPORT, 0},
-    {EV_KEY, KEY_A, 0}, {EV_KEY, BTN_LEFT, 0}, {EV_SYN, SYN_REPORT, 0},
+    {EV_ABS, ABS_MT_TRACKING_ID, -1}, {EV_KEY, KEY_A, 0},
+    {EV_KEY, BTN_LEFT, 0}, {EV_KEY, BTN_TOUCH, 0}, {EV_SYN, SYN_REPORT, 0},
+    {EV_KEY, BTN_TOUCH, 1}, {EV_ABS, ABS_MT_TRACKING_ID, 1},
+    {EV_ABS, ABS_X, 16424}, {EV_ABS, ABS_Y, 16438},
+    {EV_ABS, ABS_MT_POSITION_X, 16424}, {EV_ABS, ABS_MT_POSITION_Y, 16438},
+    {EV_KEY, BTN_LEFT, 1}, {EV_SYN, SYN_REPORT, 0},
+    {EV_ABS, ABS_MT_TRACKING_ID, -1}, {EV_KEY, BTN_TOUCH, 0},
+    {EV_KEY, BTN_LEFT, 0}, {EV_SYN, SYN_REPORT, 0},
 };
 
 /* fflush only moves libc data to the TTY queue. PID 1 must also wait for
@@ -90,6 +100,17 @@ int main(int argc, char **argv)
             close(fd);
             return 1;
         }
+        for (unsigned axis = 0; axis < 4; ++axis) {
+            const unsigned codes[] = {ABS_X, ABS_Y, ABS_MT_POSITION_X, ABS_MT_POSITION_Y};
+            struct input_absinfo info;
+            if (ioctl(fd, EVIOCGABS(codes[axis]), &info) < 0 ||
+                info.minimum != 0 || info.maximum != 32767) {
+                fprintf(stderr, "touch axis bounds invalid: axis=%u\n", codes[axis]);
+                close(fd);
+                return 1;
+            }
+        }
+        puts("NEXUS_TOUCH_BOUNDS_OK min=0 max=32767");
         printf("NEXUS_LIVE_INPUT_DEVICE name=%s id=%04x:%04x:%04x:%04x\n",
                name, id.bustype, id.vendor, id.product, id.version);
     }

@@ -19,8 +19,14 @@ from native_live_input_initramfs import initramfs
 EVENTS = [
     (1, 30, 1), (0, 0, 0), (1, 30, 2), (0, 0, 0),
     (1, 30, 0), (0, 0, 0), (1, 30, 1), (0, 0, 0),
-    (2, 0, 10), (2, 1, -5), (0, 0, 0), (1, 272, 1), (0, 0, 0),
-    (2, 8, 1), (0, 0, 0), (1, 30, 0), (1, 272, 0), (0, 0, 0),
+    (2, 0, 10), (2, 1, -5), (0, 0, 0),
+    (1, 330, 1), (3, 57, 1), (3, 0, 4511), (3, 1, 3665),
+    (3, 53, 4511), (3, 54, 3665), (1, 272, 1), (0, 0, 0),
+    (2, 8, 1), (0, 0, 0), (3, 57, -1), (1, 30, 0),
+    (1, 272, 0), (1, 330, 0), (0, 0, 0),
+    (1, 330, 1), (3, 57, 1), (3, 0, 16424), (3, 1, 16438),
+    (3, 53, 16424), (3, 54, 16438), (1, 272, 1), (0, 0, 0),
+    (3, 57, -1), (1, 330, 0), (1, 272, 0), (0, 0, 0),
 ]
 
 
@@ -28,6 +34,26 @@ def main():
     if sys.platform != 'win32':
         raise RuntimeError('Windows WHP required')
     user = ctypes.WinDLL('user32', use_last_error=True)
+    # Match the native window's per-monitor-v2 coordinate space; client and
+    # non-client metrics must not be DPI-virtualized between processes.
+    user.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    user.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
+    if not user.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+        raise OSError(ctypes.get_last_error(), 'SetProcessDpiAwarenessContext failed')
+    user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    def resize_client(hwnd, width, height):
+        client, outer = wintypes.RECT(), wintypes.RECT()
+        if not user.GetClientRect(hwnd, ctypes.byref(client)) or not user.GetWindowRect(hwnd, ctypes.byref(outer)):
+            raise OSError(ctypes.get_last_error(), 'get window geometry')
+        dw = (outer.right-outer.left) - (client.right-client.left)
+        dh = (outer.bottom-outer.top) - (client.bottom-client.top)
+        if not user.SetWindowPos(hwnd, None, 0, 0, width+dw, height+dh, 0x0016):
+            raise OSError(ctypes.get_last_error(), 'resize player')
+        if not user.GetClientRect(hwnd, ctypes.byref(client)) or (client.right, client.bottom) != (width, height):
+            raise AssertionError(f'client geometry is {client.right}x{client.bottom}, expected {width}x{height}')
     user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
     user.FindWindowW.restype = wintypes.HWND
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -63,6 +89,7 @@ def main():
             proc = subprocess.Popen(command, stdout=stdout, stderr=stderr)
             deadline = time.monotonic() + 27
             hwnd = None
+            sized = False
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     raise RuntimeError('engine exited before guest opened evdev')
@@ -72,6 +99,10 @@ def main():
                     user.GetWindowThreadProcessId(candidate, ctypes.byref(pid))
                     if pid.value == proc.pid:
                         hwnd = candidate
+                        if not sized:
+                            resize_client(hwnd, 800, 628)
+                            report['initial_client_size'] = [800, 628]
+                            sized = True
                 if hwnd and 'NEXUS_LIVE_INPUT_OPEN_OK' in serial():
                     break
                 time.sleep(0.02)
@@ -110,6 +141,12 @@ def main():
             send('left down held', 0x201, 1, point(110, 95))
             send('wheel up', 0x20a, 120 << 16, point(110, 95))
             send('focus lost', 0x0008, 0, 0)
+            resize_client(hwnd, 400, 328)
+            report['resized_client_size'] = [400, 328]
+            # Reset relative origin after resizing; no guest keys remain held.
+            send('post-resize focus reset', 0x0008, 0, 0)
+            send('left down after resize', 0x201, 1, point(200, 178))
+            send('left up after resize', 0x202, 0, point(200, 178))
             proc.wait(timeout=40)
             report['engine_exit'] = proc.returncode
             text = serial()
@@ -122,6 +159,8 @@ def main():
                 raise AssertionError(f'engine exit/events mismatch: {proc.returncode}, {records}')
             if 'NEXUS_LIVE_INPUT_DEVICE name=Nexus Input id=0006:5358:454e:0001' not in text:
                 raise AssertionError('guest identity missing')
+            if 'NEXUS_TOUCH_BOUNDS_OK min=0 max=32767' not in text:
+                raise AssertionError('guest touch bounds missing')
             if 'NEXUS_LIVE_INPUT_EXACT_OK' not in text or 'NEXUS_USERSPACE_READY' not in text:
                 raise AssertionError('guest did not finish exact comparison and idle check')
             report['verified'] = True

@@ -48,7 +48,7 @@ on:
         required: false
         type: string
       evidence_kind:
-        description: 'Evidence artifact type: input (default) or apic'
+        description: 'Evidence artifact type: input (default), apic or apic-baseline'
         required: false
         type: string
 permissions:
@@ -61,7 +61,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.evidence_kind == 'apic' && 'native-apic-os-evidence' || 'native-kernel-entry-evidence' }}
+          name: ${{ startsWith(inputs.evidence_kind, 'apic') && 'native-apic-os-evidence' || 'native-kernel-entry-evidence' }}
           path: evidence
           run-id: ${{ inputs.evidence_run }}
           github-token: ${{ github.token }}
@@ -72,6 +72,15 @@ jobs:
         run: |
           import base64, json, os
           from pathlib import Path
+          if os.environ.get('EVIDENCE_KIND') == 'apic-baseline':
+              source=list(Path('evidence').rglob('apic-checkpoint.json'))
+              if len(source)!=1: raise RuntimeError('missing APIC baseline checkpoint')
+              sample=json.loads(source[0].read_text())['samples'][-1]
+              data=json.dumps(sample).encode()
+              encoded=base64.b64encode(data).decode()
+              for index in range(0,len(encoded),3000):
+                  print(f'::notice::apic-baseline-summary.json part={index//3000:04d} data={encoded[index:index+3000]}')
+              raise SystemExit(0)
           if os.environ.get('EVIDENCE_KIND') == 'apic':
               source=list(Path('evidence').rglob('apic-ext4-unclean-checkpoint.json'))
               if len(source)!=1: raise RuntimeError('missing APIC failure checkpoint')

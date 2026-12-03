@@ -50,6 +50,8 @@ pub const REL_WHEEL:u16=0x08;
 pub const KEY_LEFTCTRL:u16=0x1d;
 pub const KEY_A:u16=0x1e;
 pub const KEY_F1:u16=0x3a;
+pub const BTN_TOUCH:u16=0x14a;
+pub const ABS_COORD_MAX:u32=32767;
 
 // ABS codes (multitouch + absolute pointer).
 pub const ABS_X:u16=0x00;

@@ -82,21 +82,22 @@ impl InputMmio {
                 self.config_size=8;
             }
             virtio_input::CFG_PROP_BITS=>{
-                // No input properties advertised.
-                self.config_size=0;
+                // INPUT_PROP_DIRECT: absolute coordinates address the display.
+                self.config_response[0]=1<<1;
+                self.config_size=1;
             }
             virtio_input::CFG_EV_BITS=>{
                 match subsel as u16 {
                     virtio_input::EV_KEY=>{
                         // Advertise exactly the keyboard keys mapped by the
                         // Win32 player plus its three mouse buttons.
-                        let size=35usize; // includes BTN_MIDDLE (274)
+                        let size=42usize; // includes BTN_TOUCH (330)
                         for vk in 0..=255 {
                             if let Some(bit)=crate::player::vk_to_linux(vk) {
                                 self.config_response[(bit/8) as usize]|=1u8<<(bit%8);
                             }
                         }
-                        for bit in [272u16,273,274] {self.config_response[(bit/8) as usize]|=1u8<<(bit%8);}
+                        for bit in [272u16,273,274,virtio_input::BTN_TOUCH] {self.config_response[(bit/8) as usize]|=1u8<<(bit%8);}
                         self.config_size=size as u8;
                     }
                     virtio_input::EV_REL=>{
@@ -135,7 +136,8 @@ impl InputMmio {
                 let (min,max)=match subsel as u16 {
                     virtio_input::ABS_MT_SLOT=>(0u32,7u32),
                     virtio_input::ABS_MT_TRACKING_ID=>(0u32,0x7fff_ffff),
-                    _=>(0u32,32767u32),
+                    virtio_input::ABS_X|virtio_input::ABS_Y|virtio_input::ABS_MT_POSITION_X|virtio_input::ABS_MT_POSITION_Y=>(0u32,virtio_input::ABS_COORD_MAX),
+                    _=>{self.config_size=0;return;},
                 };
                 let vals=[min,max,0u32,0u32,0u32];
                 for (i,v) in vals.iter().enumerate() {
@@ -316,3 +318,24 @@ impl InputMmio {
 }
 
 impl Default for InputMmio {fn default()->Self {Self::new()}}
+
+#[cfg(test)]
+mod touch_capability_tests {
+    use super::*;
+    #[test] fn advertises_direct_touch_and_only_supported_axis_bounds() {
+        let mut d=InputMmio::new();
+        d.write(0x100,1,virtio_input::CFG_PROP_BITS as u32).unwrap();
+        assert_eq!(d.read(0x102,1).unwrap(),1);assert_eq!(d.read(0x108,1).unwrap(),2);
+        d.write(0x100,1,virtio_input::CFG_EV_BITS as u32).unwrap();
+        d.write(0x101,1,virtio_input::EV_KEY as u32).unwrap();
+        assert_eq!(d.read(0x102,1).unwrap(),42);
+        assert_ne!(d.read(0x108+41,1).unwrap()&(1<<2),0);
+        d.write(0x100,1,virtio_input::CFG_ABS_INFO as u32).unwrap();
+        for axis in [virtio_input::ABS_X,virtio_input::ABS_Y,virtio_input::ABS_MT_POSITION_X,virtio_input::ABS_MT_POSITION_Y] {
+            d.write(0x101,1,axis as u32).unwrap();
+            assert_eq!(d.read(0x102,1).unwrap(),20);assert_eq!(d.read(0x108,4).unwrap(),0);
+            assert_eq!(d.read(0x10c,4).unwrap(),virtio_input::ABS_COORD_MAX);
+        }
+        d.write(0x101,1,0xff).unwrap();assert_eq!(d.read(0x102,1).unwrap(),0);
+    }
+}

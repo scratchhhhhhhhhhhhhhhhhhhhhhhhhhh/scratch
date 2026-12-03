@@ -4,7 +4,7 @@
 //! and keymap translations push bridge commands that the engine drains and
 //! feeds to the guest agent over COM2.
 use std::collections::{BTreeSet,VecDeque};
-use crate::virtio_input::{InputEvent,EV_KEY,EV_REL,EV_SYN,SYN_REPORT,REL_X,REL_Y,REL_WHEEL};
+use crate::virtio_input::{InputEvent,EV_KEY,EV_REL,EV_ABS,EV_SYN,SYN_REPORT,REL_X,REL_Y,REL_WHEEL,ABS_X,ABS_Y,ABS_MT_SLOT,ABS_MT_TRACKING_ID,ABS_MT_POSITION_X,ABS_MT_POSITION_Y,ABS_COORD_MAX,BTN_TOUCH};
 use std::sync::{atomic::{AtomicBool,AtomicI32,AtomicU64,AtomicUsize,Ordering},Arc,Mutex};
 
 /// A titlebar button. `label` is the short text drawn on the button; `command`
@@ -118,8 +118,37 @@ impl LiveInputState {
         self.pointer=Some((x,y));
     }
     fn wheel(&mut self,steps:i32) {if steps!=0 {self.frame(&[InputEvent::new(EV_REL,REL_WHEEL,steps as u32)]);}}
+    fn touch_start(&mut self,x:u32,y:u32) {
+        if self.held.contains(&BTN_TOUCH) {return;}
+        self.held.insert(272);self.held.insert(BTN_TOUCH);
+        self.frame(&[InputEvent::new(EV_KEY,BTN_TOUCH,1),InputEvent::new(EV_ABS,ABS_MT_SLOT,0),InputEvent::new(EV_ABS,ABS_MT_TRACKING_ID,1),
+            InputEvent::new(EV_ABS,ABS_X,x),InputEvent::new(EV_ABS,ABS_Y,y),
+            InputEvent::new(EV_ABS,ABS_MT_POSITION_X,x),InputEvent::new(EV_ABS,ABS_MT_POSITION_Y,y),
+            InputEvent::new(EV_KEY,272,1)]);
+    }
+    fn touch_move(&mut self,x:u32,y:u32) {
+        if self.held.contains(&BTN_TOUCH) {
+            self.frame(&[InputEvent::new(EV_ABS,ABS_X,x),InputEvent::new(EV_ABS,ABS_Y,y),
+                InputEvent::new(EV_ABS,ABS_MT_POSITION_X,x),InputEvent::new(EV_ABS,ABS_MT_POSITION_Y,y)]);
+        }
+    }
+    fn touch_end(&mut self) {
+        let mut events=Vec::new();
+        if self.held.remove(&BTN_TOUCH) {
+            events.push(InputEvent::new(EV_ABS,ABS_MT_SLOT,0));
+            events.push(InputEvent::new(EV_ABS,ABS_MT_TRACKING_ID,u32::MAX));
+            events.push(InputEvent::new(EV_KEY,BTN_TOUCH,0));
+        }
+        if self.held.remove(&272) {events.push(InputEvent::new(EV_KEY,272,0));}
+        self.frame(&events);
+    }
     fn release_all(&mut self) {
-        let events:Vec<_>=self.held.iter().map(|code|InputEvent::new(EV_KEY,*code,0)).collect();
+        let mut events=Vec::new();
+        if self.held.contains(&BTN_TOUCH) {
+            events.push(InputEvent::new(EV_ABS,ABS_MT_SLOT,0));
+            events.push(InputEvent::new(EV_ABS,ABS_MT_TRACKING_ID,u32::MAX));
+        }
+        events.extend(self.held.iter().map(|code|InputEvent::new(EV_KEY,*code,0)));
         self.frame(&events);self.held.clear();self.pointer=None;
     }
 }
@@ -213,6 +242,9 @@ impl Session {
     pub fn next_scancode(&self)->Option<u8> {self.scancodes.lock().ok()?.pop_front()}
     pub fn live_key(&self,code:u16,down:bool,repeat:bool) {if let Ok(mut s)=self.live_input.lock() {s.key(code,down,repeat);}}
     pub fn live_motion(&self,x:i32,y:i32) {if let Ok(mut s)=self.live_input.lock() {s.motion(x,y);}}
+    pub fn live_touch_start(&self,x:u32,y:u32) {if let Ok(mut s)=self.live_input.lock() {s.touch_start(x,y);}}
+    pub fn live_touch_move(&self,x:u32,y:u32) {if let Ok(mut s)=self.live_input.lock() {s.touch_move(x,y);}}
+    pub fn live_touch_end(&self) {if let Ok(mut s)=self.live_input.lock() {s.touch_end();}}
     pub fn live_wheel(&self,steps:i32) {if let Ok(mut s)=self.live_input.lock() {s.wheel(steps);}}
     pub fn live_release_all(&self) {if let Ok(mut s)=self.live_input.lock() {s.release_all();}}
     pub fn next_live_event(&self)->Option<InputEvent> {self.live_input.lock().ok()?.events.pop_front()}
@@ -292,6 +324,20 @@ pub fn viewport(width:i32,height:i32)->(i32,i32,i32,i32) {
     let w=i64::from(width).min(i64::from(height)*4/3) as i32;
     let h=(i64::from(w)*3/4) as i32;((width-w)/2,(height-h)/2,w,h)
 }
+/// Map the same client-coordinate viewport used for rendering into the
+/// advertised guest axis range. Clamping is for an already captured drag;
+/// starting in the toolbar or letterbox must not generate a guest touch.
+pub fn touch_coordinates(x:i32,y:i32,width:i32,height:i32,clamp:bool)->Option<(u32,u32)> {
+    let (left,top,w,h)=viewport(width,height.saturating_sub(TITLEBAR_HEIGHT));
+    if w<2||h<2 {return None;}
+    let top=top+TITLEBAR_HEIGHT;
+    if !clamp&&(x<left||x>=left+w||y<top||y>=top+h) {return None;}
+    let axis=|p:i32,start:i32,size:i32| -> u32 {
+        let n=(i64::from(p)-i64::from(start)).clamp(0,i64::from(size-1));
+        (n*i64::from(ABS_COORD_MAX)/i64::from(size-1)) as u32
+    };
+    Some((axis(x,left,w),axis(y,top,h)))
+}
 pub struct Window {pub session:Arc<Session>,thread:Option<std::thread::JoinHandle<Result<(),String>>>}
 impl Window {
     pub fn request_close(&self)->Result<(),String> {native::close(&self.session)}
@@ -338,6 +384,10 @@ mod native {
         fn SetTimer(h:Handle,id:usize,ms:u32,callback:Handle)->usize;
         fn KillTimer(h:Handle,id:usize)->i32;
         fn GetClientRect(h:Handle,rect:*mut Rect)->i32;
+        fn SetCapture(h:Handle)->Handle;
+        fn ReleaseCapture()->i32;
+        fn GetCapture()->Handle;
+        fn SetThreadDpiAwarenessContext(value:isize)->isize;
         fn GetDC(h:Handle)->Handle;
         fn ReleaseDC(h:Handle,dc:Handle)->i32;
         fn LoadCursorW(instance:Handle,name:*const u16)->Handle;
@@ -364,7 +414,7 @@ mod native {
     const SWP_NOMOVE:u32=0x0002;
     const SWP_NOSIZE:u32=0x0001;
     unsafe extern "system" fn proc(h:Handle,m:u32,w:usize,l:isize)->isize {
-        if m==2 {PostQuitMessage(0);return 0;}
+        if m==2 {shared_live_release_all();PostQuitMessage(0);return 0;}
         // WM_LBUTTONDOWN: hit-test titlebar buttons.
         if m==0x201 {
             let x=(l & 0xffff) as i32;
@@ -401,16 +451,39 @@ mod native {
             if down {if let Some(cmd)=shared_translate_key(vk) {shared_push(&cmd);}}
             return 0;
         }
-        if m==0x200 {shared_live_motion((l as i16) as i32,((l>>16) as i16) as i32);return 0;}
+        if m==0x200 {
+            let x=(l as i16) as i32;let y=((l>>16) as i16) as i32;
+            shared_live_motion(x,y);
+            let mut rect=Rect{left:0,top:0,right:0,bottom:0};
+            if GetClientRect(h,&mut rect)!=0 {if let Some((x,y))=touch_coordinates(x,y,rect.right,rect.bottom,true) {shared_live_touch_move(x,y);}}
+            return 0;
+        }
         let button=match m {0x201|0x202=>Some(272),0x204|0x205=>Some(273),0x207|0x208=>Some(274),_=>None};
         if let Some(code)=button {
             // Titlebar commands are consumed locally, never sent as guest clicks.
             let y=((l>>16) as i16) as i32;
-            if y>=TITLEBAR_HEIGHT||matches!(m,0x202|0x205|0x208) {shared_live_key(code,m==0x201||m==0x204||m==0x207,false);}
+            if code==272 {
+                if m==0x201 {
+                    let x=(l as i16) as i32;let mut rect=Rect{left:0,top:0,right:0,bottom:0};
+                    if GetClientRect(h,&mut rect)!=0 {
+                        if let Some((x,y))=touch_coordinates(x,y,rect.right,rect.bottom,false) {
+                            SetCapture(h);if GetCapture()==h {shared_live_touch_start(x,y);}
+                        }
+                    }
+                } else {shared_live_touch_end();if GetCapture()==h {ReleaseCapture();}}
+            } else if y>=TITLEBAR_HEIGHT||matches!(m,0x205|0x208) {shared_live_key(code,m==0x204||m==0x207,false);}
             return 0;
         }
         if m==0x20a {shared_live_wheel(((w>>16) as i16 as i32)/120);return 0;}
-        if m==0x0008||(m==0x0006&&(w&0xffff)==0) {shared_live_release_all();}
+        if m==0x0215||m==0x001f {shared_live_touch_end();} // capture changed / cancel mode
+        if m==0x0008||(m==0x0006&&(w&0xffff)==0) {
+            shared_live_release_all();if GetCapture()==h {ReleaseCapture();}
+        }
+        if m==0x02e0 && l!=0 { // WM_DPICHANGED: accept the OS-suggested physical bounds.
+            let r=&*(l as *const Rect);
+            SetWindowPos(h,std::ptr::null_mut(),r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER);
+            return 0;
+        }
         DefWindowProcW(h,m,w,l)
     }
     // Thread-safe helpers that the proc uses. The Session is shared via a
@@ -421,6 +494,9 @@ mod native {
     fn shared_translate_key(vk:u32)->Option<String> {SESSION.lock().ok()?.as_ref().and_then(|s|s.translate_key(vk))}
     fn shared_live_key(code:u16,down:bool,repeat:bool) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_key(code,down,repeat);}}}
     fn shared_live_motion(x:i32,y:i32) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_motion(x,y);}}}
+    fn shared_live_touch_start(x:u32,y:u32) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_touch_start(x,y);}}}
+    fn shared_live_touch_move(x:u32,y:u32) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_touch_move(x,y);}}}
+    fn shared_live_touch_end() {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_touch_end();}}}
     fn shared_live_wheel(steps:i32) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_wheel(steps);}}}
     fn shared_live_release_all() {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_release_all();}}}
 
@@ -432,10 +508,16 @@ mod native {
         let h=s.hwnd.load(Ordering::Acquire) as Handle;
         if h.is_null()||unsafe {PostMessageW(h,0x10,0,0)}==0 {return Err("Player close request failed".into());}Ok(())
     }
+    struct DpiGuard(isize);
+    impl Drop for DpiGuard {fn drop(&mut self) {if self.0!=0 {unsafe {SetThreadDpiAwarenessContext(self.0);}}}}
     pub fn run(shared:Arc<Session>,ready:std::sync::mpsc::SyncSender<Result<(),String>>)->Result<(),String> {
         let null=std::ptr::null_mut();let class:Vec<u16>="NexusNativeScanout\0".encode_utf16().collect();
         let title:Vec<u16>="Nexus — native software player (Android display not verified)\0".encode_utf16().collect();
         unsafe {
+            // Window, GetClientRect, mouse LPARAM and GDI viewport use the same
+            // per-monitor physical coordinate space; restore it on thread exit.
+            let previous_dpi=SetThreadDpiAwarenessContext(-4); // PER_MONITOR_AWARE_V2
+            let _dpi_guard=DpiGuard(previous_dpi);
             let instance=GetModuleHandleW(std::ptr::null());
             let c=Class{style:3,proc,extra:0,window_extra:0,instance,icon:null,cursor:LoadCursorW(null,32512usize as *const u16),background:GetStockObject(4),menu:std::ptr::null(),name:class.as_ptr()};
             if RegisterClassW(&c)==0 {return Err("RegisterClassW failed".into());}
@@ -512,6 +594,33 @@ mod native {
             (EV_KEY,30,0),(EV_KEY,272,0),(EV_SYN,0,0)];
         for (kind,code,value) in expected {assert_eq!(s.next_live_event(),Some(InputEvent::new(kind,code,value)));}
         assert!(!s.live_pending());s.live_release_all();assert_eq!(s.next_live_event(),None);
+    }
+    #[test] fn touch_mapping_matches_letterboxed_viewport_and_clamps_drags() {
+        assert_eq!(touch_coordinates(0,28,800,628,false),Some((0,0)));
+        assert_eq!(touch_coordinates(799,627,800,628,false),Some((32767,32767)));
+        assert_eq!(touch_coordinates(110,95,800,628,false),Some((4511,3665)));
+        assert_eq!(touch_coordinates(200,178,400,328,false),Some((16424,16438)));
+        assert_eq!(touch_coordinates(99,28,1000,628,false),None);
+        assert_eq!(touch_coordinates(100,28,1000,628,false),Some((0,0)));
+        assert_eq!(touch_coordinates(-100,10000,800,628,true),Some((0,32767)));
+        assert_eq!(touch_coordinates(0,0,0,0,true),None);
+    }
+    #[test] fn touch_release_and_focus_loss_are_complete_and_idempotent() {
+        let s=Session::default();s.live_touch_start(4511,3665);s.live_touch_end();s.live_touch_end();
+        let expected=[(EV_KEY,BTN_TOUCH,1),(EV_ABS,ABS_MT_SLOT,0),(EV_ABS,ABS_MT_TRACKING_ID,1),
+            (EV_ABS,ABS_X,4511),(EV_ABS,ABS_Y,3665),(EV_ABS,ABS_MT_POSITION_X,4511),
+            (EV_ABS,ABS_MT_POSITION_Y,3665),(EV_KEY,272,1),(EV_SYN,0,0),
+            (EV_ABS,ABS_MT_SLOT,0),(EV_ABS,ABS_MT_TRACKING_ID,u32::MAX),(EV_KEY,BTN_TOUCH,0),
+            (EV_KEY,272,0),(EV_SYN,0,0)];
+        for (kind,code,value) in expected {assert_eq!(s.next_live_event(),Some(InputEvent::new(kind,code,value)));}
+        assert_eq!(s.next_live_event(),None);
+        s.live_touch_start(100,200);while s.next_live_event().is_some() {}
+        s.live_key(30,true,false);while s.next_live_event().is_some() {}
+        s.live_release_all();
+        let end=[(EV_ABS,ABS_MT_SLOT,0),(EV_ABS,ABS_MT_TRACKING_ID,u32::MAX),
+            (EV_KEY,30,0),(EV_KEY,272,0),(EV_KEY,BTN_TOUCH,0),(EV_SYN,0,0)];
+        for (kind,code,value) in end {assert_eq!(s.next_live_event(),Some(InputEvent::new(kind,code,value)));}
+        assert_eq!(s.next_live_event(),None);
     }
     #[test] fn live_input_overflow_is_fatal_not_a_silent_lost_release() {
         let s=Session::default();s.live_key(30,true,false);
