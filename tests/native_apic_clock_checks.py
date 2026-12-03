@@ -26,7 +26,11 @@ def frequencies(serial, stderr):
             if guest is not None and hz else None}
 
 
-def pit_checks(stderr, max_backlog=4):
-    """A backlog is deferred, not delivered; don't certify a lagging clock."""
-    matches = re.findall(r'NATIVE_PIT_DIAG [^\n]*\bbacklog=(\d+)\b', stderr)
-    return {'pit_backlog_bounded': bool(matches) and int(matches[-1]) <= max_backlog}
+def pit_checks(stderr, max_coalesced=4):
+    """Conservative whole-boot guard; not a precise watchdog-interval oracle."""
+    matches = re.findall(r'NATIVE_PIT_DIAG [^\n]*\bactive_generated=(\d+)\s+coalesced_active=(\d+)\s+inactive_generated=(\d+)\s+pulses=(\d+)\b', stderr)
+    if not matches:
+        return {'pit_active_coalescing_bounded': False}
+    active, coalesced, inactive, pulses = map(int, matches[-1])
+    return {'pit_active_coalescing_bounded': active > 0 and pulses > 0 and
+            coalesced <= max_coalesced and active == coalesced + pulses}

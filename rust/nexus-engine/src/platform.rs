@@ -1,13 +1,11 @@
 //! Early bring-up platform; not a complete PC chipset. Host ports never exposed.
 use crate::{ata::AtaPio,io::IoExit,i8042::I8042,pit::Pit2,pit0::Pit0,pic::PicPair,rtc::Rtc,uart::EarlyUart};
-/// Bounded catch-up of elapsed PIT periods for an active, fixed/lowest-priority edge GSI2
-/// route. This is a virtual timer delivery policy (real IRR bits coalesce),
-/// not a claim about physical 8254 hardware. Masking, reprogramming and route
-/// changes discard debt so stale interrupts are not injected into a new route.
+/// PIT edges coalesce at the IOAPIC/LAPIC; no synthetic backlog is replayed.
+/// Counters are diagnostic totals, not a substitute for a clock oracle.
 #[derive(Default)]
-pub struct PitRouter {pub cursor:u64,pub pending:u64,pub replayed:u64,generation:u64,route:Option<u64>,
-    pub generated_active:u64,pub generated_blocked:u64,pub generated_inactive:u64,
-    pub window_if_blocked:u64,pub window_other_blocked:u64,pub injected:u64}
+pub struct PitRouter {pub cursor:u64,generation:u64,route:Option<u64>,
+    pub generated_active:u64,pub generated_blocked:u64,pub generated_inactive:u64,pub coalesced_active:u64,pub pulses:u64,
+    pub window_if_blocked:u64,pub window_other_blocked:u64,pub injected:u64,pub max_run_ns:u64,pub cancel_exits:u64}
 #[derive(Default)]
 pub struct EarlyPlatform {pub bridge:Option<crate::bridge::Device>,pub pci:crate::pci::EmptyPci,pub uart:EarlyUart,pub pit:Pit2,pub pit0:Pit0,pub pic:PicPair,pub rtc:Rtc,pub ata:Option<AtaPio>,pub i8042:I8042}
 impl EarlyPlatform {
@@ -24,30 +22,30 @@ impl EarlyPlatform {
         let generated=self.pit0.edges.saturating_sub(pit.cursor);
         let route=if self.pit0.is_periodic() {io.pit_edge_route(cpus)} else {None};
         if let Some((key,ready))=route {
-            pit.generated_active=pit.generated_active.saturating_add(generated);
-            if !ready {pit.generated_blocked=pit.generated_blocked.saturating_add(generated);}
-            if pit.generation!=self.pit0.generation||pit.route!=Some(key) {
-                // Prior generation/route counts cannot be attributed here.
-                pit.pending=0;
+            if pit.generation==self.pit0.generation&&pit.route==Some(key) {
+                pit.generated_active=pit.generated_active.saturating_add(generated);
+                if !ready {pit.generated_blocked=pit.generated_blocked.saturating_add(generated);}
+                let delivered=u64::from(generated!=0&&ready);
+                pit.coalesced_active=pit.coalesced_active.saturating_add(generated.saturating_sub(delivered));
+                if delivered!=0 {
+                    io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;
+                    pit.pulses=pit.pulses.saturating_add(1);
+                }
             } else {
-                pit.pending=pit.pending.checked_add(generated).ok_or("PIT backlog overflow")?;
-                if pit.pending>10_000 {return Err("PIT backlog exceeds bounded catch-up limit".into());}
+                // The previous route or programming owned these elapsed periods.
+                pit.generated_inactive=pit.generated_inactive.saturating_add(generated);
             }
-            pit.generation=self.pit0.generation;pit.route=Some(key);pit.cursor=self.pit0.edges;
-            if ready&&pit.pending!=0 {
-                io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;
-                pit.pending-=1;pit.replayed=pit.replayed.saturating_add(1);
-            }
+            pit.generation=self.pit0.generation;pit.route=Some(key);
         } else {
-            // Preserve the existing one-shot/unsupported-route behavior. Never
-            // carry periodic catch-up across a masked or reconfigured route.
             pit.generated_inactive=pit.generated_inactive.saturating_add(generated);
-            pit.pending=0;pit.generation=self.pit0.generation;pit.route=None;
-            if generated!=0&&(!self.pit0.is_periodic()||!io.pit_masked()) {
+            pit.generation=self.pit0.generation;pit.route=None;
+            // One-shot modes preserve the existing single edge path. Masked
+            // edges are not latched for later delivery to a new route.
+            if generated!=0&&!self.pit0.is_periodic()&&!io.pit_masked() {
                 io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;
             }
-            pit.cursor=self.pit0.edges;
         }
+        pit.cursor=self.pit0.edges;
         io.set_line(1,self.i8042.irq1())?;
         io.set_line(3,self.bridge.as_ref().is_some_and(|bridge|bridge.uart.irq_asserted()))?;
         io.set_line(4,self.uart.irq_asserted())?;
@@ -132,25 +130,20 @@ mod tests {
         for _ in 0..100 {bus.tick(2_000_000);bus.route_ioapic(&mut ioapic,&cpus,&mut edges,false).unwrap();ioapic.service(&mut cpus).unwrap();}
         assert_eq!(edges.cursor,1);assert_eq!(cpus[0].pending(),None);
     }
-    #[test] fn periodic_pit_backlog_drains_without_irr_collision_and_drops_on_mask() {
+    #[test] fn periodic_pit_coalesces_without_replaying_stale_ticks() {
         let mut bus=EarlyPlatform::default();let mut io=crate::ioapic::IoApic::new();let mut pit=PitRouter::default();
         let mut cpus=vec![crate::lapic::LocalApic::new(0)];cpus[0].write(0xf0,0x1ff).unwrap();route(&mut io,2,0x43);
-        bus.access(io_exit(0x43,true,0x34),0).unwrap();bus.access(io_exit(0x40,true,0xa9),0).unwrap();bus.access(io_exit(0x40,true,4),0).unwrap();
+        for (port,val) in [(0x43,0x34),(0x40,0xa9),(0x40,4)] {bus.access(io_exit(port,true,val),0).unwrap();}
         bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();
         bus.tick(10_000_000);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();
-        assert_eq!(pit.pending,9);assert_eq!(cpus[0].pending(),Some(0x43));
-        for _ in 0..9 {
-            // Do not send a second edge into the same pending IRR bit.
-            bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();
-            assert_eq!(io.edge_collisions(2).unwrap(),0);
-            cpus[0].acknowledge(0x43).unwrap();cpus[0].eoi();
-            bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();
-        }
-        assert_eq!(pit.pending,0);assert_eq!(io.delivery_count(2).unwrap(),10);
+        assert_eq!((pit.generated_active,pit.coalesced_active,pit.pulses),(10,9,1));assert_eq!(cpus[0].pending(),Some(0x43));
+        bus.tick(20_000_000);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();
+        assert_eq!((pit.coalesced_active,pit.generated_blocked),(19,10));
         cpus[0].acknowledge(0x43).unwrap();cpus[0].eoi();
-        bus.tick(20_000_000);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();assert_eq!(pit.pending,9);
-        route(&mut io,2,0x10043);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();assert_eq!(pit.pending,0);
-        route(&mut io,2,0x43);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();assert_eq!(pit.pending,0);
+        for _ in 0..10 {bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();}
+        assert_eq!(cpus[0].pending(),None);assert_eq!(io.delivery_count(2).unwrap(),1);
+        bus.tick(21_000_000);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();
+        assert_eq!(cpus[0].pending(),Some(0x43));assert_eq!(io.delivery_count(2).unwrap(),2);
     }
     #[test] fn masked_periods_are_not_replayed_on_unmask() {
         let mut bus=EarlyPlatform::default();let mut controller=crate::ioapic::IoApic::new();let mut pit=PitRouter::default();
@@ -159,24 +152,24 @@ mod tests {
         bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();
         bus.tick(10_000_000);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
         route(&mut controller,2,0x43);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
-        assert_eq!(pit.pending,0);assert_eq!(cpus[0].pending(),None);assert_eq!(controller.delivery_count(2).unwrap(),0);
+        assert_eq!(cpus[0].pending(),None);assert_eq!(controller.delivery_count(2).unwrap(),0);
         bus.tick(11_000_000);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
         assert_eq!(cpus[0].pending(),Some(0x43));assert_eq!(controller.delivery_count(2).unwrap(),1);
     }
-    #[test] fn reprogramming_cancels_old_periodic_debt() {
+    #[test] fn reprogramming_does_not_replay_coalesced_edges() {
         let mut bus=EarlyPlatform::default();let mut controller=crate::ioapic::IoApic::new();let mut pit=PitRouter::default();
         let mut cpus=vec![crate::lapic::LocalApic::new(0)];cpus[0].write(0xf0,0x1ff).unwrap();route(&mut controller,2,0x43);
         for (port,val) in [(0x43,0x34),(0x40,0xa9),(0x40,4)] {bus.access(io_exit(port,true,val),0).unwrap();}
         bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();
         bus.tick(10_000_000);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
-        assert_eq!(pit.pending,9);
+        assert_eq!(pit.coalesced_active,9);
         bus.access(io_exit(0x43,true,0x34),10_000_000).unwrap();
-        bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();assert_eq!(pit.pending,0);
+        bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();
         bus.access(io_exit(0x40,true,0xa9),10_000_000).unwrap();bus.access(io_exit(0x40,true,4),10_000_000).unwrap();
         bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();
         cpus[0].acknowledge(0x43).unwrap();cpus[0].eoi();
         bus.tick(11_000_000);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
-        assert_eq!(controller.delivery_count(2).unwrap(),2);assert_eq!(pit.pending,0);
+        assert_eq!(controller.delivery_count(2).unwrap(),2);
     }
     fn io_exit(port:u16,write:bool,value:u64)->IoExit {io(port,1,write,value)}
     #[test] fn block_source_deassert_before_eoi_does_not_retrigger() {

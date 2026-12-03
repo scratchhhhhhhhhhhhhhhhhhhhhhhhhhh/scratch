@@ -3,13 +3,14 @@ from native_apic_clock_checks import checks, frequencies, pit_checks
 
 
 class ClockOracleTests(unittest.TestCase):
-    def test_deferred_ticks_are_not_counted_as_delivered(self):
-        self.assertFalse(pit_checks('')['pit_backlog_bounded'])
-        self.assertFalse(pit_checks('NATIVE_PIT_DIAG generated=1507 backlog=756 replayed=648\n')['pit_backlog_bounded'])
-        self.assertFalse(pit_checks('NATIVE_PIT_DIAG backlog=5\n')['pit_backlog_bounded'])
-        self.assertTrue(pit_checks('NATIVE_PIT_DIAG backlog=4\n')['pit_backlog_bounded'])
-        self.assertFalse(pit_checks('NATIVE_PIT_DIAG backlog=1\nNATIVE_PIT_DIAG backlog=9\n')['pit_backlog_bounded'])
-
+    def test_active_pit_coalescing_must_be_observed_and_bounded(self):
+        key = 'pit_active_coalescing_bounded'
+        self.assertFalse(pit_checks('')[key])
+        self.assertFalse(pit_checks('NATIVE_PIT_DIAG backlog=0')[key])
+        self.assertFalse(pit_checks('NATIVE_PIT_DIAG active_generated=10 coalesced_active=9 inactive_generated=100 pulses=1')[key])
+        self.assertTrue(pit_checks('NATIVE_PIT_DIAG active_generated=10 coalesced_active=4 inactive_generated=100 pulses=6')[key])
+        self.assertFalse(pit_checks('NATIVE_PIT_DIAG active_generated=10 coalesced_active=4 inactive_generated=100 pulses=7')[key])
+        self.assertFalse(pit_checks('NATIVE_PIT_DIAG active_generated=0 coalesced_active=0 inactive_generated=10 pulses=0')[key])
 
     def test_frequency_observations_do_not_claim_host_invariance(self):
         result = frequencies('tsc: Detected 2445.425 MHz processor\n'

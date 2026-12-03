@@ -349,9 +349,16 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
         }
         if halted {std::thread::sleep(std::time::Duration::from_millis(1));continue;}
         let mut exit=ExitContext([0;224]);
+        let run_started=std::time::Instant::now();
         {
             let _running=ctx.ram_gate.read().map_err(|_|"RAM rendezvous poisoned")?;
             unsafe {check(WHvRunVirtualProcessor(ctx.partition,index,exit.0.as_mut_ptr().cast(),224),"WHP indexed run")?;}
+        }
+        if index==0 {
+            let elapsed=run_started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+            let mut fabric=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
+            fabric.pit.max_run_ns=fabric.pit.max_run_ns.max(elapsed);
+            if exit.reason()==0x2001 {fabric.pit.cancel_exits+=1;}
         }
         if handle_cpuid(ctx.partition,index,count,true,&exit)? {continue;}
         if exit.reason()==0x2001 {continue;}
@@ -969,14 +976,14 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
              ("ready",b"NEXUS_USERSPACE_READY".as_slice())].iter().enumerate() {
             if !clock_observed[i]&&state.platform.uart.output.windows(marker.len()).any(|window|window==*marker) {
                 clock_observed[i]=true;
-                eprintln!("NATIVE_PIT_SNAPSHOT stage={stage} host_ns={} generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} backlog={} replayed={} route=0x{:x}",
+                eprintln!("NATIVE_PIT_SNAPSHOT stage={stage} host_ns={} generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} coalesced_active={} pulses={} route=0x{:x}",
                     state.epoch.elapsed().as_nanos(),state.platform.pit0.edges,state.platform.pit0.coalesced,
-                    state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.pending,state.pit.replayed,state.io.redirection_entry(2).unwrap_or(0));
+                    state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.coalesced_active,state.pit.pulses,state.io.redirection_entry(2).unwrap_or(0));
                 let route=state.io.redirection_entry(2).unwrap_or(0);let vector=route as u8;
                 let (mode,reload,armed)=state.platform.pit0.diagnostic_state();
-                eprintln!("NATIVE_PIT_STATE stage={stage} mode={mode:?} reload={reload} armed={armed} pic_irq0_masked={} ioapic_masked={} active_generated={} blocked_generated={} inactive_generated={} cpu0_irr={} cpu0_isr={} cpu0_highest_isr={:?} cpu0_tpr=0x{:x} cpu0_ppr=0x{:x} cpu0_svr=0x{:x} cpu0_lvt=0x{:x} cpu0_timer_initial={} cpu0_timer_current={} pit_injected={} if_blocked={} window_blocked={}",
+                eprintln!("NATIVE_PIT_STATE stage={stage} mode={mode:?} reload={reload} armed={armed} pic_irq0_masked={} ioapic_masked={} active_generated={} blocked_generated={} inactive_generated={} cpu0_irr={} cpu0_isr={} cpu0_highest_isr={:?} cpu0_tpr=0x{:x} cpu0_ppr=0x{:x} cpu0_svr=0x{:x} cpu0_lvt=0x{:x} cpu0_timer_initial={} cpu0_timer_current={} pit_injected={} if_blocked={} window_blocked={} max_run_ns={} cancel_exits={}",
                     state.platform.pic.irq0_masked(),state.io.pit_masked(),state.pit.generated_active,state.pit.generated_blocked,state.pit.generated_inactive,
-                    state[0].edge_pending(vector),state[0].read(0x100+u32::from(vector/32)*16)?&(1<<u32::from(vector%32))!=0,state[0].service_vector(),state[0].read(0x80)?,state[0].read(0xa0)?,state[0].read(0xf0)?,state[0].read(0x320)?,state[0].read(0x380)?,state[0].read(0x390)?,state.pit.injected,state.pit.window_if_blocked,state.pit.window_other_blocked);
+                    state[0].edge_pending(vector),state[0].read(0x100+u32::from(vector/32)*16)?&(1<<u32::from(vector%32))!=0,state[0].service_vector(),state[0].read(0x80)?,state[0].read(0xa0)?,state[0].read(0xf0)?,state[0].read(0x320)?,state[0].read(0x380)?,state[0].read(0x390)?,state.pit.injected,state.pit.window_if_blocked,state.pit.window_other_blocked,state.pit.max_run_ns,state.pit.cancel_exits);
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}
@@ -1009,7 +1016,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     })));
     let state=fabric.lock().map_err(|_|"LAPIC lock poisoned")?;
     observe_serial_tail(&state.platform.uart.output,emitted,serial,trace,start)?;
-    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_backlog={} pit_replayed={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.pending,state.pit.replayed,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
+    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_active_coalesced={} pit_pulses={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.coalesced_active,state.pit.pulses,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
     if trace.linux_userspace_ready_ms.is_none()||expired||reason!=0||state.io_accesses==0||state.injections==0||state.timer_injections==0 {return Err(format!("APIC OS checkpoint incomplete reason=0x{reason:x} expired={expired} io_mmio={} injections={}",state.io_accesses,state.injections));}
     if let Some(bridge)=&state.platform.bridge {
         if !bridge.client.complete()||state.io.delivery_count(3)?==0 {return Err("APIC COM2 query/interrupt incomplete".into());}
@@ -1019,7 +1026,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         if disk.completions==0||disk.accesses==0||state.io.delivery_count(5)?==0 {return Err("APIC disk checkpoint completed without real block work".into());}
         println!("NATIVE_APIC_DISK_OK completions={} mmio_accesses={} ioapic_gsi5_deliveries={} dma_rendezvous={}",disk.completions,disk.accesses,state.io.delivery_count(5)?,state.dma_rendezvous);
     }
-    eprintln!("NATIVE_PIT_DIAG generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} backlog={} replayed={}",state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.pending,state.pit.replayed);
+    eprintln!("NATIVE_PIT_DIAG generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} active_generated={} coalesced_active={} inactive_generated={} pulses={}",state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.generated_active,state.pit.coalesced_active,state.pit.generated_inactive,state.pit.pulses);
     println!("NATIVE_APIC_OS_PID1_OK cpus={} ram_bytes={} io_mmio={} injections={} lapic_timer_irqs={} pit_edges={}; not Android certification",partition.2,memory.bytes,state.io_accesses,state.injections,state.timer_injections,state.platform.pit0.edges);
     Ok(())
 }
