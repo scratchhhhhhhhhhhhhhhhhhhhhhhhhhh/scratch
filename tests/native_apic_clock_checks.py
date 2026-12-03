@@ -53,7 +53,7 @@ def interval_checks(serial, stderr, max_coalesced=4):
                 width0<=5_000_000 and width1<=5_000_000 and low-1_000_000<=elapsed<=high+1_000_000)
     pattern=(r'NATIVE_TIMER_WINDOW stage=(begin|end) host_ns=(\d+) cpus=(\d+) '
              r'pit_periodic=(true|false) pit_periodic_starts=(\d+) pit_coalesced=(\d+) lapic_lvt=0x([0-9a-f]+) lapic_initial=(\d+) '
-             r'lapic_expirations=([0-9,]+) lapic_coalesced=([0-9,]+)(?=\r?$)')
+             r'lapic_expirations=([0-9]+(?:,[0-9]+)*) lapic_coalesced=([0-9]+(?:,[0-9]+)*)(?=\r?$)')
     windows=re.findall(pattern,stderr,re.M)
     if len(windows)!=2 or stderr.count('NATIVE_TIMER_WINDOW stage=')!=2 or [x[0] for x in windows]!=['begin','end']:
         return result

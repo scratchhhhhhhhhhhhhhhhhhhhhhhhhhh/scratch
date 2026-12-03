@@ -36,6 +36,7 @@ class ClockOracleTests(unittest.TestCase):
         self.assertFalse(self.oracle(tail=self.end+self.end)['post_handoff_timer_window'])
         self.assertFalse(self.oracle(tail=self.end.replace('\n','junk\n'))['post_handoff_timer_window'])
         self.assertFalse(self.oracle(tail=self.end.replace('13,14','13'))['post_handoff_timer_window'])
+        self.assertFalse(self.oracle(tail=self.end.replace('13,14','13,,14'))['post_handoff_timer_window'])
         self.assertFalse(interval_checks(clock(),self.begin+self.end)['monotonic_tsc_interval_agrees'])
 
     def test_post_handoff_and_counter_consistency_required(self):
