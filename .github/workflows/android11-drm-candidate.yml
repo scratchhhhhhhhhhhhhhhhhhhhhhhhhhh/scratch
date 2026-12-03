@@ -59,7 +59,8 @@ jobs:
                       if not target.exists() or target.stat().st_size>8*1024*1024: raise RuntimeError('missing or oversized HAL binary')
                       elf=subprocess.run(['readelf','-h','-d',str(target)],capture_output=True,text=True,timeout=30,check=True)
                       pathlib.Path(str(target)+'.readelf.txt').write_text(elf.stdout)
-                      print('::notice::HAL_BINARY='+json.dumps({'file':str(target),'sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'needed':[s for s in elf.stdout.splitlines() if '(NEEDED)' in s]}),flush=True)
+                      if name in ('hwcomposer.drm.so','hwcomposer.waydroid.so','gralloc.gbm.so'):
+                          print('::notice::HAL_BINARY='+json.dumps({'file':str(target),'sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'needed':[s for s in elf.stdout.splitlines() if '(NEEDED)' in s]}),flush=True)
               print('::notice::HAL_INVENTORY_'+tag.upper()+'='+json.dumps(results),flush=True)
           PY
           echo 'Binary presence and DT_NEEDED do not establish Android ABI, gralloc-handle, EGL, SELinux, or DRM compatibility. Not a boot test.' > report/README.txt

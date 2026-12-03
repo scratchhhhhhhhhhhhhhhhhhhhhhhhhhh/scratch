@@ -56,6 +56,9 @@ def inspect(source, output):
         if not dest.is_file() or dest.stat().st_size > MAX_FILE:
             raise ValueError('debugfs did not produce expected bounded tombstone')
         text = dest.read_text(encoding='utf-8', errors='replace')
+        summary = '\n'.join(line for line in text.splitlines() if re.search(r'^(?:Cmdline:|pid:|signal |Abort message:)',line))[:2000]
+        escaped_summary = summary.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+        print(f'::notice::TOMBSTONE_SUMMARY_{name}={escaped_summary}', flush=True)
         if re.search(r'(?i)surfaceflinger|android\.hardware\.graphics\.composer|hwcomposer', text):
             lines = text.splitlines()
             headline = '\n'.join(lines[:100])[-9000:]
