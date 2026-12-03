@@ -304,7 +304,9 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 let hr=unsafe {WHvGetVirtualProcessorRegisters(ctx.partition,index,&name,1,&mut rip)};
                 let stopped=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.stop;
                 eprintln!("NATIVE_APIC_CLI_HLT cpu={index} rip_hr=0x{:08x} rip=0x{:x} flags=0x{flags:x} stop={stopped}",hr as u32,u64::from_le_bytes(rip.0[..8].try_into().unwrap()));
-                return Ok((8,halt_waits));
+                // Record the stop state at the exit, not later in the worker:
+                // a later stop must not reclassify an earlier unexpected halt.
+                return Ok((if stopped {9} else {8},halt_waits));
             }
             // HLT already advanced RIP. A scheduling cancel is not a wake IRQ.
             // If WHP already has a queued event, resume it instead of sleeping.
@@ -717,14 +719,9 @@ fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Re
                 match reason {
                     0=>return Ok(waits),
                     0x3000=>reset_pending=true,
-                    8=>{
-                        let fabric=state.lock().map_err(|_|"LAPIC lock poisoned")?;
-                        // Completion may race a running VP's CLI/HLT exit. Only
-                        // accept this after an explicit stop; a mid-run OS halt
-                        // remains an error, never a guessed shutdown signal.
-                        if fabric.stop {return Ok(waits);}
-                        if fabric.os {return Err(format!("AP CPU{index} unexpected exit 0x8 before VM stop"));}
-                    },
+                    9=>return Ok(waits), // stop was already set at HLT observation
+                    8 if !state.lock().map_err(|_|"LAPIC lock poisoned")?.os=>{},
+                    8=>return Err(format!("AP CPU{index} unexpected exit 0x8 before VM stop")),
                     _=>return Err(format!("AP CPU{index} unexpected exit 0x{reason:x}")),
                 }
             }
