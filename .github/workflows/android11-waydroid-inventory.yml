@@ -5,6 +5,8 @@ on:
       - '.github/workflows/android11-waydroid-inventory.yml'
       - 'guest-os/tools/inspect_waydroid.py'
       - 'guest-os/tools/assemble_disk.py'
+      - 'guest-os/tools/fetch_ranges.py'
+      - 'tests/test_phase3_ranges.py'
       - 'tests/test_phase3_disk.py'
   workflow_dispatch:
 permissions:
@@ -19,7 +21,9 @@ jobs:
       - name: Install offline inspection tools
         run: sudo apt-get update && sudo apt-get install -y e2fsprogs android-sdk-libsparse-utils
       - name: Unit checks for diagnostic disk assembly
-        run: python3 -m unittest discover -s tests -p test_phase3_disk.py
+        run: |
+          python3 -m unittest discover -s tests -p test_phase3_disk.py
+          python3 -m unittest discover -s tests -p test_phase3_ranges.py
       - uses: actions/download-artifact@v4
         with:
           name: native-apic-linux-kernel
@@ -35,8 +39,8 @@ jobs:
       - name: Download matching upstream 2023-09-02 Waydroid x86_64 system and vendor
         run: |
           mkdir -p phase3-source phase3-evidence
-          curl --fail --location --retry 1 --connect-timeout 20 --speed-limit 4096 --speed-time 60 --max-time 600 --max-filesize 2000000000 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' -o phase3-source/system.zip
-          curl --fail --location --retry 1 --connect-timeout 20 --speed-limit 4096 --speed-time 60 --max-time 600 --max-filesize 2000000000 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/vendor/waydroid_x86_64/lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip' -o phase3-source/vendor.zip
+          python3 guest-os/tools/fetch_ranges.py 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' phase3-source/system.zip
+          python3 guest-os/tools/fetch_ranges.py 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/vendor/waydroid_x86_64/lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip' phase3-source/vendor.zip
       - name: Inspect without executing guest code
         run: |
           python3 guest-os/tools/inspect_waydroid.py phase3-source/system.zip phase3-source/vendor.zip phase3-images
