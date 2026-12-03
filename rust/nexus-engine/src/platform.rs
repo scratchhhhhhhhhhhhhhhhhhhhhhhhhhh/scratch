@@ -38,7 +38,9 @@ impl EarlyPlatform {
             // Preserve the existing one-shot/unsupported-route behavior. Never
             // carry periodic catch-up across a masked or reconfigured route.
             pit.pending=0;pit.generation=self.pit0.generation;pit.route=None;
-            if generated!=0 {io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;}
+            if generated!=0&&(!self.pit0.is_periodic()||!io.pit_masked()) {
+                io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;
+            }
             pit.cursor=self.pit0.edges;
         }
         io.set_line(1,self.i8042.irq1())?;
@@ -144,6 +146,17 @@ mod tests {
         bus.tick(20_000_000);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();assert_eq!(pit.pending,9);
         route(&mut io,2,0x10043);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();assert_eq!(pit.pending,0);
         route(&mut io,2,0x43);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();assert_eq!(pit.pending,0);
+    }
+    #[test] fn masked_periods_are_not_replayed_on_unmask() {
+        let mut bus=EarlyPlatform::default();let mut controller=crate::ioapic::IoApic::new();let mut pit=PitRouter::default();
+        let mut cpus=vec![crate::lapic::LocalApic::new(0)];cpus[0].write(0xf0,0x1ff).unwrap();
+        for (port,val) in [(0x43,0x34),(0x40,0xa9),(0x40,4)] {bus.access(io_exit(port,true,val),0).unwrap();}
+        bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();
+        bus.tick(10_000_000);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
+        route(&mut controller,2,0x43);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
+        assert_eq!(pit.pending,0);assert_eq!(cpus[0].pending(),None);assert_eq!(controller.delivery_count(2).unwrap(),0);
+        bus.tick(11_000_000);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
+        assert_eq!(cpus[0].pending(),Some(0x43));assert_eq!(controller.delivery_count(2).unwrap(),1);
     }
     #[test] fn reprogramming_cancels_old_periodic_debt() {
         let mut bus=EarlyPlatform::default();let mut controller=crate::ioapic::IoApic::new();let mut pit=PitRouter::default();

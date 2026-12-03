@@ -31,6 +31,7 @@ impl IoApic {
         if selected.iter().any(|&index|cpus[index].read(0xf0).unwrap_or(0)&0x100==0) {return None;}
         Some((e,!self.edges[2]&&selected.iter().all(|&index|!cpus[index].edge_pending(e as u8))))
     }
+    pub fn pit_masked(&self)->bool {self.entries[2]&(1<<16)!=0}
     pub fn redirection_entry(&self,pin:usize)->Option<u64> {self.entries.get(pin).copied()}
     pub fn read(&self,offset:u32)->Result<u32,String> {
         match offset {0=>Ok(u32::from(self.select)),0x10=>match self.select {

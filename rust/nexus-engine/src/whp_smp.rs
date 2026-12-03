@@ -589,8 +589,8 @@ fn tsc_rate_probe()->Result<(),String> {
     let read=|at:usize|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(at).cast::<u64>())};
     let cycles=read(0xa108).wrapping_sub(read(0xa100));
     let low=t2.duration_since(t1).as_nanos();let high=t3.duration_since(t0).as_nanos();
-    let min_hz=if high==0 {0} else {u128::from(cycles)*1_000_000_000/high};
-    let max_hz=if low==0 {0} else {u128::from(cycles)*1_000_000_000/low};
+    let min_hz=(u128::from(cycles)*1_000_000_000).checked_div(high).unwrap_or(0);
+    let max_hz=(u128::from(cycles)*1_000_000_000).checked_div(low).unwrap_or(0);
     eprintln!("NATIVE_TSC_RATE_PROBE guest_cycles={cycles} host_elapsed_min_ns={low} host_elapsed_max_ns={high} guest_rate_min_hz={min_hz} guest_rate_max_hz={max_hz} whp_reported_hz={}",partition.1);
     Ok(())
 }
