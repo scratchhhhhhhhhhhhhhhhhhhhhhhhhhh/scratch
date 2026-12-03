@@ -317,7 +317,9 @@ void MainWindow::launch() {
         if (!QFileInfo(kernelPath).isFile()) { QMessageBox::critical(this, "Kernel unavailable", "The native engine boot kernel was not found at images/kernel. Provide the Android bzImage or disable the native engine setting."); return; }
         if (!QFileInfo(initramfsPath).isFile()) { QMessageBox::critical(this, "Initramfs unavailable", "The native engine initramfs was not found at images/android-initramfs.cpio. Provide the initramfs or disable the native engine setting."); return; }
         const auto resources = selectedResources(s);
-        const int ram = static_cast<int>(resources.memory_mb);
+        const int selectedRam = static_cast<int>(resources.memory_mb);
+        const int ram = nativeDiagnosticRamMiB(selectedRam);
+        if (ram != selectedRam) recordEvent(QString("Native diagnostic RAM adjusted from %1 to %2 MiB (engine limit).").arg(selectedRam).arg(ram));
         // This is an experimental diagnostic, not Android Home. There is no
         // Android bridge readiness signal to reveal a hidden native window.
         hideGuestBoot = false;

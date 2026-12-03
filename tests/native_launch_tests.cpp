@@ -1,5 +1,7 @@
 #include "nativelaunch.h"
 int main() {
+    if (nativeDiagnosticRamMiB(64) != 128 || nativeDiagnosticRamMiB(256) != 256 ||
+        nativeDiagnosticRamMiB(4096) != 3072) return 7;
     const auto args = nativeDiagnosticArguments("kernel", "serial.log", "initrd", "frame.ppm", 256);
     if (args.size() != 8) return 1;
     if (args[0] != "boot-kernel") return 2;

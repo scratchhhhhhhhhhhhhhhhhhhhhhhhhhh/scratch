@@ -2,6 +2,13 @@
 #include <QString>
 #include <QStringList>
 
+// The experimental direct-kernel engine accepts 128..3072 MiB. Qt's general
+// resource policy can choose more on a large host; clamp only this diagnostic
+// path rather than passing an invalid argument or changing VM-wide settings.
+inline int nativeDiagnosticRamMiB(int selectedMiB) {
+    return qBound(128, selectedMiB, 3072);
+}
+
 // Diagnostic-only native window launch. The Rust engine's --window creates the
 // live virtio-input device and announces its MMIO slot to the guest. This is
 // not an Android launch plan: there is no disk, bridge or Home certification.
