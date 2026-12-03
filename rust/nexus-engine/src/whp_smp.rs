@@ -720,7 +720,7 @@ fn hypervisor_leaf_probe()->Result<(),String> {
     configure_fixture(&partition,&f)?;
     let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
     if expired||exit.reason()!=8 {return Err(format!("hypervisor leaf probe exit={:x} timeout={expired}",exit.reason()));}
-    let read=|offset|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(0xa200+offset).cast::<u32>())};
+    let read=|offset:usize|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(0xa200+offset).cast::<u32>())};
     let expected=crate::tsc::hypervisor_frequency_probe_leaves(partition.1)?;
     let actual=[read(0),read(4),read(8),read(12),read(16),read(20),read(24),read(28)];
     let a=&expected[0];let b=&expected[16];let matches=actual==[a.eax,a.ebx,a.ecx,a.edx,b.eax,b.ebx,b.ecx,b.edx];
