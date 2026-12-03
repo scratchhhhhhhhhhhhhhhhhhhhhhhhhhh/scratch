@@ -45,9 +45,9 @@ static const struct expected_event expected[] = {
     {EV_KEY, BTN_LEFT, 0}, {EV_SYN, SYN_REPORT, 0},
 };
 
-/* fflush only moves libc data to the TTY queue. PID 1 must also wait for
- * serial transmission before returning failure and triggering a kernel panic. */
-static void flush_failure(void)
+/* fflush only moves libc data to the TTY queue. Drain before reporting a
+ * terminal result to the parent/engine, on success as well as failure. */
+static void flush_serial(void)
 {
     fflush(stdout);
     if (isatty(STDOUT_FILENO)) {
@@ -67,7 +67,7 @@ static int read_record(int fd, struct input_event *event)
     if (count != (ssize_t)sizeof(*event)) {
         fprintf(stdout, "NEXUS_LIVE_INPUT_READ_ERROR expected=%zu got=%zd errno=%d\n",
                 sizeof(*event), count, count < 0 ? errno : 0);
-        flush_failure();
+        flush_serial();
         return -1;
     }
     return 0;
@@ -142,7 +142,7 @@ int main(int argc, char **argv)
             fprintf(stdout, "NEXUS_LIVE_INPUT_MISMATCH event %zu: got (%u,%u,%d), expected (%u,%u,%d)\n", i,
                     event.type, event.code, event.value,
                     expected[i].type, expected[i].code, expected[i].value);
-            flush_failure();
+            flush_serial();
             close(fd);
             return 1;
         }
@@ -163,11 +163,12 @@ int main(int argc, char **argv)
         } else {
             fprintf(stdout, "NEXUS_LIVE_INPUT_POLL_FLAGS revents=0x%x\n", pfd.revents);
         }
-        flush_failure();
+        flush_serial();
         close(fd);
         return 1;
     }
     close(fd);
     puts("NEXUS_LIVE_INPUT_EXACT_OK");
+    flush_serial();
     return 0;
 }
