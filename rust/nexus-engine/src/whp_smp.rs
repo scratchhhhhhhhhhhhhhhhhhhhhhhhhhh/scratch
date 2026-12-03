@@ -329,7 +329,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
     let mut ctx=ApicContext{ram_gate,timer_clock:std::time::Instant::now(),partition:handle as *mut c_void,index,ram:ram as *mut u8,bytes,icr_high:0,power_msr:crate::power_msr::PowerMsrs::default(),lapics,error:None};
     let os=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.os;
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
-    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(if os {30} else {5});
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(if os {180} else {5});
     let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;let mut timer_samples=0u32;let mut block_window_samples=0u32;let mut window=ApicWindow{partition:ctx.partition,index,armed:0,supported:true};
     for _ in 0..500000 {
         if let Some(rx)=reset {
@@ -1184,9 +1184,9 @@ fn trace_tsc_registers(handle:*mut c_void,cpu:u32,epoch:std::time::Instant,phase
     }
 }
 
-struct ApicDevices {disk:Option<crate::overlay::Overlay>,bridge:bool,dma_failure:Option<crate::kernel::DmaFailure>,gpu:bool,input:bool,player:Option<std::sync::Arc<crate::player::Session>>,surface:Option<(usize,usize)>}
+struct ApicDevices {android_init:bool,android_observe:bool,disk:Option<crate::overlay::Overlay>,bridge:bool,dma_failure:Option<crate::kernel::DmaFailure>,gpu:bool,input:bool,player:Option<std::sync::Arc<crate::player::Session>>,surface:Option<(usize,usize)>}
 fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:ApicDevices)->Result<(),String> {
-    let ApicDevices{disk:backend,bridge:bridge_probe,dma_failure,gpu,input,player,surface}=devices;
+    let ApicDevices{android_init,android_observe,disk:backend,bridge:bridge_probe,dma_failure,gpu,input,player,surface}=devices;
     let mut io=crate::ioapic::IoApic::new();io.write(0,0)?;io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;
     let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,gpu:None,input:None,os:true,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
     let epoch=fabric.lock().map_err(|_|"LAPIC lock poisoned")?.epoch;
@@ -1271,10 +1271,10 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}
-        Ok(trace.linux_userspace_ready_ms.is_some()&&state.platform.bridge.as_ref().is_none_or(|b|b.client.complete()))
+        Ok(if android_init { !android_observe && trace.android_init_second_stage_ms.is_some() } else { trace.linux_userspace_ready_ms.is_some()&&state.platform.bridge.as_ref().is_none_or(|b|b.client.complete()) })
     };
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
-    let result=timer_pump(partition,||bounded(partition,30000,||std::thread::scope(|scope| {
+    let result=timer_pump(partition,||bounded(partition,if android_init {180000} else {30000},||std::thread::scope(|scope| {
         let _stop=StopApic(fabric.clone());
         let mut workers=Vec::new();let mut routes=vec![None];
         for index in 1..partition.2 {
@@ -1312,6 +1312,13 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         if let Some(disk)=&state.disk {eprintln!("NATIVE_BLOCK_SNAPSHOT accesses={} completions={} pending={} irq={}",disk.accesses,disk.completions,disk.device.work_pending(),disk.device.irq_asserted());}
     }
     let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_active_coalesced={} pit_pulses={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.coalesced_active,state.pit.pulses,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
+    if android_init {
+        if android_observe {return Err("Android APIC observation ended; no Home success claimed".into());}
+        if trace.android_init_second_stage_ms.is_none()||expired||reason!=0||state.io_accesses==0||state.injections==0 {return Err(format!("APIC Android init checkpoint incomplete reason=0x{reason:x} expired={expired} io_mmio={} injections={}",state.io_accesses,state.injections));}
+        if let Some(disk)=&state.disk {if disk.completions==0||state.io.delivery_count(5)?==0 {return Err("APIC Android init without block completion/IRQ5".into());}}
+        println!("NATIVE_APIC_ANDROID_SECOND_STAGE cpus={} android_init_ms={:?}; not framework, graphics, Home or APK verification",partition.2,trace.android_init_second_stage_ms);
+        return Ok(());
+    }
     if trace.linux_userspace_ready_ms.is_none()||expired||reason!=0||state.io_accesses==0||state.injections==0||state.timer_injections==0 {return Err(format!("APIC OS checkpoint incomplete reason=0x{reason:x} expired={expired} io_mmio={} injections={}",state.io_accesses,state.injections));}
     if let Some(bridge)=&state.platform.bridge {
         if !bridge.client.complete()||state.io.delivery_count(3)?==0 {return Err("APIC COM2 query/interrupt incomplete".into());}

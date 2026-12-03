@@ -691,7 +691,7 @@ mod windows {
     pub fn boot_kernel(plan:&crate::kernel::KernelPlan,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant)->Result<(),String> {
         if plan.dma_failure.is_some() {return Err("DMA failure injection requires disk-create, not initramfs-only boot".into());}
         load_kernel_plan(plan,|partition,memory,surface| {
-            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{disk:None,bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes))});}
+            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{android_init:false,android_observe:false,disk:None,bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes))});}
 
             let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);
@@ -724,10 +724,10 @@ mod windows {
     }
     pub fn boot_kernel_disk(plan:&crate::kernel::KernelPlan,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,base:&std::path::Path,cow:&std::path::Path,create:bool)->Result<(),String> {
         if plan.dma_failure.is_some()&&(!create||!plan.apic_probe||plan.cpu_count<2||plan.bridge_probe) {return Err("DMA failure test requires a NEW disposable APIC SMP overlay".into());}
-        if plan.apic_probe&&(plan.android_init_probe||plan.bridge_apk.is_some()) {return Err("APIC disk requires Linux, no Android/APK".into());}
+        if plan.apic_probe&&(plan.bridge_apk.is_some()||plan.bridge_home_check) {return Err("APIC Android APK/Home bridge is not implemented".into());}
         let backend=if create {crate::overlay::Overlay::create(base,cow)?} else {crate::overlay::Overlay::open(base,cow)?};
         load_kernel_plan(plan,|partition,memory,surface| {
-            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{disk:Some(backend),bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes))});}
+            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{android_init:plan.android_init_probe,android_observe:plan.android_observe,disk:Some(backend),bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes))});}
             let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             let capacity=backend.disk_bytes()/512;
             let mut disk=LiveBlock{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
