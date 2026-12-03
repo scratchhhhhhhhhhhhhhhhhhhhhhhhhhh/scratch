@@ -8,6 +8,7 @@ def checks(text):
         'tsc_final_clocksource': bool(selected) and selected[-1] in ('tsc', 'tsc-early'),
         'no_tsc_unstable': not re.search(r"(?:Marking TSC unstable|Marking clocksource 'tsc(?:-early)?' as unstable)", text, re.I),
         'no_watchdog_skew': not re.search(r'(?:watchdog[^\n]*(?:skew|wd_nsec|cs_nsec)|(?:skew|wd_nsec|cs_nsec)[^\n]*watchdog|timekeeping watchdog on CPU)' , text, re.I),
+        'no_kernel_lockup_or_hung_task': not re.search(r'(?:soft[ -]?lockup|hard[ -]?lockup|hung[ _-]?task|task [^\n]* blocked for more than)', text, re.I),
         'submillisecond_monotonic': 'NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA' in text,
     }
 

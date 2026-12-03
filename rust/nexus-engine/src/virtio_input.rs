@@ -116,6 +116,11 @@ impl ScriptedInputBackend {
             if self.open_matched==OPEN.len() {self.armed=true;self.open_matched=0;break;}
         }
     }
+    /// Whether this bounded script can currently produce an event without
+    /// consuming it. The SMP runner uses this to avoid needless RAM rendezvous.
+    pub fn has_pending(&self)->bool {
+        self.armed&&!self.events.is_empty()&&(self.index<self.events.len()||self.round+1<self.max_rounds)
+    }
     pub fn default_script()->Vec<InputEvent> {
         vec![
             InputEvent::new(EV_KEY,KEY_A,1),
@@ -248,11 +253,12 @@ mod tests {
     fn diagnostic_script_waits_for_open_marker_across_serial_chunks() {
         let event=InputEvent::new(EV_KEY,KEY_A,1);
         let mut backend=ScriptedInputBackend::awaiting_guest_open(vec![event]);
-        assert_eq!(backend.next_event(),None);
+        assert!(!backend.has_pending());assert_eq!(backend.next_event(),None);
         backend.observe_probe_serial(b"noise NEXUS_VIRTIO_INPUT_OPEN_");
         assert_eq!(backend.next_event(),None);
         backend.observe_probe_serial(b"OK\n");
-        assert_eq!(backend.next_event(),Some(event));
+        assert!(backend.has_pending());assert_eq!(backend.next_event(),Some(event));
+        assert!(!backend.has_pending());
         assert_eq!(backend.next_event(),None);
         backend.observe_probe_serial(b"NEXUS_VIRTIO_INPUT_OPEN_OK");
         assert_eq!(backend.next_event(),None);

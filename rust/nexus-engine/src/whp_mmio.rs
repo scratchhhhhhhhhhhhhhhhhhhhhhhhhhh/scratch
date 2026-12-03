@@ -307,6 +307,10 @@ impl crate::virtio_input::InputBackend for InputSource {
 }
 impl InputSource {
     fn observe_probe_serial(&mut self,bytes:&[u8]) {if let Self::Script(source)=self {source.observe_probe_serial(bytes);}}
+    fn apic_needs_service(&self)->Result<bool,String> {match self {
+        Self::Script(source)=>Ok(source.has_pending()),
+        Self::Player(session)=>if session.live_failed() {Err("Player input queue overflow or poisoned lock".into())} else {Ok(session.live_pending())},
+    }}
     fn needs_service(&self)->Result<bool,String> {match self {
         Self::Script(_)=>Ok(true),
         Self::Player(session)=>if session.live_failed() {Err("Player input queue overflow or poisoned lock".into())} else {Ok(session.live_pending())},

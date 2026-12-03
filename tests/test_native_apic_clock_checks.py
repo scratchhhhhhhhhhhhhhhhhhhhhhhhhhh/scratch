@@ -79,6 +79,11 @@ class ClockOracleTests(unittest.TestCase):
         self.assertFalse(checks(success + 'clocksource: timekeeping watchdog on CPU0: Marking clocksource as unstable\n')['no_watchdog_skew'])
         self.assertFalse(checks(success + 'clocksource: watchdog: skew is too large\n')['no_watchdog_skew'])
         self.assertFalse(checks(success + 'clocksource: watchdog: wd_nsec: 123 cs_nsec: 456\n')['no_watchdog_skew'])
+        for warning in ('watchdog: BUG: soft lockup - CPU#1 stuck',
+                        'watchdog: BUG: hard LOCKUP on cpu 2',
+                        'INFO: task kworker:1:13 blocked for more than 120 seconds',
+                        'hung_task: detected stalls'):
+            self.assertFalse(checks(success + warning)['no_kernel_lockup_or_hung_task'],warning)
         self.assertFalse(checks('clocksource: Switched to clocksource tsc\n')['submillisecond_monotonic'])
         self.assertFalse(checks('')['tsc_final_clocksource'])
 

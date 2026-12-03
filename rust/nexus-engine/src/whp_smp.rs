@@ -124,8 +124,12 @@ fn registers_at(partition:&Partition,index:u32,names:&[u32],values:&[Register])-
     unsafe {check(WHvSetVirtualProcessorRegisters(partition.0,index,names.as_ptr(),names.len() as u32,values.as_ptr()),"WHP indexed registers")}
 }
 struct ApicDisk {device:crate::virtio_mmio::BlockMmio,backend:crate::overlay::Overlay,accesses:u64,completions:u64}
+// Experimental SMP diagnostic devices. Guest RAM is accessed only while every
+// VP is outside WHP Run under the same exclusive gate as block DMA.
+struct ApicGpu {device:crate::virtio_gpu_mmio::GpuMmio,backend:crate::virtio_gpu::ScanoutBackend,accesses:u64,completions:u64}
+struct ApicInput {device:crate::virtio_input_mmio::InputMmio,backend:InputSource,notify:bool,next_poll:std::time::Instant,accesses:u64,completions:u64}
 type RamGate=std::sync::Arc<std::sync::RwLock<()>>;
-struct ApicState {software_tsc:bool,tsc_adjust:Vec<crate::tsc::Adjust>,dma_failure:Option<crate::kernel::DmaFailure>,started_aps:Vec<bool>,ram_gate:RamGate,dma_rendezvous:u64,disk:Option<ApicDisk>,os:bool,stop:bool,timer_window_active:bool,startup_routes:Vec<Option<std::sync::mpsc::Sender<StartupEvent>>>,injections:u64,timer_injections:u64,io_accesses:u64,platform:crate::platform::EarlyPlatform,pit:crate::platform::PitRouter,epoch:std::time::Instant,cpus:Vec<crate::lapic::LocalApic>,io:crate::ioapic::IoApic}
+struct ApicState {software_tsc:bool,tsc_adjust:Vec<crate::tsc::Adjust>,dma_failure:Option<crate::kernel::DmaFailure>,started_aps:Vec<bool>,ram_gate:RamGate,dma_rendezvous:u64,disk:Option<ApicDisk>,gpu:Option<ApicGpu>,input:Option<ApicInput>,os:bool,stop:bool,timer_window_active:bool,startup_routes:Vec<Option<std::sync::mpsc::Sender<StartupEvent>>>,injections:u64,timer_injections:u64,io_accesses:u64,platform:crate::platform::EarlyPlatform,pit:crate::platform::PitRouter,epoch:std::time::Instant,cpus:Vec<crate::lapic::LocalApic>,io:crate::ioapic::IoApic}
 impl std::ops::Deref for ApicState {type Target=[crate::lapic::LocalApic];fn deref(&self)->&Self::Target {&self.cpus}}
 impl std::ops::DerefMut for ApicState {fn deref_mut(&mut self)->&mut Self::Target {&mut self.cpus}}
 type ApicFabric=std::sync::Arc<std::sync::Mutex<ApicState>>;
@@ -203,6 +207,29 @@ extern "system" fn apic_memory(ctx:*mut c_void,access:*mut EmulatorMemory)->i32 
             // Preserve ACK deassertion before another CPU can complete more work.
             // Sampling only at the next run-loop tick can lose an edge on ISA GSI5.
             state.io.set_line(5,irq)?;return Ok(());
+        }
+        if (MMIO_GPU_BASE..MMIO_GPU_BASE+4096).contains(&a.gpa) {
+            if a.size!=4||end>MMIO_GPU_BASE+4096 {return Err("Invalid APIC GPU MMIO shape".into());}
+            let mut state=c.lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
+            let gpu=state.gpu.as_mut().ok_or("Unconfigured APIC GPU")?;let offset=a.gpa-MMIO_GPU_BASE;
+            if a.direction==0 {a.data[..4].copy_from_slice(&gpu.device.read(offset,a.size)?.to_le_bytes());}
+            else {
+                let readonly=[0,4,8,0xc,0x10,0x34,0x60,0xfc].contains(&offset)&&offset%4==0;
+                if !readonly {gpu.device.write(offset,a.size,u32::from_le_bytes(a.data[..4].try_into().unwrap()))?;}
+            }
+            gpu.accesses+=1;let irq=gpu.device.irq_asserted();state.io.set_line(7,irq)?;return Ok(());
+        }
+        if (MMIO_INPUT_BASE..MMIO_INPUT_BASE+4096).contains(&a.gpa) {
+            if ![1,2,4].contains(&a.size)||end>MMIO_INPUT_BASE+4096 {return Err("Invalid APIC input MMIO shape".into());}
+            let mut state=c.lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
+            let input=state.input.as_mut().ok_or("Unconfigured APIC input")?;let offset=a.gpa-MMIO_INPUT_BASE;
+            if a.direction==0 {a.data[..n].copy_from_slice(&input.device.read(offset,a.size)?.to_le_bytes()[..n]);}
+            else {
+                let mut word=[0u8;4];word[..n].copy_from_slice(&a.data[..n]);
+                input.device.write(offset,a.size,u32::from_le_bytes(word))?;
+                if offset==0x50 {input.notify=true;}
+            }
+            input.accesses+=1;let irq=input.device.irq_asserted();state.io.set_line(9,irq)?;return Ok(());
         }
         if (0xfec00000..0xfec00020).contains(&a.gpa) {
             if a.size!=4 {return Err("IOAPIC requires 32-bit MMIO".into());}
@@ -347,6 +374,31 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 }
                 fabric.dma_rendezvous+=1;
             }
+            let gpu_pending=fabric.gpu.as_ref().is_some_and(|gpu|gpu.device.work_pending());
+            let input_pending=if let Some(input)=&fabric.input {
+                (input.notify||input.backend.apic_needs_service()?)&&std::time::Instant::now()>=input.next_poll
+            } else {false};
+            if gpu_pending||input_pending {
+                // The exclusive RAM gate waits for every VP to leave WHP Run.
+                // No emulator callback writes guest RAM and no stale events are replayed.
+                let _exclusive=ctx.ram_gate.write().map_err(|_|"RAM rendezvous poisoned")?;
+                let ram=unsafe {std::slice::from_raw_parts_mut(ctx.ram,ctx.bytes)};
+                let mut memory=crate::guest_memory::GuestMemory::new(vec![crate::guest_memory::RamRegion{gpa:0,bytes:ram,writable:true}])?;
+                if gpu_pending {if let Some(gpu)=&mut fabric.gpu {
+                    gpu.device.sync_scanout(&mut gpu.backend)?;
+                    gpu.completions+=gpu.device.service(&mut memory,&mut gpu.backend,256)?.len() as u64;
+                }}
+                if input_pending {if let Some(input)=&mut fabric.input {
+                    input.notify=false;
+                    input.completions+=input.device.service(&mut memory,&mut input.backend,256)?.len() as u64;
+                    // A full or empty guest ring must not stall all VPs with
+                    // continuous exclusive RAM rendezvous while input waits.
+                    input.next_poll=std::time::Instant::now()+std::time::Duration::from_millis(2);
+                }}
+            }
+            let gpu_irq=fabric.gpu.as_ref().is_some_and(|gpu|gpu.device.irq_asserted());
+            let input_irq=fabric.input.as_ref().is_some_and(|input|input.device.irq_asserted());
+            fabric.io.set_line(7,gpu_irq)?;fabric.io.set_line(9,input_irq)?;
             let ApicState{cpus,io,platform,pit,epoch,disk,..}=&mut *fabric;
             platform.tick(epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64);
             platform.route_ioapic(io,cpus,pit,disk.as_ref().is_some_and(|d|d.device.irq_asserted()))?;io.service(cpus)?;
@@ -797,7 +849,7 @@ fn ap_halt_observation_fixture(stop_before_halt:bool)->Result<(),String> {
         Register::scalar(f.cr0),Register::scalar(f.cr3),Register::scalar(f.cr4),Register::scalar(f.efer),
         code,data,data,data,data,data,Register::table(cpu::GDT as u64,23),Register::table(cpu::IDT as u64,f.idt_limit),
         Register::scalar(cpu::ENTRY as u64),Register::scalar(cpu::STACK),Register::scalar(2),Register::scalar(0)])?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,gpu:None,input:None,os:true,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
     let ((result,ready),expired)=bounded(&partition,5000,||std::thread::scope(|scope| {
         let state=fabric.clone();
@@ -1009,7 +1061,7 @@ fn smp_cycle()->Result<u64,String> {
         Register::segment(0x9b),Register::segment(0x93),Register::segment(0x93),Register::segment(0x93),
         Register::scalar(0),Register::scalar(2),Register::table(0,0x3ff)])?;
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
-    let lapics=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
+    let lapics=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,gpu:None,input:None,os:false,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
     {let mut state=lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
         state.io.write(0,0)?;state.io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;}
     // Test-only device source: hold IOAPIC input 0 high before guest unmasks it.
@@ -1109,10 +1161,11 @@ fn trace_tsc_registers(handle:*mut c_void,cpu:u32,epoch:std::time::Instant,phase
     }
 }
 
-fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:(Option<crate::overlay::Overlay>,bool,Option<crate::kernel::DmaFailure>))->Result<(),String> {
-    let (backend,bridge_probe,dma_failure)=devices;
+struct ApicDevices {disk:Option<crate::overlay::Overlay>,bridge:bool,dma_failure:Option<crate::kernel::DmaFailure>,gpu:bool,input:bool,player:Option<std::sync::Arc<crate::player::Session>>,surface:Option<(usize,usize)>}
+fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:ApicDevices)->Result<(),String> {
+    let ApicDevices{disk:backend,bridge:bridge_probe,dma_failure,gpu,input,player,surface}=devices;
     let mut io=crate::ioapic::IoApic::new();io.write(0,0)?;io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,gpu:None,input:None,os:true,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
     let epoch=fabric.lock().map_err(|_|"LAPIC lock poisoned")?.epoch;
     for cpu in 0..partition.2 {trace_tsc_registers(partition.0,cpu,epoch,"created",partition.1);}
     fabric.lock().map_err(|_|"LAPIC lock poisoned")?.dma_failure=dma_failure;
@@ -1130,12 +1183,35 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         fabric.lock().map_err(|_|"LAPIC lock poisoned")?.disk=Some(ApicDisk{device,backend,accesses:0,completions:0});
     }
     if bridge_probe {fabric.lock().map_err(|_|"LAPIC lock poisoned")?.platform.bridge=Some(crate::bridge::Device::default());}
-    let mut emitted=0;let mut clock_observed=[false;3];let mut timer_window_observed=[false;2];
+    {
+        let mut state=fabric.lock().map_err(|_|"LAPIC lock poisoned")?;
+        if gpu {state.gpu=Some(ApicGpu{device:crate::virtio_gpu_mmio::GpuMmio::new(),backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}},accesses:0,completions:0});}
+        if input||player.is_some() {state.input=Some(ApicInput{device:crate::virtio_input_mmio::InputMmio::new(),backend:if let Some(session)=&player {InputSource::Player(session.clone())} else {InputSource::Script(crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script()))},notify:false,next_poll:std::time::Instant::now(),accesses:0,completions:0});}
+    }
+    let mut emitted=0;let mut clock_observed=[false;3];let mut timer_window_observed=[false;2];let mut last_frame=std::time::Instant::now();
     trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);trace.vcpu_run_requested_ms=trace.vm_ready_ms;
     let mut observe=|state:&mut ApicState|->Result<bool,String> {
+        if let Some(session)=&player {
+            if session.stopped() {return Err("Player window closed; guest stopped safely".into());}
+            if let Some((address,length))=surface {if last_frame.elapsed()>=std::time::Duration::from_millis(33) {
+                // The mapped framebuffer is guest-writable as well: stop every
+                // VP before borrowing it for the owned player snapshot.
+                let _exclusive=state.ram_gate.write().map_err(|_|"RAM rendezvous poisoned")?;
+                let pixels=unsafe {std::slice::from_raw_parts(address as *const u8,length)};
+                session.publish(pixels)?;last_frame=std::time::Instant::now();
+            }}
+            if state.platform.uart.can_receive() {if let Some(byte)=session.next_byte() {state.platform.uart.receive(byte)?;}}
+            while let Some(sc)=session.next_scancode() {state.platform.i8042.inject_scancode(sc);}
+            if let Some(bridge)=&mut state.platform.bridge {
+                while let Some(command)=session.next_command() {bridge.client.push_command(&command)?;}
+                if let Some(app)=bridge.client.app() {session.set_app(app)?;}
+            }
+        }
         let bytes=&state.platform.uart.output[emitted..];
         serial.write_all(bytes).map_err(|e|e.to_string())?;serial.flush().map_err(|e|e.to_string())?;
-        trace.observe_serial(bytes,start.elapsed().as_millis() as u64);emitted=state.platform.uart.output.len();
+        trace.observe_serial(bytes,start.elapsed().as_millis() as u64);
+        if let Some(input)=&mut state.input {input.backend.observe_probe_serial(bytes);}
+        emitted=state.platform.uart.output.len();
         // These snapshots are taken when the BSP observer sees the serial
         // marker, not when the kernel generated it. Compare stages within one
         // run; they do not measure a precise watchdog interval.
@@ -1204,7 +1280,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     if result.is_err() {
         // Capture endpoint state after all workers stopped. This can distinguish
         // pending IRQs from device/service inactivity but is not a timeline.
-        for pin in [3usize,5] {
+        for pin in [3usize,5,7,9] {
             let route=state.io.redirection_entry(pin).unwrap_or(0);let vector=route as u8;
             let lapics=state.cpus.iter().enumerate().map(|(i,c)|format!("{}:irr={} isr={} pending={:?}",i,c.edge_pending(vector),c.read(0x100+u32::from(vector/32)*16).unwrap_or(0)&(1<<u32::from(vector%32))!=0,c.pending())).collect::<Vec<_>>().join(";");
             eprintln!("NATIVE_DEVICE_IRQ_SNAPSHOT gsi={pin} route=0x{route:x} line_edge_owners_vector={:?} deliveries={} collisions={} cpus={lapics}",state.io.diagnostic_line(pin),state.io.delivery_count(pin).unwrap_or(0),state.io.edge_collisions(pin).unwrap_or(0));
@@ -1221,6 +1297,14 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     if let Some(disk)=&state.disk {
         if disk.completions==0||disk.accesses==0||state.io.delivery_count(5)?==0 {return Err("APIC disk checkpoint completed without real block work".into());}
         println!("NATIVE_APIC_DISK_OK completions={} mmio_accesses={} ioapic_gsi5_deliveries={} dma_rendezvous={}",disk.completions,disk.accesses,state.io.delivery_count(5)?,state.dma_rendezvous);
+    }
+    if let Some(gpu)=&state.gpu {
+        if gpu.accesses==0||gpu.completions==0||state.io.delivery_count(7)?==0 {return Err("APIC GPU checkpoint completed without GPU work and IRQ7".into());}
+        println!("NATIVE_APIC_GPU_OK accesses={} completions={} gsi7_deliveries={}",gpu.accesses,gpu.completions,state.io.delivery_count(7)?);
+    }
+    if let Some(input)=&state.input {
+        if input.accesses==0||input.completions==0||state.io.delivery_count(9)?==0 {return Err("APIC input checkpoint completed without input work and IRQ9".into());}
+        println!("NATIVE_APIC_INPUT_OK accesses={} completions={} gsi9_deliveries={}",input.accesses,input.completions,state.io.delivery_count(9)?);
     }
     eprintln!("NATIVE_PIT_DIAG generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} active_generated={} coalesced_active={} inactive_generated={} pulses={}",state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.generated_active,state.pit.coalesced_active,state.pit.generated_inactive,state.pit.pulses);
     println!("NATIVE_APIC_OS_PID1_OK cpus={} ram_bytes={} io_mmio={} injections={} lapic_timer_irqs={} pit_edges={}; not Android certification",partition.2,memory.bytes,state.io_accesses,state.injections,state.timer_injections,state.platform.pit0.edges);
@@ -1249,7 +1333,7 @@ fn priority_cycle()->Result<(),String> {
     f.ram[crate::cpu::IDT+0x400..crate::cpu::IDT+0x410].copy_from_slice(&gate);
     unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
     configure_fixture(&partition,&f)?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0)],io:crate::ioapic::IoApic::new()}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,gpu:None,input:None,os:false,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0)],io:crate::ioapic::IoApic::new()}));
     let ((reason,_),expired)=timer_pump(&partition,||bounded(&partition,5000,||run_index(partition.0 as usize,0,memory.address as usize,memory.bytes,fabric,None,None)))?;
     let mut evidence=[0u32;5];
     unsafe {std::ptr::copy_nonoverlapping(memory.address.cast::<u8>().add(0xa000).cast::<u32>(),evidence.as_mut_ptr(),5);}

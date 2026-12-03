@@ -116,7 +116,7 @@ fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
             let image=kernel::read_input(Path::new(&args[2]))?;
             let initrd=if args.len()>=6 {Some(kernel::read_input(Path::new(&args[5]))?)} else {None};
             let mut plan=kernel::KernelPlan::build(&image,initrd.as_deref(),&args[4],ram)?;
-            if apic_probe&&(command.starts_with("probe-android-")||live||surface.is_some()||bridge_apk.is_some()) {return Err("--apic-probe supports headless Linux only, not Android/APK/player".into());}
+            if apic_probe&&(command.starts_with("probe-android-")||bridge_apk.is_some()) {return Err("--apic-probe supports Linux diagnostics only, not Android/APK".into());}
             plan.dma_failure=dma_failure;plan.apic_probe=apic_probe;plan.cpu_count=cpu_count.unwrap_or(1);
             plan.renderer=renderer;
             plan.audio_probe=audio_probe;plan.audio_backend=audio_backend;plan.gpu_probe=gpu_probe;plan.input_probe=input_probe;

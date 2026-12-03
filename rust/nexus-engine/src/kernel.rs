@@ -164,8 +164,6 @@ impl KernelPlan {
         if self.renderer==Renderer::Hardware {return Err("Hardware renderer is not implemented; guest GPU acceleration is unavailable, use software".into());}
         if self.net_probe&&self.apic_probe {return Err("Net device probe requires the single-vCPU platform path, not the APIC profile".into());}
         if self.audio_probe&&self.apic_probe {return Err("Audio device probe requires the single-vCPU platform path, not the APIC profile".into());}
-        if self.gpu_probe&&self.apic_probe {return Err("GPU device probe requires the single-vCPU platform path, not the APIC profile".into());}
-        if self.input_probe&&self.apic_probe {return Err("Input device probe requires the single-vCPU platform path, not the APIC profile".into());}
         if self.audio_backend==AudioBackendKind::Real&&!self.audio_probe {return Err("Real audio backend requires the audio device probe (--audio-probe)".into());}
         for (i,r) in self.regions.iter().enumerate() {
             let end=r.address.checked_add(r.bytes.len()).ok_or("Kernel region overflow")?;
@@ -220,14 +218,14 @@ mod tests {
         p.apic_probe=true;p.cpu_count=2;
         assert!(p.validate_regions().is_err(),"audio_probe must be refused with APIC profile");
     }
-    #[test] fn gpu_probe_requires_single_vcpu_platform_path() {
+    #[test] fn gpu_and_scripted_input_are_valid_apic_probe_plans() {
         let mut p=KernelPlan::build(&contract_image(),None,"nexus",DEFAULT_RAM).unwrap();
         assert!(!p.gpu_probe);
         p=p.with_gpu_probe();
         assert!(p.gpu_probe);
         p.validate_regions().unwrap();
         p.apic_probe=true;p.cpu_count=2;
-        assert!(p.validate_regions().is_err(),"gpu_probe must be refused with APIC profile");
+        p.input_probe=true;assert!(p.validate_regions().is_ok());
     }
     #[test] fn real_audio_backend_requires_audio_probe() {
         let mut p=KernelPlan::build(&contract_image(),None,"nexus",DEFAULT_RAM).unwrap();

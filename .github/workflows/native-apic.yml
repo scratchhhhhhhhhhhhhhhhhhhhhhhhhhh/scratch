@@ -13,6 +13,10 @@ on:
         description: 'Diagnostic only: collect 1/2/4/6/8 CPU clocks; 6/8 stress and run never certify'
         type: boolean
         default: false
+      diagnostic_devices:
+        description: 'Diagnostic only: combined scripted-input device bring-up, not certification'
+        type: boolean
+        default: false
       diagnostic_noaux:
         description: 'Diagnostic only: disable probing the unimplemented legacy PS/2 AUX port; not certification'
         type: boolean
@@ -93,7 +97,14 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/build_native_engine.py',run_name='__main__')
+      - name: Scripted combined APIC device diagnostic (not live-input certification)
+        if: ${{ inputs.diagnostic_devices }}
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_apic_devices_diagnostic.py',run_name='__main__')
       - name: Real Linux APIC enumeration and PID1 clock checkpoint
+        if: ${{ !inputs.diagnostic_devices }}
         env:
           NEXUS_APIC_DIAGNOSTIC_NOAUX: ${{ inputs.diagnostic_noaux && '1' || '0' }}
           NEXUS_APIC_DIAGNOSTIC_CLOCK_MATRIX: ${{ inputs.diagnostic_clock_matrix && '1' || '0' }}
