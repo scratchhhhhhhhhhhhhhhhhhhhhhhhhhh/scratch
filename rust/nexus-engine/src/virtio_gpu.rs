@@ -1,16 +1,6 @@
-//! Minimal VirtIO GPU device (2D commands, virtio-gpu specification 1.0).
-//!
-//! This is the guest-facing GPU acceleration transport for the Nexus engine: the
-//! guest driver (DRM/Mesa HAL later) submits 2D commands on a command queue and
-//! the device rasterizes them into a scanout surface. It is a real acceleration
-//! transport -- commands execute on the device side -- and is distinct from the
-//! fixed software scanout in `crate::framebuffer`, which exists only for
-//! software-renderer boot and capture.
-//!
-//! Supported surface: a single 2D scanout surface (not a 3D context), one command
-//! queue and one resource-update queue. The command set covers what a minimal
-//! DRM/Mesa 2D path needs to present a frame: resource update, transfer to/from
-//! host, composite, fill, and scanout.
+//! GPU scanout backend and legacy synthetic smoke command format.
+//! Standard virtio-gpu 2D commands are implemented in `virtio_gpu_2d`.
+//! Neither interface implements 3D acceleration.
 use crate::{guest_memory::GuestMemory,virtqueue::{Chain,Descriptor,SplitQueue,MAX_TRANSFER}};
 
 /// VirtIO-MMIO device identity (same register map the engine uses for its other
@@ -27,7 +17,7 @@ pub const F_RESOURCE_ID_LIST:u64=1<<1;
 pub const F_CTRL_QUEUE:u64=1<<3;
 pub const F_RESOURCE_CUBE:u64=1<<4;
 /// Combined feature bits advertised by this device.
-pub const OFFERED:u64=F_VERSION_1|F_FORMAT_LIST|F_RESOURCE_ID_LIST|F_CTRL_QUEUE|F_RESOURCE_CUBE;
+pub const OFFERED:u64=F_VERSION_1;
 
 /// Guest-visible pixel formats (VirtIO-GPU 1.0, `VIRTIO_GPU_FORMAT_*`).
 pub const FORMAT_XRGB8888:u32=0x00000003;
@@ -56,7 +46,7 @@ impl Surface {
     /// Allocate a zeroed scanout surface, validating geometry, pitch and format.
     pub fn allocate(width:u32,height:u32,format:u32,pitch:u32)->Result<Self,String> {
         let bpp=4u32;
-        if width==0||height==0||pitch<width*bpp {return Err("Scanout surface has invalid geometry".into());}
+        if width==0||height==0||width.checked_mul(bpp).is_none_or(|min|pitch<min) {return Err("Scanout surface has invalid geometry".into());}
         if format!=FORMAT_XRGB8888&&format!=FORMAT_ARGB8888 {return Err(format!("Unsupported pixel format 0x{format:08x}"));}
         Ok(Self{width,height,format,pitch,data:vec![0;(pitch as usize).checked_mul(height as usize).ok_or("Scanout surface size overflow")?]})
     }
@@ -101,6 +91,15 @@ impl GpuBackend for ScanoutBackend {
         }
         Ok(())
     }
+}
+
+/// Copy a committed standard scanout to the separately mapped display.
+/// Caller must exclude guest framebuffer writes and presenter reads.
+pub fn copy_standard_scanout(surface:&Surface,output:&mut [u8])->Result<(),String> {
+    if surface.width as usize!=crate::framebuffer::WIDTH||surface.height as usize!=crate::framebuffer::HEIGHT
+        ||surface.pitch as usize!=crate::framebuffer::STRIDE||surface.data.len()!=crate::framebuffer::PIXEL_BYTES
+        ||output.len()<crate::framebuffer::PIXEL_BYTES {return Err("Incompatible standard GPU scanout surface".into());}
+    output[..crate::framebuffer::PIXEL_BYTES].copy_from_slice(&surface.data);Ok(())
 }
 
 /// Result of processing one command-queue request.
@@ -267,12 +266,7 @@ fn read_opcode(m:&GuestMemory<'_>,addr:u64)->Result<u32,String> {
 /// Process at most one command-queue request. Returns `Ok(None)` when the queue
 /// is empty. Completion status is 0 (success), 2 (unsupported), 1 (device error).
 ///
-/// The guest virtio-gpu DRM driver submits commands using the real virtio-gpu
-/// 1.0 protocol (32-byte header, status embedded in the last writable descriptor)
-/// which differs from the engine's minimal 24-byte-header + 1-byte-status model.
-/// To let the tolerant DRM driver complete its probe and reach the
-/// DRM_IOCTL_VERSION round trip, commands that don't match the engine's model are
-/// acknowledged with success instead of aborting the engine.
+/// This legacy synthetic smoke command format is not the standard GPU protocol.
 pub fn process_one(m:&mut GuestMemory<'_>,queue:&mut SplitQueue,backend:&mut dyn GpuBackend)->Result<Option<Completion>,String> {
     let Some(chain)=queue.peek(m)? else {return Ok(None);};
     let descriptors=&chain.descriptors;
@@ -286,14 +280,11 @@ pub fn process_one(m:&mut GuestMemory<'_>,queue:&mut SplitQueue,backend:&mut dyn
         // Engine's minimal model: execute supported 24-byte commands.
         match execute(m,&chain,backend) {
             Ok(written)=>(0u8,written,None),
-            Err(Failure::Unsupported)=>(0u8,1,Some(format!("GPU opcode 0x{opcode:x} unsupported"))),
+            Err(Failure::Unsupported)=>(2u8,1,Some(format!("GPU opcode 0x{opcode:x} unsupported"))),
             Err(Failure::Io(e))=>(1,1,Some(e)),
         }
     } else {
-        // Real virtio-gpu 1.0 (32-byte header) or other layout: acknowledge with
-        // success so the guest DRM driver can continue its probe.
-        eprintln!("Nexus native engine: GPU cmd opcode=0x{opcode:x} header_len={} acked success",header.length);
-        (0u8,1,None)
+        return Err("Unsupported legacy GPU command layout".into());
     };
     // Status byte location: the last byte of the last writable descriptor. This
     // covers both a dedicated 1-byte status descriptor and a status embedded at

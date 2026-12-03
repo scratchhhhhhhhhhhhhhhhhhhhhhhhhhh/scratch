@@ -29,7 +29,7 @@ impl Rect {
 struct Entry {addr:u64,len:usize}
 struct Resource {width:u32,height:u32,format:u32,pixels:Vec<u8>,backing:Vec<Entry>}
 #[derive(Default)]
-pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize}
+pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool}
 
 fn u32_at(b:&[u8],n:usize)->u32 {u32::from_le_bytes(b[n..n+4].try_into().unwrap())}
 fn u64_at(b:&[u8],n:usize)->u64 {u64::from_le_bytes(b[n..n+8].try_into().unwrap())}
@@ -38,6 +38,7 @@ fn put32(b:&mut [u8],n:usize,v:u32) {b[n..n+4].copy_from_slice(&v.to_le_bytes())
 
 impl Device {
     pub fn reset(&mut self) {*self=Self::default();}
+    pub fn take_frame_changed(&mut self)->bool {std::mem::take(&mut self.frame_changed)}
 
     // Commands are gathered before dispatch, supporting a header and SG list
     // split across any number of readable descriptors. Response capacity and
@@ -108,6 +109,11 @@ impl Device {
                 if id==0 {self.scanout=None;return ok();}
                 let res=self.resources.get(&id).ok_or(ERR_RESOURCE)?;
                 if !r.fits(res.width,res.height)||r.w>crate::framebuffer::WIDTH as u32||r.h>crate::framebuffer::HEIGHT as u32 {return Err(ERR_PARAMETER);}
+                if backend.scanout().width<r.w||backend.scanout().height<r.h {
+                    *backend.scanout_mut()=crate::virtio_gpu::Surface::allocate(
+                        crate::framebuffer::WIDTH as u32,crate::framebuffer::HEIGHT as u32,
+                        crate::virtio_gpu::FORMAT_XRGB8888,crate::framebuffer::STRIDE as u32).map_err(|_|ERR_OUT_OF_MEMORY)?;
+                }
                 self.scanout=Some((id,r));ok()
             }
             0x104=>{
@@ -128,6 +134,7 @@ impl Device {
                             }
                         }
                         backend.blit_to_scanout(x-scan.x,y-scan.y,end_x-x,end_y-y,&pixels).map_err(|_|ERR_UNSPEC)?;
+                        self.frame_changed=true;
                     }
                 }ok()
             }

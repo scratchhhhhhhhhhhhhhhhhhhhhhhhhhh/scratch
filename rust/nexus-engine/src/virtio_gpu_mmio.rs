@@ -1,12 +1,6 @@
-//! VirtIO-MMIO GPU register/service model; WHP adapter/IRQ wiring mirrors
-//! virtio_mmio.rs. Synchronous service with all guest CPUs/workers stopped; one
-//! command queue (0) and one resource-update queue (1).
-//!
-//! Minimal scanout contract: the guest driver writes the scanout geometry into
-//! the config space (0x100 width, 0x104 height, 0x108 format, 0x10c pitch) and
-//! then submits 2D commands on the command queue. Commands rasterize into the
-//! device's scanout surface; SCANOUT_2D marks a frame ready.
-use crate::{guest_memory::GuestMemory,virtio_gpu::{self,Completion,GpuBackend,OFFERED,FORMAT_XRGB8888},virtqueue::{SplitQueue,MAX_QUEUE}};
+//! VirtIO-MMIO GPU transport. Service requires all vCPUs/workers stopped.
+//! Queue 0 handles standard 2D control requests; cursor queue support is pending.
+use crate::{guest_memory::GuestMemory,virtio_gpu::{self,Completion,GpuBackend,OFFERED},virtqueue::{SplitQueue,MAX_QUEUE}};
 
 const ACK:u32=1;
 const DRIVER:u32=2;
@@ -15,30 +9,23 @@ const FEATURES_OK:u32=8;
 const NEEDS_RESET:u32=64;
 const FAILED:u32=128;
 
-/// Config-space offsets for the scanout geometry contract.
-const CFG_WIDTH:u64=0x100;
-const CFG_HEIGHT:u64=0x104;
-const CFG_FORMAT:u64=0x108;
-const CFG_PITCH:u64=0x10c;
-
 #[derive(Default)]
 struct QueueConfig {size:u16,ready:bool,desc:u64,avail:u64,used:u64,active:Option<SplitQueue>}
 
 pub struct GpuMmio {
     features_sel:u32,driver_sel:u32,driver_features:u64,invalid_feature_page:bool,
     queue_sel:u32,command:QueueConfig,res_update:QueueConfig,status:u32,interrupt:u32,pending:bool,
-    /// Scanout geometry written through the config space (0 when unset).
-    scanout_width:u32,scanout_height:u32,scanout_format:u32,scanout_pitch:u32,
+    standard:crate::virtio_gpu_2d::Device,
 }
 
 impl GpuMmio {
     pub fn new()->Self {Self{features_sel:0,driver_sel:0,driver_features:0,invalid_feature_page:false,
         queue_sel:0,command:QueueConfig::default(),res_update:QueueConfig::default(),status:0,interrupt:0,pending:false,
-        scanout_width:0,scanout_height:0,scanout_format:FORMAT_XRGB8888,scanout_pitch:0}}
+        standard:crate::virtio_gpu_2d::Device::default()}}
 
     pub fn irq_asserted(&self)->bool {self.interrupt!=0}
     pub fn work_pending(&self)->bool {self.pending}
-    pub fn scanout_configured(&self)->bool {self.scanout_width!=0&&self.scanout_height!=0}
+    pub fn take_frame_changed(&mut self)->bool {self.standard.take_frame_changed()}
 
     fn offered(&self)->u64 {OFFERED}
     fn queue(&self)->&QueueConfig {if self.queue_sel==0 {&self.command} else {&self.res_update}}
@@ -49,7 +36,7 @@ impl GpuMmio {
         Ok(match offset {
             0=>virtio_gpu::MAGIC,4=>virtio_gpu::VERSION,8=>virtio_gpu::DEVICE_ID,0xc=>virtio_gpu::VENDOR_ID,
             0x10=>if self.features_sel<2 {(self.offered()>>(self.features_sel*32)) as u32} else {0},
-            0x34=>u32::from(MAX_QUEUE), // two queues (command, resource-update) both bounded by MAX_QUEUE.
+            0x34=>if self.queue_sel<2 {u32::from(MAX_QUEUE)} else {0},
             0x44=>u32::from(self.queue().ready),0x48=>0,0x58=>0, // no readable-queue counts beyond selection.
             0x60=>self.interrupt,0x70=>self.status,0xfc=>0,
             // Shared-memory (SHM) region registers. The Linux virtio core probes
@@ -57,7 +44,8 @@ impl GpuMmio {
             // ones) signals "no shared memory", so the driver proceeds without
             // SHM buffers. This mirrors QEMU's virtio-mmio behavior.
             0xac=>0,0xb0=>0xffff_ffff,0xb4=>0xffff_ffff,0xb8=>0,0xbc=>0,
-            CFG_WIDTH=>self.scanout_width,CFG_HEIGHT=>self.scanout_height,CFG_FORMAT=>self.scanout_format,CFG_PITCH=>self.scanout_pitch,
+            0x100|0x104|0x10c=>0, // events_read, events_clear, num_capsets
+            0x108=>1, // one scanout
             _=>return Err(format!("Unsupported VirtIO-MMIO gpu read 0x{offset:x}")),
         })
     }
@@ -66,8 +54,7 @@ impl GpuMmio {
         if value==0 {
             self.features_sel=0;self.driver_sel=0;self.driver_features=0;self.invalid_feature_page=false;
             self.queue_sel=0;self.command=QueueConfig::default();self.res_update=QueueConfig::default();
-            self.status=0;self.interrupt=0;self.pending=false;
-            self.scanout_width=0;self.scanout_height=0;self.scanout_pitch=0;
+            self.status=0;self.interrupt=0;self.pending=false;self.standard.reset();
             return Ok(());
         }
         if self.status&(FAILED|NEEDS_RESET)!=0 {return Err("VirtIO device requires full reset".into());}
@@ -75,7 +62,7 @@ impl GpuMmio {
         if value&DRIVER!=0&&value&ACK==0 {return Err("DRIVER requires ACKNOWLEDGE".into());}
         if value&FEATURES_OK!=0 {
             if value&(ACK|DRIVER)!=(ACK|DRIVER) {return Err("FEATURES_OK requires DRIVER".into());}
-            if self.driver_features&1==0||self.driver_features&!self.offered()!=0||self.invalid_feature_page {
+            if self.driver_features&virtio_gpu::F_VERSION_1==0||self.driver_features&!self.offered()!=0||self.invalid_feature_page {
                 self.status=value&!(FEATURES_OK|DRIVER_OK);return Ok(());
             }
         }
@@ -98,8 +85,7 @@ impl GpuMmio {
             }
             0x30=>self.queue_sel=value,
             0x50=>{
-                if value!=0||!self.queue().ready||self.status&DRIVER_OK==0 {return Err("Notify for unavailable/not-started queue".into());}
-                if self.queue_sel>1 {return Err("Invalid queue selection".into());}
+                if value!=0||!self.command.ready||self.status&DRIVER_OK==0 {return Err("Unsupported or unavailable GPU queue notification".into());}
                 self.pending=true;
             }
             0x38|0x44|0x80|0x84|0x90|0x94|0xa0|0xa4=>{
@@ -119,15 +105,7 @@ impl GpuMmio {
                     }
                 }
             }
-            CFG_WIDTH|CFG_HEIGHT|CFG_FORMAT|CFG_PITCH=>{
-                if self.status&DRIVER_OK==0 {return Err("Scanout geometry requires DRIVER_OK".into());}
-                match offset {
-                    CFG_WIDTH=>self.scanout_width=value,
-                    CFG_HEIGHT=>self.scanout_height=value,
-                    CFG_FORMAT=>self.scanout_format=value,
-                    _=>self.scanout_pitch=value,
-                }
-            }
+            0x104=>{}, // events_clear (no asynchronous configuration events)
             // Shared-memory (SHM) region registers: accept and ignore. SHM_LEN
             // reads return -1 (no shared memory), so the driver never uses SHM
             // buffers; these writes are the virtio core's SHM probe.
@@ -148,7 +126,19 @@ impl GpuMmio {
             let queue=self.command.active.as_mut().ok_or("Missing active command queue")?;
             let mut done=Vec::new();
             for _ in 0..budget {
-                let Some(completion)=virtio_gpu::process_one(m,queue,backend)? else {break;};
+                let Some(chain)=queue.peek(m)? else {break;};
+                let first=chain.descriptors.first().ok_or("Empty GPU chain")?;
+                if first.writable||first.length<4 {return Err("GPU opcode unavailable".into());}
+                let mut opcode=[0u8;4];m.read(first.address,&mut opcode)?;
+                let opcode=u32::from_le_bytes(opcode);
+                let completion=if opcode<=virtio_gpu::CMD_SCANOUT2D && first.length==24 {
+                    // Legacy synthetic smoke only; Linux uses standard opcodes.
+                    virtio_gpu::process_one(m,queue,backend)?.ok_or("GPU chain vanished")?
+                } else {
+                    let written=self.standard.execute_chain(m,&chain,backend)?;
+                    queue.complete(m,chain.head,written)?;
+                    Completion{head:chain.head,status:0,written,notify:chain.notify,error:None}
+                };
                 if completion.notify {self.interrupt|=1;}
                 done.push(completion);
             }
@@ -159,20 +149,39 @@ impl GpuMmio {
         result
     }
 
-    /// Materialize the negotiated scanout surface on the backend from the
-    /// config-space geometry. Called by the WHP layer before service dispatch.
-    pub fn sync_scanout(&mut self,backend:&mut dyn GpuBackend)->Result<(),String> {
-        if !self.scanout_configured() {return Ok(());}
-        let needs_resize={
-            let s=backend.scanout();
-            s.width!=self.scanout_width||s.height!=self.scanout_height||s.format!=self.scanout_format||s.pitch!=self.scanout_pitch
-        };
-        if needs_resize {
-            let s=backend.scanout_mut();
-            *s=virtio_gpu::Surface::allocate(self.scanout_width,self.scanout_height,self.scanout_format,self.scanout_pitch)?;
-        }
-        Ok(())
-    }
+
 }
 
 impl Default for GpuMmio {fn default()->Self {Self::new()}}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{guest_memory::RamRegion,virtio_gpu::{ScanoutBackend,Surface,FORMAT_XRGB8888}};
+    #[test] fn standard_control_queue_display_info_and_capabilities() {
+        let mut ram=vec![0u8;0x8000];
+        // Split queue head 0: standard GET_DISPLAY_INFO -> writable response.
+        ram[0x100..0x108].copy_from_slice(&0x1000u64.to_le_bytes());
+        ram[0x108..0x10c].copy_from_slice(&24u32.to_le_bytes());
+        ram[0x10c..0x110].copy_from_slice(&[1,0,1,0]);
+        ram[0x110..0x118].copy_from_slice(&0x2000u64.to_le_bytes());
+        ram[0x118..0x11c].copy_from_slice(&408u32.to_le_bytes());
+        ram[0x11c..0x120].copy_from_slice(&[2,0,0,0]);
+        ram[0x202..0x204].copy_from_slice(&1u16.to_le_bytes());
+        ram[0x1000..0x1004].copy_from_slice(&0x100u32.to_le_bytes());
+        let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();
+        let mut d=GpuMmio::new();let mut backend=ScanoutBackend{surface:Surface::allocate(4,3,FORMAT_XRGB8888,16).unwrap()};
+        assert_eq!(d.read(0x10,4).unwrap(),0);assert_eq!(d.read(0x108,4).unwrap(),1);
+        for (offset,value) in [(0x70,1),(0x70,3),(0x24,1),(0x20,1),(0x70,11),(0x70,15),
+                               (0x30,0),(0x38,8),(0x80,0x100),(0x90,0x200),(0xa0,0x300),(0x44,1),
+                               (0x30,1),(0x50,0)] {d.write(offset,4,value).unwrap();}
+        let complete=d.service(&mut m,&mut backend,8).unwrap();assert_eq!(complete.len(),1);
+        assert_eq!(complete[0].written,408);assert!(d.irq_asserted());
+        let mut response=[0;408];m.read(0x2000,&mut response).unwrap();
+        assert_eq!(u32::from_le_bytes(response[..4].try_into().unwrap()),0x1101);
+        assert_eq!(u32::from_le_bytes(response[32..36].try_into().unwrap()),800);
+        assert!(!d.take_frame_changed());
+        d.write(0x64,4,1).unwrap();assert!(!d.irq_asserted());
+        d.write(0x70,4,0).unwrap();assert_eq!(d.read(0x70,4).unwrap(),0);
+    }
+}

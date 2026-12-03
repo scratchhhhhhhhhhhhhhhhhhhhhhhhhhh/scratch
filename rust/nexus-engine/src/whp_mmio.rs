@@ -285,8 +285,12 @@ impl LiveGpu {
             let ram=unsafe {std::slice::from_raw_parts_mut(self.context.ram,self.context.bytes)};
             let mut memory=crate::guest_memory::GuestMemory::new(vec![crate::guest_memory::RamRegion{gpa:0,bytes:ram,writable:true}])?;
             if let MmioDevice::Gpu(device)=&mut self.context.device {
-                device.sync_scanout(&mut self.backend)?;
                 device.service(&mut memory,&mut self.backend,256)?;
+                if device.take_frame_changed()&&!self.context.surface.is_null() {
+                    // The single VP is stopped during synchronous MMIO service.
+                    let output=unsafe {std::slice::from_raw_parts_mut(self.context.surface,crate::framebuffer::MAPPED_BYTES)};
+                    crate::virtio_gpu::copy_standard_scanout(&self.backend.surface,output)?;
+                }
             }
         }
         Ok(())
@@ -816,11 +820,9 @@ pub fn gpu_mmio_smoke()->Result<(),String> {
         };
         // Read device identity: device ID (8), version (4), vendor ID (0xc), queue num (0x34).
         for (index,offset) in [8,4,0xc,0x34].into_iter().enumerate() {load(&mut code,offset,4,0x1b000+index as u32*4);}
-        // Negotiate: ACK, DRIVER, features (F_FORMAT_LIST low = 1), FEATURES_OK, DRIVER_OK.
-        for (offset,value) in [(0x70,1),(0x70,3),(0x24,0),(0x20,1),(0x24,1),(0x20,1),(0x70,11),(0x70,15)] {write(&mut code,offset,value);}
+        // Negotiate: ACK, DRIVER, features (VERSION_1 only), FEATURES_OK, DRIVER_OK.
+        for (offset,value) in [(0x70,1),(0x70,3),(0x24,0),(0x20,0),(0x24,1),(0x20,1),(0x70,11),(0x70,15)] {write(&mut code,offset,value);}
         load(&mut code,0x70,4,0x1b010); // status after DRIVER_OK.
-        // Write scanout geometry through the config space: 8x8 XRGB8888, pitch 32.
-        for (offset,value) in [(0x100,8),(0x104,8),(0x108,3),(0x10c,32)] {write(&mut code,offset,value);}
         for (offset,dest) in [(0x100u32,0x1b020u32),(0x104,0x1b024),(0x108,0x1b028),(0x10c,0x1b02c)].into_iter() {load(&mut code,offset,4,dest);}
         // Command queue setup (sel=0) + notify.
         for (offset,value) in [(0x30,0),(0x38,8),(0x80,0x20000),(0x90,0x20100),(0xa0,0x20200),(0x44,1),(0x50,0)] {write(&mut code,offset,value);}
@@ -835,7 +837,7 @@ pub fn gpu_mmio_smoke()->Result<(),String> {
             configure_fixture(partition,&f)?;if long {set_registers(partition,&[0x10],&[Register::scalar(cpu::ALIAS)])?;}
             let emulator=Emulator::new()?;
             let mut ctx=MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:std::ptr::null_mut()};
-            let mut backend=crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}};
+            let mut backend=crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface::allocate(8,8,crate::virtio_gpu::FORMAT_XRGB8888,32)?};
             let mut serviced=0;let mut irq_seen=false;
             let (result,timed_out)=bounded(partition,5000,|| {
                 for _ in 0..128 {
@@ -849,7 +851,6 @@ pub fn gpu_mmio_smoke()->Result<(),String> {
                                 let ram=unsafe {std::slice::from_raw_parts_mut(ctx.ram,ctx.bytes)};
                                 let mut memory=crate::guest_memory::GuestMemory::new(vec![crate::guest_memory::RamRegion{gpa:0,bytes:ram,writable:true}])?;
                                 if let MmioDevice::Gpu(device)=&mut ctx.device {
-                                    device.sync_scanout(&mut backend)?;
                                     let done=device.service(&mut memory,&mut backend,8)?;
                                     serviced+=done.len();
                                 } else {return Err("GPU MMIO smoke context is not a gpu device".into());}
@@ -869,8 +870,8 @@ pub fn gpu_mmio_smoke()->Result<(),String> {
             for (n,expected) in [0x10u32,2,0x5358454e,256,15].into_iter().enumerate() {
                 let actual=u32::from_le_bytes(bytes[n*4..n*4+4].try_into().unwrap());if actual!=expected {return Err(format!("GPU MMIO register {n} mismatch 0x{actual:x}"));}
             }
-            // Verify scanout geometry readback (config registers at 0x1b020..0x1b02c).
-            for (n,expected) in [8u32,8,3,32].into_iter().enumerate() {
+            // Standard config: no events, one scanout and zero capsets.
+            for (n,expected) in [0u32,0,1,0].into_iter().enumerate() {
                 let actual=u32::from_le_bytes(bytes[(8+n)*4..(8+n)*4+4].try_into().unwrap());if actual!=expected {return Err(format!("GPU scanout geometry register {n} mismatch 0x{actual:x}"));}
             }
             // Verify interrupt was asserted and cleared by ACK.
