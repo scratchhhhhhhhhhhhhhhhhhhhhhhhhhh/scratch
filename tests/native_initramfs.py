@@ -100,20 +100,20 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     emit(b'\x48\x83\xec\x10\x45\x31\xf6')  # reserve timespec; r14d=fine delta seen
     def clock_sample():
         emit(b'\xb8\xe4\x00\x00\x00\xbf\x01\x00\x00\x00\x48\x89\xe6\x0f\x05\x85\xc0')
-        branch(b'\x0f\x85','fail')
+        branch(b'\x0f\x85','clock_syscall_fail' if expected_cpus is not None else 'fail')
         emit(b'\x48\x8b\x04\x24\x48\x69\xc0'+struct.pack('<I',1_000_000_000)+b'\x48\x03\x44\x24\x08')
     clock_sample()
     emit(b'\x49\x89\xc4\xbb\x00\x10\x00\x00')  # previous timestamp, 4096 samples
     label('clocksample')
     clock_sample()
-    emit(b'\x4c\x39\xe0');branch(b'\x0f\x82','fail')  # no backward clock
+    emit(b'\x4c\x39\xe0');branch(b'\x0f\x82','clock_backward_fail' if expected_cpus is not None else 'fail')  # no backward clock
     emit(b'\x49\x89\xc5\x4c\x29\xe0\x48\x85\xc0')
     branch(b'\x0f\x84','clocknext')  # equality allowed, but not for every sample
     emit(b'\x48\x3d'+struct.pack('<I',1_000_000));branch(b'\x0f\x83','clocknext')
     emit(b'\x41\xbe\x01\x00\x00\x00')  # observed positive delta below 1 ms
     label('clocknext')
     emit(b'\x4d\x89\xec\xff\xcb');branch(b'\x0f\x85','clocksample')
-    emit(b'\x45\x85\xf6');branch(b'\x0f\x84','fail')
+    emit(b'\x45\x85\xf6');branch(b'\x0f\x84','clock_resolution_fail' if expected_cpus is not None else 'fail')
     emit(b'\x48\x83\xc4\x10')
     clockmarker=b'NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\n'
     log('clockmarker',clockmarker)
@@ -609,6 +609,15 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x01\x00\x00\x00')  # mov edx,1
         emit(b'\x0f\x05')  # syscall
     emit(b'\x0f\x0b')  # visible PID1 failure, never a success marker
+    if expected_cpus is not None:
+        # Preserve which clock assertion failed before the deliberate PID1 trap.
+        # Do not weaken the monotonic or sub-millisecond requirements.
+        for name, message in [('clock_syscall_fail', b'NEXUS_CLOCK_SYSCALL_FAILED\n'),
+                              ('clock_backward_fail', b'NEXUS_CLOCK_WENT_BACKWARD\n'),
+                              ('clock_resolution_fail', b'NEXUS_CLOCK_NO_SUBMS_DELTA\n')]:
+            label(name)
+            log(name + '_message', message)
+            branch(b'\xe9', 'fail')
     if display:
         label('fbsourcefail')
         log('fbsourcemismatch', b'NEXUS_FB_SOURCE_MISMATCH\n')
@@ -714,6 +723,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('faildiag',b'F')]:
             label(name);emit(data)
     if expected_cpus is not None:
+        for name, message in [('clock_syscall_fail_message', b'NEXUS_CLOCK_SYSCALL_FAILED\n'),
+                              ('clock_backward_fail_message', b'NEXUS_CLOCK_WENT_BACKWARD\n'),
+                              ('clock_resolution_fail_message', b'NEXUS_CLOCK_NO_SUBMS_DELTA\n')]:
+            label(name);emit(message)
         label('currentcpu');emit(bytes(4))
         label('smpmarker');emit(smpmarker)
         for cpu in range(expected_cpus):

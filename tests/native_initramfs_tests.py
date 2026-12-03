@@ -63,6 +63,16 @@ class FixtureTests(unittest.TestCase):
         for count in (0,9,-1):
             with self.assertRaises(ValueError):init_elf(expected_cpus=count)
 
+    def test_smp_clock_failure_branches_have_distinct_diagnostics(self):
+        elf=init_elf(disk_write=True,filesystem=True,clean_unmount=False,expected_cpus=8,bridge=True)
+        for marker in (b'NEXUS_CLOCK_SYSCALL_FAILED\n',b'NEXUS_CLOCK_WENT_BACKWARD\n',b'NEXUS_CLOCK_NO_SUBMS_DELTA\n'):
+            self.assertEqual(elf.count(marker),1)
+            # Every handler writes its own marker and jumps to the failure trap.
+            ptr=struct.pack('<I',0x400000+elf.index(marker))
+            self.assertIn(b'\x48\xc7\xc6'+ptr,elf)
+        self.assertIn(b'NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\n',elf)
+        self.assertNotIn(b'NEXUS_CLOCK_NO_SUBMS_DELTA',init_elf())
+
     def test_private_bridge_fixture_is_separate_from_default_guest(self):
         default=unpack_archive(initramfs())
         bridge=unpack_archive(initramfs(bridge=True))
