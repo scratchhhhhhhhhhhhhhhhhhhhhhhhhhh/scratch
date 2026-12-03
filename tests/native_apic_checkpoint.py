@@ -17,7 +17,8 @@ for option in ('SMP','X86_LOCAL_APIC','X86_IO_APIC','X86_MPPARSE'):
 expected=Path('apic-kernel-artifact/SHA256SUMS.txt').read_text().split()[0]
 assert hashlib.sha256(kernel.read_bytes()).hexdigest()==expected
 cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr acpi=off pci=off nmi_watchdog=0 panic=-1 apic=verbose'
-if os.environ.get('NEXUS_APIC_DIAGNOSTIC_NOAUX') == '1':
+diagnostic_noaux = os.environ.get('NEXUS_APIC_DIAGNOSTIC_NOAUX') == '1'
+if diagnostic_noaux:
     cmd += ' i8042.noaux'
     print('::warning::DIAGNOSTIC ONLY: i8042.noaux; this run is not Phase 2 certification', flush=True)
 samples=[]
@@ -64,8 +65,8 @@ for index,(cpus,ram_mib) in enumerate(matrix):
             if 'MSR' in line or 'NEXUS_USERSPACE' in line:
                 print('::notice::APIC_MARKER='+line,flush=True)
     assert all(gated_checks.values()),checks
-if diagnostic_matrix:
-    Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'scope':'diagnostic clocks only; PIT coalescing not gated, not certification','samples':samples},indent=2))
+if diagnostic_matrix or diagnostic_noaux:
+    Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'scope':'diagnostic run only, not certification','samples':samples},indent=2))
     sys.exit(0)
 Path('apic-checkpoint.json').write_text(json.dumps({'verified':True,'scope':'1..8 selected CPUs, selected RAM, Linux APIC enumeration, per-CPU PID1 affinity migration and clocks; not Android','samples':samples},indent=2))
 
