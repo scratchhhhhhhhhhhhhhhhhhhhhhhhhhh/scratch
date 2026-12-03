@@ -124,6 +124,7 @@ fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
             plan.bridge_probe=bridge_probe||bridge_apk.is_some();plan.bridge_apk=bridge_apk;plan.bridge_home_check=bridge_home_check;
             plan.android_init_probe=command.starts_with("probe-android-");
             plan.android_observe=command=="probe-android-observe-create";
+            if live&&input_probe {return Err("--input-probe is scripted and cannot be combined with a live player".into());}
             if live&&surface.is_none() {return Err("--window currently requires an exclusive --framebuffer=NEW-file.ppm capture path".into());}
             let window=if live {Some(nexus_engine::player::Window::open()?)} else {None};
             plan.player=window.as_ref().map(|w|w.session.clone());

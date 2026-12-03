@@ -298,7 +298,21 @@ impl LiveGpu {
 /// writable buffers) and the status queue (device consumer: drains guest
 /// status buffers). Activated only when an input device is requested; the
 /// software boot path is unaffected.
-struct LiveInput {context:MmioContext,emulator:Emulator,backend:crate::virtio_input::ScriptedInputBackend}
+enum InputSource {Script(crate::virtio_input::ScriptedInputBackend),Player(std::sync::Arc<crate::player::Session>)}
+impl crate::virtio_input::InputBackend for InputSource {
+    fn next_event(&mut self)->Option<crate::virtio_input::InputEvent> {match self {
+        Self::Script(source)=>crate::virtio_input::InputBackend::next_event(source),
+        Self::Player(session)=>session.next_live_event(),
+    }}
+}
+impl InputSource {
+    fn observe_probe_serial(&mut self,bytes:&[u8]) {if let Self::Script(source)=self {source.observe_probe_serial(bytes);}}
+    fn needs_service(&self)->Result<bool,String> {match self {
+        Self::Script(_)=>Ok(true),
+        Self::Player(session)=>if session.live_failed() {Err("Player input queue overflow or poisoned lock".into())} else {Ok(session.live_pending())},
+    }}
+}
+struct LiveInput {context:MmioContext,emulator:Emulator,backend:InputSource}
 impl LiveInput {
     fn access(&mut self,exit:&ExitContext)->Result<(),String> {
         self.emulator.emulate(&mut self.context,exit,false)?;
@@ -311,11 +325,11 @@ impl LiveInput {
     }
 
     /// Service the input device without an MMIO exit. Called while the vCPU
-    /// is halted so the scripted backend can inject events into guest buffers
-    /// and assert IRQ9, waking the vCPU to deliver them. Always attempts to
-    /// service — the kernel may re-post buffers between calls without setting
-    /// the pending flag again.
+    /// is stopped. The scripted diagnostic retains its old polling behaviour;
+    /// the live player services its event queue only when input is pending.
+    /// Guest queue notifications still service status/buffer availability.
     fn service(&mut self)->Result<(),String> {
+        if !self.backend.needs_service()? {return Ok(());}
         let ram=unsafe {std::slice::from_raw_parts_mut(self.context.ram,self.context.bytes)};
         let mut memory=crate::guest_memory::GuestMemory::new(vec![crate::guest_memory::RamRegion{gpa:0,bytes:ram,writable:true}])?;
         if let MmioDevice::Input(device)=&mut self.context.device {device.service(&mut memory,&mut self.backend,256)?;}

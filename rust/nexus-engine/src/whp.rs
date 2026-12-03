@@ -685,9 +685,9 @@ mod windows {
                     device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
             }
             let mut input:Option<LiveInput>=None;
-            if plan.input_probe {
+            if plan.input_probe||plan.player.is_some() {
                 input=Some(LiveInput{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script())});
+                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:if let Some(session)=&plan.player {InputSource::Player(session.clone())} else {InputSource::Script(crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script()))}});
             }
             let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
                 device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
@@ -724,9 +724,9 @@ mod windows {
                     device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
             }
             let mut input:Option<LiveInput>=None;
-            if plan.input_probe {
+            if plan.input_probe||plan.player.is_some() {
                 input=Some(LiveInput{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script())});
+                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:if let Some(session)=&plan.player {InputSource::Player(session.clone())} else {InputSource::Script(crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script()))}});
             }
             let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
                 device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};

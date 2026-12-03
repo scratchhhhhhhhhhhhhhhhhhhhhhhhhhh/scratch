@@ -1,0 +1,128 @@
+"""Windows WHP diagnostic: real Win32 player messages -> virtio-input -> evdev.
+
+Synthetic window messages, not a physical keyboard/mouse or Android test.
+Guest PID1 independently compares every event and logs actual records.
+"""
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from native_live_input_initramfs import initramfs
+
+EVENTS = [
+    (1, 30, 1), (0, 0, 0), (1, 30, 2), (0, 0, 0),
+    (1, 30, 0), (0, 0, 0), (1, 30, 1), (0, 0, 0),
+    (2, 0, 10), (2, 1, -5), (0, 0, 0), (1, 272, 1), (0, 0, 0),
+    (2, 8, 1), (0, 0, 0), (1, 30, 0), (1, 272, 0), (0, 0, 0),
+]
+
+
+def main():
+    if sys.platform != 'win32':
+        raise RuntimeError('Windows WHP required')
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user.FindWindowW.restype = wintypes.HWND
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.SendMessageW.restype = ctypes.c_ssize_t
+    kernel = Path('kernel-artifact/bzImage').resolve()
+    digest = Path('kernel-artifact/SHA256SUMS.txt').read_text().split()[0]
+    if hashlib.sha256(kernel.read_bytes()).hexdigest() != digest:
+        raise RuntimeError('kernel digest mismatch')
+    rd = Path('live-input-initramfs.cpio')
+    rd.write_bytes(initramfs(Path('live-input-fixture/native-live-input-init').read_bytes()))
+    log = Path('live-input-serial.log')
+    out = Path('live-input-stdout.log')
+    err = Path('live-input-stderr.log')
+    report = {'verified': False, 'automated_window_messages': True, 'physical_input_tested': False,
+              'kernel_sha256': digest, 'initramfs_sha256': hashlib.sha256(rd.read_bytes()).hexdigest(),
+              'messages': []}
+    result_path = Path('live-input-checkpoint.json')
+    cmdline = ('earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic '
+               'nolapic acpi=off pci=off maxcpus=1 fbcon=map:1 panic=-1')
+    command = [str(Path('rust/nexus-engine/target/release/nexus-engine.exe').resolve()),
+               'boot-kernel', str(kernel), str(log.resolve()), cmdline, str(rd.resolve()),
+               '--framebuffer=live-input.ppm', '--ram-mib=256', '--window']
+    proc = None
+    def serial():
+        return log.read_text(errors='replace') if log.exists() else ''
+    def save():
+        result_path.write_text(json.dumps(report, indent=2), encoding='utf-8')
+    save()
+    with out.open('wb') as stdout, err.open('wb') as stderr:
+        try:
+            proc = subprocess.Popen(command, stdout=stdout, stderr=stderr)
+            deadline = time.monotonic() + 27
+            hwnd = None
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    raise RuntimeError('engine exited before guest opened evdev')
+                candidate = user.FindWindowW('NexusNativeScanout', None)
+                if candidate:
+                    pid = wintypes.DWORD()
+                    user.GetWindowThreadProcessId(candidate, ctypes.byref(pid))
+                    if pid.value == proc.pid:
+                        hwnd = candidate
+                if hwnd and 'NEXUS_LIVE_INPUT_OPEN_OK' in serial():
+                    break
+                time.sleep(0.02)
+            else:
+                raise TimeoutError('player or guest evdev open not reached')
+            # A quiet period after guest open: the guest blocks in read and no
+            # event should be generated without a window message.
+            time.sleep(0.4)
+            if 'NEXUS_LIVE_INPUT_EVENT' in serial():
+                raise AssertionError('unsolicited guest event before window input')
+            def send(name, msg, wparam, lparam):
+                report['messages'].append({'name': name, 'message': msg, 'wparam': wparam, 'lparam': lparam})
+                save()
+                user.SendMessageW(hwnd, msg, wparam, lparam)
+            def point(x, y): return (y << 16) | x
+            send('A down', 0x100, 0x41, 1 | (0x1e << 16))
+            send('A repeat', 0x100, 0x41, 1 | (0x1e << 16) | (1 << 30))
+            send('A up', 0x101, 0x41, 1 | (0x1e << 16) | (3 << 30))
+            send('A down held', 0x100, 0x41, 1 | (0x1e << 16))
+            send('mouse baseline', 0x200, 0, point(100, 100))
+            send('mouse move', 0x200, 0, point(110, 95))
+            send('left down held', 0x201, 1, point(110, 95))
+            send('wheel up', 0x20a, 120 << 16, point(110, 95))
+            send('focus lost', 0x0008, 0, 0)
+            proc.wait(timeout=40)
+            report['engine_exit'] = proc.returncode
+            text = serial()
+            report['serial_tail'] = text[-12000:]
+            records = [tuple(map(int, m.groups())) for m in re.finditer(
+                r'NEXUS_LIVE_INPUT_EVENT index=(\d+) type=(\d+) code=(\d+) value=(-?\d+)', text)]
+            report['guest_events'] = records
+            expected = [(i, *event) for i, event in enumerate(EVENTS)]
+            if proc.returncode != 0 or records != expected:
+                raise AssertionError(f'engine exit/events mismatch: {proc.returncode}, {records}')
+            if 'NEXUS_LIVE_INPUT_DEVICE name=Nexus Input id=0006:5358:454e:0001' not in text:
+                raise AssertionError('guest identity missing')
+            if 'NEXUS_LIVE_INPUT_EXACT_OK' not in text or 'NEXUS_USERSPACE_READY' not in text:
+                raise AssertionError('guest did not finish exact comparison and idle check')
+            report['verified'] = True
+            save()
+            print('WINDOW_TO_GUEST_INPUT=' + json.dumps(report), flush=True)
+        except BaseException as exc:
+            report['error'] = repr(exc)
+            report['serial_tail'] = serial()[-12000:]
+            save()
+            raise
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+if __name__ == '__main__':
+    main()

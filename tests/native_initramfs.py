@@ -580,14 +580,10 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d
         emit(b'\x0f\x05')  # syscall
-    # Guest-side full memory barrier BEFORE the READY write. The framebuffer
-    # surface GPA is direct-mapped RW host RAM (WHvMapGpaRange flags=3), so
-    # guest pixel writes are vCPU stores executed during WHvRunVirtualProcessor
-    # and are only drained at vCPU exit by the hypervisor. A host-side fence
-    # cannot drain the vCPU's store buffer, so the guest must execute mfence
-    # itself before the READY write syscall — that write is the IO-exit the
-    # host returns on, so this barrier guarantees all pixel stores are visible
-    # to the host before run_platform returns and the capture is read.
+    # Guest-side full memory barrier before READY. This is retained from the
+    # display diagnostic; its necessity and the cause of the older partial
+    # capture have not been established. READY is not an explicit frame/capture
+    # handshake, so the existing checkpoint does not prove that contract.
     emit(b'\x0f\xae\xf0')  # mfence (0F AE F0): drain vCPU store buffer
     if binder_ashmem:
         # READY via the fresh fd (r12d): after the binder/ashmem syscalls EBP

@@ -1,7 +1,9 @@
 """Real Linux virtio-input evdev device open and event round trip.
 Boots the test kernel with --input-probe, opens /dev/input/event0, reads
-8-byte input_event records, and verifies the virtio-input driver delivered
-EV_KEY, EV_REL, and EV_ABS event types. No X11, no libinput, no Android.
+24-byte x86-64 Linux input_event records, and verifies the virtio-input driver
+delivered EV_KEY, EV_REL, and EV_ABS event types. This scripted diagnostic does
+not verify event codes, values, ordering, focus loss, or the player input path.
+No X11, no libinput, no Android.
 """
 import hashlib
 import json

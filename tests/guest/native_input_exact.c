@@ -1,0 +1,110 @@
+/*
+ * Strict evdev reader for a future live-player integration checkpoint.
+ *
+ * Run in a 64-bit Linux guest after devtmpfs is mounted. This checks the
+ * observed event stream, not device capabilities or serial markers. Its
+ * expected sequence requires a player driver to send A down, mouse movement,
+ * left-button down and wheel, then lose focus while A and the button are
+ * held. It is not wired into CI and must not be reported as a guest pass until
+ * driven by the real player/virtio-input path.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+_Static_assert(sizeof(struct input_event) == 24, "requires the 64-bit Linux input_event ABI");
+struct expected_event { unsigned short type, code; int value; };
+static const struct expected_event expected[] = {
+    {EV_KEY, KEY_A, 1}, {EV_SYN, SYN_REPORT, 0},
+    {EV_KEY, KEY_A, 2}, {EV_SYN, SYN_REPORT, 0},
+    {EV_KEY, KEY_A, 0}, {EV_SYN, SYN_REPORT, 0},
+    {EV_KEY, KEY_A, 1}, {EV_SYN, SYN_REPORT, 0},
+    {EV_REL, REL_X, 10}, {EV_REL, REL_Y, -5}, {EV_SYN, SYN_REPORT, 0},
+    {EV_KEY, BTN_LEFT, 1}, {EV_SYN, SYN_REPORT, 0},
+    {EV_REL, REL_WHEEL, 1}, {EV_SYN, SYN_REPORT, 0},
+    {EV_KEY, KEY_A, 0}, {EV_KEY, BTN_LEFT, 0}, {EV_SYN, SYN_REPORT, 0},
+};
+
+static int read_record(int fd, struct input_event *event)
+{
+    ssize_t count;
+    do { count = read(fd, event, sizeof(*event)); } while (count < 0 && errno == EINTR);
+    if (count != (ssize_t)sizeof(*event)) {
+        fprintf(stderr, "evdev read: expected %zu bytes, got %zd%s%s\n", sizeof(*event), count,
+                count < 0 ? ": " : "", count < 0 ? strerror(errno) : "");
+        return -1;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int test_stream = 0;
+#ifdef NEXUS_INPUT_STREAM_TEST
+    /* Compiled only in the host parser test, never in the guest fixture. */
+    test_stream = argc == 3 && strcmp(argv[1], "--test-stream") == 0;
+#endif
+    if ((!test_stream && argc != 2) || (argc == 2 && argv[1][0] == '-')) {
+        fprintf(stderr, "usage: %s /dev/input/eventN\n", argv[0]);
+        return 2;
+    }
+    const char *path = argv[test_stream ? 2 : 1];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) { perror("open evdev"); return 1; }
+    if (!test_stream) {
+        char name[128] = {0};
+        struct input_id id = {0};
+        if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) < 0 ||
+            ioctl(fd, EVIOCGID, &id) < 0) {
+            perror("evdev identity");
+            close(fd);
+            return 1;
+        }
+        name[sizeof(name) - 1] = '\0';
+        if (strcmp(name, "Nexus Input") != 0 || id.bustype != BUS_VIRTUAL ||
+            id.vendor != 0x5358 || id.product != 0x454e || id.version != 1) {
+            fprintf(stderr, "wrong evdev device: name=%s id=%04x:%04x:%04x:%04x\n",
+                    name, id.bustype, id.vendor, id.product, id.version);
+            close(fd);
+            return 1;
+        }
+        printf("NEXUS_LIVE_INPUT_DEVICE name=%s id=%04x:%04x:%04x:%04x\n",
+               name, id.bustype, id.vendor, id.product, id.version);
+    }
+    /* The driver must wait for this after the open, not inject before it. */
+    puts("NEXUS_LIVE_INPUT_OPEN_OK");
+    fflush(stdout);
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+        struct input_event event;
+        if (read_record(fd, &event) < 0) { close(fd); return 1; }
+        printf("NEXUS_LIVE_INPUT_EVENT index=%zu type=%u code=%u value=%d\n",
+               i, event.type, event.code, event.value);
+        fflush(stdout);
+        if (event.type != expected[i].type || event.code != expected[i].code ||
+            event.value != expected[i].value) {
+            fprintf(stderr, "event %zu: got (%u,%u,%d), expected (%u,%u,%d)\n", i,
+                    event.type, event.code, event.value,
+                    expected[i].type, expected[i].code, expected[i].value);
+            close(fd);
+            return 1;
+        }
+    }
+    /* Detect extra guest events for a bounded interval, not host polling rate. */
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    int ready;
+    do { ready = poll(&pfd, 1, 300); } while (ready < 0 && errno == EINTR);
+    if (ready != 0) {
+        if (ready < 0) perror("poll evdev");
+        else fprintf(stderr, "unexpected evdev readiness after sequence: 0x%x\n", pfd.revents);
+        close(fd);
+        return 1;
+    }
+    close(fd);
+    puts("NEXUS_LIVE_INPUT_EXACT_OK");
+    return 0;
+}

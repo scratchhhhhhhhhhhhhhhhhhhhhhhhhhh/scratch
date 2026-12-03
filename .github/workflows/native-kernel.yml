@@ -8,6 +8,13 @@ on:
       - 'tests/native_initramfs_tests.py'
       - 'tests/native_display_checkpoint.py'
       - 'tests/native_gpu_checkpoint.py'
+      - 'tests/native_input_checkpoint.py'
+      - 'tests/native_live_input*'
+      - 'tests/test_native_input_exact_reader.py'
+      - 'tests/test_native_live_input_initramfs.py'
+      - 'tests/guest/**'
+      - 'rust/nexus-engine/src/player.rs'
+      - 'rust/nexus-engine/src/virtio_input*.rs'
       - 'rust/nexus-engine/src/framebuffer.rs'
       - 'rust/nexus-engine/src/kernel.rs'
       - 'rust/nexus-engine/src/uart.rs'
@@ -118,9 +125,24 @@ jobs:
         with:
           name: native-test-linux-kernel
           path: kernel-artifact/
+  live-input-fixture:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build static Linux PID1 and run host-only verifier tests
+        run: |
+          python3 tests/test_native_input_exact_reader.py
+          python3 tests/test_native_live_input_initramfs.py
+          mkdir -p live-input-fixture
+          cc -std=c11 -D_GNU_SOURCE -static -O2 -Wall -Wextra -Werror tests/guest/native_input_init.c -o live-input-fixture/native-live-input-init
+          sha256sum live-input-fixture/native-live-input-init > live-input-fixture/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-live-input-fixture
+          path: live-input-fixture/
   early-entry:
-    needs: kernel
-    if: ${{ always() && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
+    needs: [kernel, live-input-fixture]
+    if: ${{ always() && needs.live-input-fixture.result == 'success' && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
     runs-on: windows-2022
     timeout-minutes: 10
     steps:
@@ -131,6 +153,10 @@ jobs:
           path: kernel-artifact
           run-id: ${{ inputs.kernel_run || github.run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-live-input-fixture
+          path: live-input-fixture
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Check diagnostic fixture structure and read-only persistence oracle
         shell: python
@@ -165,6 +191,12 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/native_input_checkpoint.py',run_name='__main__')
+      - name: Verify player window messages reach exact guest evdev records
+        if: always()
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_live_input_checkpoint.py',run_name='__main__')
       - name: Verify guest fbdev writes against exact host framebuffer capture
         if: always()
         shell: python
@@ -321,6 +353,14 @@ jobs:
             gpu-initramfs.cpio
             gpu-serial*.log
             gpu-serial*.timing.json
+            live-input-checkpoint.json
+            live-input-serial.log
+            live-input-serial.log.timing.json
+            live-input-stdout.log
+            live-input-stderr.log
+            live-input-initramfs.cpio
+            live-input.ppm
+            live-input-fixture/SHA256SUMS.txt
             input-checkpoint.json
             input-diag.txt
             input-initramfs.cpio

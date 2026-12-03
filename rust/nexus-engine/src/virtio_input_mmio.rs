@@ -9,7 +9,7 @@
 //! bytes (string/bitmap/absinfo/devids) from the union at offset 0x108. This
 //! requires byte-level (1/2/4-byte) config access, unlike the GPU's aligned
 //! 32-bit scanout geometry.
-use crate::{guest_memory::GuestMemory,virtio_input::{self,Completion,InputBackend,OFFERED,KEY_A,KEY_F1,KEY_LEFTCTRL,service_events,service_status},virtqueue::{SplitQueue,MAX_QUEUE}};
+use crate::{guest_memory::GuestMemory,virtio_input::{self,Completion,InputBackend,OFFERED,service_events,service_status},virtqueue::{SplitQueue,MAX_QUEUE}};
 const MAX_QUEUE_INPUT:u16=MAX_QUEUE;
 
 const ACK:u32=1;
@@ -88,14 +88,15 @@ impl InputMmio {
             virtio_input::CFG_EV_BITS=>{
                 match subsel as u16 {
                     virtio_input::EV_KEY=>{
-                        // Set KEY_LEFTCTRL(0x1d), KEY_A(0x1e), KEY_F1(0x3a).
-                        let bits=[KEY_LEFTCTRL,KEY_A,KEY_F1];
-                        let size=8usize; // ceil(59/8)
-                        for &bit in &bits {
-                            if bit < size as u16*8 {
+                        // Advertise exactly the keyboard keys mapped by the
+                        // Win32 player plus its three mouse buttons.
+                        let size=35usize; // includes BTN_MIDDLE (274)
+                        for vk in 0..=255 {
+                            if let Some(bit)=crate::player::vk_to_linux(vk) {
                                 self.config_response[(bit/8) as usize]|=1u8<<(bit%8);
                             }
                         }
+                        for bit in [272u16,273,274] {self.config_response[(bit/8) as usize]|=1u8<<(bit%8);}
                         self.config_size=size as u8;
                     }
                     virtio_input::EV_REL=>{

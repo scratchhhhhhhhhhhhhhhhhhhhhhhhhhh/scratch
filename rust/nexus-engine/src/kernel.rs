@@ -131,7 +131,9 @@ impl KernelPlan {
         let params=&self.regions.iter().find(|r|r.address==BOOT_PARAMS).ok_or("Missing boot_params")?.bytes;
         if params.len()<0x23c {return Err("Truncated clock boot_params".into());}
         let cap=(u32_at(params,0x238) as usize).min(4096);
-        let mut result=format!("{text} tsc_early_khz={}",hz/1000).into_bytes();result.push(0);
+        let input_arg="virtio_mmio.device=4K@0xd0007000:9";
+        let add_input=self.player.is_some()&&!text.split_ascii_whitespace().any(|s|s==input_arg);
+        let mut result=format!("{text}{} tsc_early_khz={}",if add_input {format!(" {input_arg}")} else {String::new()},hz/1000).into_bytes();result.push(0);
         if result.len()>cap {return Err("TSC handoff exceeds kernel command-line capacity".into());}
         let end=CMDLINE.checked_add(result.len()).ok_or("Clock command overflow")?;
         if end>self.ram_bytes||self.regions.iter().any(|r|r.address!=CMDLINE&&r.address<end&&CMDLINE<r.address+r.bytes.len()) {return Err("Clock command overlaps another load region".into());}

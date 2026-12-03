@@ -3,7 +3,8 @@
 //! Volume/RAM cleaner/Install APK/Settings) with per-app keymaps. Button clicks
 //! and keymap translations push bridge commands that the engine drains and
 //! feeds to the guest agent over COM2.
-use std::collections::VecDeque;
+use std::collections::{BTreeSet,VecDeque};
+use crate::virtio_input::{InputEvent,EV_KEY,EV_REL,EV_SYN,SYN_REPORT,REL_X,REL_Y,REL_WHEEL};
 use std::sync::{atomic::{AtomicBool,AtomicI32,AtomicU64,AtomicUsize,Ordering},Arc,Mutex};
 
 /// A titlebar button. `label` is the short text drawn on the button; `command`
@@ -84,6 +85,57 @@ impl Keymaps {
     }
 }
 
+
+/// Input state is shared between the window thread and the stopped-vCPU device
+/// service. A complete event frame is queued atomically; overflow fails the VM
+/// rather than silently dropping a release and leaving a guest key stuck.
+#[derive(Debug,Default)]
+struct LiveInputState {events:VecDeque<InputEvent>,held:BTreeSet<u16>,pointer:Option<(i32,i32)>,failed:bool}
+impl LiveInputState {
+    fn frame(&mut self,events:&[InputEvent]) {
+        if events.is_empty() {return;}
+        if self.events.len()+events.len()+1>8192 {self.failed=true;return;}
+        self.events.extend(events.iter().copied());
+        self.events.push_back(InputEvent::new(EV_SYN,SYN_REPORT,0));
+    }
+    fn key(&mut self,code:u16,down:bool,repeat:bool) {
+        let was_held=self.held.contains(&code);
+        if down {
+            if was_held&&!repeat {return;}
+            self.held.insert(code);
+            self.frame(&[InputEvent::new(EV_KEY,code,if was_held {2} else {1})]);
+        } else if self.held.remove(&code) {
+            self.frame(&[InputEvent::new(EV_KEY,code,0)]);
+        }
+    }
+    fn motion(&mut self,x:i32,y:i32) {
+        if let Some((old_x,old_y))=self.pointer {
+            let dx=x-old_x;let dy=y-old_y;let mut events=Vec::new();
+            if dx!=0 {events.push(InputEvent::new(EV_REL,REL_X,dx as u32));}
+            if dy!=0 {events.push(InputEvent::new(EV_REL,REL_Y,dy as u32));}
+            self.frame(&events);
+        }
+        self.pointer=Some((x,y));
+    }
+    fn wheel(&mut self,steps:i32) {if steps!=0 {self.frame(&[InputEvent::new(EV_REL,REL_WHEEL,steps as u32)]);}}
+    fn release_all(&mut self) {
+        let events:Vec<_>=self.held.iter().map(|code|InputEvent::new(EV_KEY,*code,0)).collect();
+        self.frame(&events);self.held.clear();self.pointer=None;
+    }
+}
+/// Windows virtual key to Linux input-event key code. Unmapped keys are ignored.
+pub fn vk_to_linux(vk:u32)->Option<u16> {
+    const LETTERS:[u16;26]=[30,48,46,32,18,33,34,35,23,36,37,38,50,49,24,25,16,19,31,20,22,47,17,45,21,44];
+    if (0x41..=0x5a).contains(&vk) {return Some(LETTERS[(vk-0x41) as usize]);}
+    if (0x31..=0x39).contains(&vk) {return Some((vk-0x31+2) as u16);}
+    if (0x70..=0x79).contains(&vk) {return Some((vk-0x70+59) as u16);}
+    Some(match vk {0x30=>11,0x7a=>87,0x7b=>88,0x08=>14,0x09=>15,0x0d=>28,0x10|0xa0=>42,0xa1=>54,
+        0x11|0xa2=>29,0xa3=>97,0x12|0xa4=>56,0xa5=>100,0x1b=>1,0x20=>57,0x25=>105,0x26=>103,
+        0x27=>106,0x28=>108,0x2d=>110,0x2e=>111,0x24=>102,0x23=>107,0x21=>104,0x22=>109,
+        0x5b=>125,0x5c=>126,0xba=>39,0xbb=>13,0xbc=>51,0xbd=>12,0xbe=>52,0xbf=>53,
+        0xc0=>41,0xdb=>26,0xdc=>43,0xdd=>27,0xde=>40,_=>return None})
+}
+
 #[derive(Debug)]
 pub struct Session {
     pub stop:AtomicBool,
@@ -103,6 +155,7 @@ pub struct Session {
     /// Populated by the Win32 message loop from WM_KEYDOWN/WM_KEYUP events.
     /// The engine drains these in its run loop and feeds them to the i8042.
     scancodes:Mutex<VecDeque<u8>>,
+    live_input:Mutex<LiveInputState>,
     /// Fullscreen state (toggles window chrome).
     pub fullscreen:AtomicBool,
     /// Volume level: -1 = muted, 0..100 = percent.
@@ -123,6 +176,7 @@ impl Default for Session {
             current_app:Mutex::new(None),
             keymaps:Mutex::new(Keymaps::new()),
             scancodes:Mutex::new(VecDeque::new()),
+            live_input:Mutex::new(LiveInputState::default()),
             fullscreen:AtomicBool::new(false),
             volume:AtomicI32::new(50),
             keymap_selector:AtomicUsize::new(0),
@@ -157,6 +211,13 @@ impl Session {
     }
     /// Pop the next scan code, or `None` if empty.
     pub fn next_scancode(&self)->Option<u8> {self.scancodes.lock().ok()?.pop_front()}
+    pub fn live_key(&self,code:u16,down:bool,repeat:bool) {if let Ok(mut s)=self.live_input.lock() {s.key(code,down,repeat);}}
+    pub fn live_motion(&self,x:i32,y:i32) {if let Ok(mut s)=self.live_input.lock() {s.motion(x,y);}}
+    pub fn live_wheel(&self,steps:i32) {if let Ok(mut s)=self.live_input.lock() {s.wheel(steps);}}
+    pub fn live_release_all(&self) {if let Ok(mut s)=self.live_input.lock() {s.release_all();}}
+    pub fn next_live_event(&self)->Option<InputEvent> {self.live_input.lock().ok()?.events.pop_front()}
+    pub fn live_pending(&self)->bool {self.live_input.lock().map_or(true,|s|!s.events.is_empty()||s.failed)}
+    pub fn live_failed(&self)->bool {self.live_input.lock().map_or(true,|s|s.failed)}
 
     /// Push a bridge command line (e.g. "NEXUS 1 BACK") to the outbound queue.
     /// The engine drains these via `next_command()` and feeds them to the bridge.
@@ -329,19 +390,27 @@ mod native {
                 }
             }
         }
-        // WM_KEYDOWN: inject PS/2 scan code + translate via active app's keymap.
-        if m==0x100 {
+        // Native player input goes exclusively to virtio-input, avoiding a
+        // duplicate PS/2 event stream. Queue each message as one SYN frame.
+        if matches!(m,0x100|0x101|0x104|0x105) {
+            let down=m==0x100||m==0x104;
             let vk=w as u32;
-            // Inject the PS/2 scan code (press event, set 1).
-            if let Some(sc)=shared_vk_to_scancode(vk) {shared_push_scancode(sc);}
-            // Also translate to a bridge command for the active app.
-            if let Some(cmd)=shared_translate_key(vk) {shared_push(&cmd);}
+            if let Some(code)=crate::player::vk_to_linux(vk) {
+                shared_live_key(code,down,down&&(l&(1isize<<30)!=0));
+            }
+            if down {if let Some(cmd)=shared_translate_key(vk) {shared_push(&cmd);}}
+            return 0;
         }
-        // WM_KEYUP: inject the release scan code (with 0x80 modifier).
-        if m==0x101 {
-            let vk=w as u32;
-            if let Some(sc)=shared_vk_to_scancode(vk) {shared_push_scancode(sc|0x80);}
+        if m==0x200 {shared_live_motion((l as i16) as i32,((l>>16) as i16) as i32);return 0;}
+        let button=match m {0x201|0x202=>Some(272),0x204|0x205=>Some(273),0x207|0x208=>Some(274),_=>None};
+        if let Some(code)=button {
+            // Titlebar commands are consumed locally, never sent as guest clicks.
+            let y=((l>>16) as i16) as i32;
+            if y>=TITLEBAR_HEIGHT||matches!(m,0x202|0x205|0x208) {shared_live_key(code,m==0x201||m==0x204||m==0x207,false);}
+            return 0;
         }
+        if m==0x20a {shared_live_wheel(((w>>16) as i16 as i32)/120);return 0;}
+        if m==0x0008||(m==0x0006&&(w&0xffff)==0) {shared_live_release_all();}
         DefWindowProcW(h,m,w,l)
     }
     // Thread-safe helpers that the proc uses. The Session is shared via a
@@ -350,8 +419,10 @@ mod native {
     static SESSION:std::sync::Mutex<Option<Arc<Session>>>=std::sync::Mutex::new(None);
     fn shared_push(cmd:&str) {if let Ok(guard)=SESSION.lock() {if let Some(s)=&*guard {let _=s.push_command(cmd);}}}
     fn shared_translate_key(vk:u32)->Option<String> {SESSION.lock().ok()?.as_ref().and_then(|s|s.translate_key(vk))}
-    fn shared_push_scancode(code:u8) {if let Ok(guard)=SESSION.lock() {if let Some(s)=&*guard {let _=s.push_scancode(code);}}}
-    fn shared_vk_to_scancode(vk:u32)->Option<u8> {crate::player::vk_to_scancode(vk)}
+    fn shared_live_key(code:u16,down:bool,repeat:bool) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_key(code,down,repeat);}}}
+    fn shared_live_motion(x:i32,y:i32) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_motion(x,y);}}}
+    fn shared_live_wheel(steps:i32) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_wheel(steps);}}}
+    fn shared_live_release_all() {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_release_all();}}}
 
     fn shared_toggle_fullscreen(h:Handle)->bool {
         if let Ok(guard)=SESSION.lock() {if let Some(s)=&*guard {let fs=s.toggle_fullscreen();unsafe {if fs {SetWindowLongW(h,GWL_STYLE,GetWindowLongW(h,GWL_STYLE)&!(WS_CAPTION as i32|WS_THICKFRAME as i32));SetWindowPos(h,std::ptr::null_mut(),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);}else{SetWindowLongW(h,GWL_STYLE,GetWindowLongW(h,GWL_STYLE)|(WS_CAPTION as i32|WS_THICKFRAME as i32));SetWindowPos(h,std::ptr::null_mut(),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);}}return fs;}}false
@@ -430,6 +501,23 @@ mod native {
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn live_input_frames_repeat_and_focus_releases() {
+        let s=Session::default();
+        assert_eq!(vk_to_linux(0x41),Some(30));assert_eq!(vk_to_linux(0xff),None);
+        assert!(!s.live_pending());s.live_key(30,true,false);s.live_key(30,true,true);
+        s.live_motion(50,60);s.live_motion(60,55);s.live_key(272,true,false);s.live_wheel(1);s.live_release_all();
+        let expected=[(EV_KEY,30,1),(EV_SYN,0,0),(EV_KEY,30,2),(EV_SYN,0,0),
+            (EV_REL,REL_X,10),(EV_REL,REL_Y,(-5i32) as u32),(EV_SYN,0,0),
+            (EV_KEY,272,1),(EV_SYN,0,0),(EV_REL,REL_WHEEL,1),(EV_SYN,0,0),
+            (EV_KEY,30,0),(EV_KEY,272,0),(EV_SYN,0,0)];
+        for (kind,code,value) in expected {assert_eq!(s.next_live_event(),Some(InputEvent::new(kind,code,value)));}
+        assert!(!s.live_pending());s.live_release_all();assert_eq!(s.next_live_event(),None);
+    }
+    #[test] fn live_input_overflow_is_fatal_not_a_silent_lost_release() {
+        let s=Session::default();s.live_key(30,true,false);
+        for _ in 0..5000 {s.live_key(30,true,true);}
+        assert!(s.live_failed());
+    }
     #[test] fn aspect_and_minimize() {assert_eq!(viewport(1000,600),(100,0,800,600));assert_eq!(viewport(800,800),(0,100,800,600));assert_eq!(viewport(0,5),(0,0,0,0));assert_eq!(viewport(i32::MAX,i32::MAX).2,i32::MAX);}
     #[test] fn console_input_is_bounded_ordered_and_text_only() {
         let s=Session::default();assert!(s.type_byte(0xff).is_err());
