@@ -48,7 +48,7 @@ on:
         required: false
         type: string
       evidence_kind:
-        description: 'Evidence artifact type: input (default), qt-input, apic, apic-baseline, apic-clocks, apic-last-clocks, apic-clean-clocks or apic-matrix-brief'
+        description: 'Evidence artifact type: input (default), qt-input, apic, apic-block, apic-baseline, apic-clocks, apic-last-clocks, apic-clean-clocks or apic-matrix-brief'
         required: false
         type: string
 permissions:
@@ -113,6 +113,16 @@ jobs:
               encoded=base64.b64encode(data).decode()
               for index in range(0,len(encoded),3000):
                   print(f'::notice::apic-baseline-summary.json part={index//3000:04d} data={encoded[index:index+3000]}')
+              raise SystemExit(0)
+          if os.environ.get('EVIDENCE_KIND') == 'apic-block':
+              source=list(Path('evidence').rglob('apic-block-checkpoint.json'))
+              if len(source)!=1: raise RuntimeError('missing APIC block checkpoint')
+              sample=json.loads(source[0].read_text())['samples'][-1]
+              result={'checks':sample['checks'], 'stdout':sample['stdout'],
+                      'stderr_tail':sample['stderr'][-7000:], 'serial_tail':sample['serial_tail'][-7000:]}
+              encoded=base64.b64encode(json.dumps(result).encode()).decode()
+              for index in range(0,len(encoded),3000):
+                  print(f'::notice::apic-block-summary.json part={index//3000:04d} data={encoded[index:index+3000]}')
               raise SystemExit(0)
           if os.environ.get('EVIDENCE_KIND') == 'apic':
               source=list(Path('evidence').rglob('apic-ext4-unclean-checkpoint.json'))
