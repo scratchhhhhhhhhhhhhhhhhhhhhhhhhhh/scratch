@@ -48,7 +48,7 @@ on:
         required: false
         type: string
       evidence_kind:
-        description: 'Evidence artifact type: input (default), qt-input, apic, apic-baseline, apic-clocks or apic-clean-clocks'
+        description: 'Evidence artifact type: input (default), qt-input, apic, apic-baseline, apic-clocks, apic-last-clocks or apic-clean-clocks'
         required: false
         type: string
 permissions:
@@ -72,12 +72,13 @@ jobs:
         run: |
           import base64, json, os
           from pathlib import Path
-          if os.environ.get('EVIDENCE_KIND') in ('apic-clocks','apic-clean-clocks'):
+          if os.environ.get('EVIDENCE_KIND') in ('apic-clocks','apic-last-clocks','apic-clean-clocks'):
               name='apic-ext4-clean-checkpoint.json' if os.environ.get('EVIDENCE_KIND') == 'apic-clean-clocks' else 'apic-checkpoint.json'
               source=list(Path('evidence').rglob(name))
               if len(source)!=1: raise RuntimeError('missing APIC baseline checkpoint')
               samples=json.loads(source[0].read_text())['samples']
               result=[]
+              if os.environ.get('EVIDENCE_KIND') == 'apic-last-clocks': samples=samples[-1:]
               for sample in samples:
                   lines=sample['stderr'].splitlines()+sample['serial_tail'].splitlines()
                   result.append({'sample':sample['sample'],'cpus':sample['cpus'],'returncode':sample.get('returncode'),
