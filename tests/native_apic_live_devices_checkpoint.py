@@ -25,7 +25,7 @@ def main():
         raise RuntimeError('Windows WHP required')
     root = Path('apic-kernel-artifact')
     config = (root/'kernel.config').read_text()
-    for option in ('SMP', 'VIRTIO_BLK', 'VIRTIO_INPUT', 'INPUT_EVDEV', 'DRM_VIRTIO_GPU',
+    for option in ('SMP', 'X86_IOPL_IOPERM', 'PROC_FS', 'VIRTIO_BLK', 'VIRTIO_INPUT', 'INPUT_EVDEV', 'DRM_VIRTIO_GPU',
                    'EXT4_FS', 'FB_SIMPLE', 'ANDROID_BINDER_IPC', 'ASHMEM'):
         if f'CONFIG_{option}=y' not in config:
             raise RuntimeError(f'missing kernel option {option}')
