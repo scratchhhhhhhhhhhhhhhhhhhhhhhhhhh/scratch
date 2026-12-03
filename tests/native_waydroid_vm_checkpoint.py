@@ -72,7 +72,7 @@ def main():
         raise RuntimeError('Partition mount checkpoint failed')
     if not results[1]['checks']['android_second_stage']:
         raise RuntimeError('Android second-stage init not observed; not a boot success')
-    print('::notice::Android second-stage marker observed only; SurfaceFlinger and Home unverified')
+    raise RuntimeError('Android second-stage marker observed only; experimental observe is not a successful boot or Home certification')
 
 
 if __name__=='__main__':

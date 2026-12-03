@@ -108,3 +108,17 @@ mod tests {
         assert!(t.json().contains("\"renderer\":\"software\""));
     }
 }
+
+/// Per-vCPU APIC execution bound. The outer VM deadline remains authoritative.
+pub fn apic_run_deadline_seconds(os:bool,android:bool)->u64 {
+    if !os {5} else if android {180} else {30}
+}
+#[cfg(test)]
+mod apic_deadline_tests {
+    #[test] fn deadlines_are_scoped_to_android_os() {
+        assert_eq!(super::apic_run_deadline_seconds(false,false),5);
+        assert_eq!(super::apic_run_deadline_seconds(false,true),5);
+        assert_eq!(super::apic_run_deadline_seconds(true,false),30);
+        assert_eq!(super::apic_run_deadline_seconds(true,true),180);
+    }
+}

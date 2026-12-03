@@ -319,7 +319,7 @@ fn inject_dma_fault(failure:crate::kernel::DmaFailure,index:u32,count:u32,starte
     }
 }
 type ApicObserver<'a>=Option<&'a mut dyn FnMut(&mut ApicState)->Result<bool,String>>;
-fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut observe:ApicObserver<'_>,reset:Option<&std::sync::mpsc::Receiver<StartupEvent>>)->Result<(u32,u64),String> {
+fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut observe:ApicObserver<'_>,reset:Option<&std::sync::mpsc::Receiver<StartupEvent>>,android:bool)->Result<(u32,u64),String> {
     let callbacks=Box::new(EmulatorCallbacks{size:std::mem::size_of::<EmulatorCallbacks>() as u32,reserved:0,io:apic_io,memory:apic_memory,get:apic_get,set:apic_set,translate:apic_translate});
     let mut emulator=std::ptr::null_mut();
     unsafe {check(WHvEmulatorCreateEmulator(&*callbacks,&mut emulator),"APIC create emulator")?;}
@@ -329,7 +329,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
     let mut ctx=ApicContext{ram_gate,timer_clock:std::time::Instant::now(),partition:handle as *mut c_void,index,ram:ram as *mut u8,bytes,icr_high:0,power_msr:crate::power_msr::PowerMsrs::default(),lapics,error:None};
     let os=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.os;
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
-    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(if os {180} else {5});
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(crate::timing::apic_run_deadline_seconds(os,android));
     let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;let mut timer_samples=0u32;let mut block_window_samples=0u32;let mut window=ApicWindow{partition:ctx.partition,index,armed:0,supported:true};
     for _ in 0..500000 {
         if let Some(rx)=reset {
@@ -876,7 +876,7 @@ fn ap_halt_observation_fixture(stop_before_halt:bool)->Result<(),String> {
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
     let ((result,ready),expired)=bounded(&partition,5000,||std::thread::scope(|scope| {
         let state=fabric.clone();
-        let vp=scope.spawn(move ||run_index(handle,1,ram,bytes,state,None,None));
+        let vp=scope.spawn(move ||run_index(handle,1,ram,bytes,state,None,None,false));
         let ready=unsafe {&*((ram+cpu::DATA) as *const AtomicU32)};
         let release=unsafe {&*((ram+cpu::DATA+4) as *const AtomicU32)};
         let deadline=std::time::Instant::now()+std::time::Duration::from_secs(3);
@@ -1095,8 +1095,8 @@ fn smp_cycle()->Result<u64,String> {
         let (tx,rx)=std::sync::mpsc::channel();
         {let mut state=lapics.lock().map_err(|_|"LAPIC lock poisoned")?;state.startup_routes=vec![None,Some(tx)];state.started_aps=vec![false;2];}
         let ap_lapics=lapics.clone();
-        let ap=scope.spawn(move ||ap_worker(handle,1,ram,bytes,rx,ap_lapics));
-        let bsp=run_index(handle,0,ram,bytes,lapics.clone(),None,None);
+        let ap=scope.spawn(move ||ap_worker(handle,1,ram,bytes,rx,ap_lapics,false));
+        let bsp=run_index(handle,0,ram,bytes,lapics.clone(),None,None,false);
         lapics.lock().map_err(|_|"LAPIC lock poisoned")?.stop=true;
         let ap_halts=ap.join().map_err(|_|"AP run thread panicked")??;
         Ok((bsp?.0,8,ap_halts))
@@ -1289,14 +1289,14 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
             let live=live.clone();
             workers.push(scope.spawn(move || {
                 live.fetch_add(1,std::sync::atomic::Ordering::SeqCst);let _count=WorkerCount(live);
-                let result=ap_worker(handle,index,ram,bytes,rx,state.clone()).map(|_|());
+                let result=ap_worker(handle,index,ram,bytes,rx,state.clone(),android_init).map(|_|());
                 if result.is_err() {if let Ok(mut state)=state.lock() {state.stop=true;}}
                 result
             }));
         }
         {let mut state=fabric.lock().map_err(|_|"LAPIC lock poisoned")?;
             state.startup_routes=routes;state.started_aps=vec![false;partition.2 as usize];}
-        let bsp=run_index(handle,0,ram,bytes,fabric.clone(),Some(&mut observe),None);
+        let bsp=run_index(handle,0,ram,bytes,fabric.clone(),Some(&mut observe),None,android_init);
         fabric.lock().map_err(|_|"LAPIC lock poisoned")?.stop=true;
         for worker in workers {worker.join().map_err(|_|"Linux AP worker panicked")??;}
         bsp
@@ -1373,14 +1373,14 @@ fn priority_cycle()->Result<(),String> {
     unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
     configure_fixture(&partition,&f)?;
     let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,gpu:None,input:None,os:false,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0)],io:crate::ioapic::IoApic::new()}));
-    let ((reason,_),expired)=timer_pump(&partition,||bounded(&partition,5000,||run_index(partition.0 as usize,0,memory.address as usize,memory.bytes,fabric,None,None)))?;
+    let ((reason,_),expired)=timer_pump(&partition,||bounded(&partition,5000,||run_index(partition.0 as usize,0,memory.address as usize,memory.bytes,fabric,None,None,false)))?;
     let mut evidence=[0u32;5];
     unsafe {std::ptr::copy_nonoverlapping(memory.address.cast::<u8>().add(0xa000).cast::<u32>(),evidence.as_mut_ptr(),5);}
     if expired||reason!=8||evidence!=[1,0x47,1,0,5] {return Err(format!("CR8/TPR deferred IPI failed: reason={reason} expired={expired} evidence={evidence:x?}"));}
     println!("NATIVE_CR8_TPR_OK masked_irr=1 premature_delivery=0 delivered_after_lower=1 tpr_read=47 cr8_read=5");Ok(())
 }
 
-fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Receiver<StartupEvent>,state:ApicFabric)->Result<u64,String> {
+fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Receiver<StartupEvent>,state:ApicFabric,android:bool)->Result<u64,String> {
     let mut initialized=false;let mut reset_pending=false;let mut waits=0;
     loop {
         if state.lock().map_err(|_|"LAPIC lock poisoned")?.stop {return Ok(waits);}
@@ -1433,7 +1433,7 @@ fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Re
                 let names=[0x13,0x10];let values=[cs,Register::scalar(0)];
                 unsafe {check(WHvSetVirtualProcessorRegisters(handle as *mut c_void,index,names.as_ptr(),2,values.as_ptr()),"Guest SIPI restart entry")?;}
                 initialized=false;
-                let (reason,halt_waits)=run_index(handle,index,ram,bytes,state.clone(),None,Some(&rx))?;waits+=halt_waits;
+                let (reason,halt_waits)=run_index(handle,index,ram,bytes,state.clone(),None,Some(&rx),android)?;waits+=halt_waits;
                 match reason {
                     0=>return Ok(waits),
                     0x3000=>reset_pending=true,
