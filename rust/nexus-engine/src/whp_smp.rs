@@ -322,10 +322,69 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
 }
 pub fn smp_smoke()->Result<(),String> {
     priority_cycle()?;
+    tsc_control_probe()?;
     ap_halt_observation_fixture(false)?;
     ap_halt_observation_fixture(true)?;
     let mut halt_waits=0;for _ in 0..16 {halt_waits+=smp_cycle()?;}
     if halt_waits==0 {return Err("No actual LAPIC halt/wake exercised in startup batch".into());}Ok(())
+}
+// Capability evidence only: do not enable TSC_ADJUST emulation until both
+// writes to IA32_TSC and accesses to IA32_TSC_ADJUST are interceptable and
+// the virtual offset is demonstrably applied to guest RDTSC.
+fn tsc_control_probe()->Result<(),String> {
+    use crate::cpu;
+    match create_machine_with_msr_probe(1,true,true) {
+        Err(e)=>eprintln!("NATIVE_TSC_CONTROL_PROBE action_list=unavailable detail={e}"),
+        Ok(partition)=>{
+            let memory=allocate(&partition,cpu::RAM_BYTES)?;
+            unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"TSC probe create VP")?;}
+            let _vp=Processor(&partition,0);
+            let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+            let code=[0xb9,0x3b,0,0,0,0x31,0xc0,0x31,0xd2,0x0f,0x30,0x0f,0x32,
+                      0xb9,0x10,0,0,0,0x0f,0x30,0xf4];
+            f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+            unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+            configure_fixture(&partition,&f)?;
+            for (expected,write) in [(0x3bu32,true),(0x3b,false),(0x10,true)] {
+                let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+                let msr=u32::from_le_bytes(exit.0[52..56].try_into().unwrap());
+                let is_write=u32::from_le_bytes(exit.0[48..52].try_into().unwrap())&1!=0;
+                if expired||exit.reason()!=0x1000||msr!=expected||is_write!=write {return Err(format!("TSC MSR action-list accepted but trap mismatch: reason={:x} msr={msr:x} write={is_write} timeout={expired}",exit.reason()));}
+                let rip=u64::from_le_bytes(exit.0[32..40].try_into().unwrap());
+                let mode=crate::cpu::CpuMode::from_exit(&exit.0)?;
+                set_registers(&partition,&[0x10],&[Register::scalar(mode.next_rip(rip,exit.0[10]&15)?)])?;
+            }
+            let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+            if expired||exit.reason()!=8 {return Err("TSC MSR trap fixture did not reach HLT".into());}
+            eprintln!("NATIVE_TSC_CONTROL_PROBE action_list=accepted adjust_read_write_exit=true tsc_write_exit=true");
+        }
+    }
+    let partition=create_machine(1,true)?;
+    let memory=allocate(&partition,cpu::RAM_BYTES)?;
+    unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"TSC offset probe create VP")?;}
+    let _vp=Processor(&partition,0);
+    let name=0x2000u32;let mut initial=Register::scalar(0);
+    unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,0,&name,1,&mut initial),"TSC offset probe baseline")?;}
+    let before=u64::from_le_bytes(initial.0[..8].try_into().unwrap());
+    let offset_name=0x2087u32;let shift=1u64<<40;let offset=Register::scalar(shift);
+    let hr=unsafe {WHvSetVirtualProcessorRegisters(partition.0,0,&offset_name,1,&offset)};
+    if hr<0 {eprintln!("NATIVE_TSC_CONTROL_PROBE offset_set=unavailable hr=0x{:08x}",hr as u32);return Ok(());}
+    let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+    let code=[0x0f,0x31,0xa3,0x00,0x80,0x01,0,0x89,0x15,0x04,0x80,0x01,0,0xfa,0xf4];
+    f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+    unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+    configure_fixture(&partition,&f)?;
+    let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+    if expired||exit.reason()!=8 {return Err(format!("TSC offset probe guest failed reason={:x} timeout={expired}",exit.reason()));}
+    let observed=unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(cpu::DATA).cast::<u64>())};
+    let delta=observed.wrapping_sub(before);
+    // The guest runs after the snapshot, and must include the offset plus a
+    // bounded elapsed-time contribution. No assumptions about TSC absolute value.
+    let margin=partition.1.saturating_mul(10);
+    let applied=delta>=shift.saturating_sub(margin)&&delta<=shift.saturating_add(margin);
+    eprintln!("NATIVE_TSC_CONTROL_PROBE offset_set=accepted guest_rdtsc_shift_applied={applied} delta={delta} shift={shift} margin={margin}");
+    if !applied {return Err("WHP accepted TSC offset but guest RDTSC did not reflect it".into());}
+    Ok(())
 }
 // A real AP runs a RAM-only loop inside WHvRun. The host observes the ready
 // store, optionally records VM stop, then releases the guest to CLI;HLT. No

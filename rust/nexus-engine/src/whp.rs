@@ -92,6 +92,11 @@ mod windows {
     impl Drop for Partition {fn drop(&mut self) {if unsafe {WHvDeletePartition(self.0)}<0 {eprintln!("NATIVE_TEARDOWN_ERROR partition delete");}}}
     fn create()->Result<Partition,String> {create_machine(1,false)}
     fn create_machine(processors:u32,apic:bool)->Result<Partition,String> {
+        create_machine_with_msr_probe(processors,apic,false)
+    }
+    // Probe-only until host support and architectural clock semantics have
+    // been validated; production partitions retain their existing contract.
+    fn create_machine_with_msr_probe(processors:u32,apic:bool,probe:bool)->Result<Partition,String> {
         if !(1..=8).contains(&processors)||(!apic&&processors!=1) {return Err("Invalid CPU/APIC configuration".into());}
         let mut present=0u32; let mut written=0u32;
         // WHvCapabilityCodeHypervisorPresent = 0; output is Windows BOOL.
@@ -116,6 +121,16 @@ mod windows {
             check(WHvSetPartitionProperty(partition.0,1,(&cpuid_exits as *const u64).cast(),8),"WHP CPUID exits")?;
             let leaves=crate::topology::EXIT_LEAVES;
             check(WHvSetPartitionProperty(partition.0,0x1003,leaves.as_ptr().cast(),(leaves.len()*4) as u32),"WHP topology exit leaves")?;
+            if probe {
+                // Newer SDKs expose per-MSR action lists. Some supported WHP
+                // hosts lack this property entirely; never silently fall back
+                // when a caller specifically asks to test it.
+                #[repr(C)]
+                struct MsrAction {index:u32,read:u8,write:u8,reserved:u16}
+                let actions=[MsrAction{index:0x3b,read:2,write:2,reserved:0},
+                             MsrAction{index:0x10,read:0,write:2,reserved:0}];
+                check(WHvSetPartitionProperty(partition.0,0x100f,actions.as_ptr().cast(),std::mem::size_of_val(&actions) as u32),"WHP MSR action-list probe")?;
+            }
             // APIC MMIO is owned by our explicit frontend, not WHP's opaque
             // built-in controller. Windows 10/Server 2022 cannot trap its SIPIs.
             check(WHvSetupPartition(partition.0),"WHvSetupPartition")?;

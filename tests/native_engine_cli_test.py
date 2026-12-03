@@ -59,6 +59,9 @@ with tempfile.TemporaryDirectory() as folder:
             run('cpu-smoke'); run('io-smoke'); run('cancel-smoke'); run('transition-smoke'); run('protection-smoke')
             priority=run('smp-smoke')
             assert 'NATIVE_CR8_TPR_OK masked_irr=1 premature_delivery=0 delivered_after_lower=1 tpr_read=47 cr8_read=5' in priority.stdout,priority.stdout
+            for line in priority.stderr.splitlines():
+                if line.startswith('NATIVE_TSC_CONTROL_PROBE '):print('::notice::'+line,flush=True)
+            assert priority.stderr.count('NATIVE_TSC_CONTROL_PROBE ')==2,priority.stderr
             assert 'NATIVE_AP_HALT_FIXTURE stop_before_halt=false observed_reason=8 os_accepts=false' in priority.stderr,priority.stderr
             assert 'NATIVE_AP_HALT_FIXTURE stop_before_halt=true observed_reason=9 os_accepts=true' in priority.stderr,priority.stderr
             assert priority.stdout.count('NATIVE_POWER_MSR_LATCH_OK msrs=198,199,1ad host_frequency_control=false')==16,priority.stdout
