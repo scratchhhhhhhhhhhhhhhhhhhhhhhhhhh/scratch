@@ -140,6 +140,32 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
         self.assertEqual(unpack_archive(initramfs(display=True))['init'][1],blob)
 
+    def test_display_fixture_supports_arbitrary_pixels_and_no_sentinel(self):
+        from native_display_checkpoint import display_reference
+        normal,_=display_reference(0,255)
+        original=b'P6\n800 600\n255\n'+bytes(component for y in range(600) for x in range(800)
+                                             for component in ((x*7)%256,(x*5+y)%256,(x*3)%256))
+        self.assertEqual(normal,original[:-3]+b'\xbe\xad\xde')
+        before,before_bgrx=display_reference(-4,255)
+        padding,_=display_reference(8,255)
+        plain,plain_bgrx=display_reference(None,0)
+        self.assertEqual(before[-6:-3],b'\xbe\xad\xde')
+        self.assertEqual(before_bgrx[-5],0xef)
+        self.assertEqual(padding,plain)  # padding and X bytes do not affect RGB
+        self.assertEqual(plain_bgrx[-1],0)
+        for delta in (-4, 0, 8):
+            with self.subTest(delta=delta):
+                blob=init_elf(display=True,display_sentinel_delta=delta)
+                sentinel=b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4+delta)+b'\xde\xad\xbe\xef'
+                self.assertIn(sentinel,blob)
+                self.assertEqual(unpack_archive(initramfs(display=True,display_sentinel_delta=delta))['init'][1],blob)
+        blob=init_elf(display=True,display_sentinel_delta=None,display_x=0)
+        self.assertNotIn(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef',blob)
+        self.assertIn(bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,0)),blob)
+        for kwargs in ({'display_sentinel_delta':1},{'display_x':256},{'display_x':-1}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                init_elf(display=True,**kwargs)
+
     def test_gpu_fixture_opens_drm_device_and_runs_version_ioctl(self):
         blob=init_elf(gpu=True)
         self.assertIn(b'/dev/dri/card0\x00',blob)

@@ -5,7 +5,9 @@ PID1 proves getpid and two real nanosleep returns via /dev/kmsg markers.
 import struct
 
 
-def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False):
+def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False, display_sentinel_delta=0, display_x=255):
+    if display_sentinel_delta not in (None, -4, 0, 8) or not isinstance(display_x,int) or not 0<=display_x<=255:
+        raise ValueError("Invalid display fixture pixel data")
     if stress_cpus is not None and (not isinstance(stress_cpus,int) or not 2<=stress_cpus<=8 or disk_write is None or filesystem or expected_cpus!=stress_cpus):
         raise ValueError("Direct IO stress requires matching 2..8 CPUs and a raw block fixture")
     if filesystem and disk_write is None:
@@ -239,12 +241,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         for instruction in (b'\x81\x3b\x20\x03\x00\x00',b'\x81\x7b\x04\x58\x02\x00\x00',b'\x81\x7b\x18\x20\x00\x00\x00'):
             emit(instruction)
             branch(b'\x0f\x85', 'fail')
-        # mmap the actual fbdev surface FIRST so the drawrow loop can copy the
-        # pattern into it via direct memory stores (rep movsb) instead of the fbdev
-        # write() syscall. On AMD EPYC the fbdev write() path lands the pixel stream
-        # at a 1-byte offset in the direct-mapped surface, while direct memory stores
-        # (mmap) land at the correct offset (the deadbeef round-trip proves the mmap
-        # base is correct).
+        # Map the fbdev surface and write rows through the guest mapping.
         emit(b'\xb8\x09\x00\x00\x00\x31\xff\xbe\x00\x50\x1d\x00\xba\x03\x00\x00\x00')
         emit(b'\x41\xba\x01\x00\x00\x00\x45\x89\xe0\x45\x31\xc9\x0f\x05\x48\x85\xc0')
         branch(b'\x0f\x88', 'fail')
@@ -254,7 +251,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # distinguishes a damaged source buffer from a faulty framebuffer copy.
         address(b'\x48\xbb', 'fbrow')
         emit(b'\x48\x81\xc3'+struct.pack('<I',3196))  # add rbx, 3196
-        emit(b'\x81\x3b\x5d\x9b\xd9\xff')  # cmp dword [rbx], 0xffd99b5d
+        emit(b'\x81\x3b\x5d\x9b\xd9'+bytes([display_x]))  # cmp last source pixel
         branch(b'\x0f\x85', 'fbsourcefail')
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
@@ -302,26 +299,18 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x49\x81\xc7\x80\x0c\x00\x00')  # add r15, 0xc80 (advance dest to next row)
         emit(b'\x41\xff\xcd')  # dec r13d
         branch(b'\x0f\x85', 'drawrow')
-        # Overwrite the final pixel through guest paging (deadbeef sentinel).
-        emit(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
-        emit(b'\x41\x81\xbe'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef')
-        branch(b'\x0f\x85', 'fail')
-        # Guest-side drain + cache-line flush of the mmap'd framebuffer surface.
-        # The surface is direct-mapped host RAM (WHvMapGpaRange flags=3). A bare
-        # mfence drains the store buffer to the cache, but on some hosts (AMD EPYC)
-        # the dirty cache lines are not yet coherent when the host reads the surface
-        # for capture. mfence (drain store buffer) followed by clflush of every 64-byte
-        # line forces the guest's pixel stores to memory before the READY IO-exit,
-        # making the capture deterministic on all CPU vendors. r14 holds the mmap'd
-        # framebuffer virtual address (set by the mmap syscall above); the surface is
-        # still mapped here, so clflush is safe. rdi/rbx are scratch and re-set by the
-        # munmap/close below. Verified encodings (as/objdump): mfence=0F AE F0,
-        # mov rdi,r14=4C 89 F7, mov rbx,r14=4C 89 F3, add rbx,imm32=48 81 C3,
-        # clflush [rdi]=0F AE 3F, add rdi,0x40=48 83 C7 40, cmp rdi,rbx=48 39 DF.
-        emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: full serializer, drains ALL stores on AMD EPYC
+        # A recognizable pattern is ordinary guest data, not an address hint.
+        # Exercise it both inside the last pixels and in the mapped padding.
+        if display_sentinel_delta is not None:
+            sentinel_offset=800*600*4-4+display_sentinel_delta
+            emit(b'\x41\xc7\x86'+struct.pack('<I',sentinel_offset)+b'\xde\xad\xbe\xef')
+            emit(b'\x41\x81\xbe'+struct.pack('<I',sentinel_offset)+b'\xde\xad\xbe\xef')
+            branch(b'\x0f\x85', 'fail')
+        # Order and flush the guest's completed frame before the marker.
+        emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid
         emit(b'\x0f\xae\xf0')  # mfence: drain vCPU store buffer to cache
-        emit(b'\x0f\xae\xe8')  # lfence: on AMD EPYC, drains stores more aggressively than mfence alone
-        emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
+        emit(b'\x0f\xae\xe8')  # lfence
+        emit(b'\x0f\xae\xf8')  # sfence
         emit(b'\x0f\xae\xf0')  # mfence: order stores before flushing
         # clflush loop: flushes all pixel data to memory
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
@@ -333,48 +322,22 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x48\x39\xdf')  # cmp rdi, rbx
         branch(b'\x0f\x85', 'fbclflush')  # jne fbclflush
         emit(b'\x0f\xae\xf0')  # mfence: ensure all clflush operations completed before exit
-        # Read-back loop: clflush above wrote back AND invalidated every cache line. Reading each
-        # 64-byte line now causes a cache miss that fetches the line from memory, which WAITS for
-        # the in-flight clflush write-back to complete. This forces every pixel store to be fully
-        # written back to the direct-mapped GPA surface before the READY IO-exit, closing the AMD
-        # EPYC window where the first cache line's stores stay stale in the vCPU store buffer.
-        # r14 holds the surface base; rdi/rbx are scratch. mov rax,[rdi]=48 8B 07.
+        # Read each line back through the guest mapping.
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
         emit(b'\x4c\x89\xf3')  # mov rbx, r14 (loop end pointer)
         emit(b'\x48\x81\xc3'+struct.pack('<I',1920000))  # add rbx, 1920000 (surface end)
         label('fbread')
-        emit(b'\x48\x8b\x07')  # mov rax, [rdi] (read 8 bytes: forces write-back of the line)
+        emit(b'\x48\x8b\x07')  # mov rax, [rdi]
         emit(b'\x48\x83\xc7\x40')  # add rdi, 0x40 (next 64-byte line)
         emit(b'\x48\x39\xdf')  # cmp rdi, rbx
         branch(b'\x0f\x85', 'fbread')  # jne fbread
         emit(b'\x0f\xae\xf0')  # mfence: ensure all read-backs completed before exit
         emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: full serializer, drains ALL stores before the marker
         emit(b'\x0f\xae\xe8')  # lfence: drain remaining stores before the frame-complete marker
-        # Memory-mapped frame-complete handshake (Step 3): write a magic value to
-        # surface_base + PIXEL_BYTES (in the 64K-padded region after the pixel data).
-        # The host polls this location before capturing — it only captures after
-        # reading 0xDEADBEEF, proving all pixel stores + clflush + read-back have
-        # fully drained to the GPA surface. This replaces the flush-and-hope serial
-        # marker approach that raced on AMD EPYC (runs 589/669/670/672).
-        # Encodings (as/objdump): mov rdi,r14=4C 89 F7, add rdi,0x1D5000=48 81 C7 + imm32,
-        # mov eax,0xDEADBEEF=B8 + imm32, mov [rdi],eax=89 07, mfence=0F AE F0,
-        # clflush [rdi]=0F AE 3F, mfence=0F AE F0.
-        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
-        emit(b'\x48\x81\xc7'+struct.pack('<I',800*600*4))  # add rdi, 0x1D5000 (PIXEL_BYTES: first byte of padding)
-        emit(b'\xb8'+struct.pack('<I',0xDEADBEEF))  # mov eax, 0xDEADBEEF (handshake magic)
-        emit(b'\x89\x07')  # mov [rdi], eax (write magic to padding region)
-        emit(b'\x0f\xae\xf0')  # mfence: drain the magic store to cache
-        emit(b'\x0f\xae\x3f')  # clflush [rdi]: force magic store to memory
-        emit(b'\x0f\xae\xf0')  # mfence: ensure clflush completed
-        # Frame-complete handshake (Phase 0): print NEXUS_FRAME_COMPLETE to serial.
-        # The engine detects this marker in the serial output and performs a host-side
-        # sfence+clflush of the entire framebuffer surface before capture. This replaces
-        # the post-halt coherence retry (which raced on AMD EPYC in run 589).
+        # This is a diagnostic marker only; the host captures after the vCPU
+        # stops and does not require magic bytes in the framebuffer padding.
         log('framecompletemarker', b'NEXUS_FRAME_COMPLETE\n')
-        # munmap cleanup. The frame is already captured by the engine when it
-        # sees NEXUS_FRAME_COMPLETE, so cleanup errors don't matter. Do NOT
-        # close(3) — fd 3 is the serial fd, closing it makes the next log()
-        # write fail and jump to fail (ud2).
+        # Unmap the guest view after finishing the frame.
         emit(b'\xb8\x0b\x00\x00\x00\x4c\x89\xf7\xbe\x00\x50\x1d\x00\x0f\x05')  # munmap(r14, 0x1d5000)
         display_marker=b'NEXUS_FB0_PATTERN_WRITTEN\n'
         log('displaymarker',display_marker)
@@ -698,7 +661,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                 label(name)
                 emit(data)
         for name,data in [('fbdev',b'/dev/fb0\0'),('fbinfo',bytes(160)),
-                          ('fbrow',bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,255))),
+                          ('fbrow',bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,display_x))),
                           ('framecompletemarker',b'NEXUS_FRAME_COMPLETE\n'),
                           ('fbsourcemismatch',b'NEXUS_FB_SOURCE_MISMATCH\n'),
                           ('fbcopymismatch',b'NEXUS_FB_COPY_MISMATCH remaining=00000000 source=00000000 dest=00000000\n'),
@@ -786,7 +749,7 @@ def newc(name, mode, body=b'', rmajor=0, rminor=0, inode=1):
     return data + bytes(-len(data) % 4)
 
 
-def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False):
+def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False, display_sentinel_delta=0, display_x=255):
     # NOTE: binder/ashmem/input device nodes are NOT created statically here. The
     # kernel's boot-time devtmpfs creates them with the correct major/minor
     # when the binder/ashmem/virtio-input drivers register. Static nodes with
@@ -796,13 +759,13 @@ def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=Fal
     # dev/ directory in the initramfs — it would shadow the kernel's devtmpfs
     # and hide the device nodes. The kernel's devtmpfs provides /dev.
     if binder_ashmem or virtio_input:
-        return (newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input), inode=4) + newc('TRAILER!!!', 0, inode=5))
+        return (newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input, display_sentinel_delta, display_x), inode=4) + newc('TRAILER!!!', 0, inode=5))
     return (newc('dev', 0o40755, inode=1) + newc('dev/console', 0o20600, rmajor=5, rminor=1, inode=2)
             + newc('dev/kmsg', 0o20600, rmajor=1, rminor=11, inode=3)
             + (newc('dev/ttyS1',0o20600,rmajor=4,rminor=65,inode=7) if bridge else b'')
             + (newc('dev/dri', 0o40755, inode=8) if gpu else b'')
             + (newc('mnt', 0o40755, inode=6) if filesystem else b'')
-            + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input), inode=4) + newc('TRAILER!!!', 0, inode=5))
+            + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input, display_sentinel_delta, display_x), inode=4) + newc('TRAILER!!!', 0, inode=5))
 
 
 if __name__ == '__main__':

@@ -400,183 +400,35 @@ mod windows {
                 Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(kernel::BOOT_PARAMS as u64),Register::scalar(0)])?;
             let surface=if plan.framebuffer_output.is_some() {Some(allocate_at(partition,crate::framebuffer::MAPPED_BYTES,crate::framebuffer::GPA)?)} else {None};
             let result=action(partition,memory,surface.as_ref());
-            // The framebuffer surface is direct-mapped host RAM (WHvMapGpaRange flags=3).
-            // Guest pixel writes are direct-mapped stores executed by the vCPU; run_platform
-            // returns at the READY checkpoint with the vCPU stopped, but the x86 store buffer
-            // is not guaranteed drained at vCPU exit. Without a fence a nondeterministic subset
-            // of the earliest pixel stores can still be in flight when the host reads the surface
-            // below, yielding a zero head on scattered rows. A SeqCst fence (mfence on x86) drains
-            // all prior stores before the capture/publish reads.
+            // The vCPU has stopped before capture. Keep the existing flush only
+            // for diagnostic framebuffer captures, never the live rendering path.
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-            // The guest mfence drains the store buffer, but on some hosts (observed on AMD EPYC)
-            // the pixel stores can still sit in a dirty, not-yet-coherent cache line when the host
-            // reads the direct-mapped surface below, so a bare fence is not enough. Flush every cache
-            // line of the surface to memory so the publish/capture reads observe the guest's stores
-            // deterministically on all CPU vendors. This is a host-side complement to the guest mfence.
-            //
-            // CAPTURE-PATH ONLY (Step 2 requirement): the per-line `clflush` loop below runs only when
-            // a framebuffer capture/diagnostic output file is configured (`output.is_some()`), which is
-            // exactly when `surface` is allocated (see line ~401: `surface=Some(...)` iff
-            // `plan.framebuffer_output.is_some()`). The live D3D11/DX12 frame presentation path
-            // (capture-less `plan.player` runs) has NO surface and therefore takes NO per-line clflush;
-            // it stays zero-copy. The only memory ordering the live path needs is the guest's own
-            // mfence plus a SeqCst fence here, so we keep that fence unconditional while the flush
-            // loop itself is gated to the capture path.
-            let capture=output.is_some();
-            if let Some(s)=surface.as_ref() {
-                // Guard the per-line clflush with `capture` explicitly so the flush never runs on a
-                // capture-less live presentation path, even if `surface` were ever allocated there.
-                if capture {
-                    unsafe {
-                        let base=s.address.cast::<u8>();
-                        let mut p=base;
-                        let end=base.add(s.bytes);
-                        // clflush writes back AND invalidates the cache line, so it is a
-                        // memory-modifying operation. The previous `readonly` option was
-                        // wrong: it told the compiler the asm only reads memory, allowing
-                        // the capture loads in write_capture below to be reordered before
-                        // the flush and read stale zero lines (deterministic zero head on
-                        // AMD). Omitting readonly/writeonly makes the asm default to
-                        // "may read/write memory", so the compiler treats it as a memory
-                        // barrier and the capture read observes the flushed surface.
-                        while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
-                    }
+            if let (Some(_),Some(surface))=(&output,&surface) {
+                unsafe {
+                    let mut p=surface.address.cast::<u8>();
+                    let end=p.add(surface.bytes);
+                    // clflush modifies memory and is a compiler barrier; do not
+                    // mark this asm as readonly or omit the completing fence.
+                    while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
                 }
-                // mfence after clflush to ensure all flush operations complete
-                // before the capture/publish reads. The clflush asm is a memory
-                // barrier for the compiler, but an explicit fence ensures the
-                // CPU has fully written back all cache lines.
                 std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                // Retry clflush until the frame-complete handshake magic is
-                // present. The guest writes 0xDEADBEEF to surface_base +
-                // PIXEL_BYTES (in the 64K-padded region) AFTER all pixel
-                // stores + mfence + clflush + read-back have drained. The
-                // host only captures after reading the magic — the magic is
-                // the authoritative signal that the guest's frame is fully
-                // committed to the GPA surface. Do NOT gate on the pixel
-                // head being non-zero: the race IS that the first cache
-                // line's stores are dropped, so the head can be zero even
-                // when the magic is present. The magic write happens after
-                // all pixel drains, so if the host can read the magic, the
-                // pixels must be coherent. This closes the AMD EPYC timing
-                // race (runs 589/669/670/672/674).
-                //
-                // CAPTURE-PATH ONLY: this retry re-flushes cache lines, so gate it with `capture`
-                // just like the initial flush above — the live presentation path never enters it.
-                if capture {
-                    let s=surface.as_ref().unwrap();
-                    let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
-                    let handshake_magic:u32=0xDEADBEEF;
-                    let handshake_check=||unsafe {
-                        let base=s.address.cast::<u8>();
-                        // Check the handshake magic at surface_base + PIXEL_BYTES.
-                        let hs_ptr=base.add(pixel_bytes).cast::<u32>();
-                        std::ptr::read_volatile(hs_ptr)==handshake_magic
-                    };
-                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(8000);
-                    while !handshake_check()&&std::time::Instant::now()<deadline {
-                        unsafe {
-                            let base=s.address.cast::<u8>();
-                            let mut p=base;
-                            let end=base.add(s.bytes);
-                            while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
-                        }
-                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                }
             }
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                // Detect 1-byte WHvMapGpaRange mapping offset via deadbeef sentinel.
-                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
-                let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
-                let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
-                    let start=expected_pos.saturating_sub(8);
-                    let end=(expected_pos+8).min(pixels.len());
-                    let mut s=0;
-                    for i in start..end {
-                        if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
-                    }
-                    s
-                };
-                let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
-                    let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
-                    let len=crate::framebuffer::MAPPED_BYTES;
-                    unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
-                };
-                session.publish(&adjusted)?;
-                let expected=u64::from(!crate::image::crc32(&adjusted[..crate::framebuffer::PIXEL_BYTES],!0));
+                // WHvMapGpaRange maps the allocated host address at GPA exactly.
+                // Guest pixels are data, never an instruction to shift the base.
+                session.publish(pixels)?;
+                let expected=u64::from(!crate::image::crc32(&pixels[..crate::framebuffer::PIXEL_BYTES],!0));
                 let until=std::time::Instant::now()+std::time::Duration::from_millis(500);
                 while !session.stopped()&&session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)!=expected&&std::time::Instant::now()<until {std::thread::sleep(std::time::Duration::from_millis(5));}
             }
             if let (Some(file),Some(surface))=(&mut output,&surface) {
-                // Run returned; no vCPU or worker is accessing the framebuffer during capture.
-                //
-                // Step 1: detect the WHvMapGpaRange 1-byte mapping offset FIRST, before any
-                // coherence check. On AMD EPYC the direct-mapped host pointer may correspond to
-                // GPA+1, shifting the BGRX stream by 1 byte. The guest writes a deadbeef sentinel
-                // at the final pixel; locating it reveals the shift. We must detect the shift
-                // before the X-byte coherence check, because a 1-byte shift makes the check read
-                // misaligned bytes (it would see R/G/B values where it expects X=0xff, report
-                // non-coherence forever, burn the whole retry deadline, and capture wrong data).
-                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
-                let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
-                let raw=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                let shift:i64=if expected_pos+4<=raw.len()&&raw[expected_pos..expected_pos+4]==deadbeef {0} else {
-                    let start=expected_pos.saturating_sub(8);
-                    let end=(expected_pos+8).min(raw.len());
-                    let mut s=0;
-                    for i in start..end {
-                        if i+4<=raw.len()&&raw[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
-                    }
-                    s
-                };
-                // Adjusted base: the host pointer that actually holds the guest's BGRX stream.
-                // The coherence check AND the capture both use this same base so they agree.
-                let adj_base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
-                let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
-                // Step 2: retry a full cache flush + settle until every pixel's X byte is coherent
-                // across the pixel area on the ADJUSTED base (not just the head). The player publish
-                // path absorbs partial propagation with a bounded drain loop; the capture path reads
-                // immediately, so we flush every 64-byte line and verify every pixel's X byte
-                // (0xff for written pixels, 0xef for the final mmap sentinel) so the capture is
-                // deterministic on all hosts. A stale/zero X means that pixel's store has not
-                // propagated, so the capture would be wrong.
-                unsafe {
-                    let line=64usize;
-                    // Longer deadline + sfence: on AMD EPYC the guest's vCPU stores can sit in a
-                    // not-yet-coherent cache line when the host reads. Each read_volatile below is a
-                    // cache miss that forces the line to be fetched from memory, which waits for the
-                    // in-flight clflush write-back to complete — so retrying clflush + sfence + read
-                    // gives the memory subsystem time to propagate every pixel store. 8s is generous
-                    // to absorb intermittent Hyper-V/AMD sync latency while staying bounded.
-                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(8000);
-                    loop {
-                        let mut coherent=true;
-                        let mut sp=adj_base;
-                        let send=adj_base.add(pixel_bytes);
-                        while sp<send {
-                            let x=std::ptr::read_volatile(sp.add(3));
-                            if x!=0xff&&x!=0xef {coherent=false;break;}
-                            sp=sp.add(4);
-                        }
-                        if coherent||std::time::Instant::now()>=deadline {break;}
-                        let mut q=adj_base;
-                        let qend=adj_base.add(pixel_bytes);
-                        while q<qend {core::arch::asm!("clflush [{0}]",in(reg) q,options(preserves_flags,nostack));q=q.add(line);}
-                        core::arch::asm!("sfence",options(preserves_flags,nostack));
-                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                }
-                // Final settle after the coherence check passes: give the memory subsystem a last
-                // window to propagate any stores that only just drained, so the capture read
-                // observes the complete pixel area.
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                let adjusted:Vec<u8>=unsafe {std::slice::from_raw_parts(adj_base,crate::framebuffer::MAPPED_BYTES)}.to_vec();
-                let capture=crate::framebuffer::write_capture(file,&adjusted);
+                // The stopped surface is read strictly within its allocation.
+                // XRGB's X byte and padding are guest data, not a readiness or
+                // mapping-offset protocol; ordinary frames need no sentinel.
+                let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
+                let capture=crate::framebuffer::write_capture(file,pixels);
                 if result.is_ok() {capture?;}
             }
             result
@@ -659,24 +511,7 @@ mod windows {
                         if last_frame.elapsed()>=std::time::Duration::from_millis(33) {
                             // vCPU is stopped here. No worker accesses guest RAM.
                             let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                            // Compensate for 1-byte WHvMapGpaRange mapping offset on AMD EPYC.
-                            let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
-                            let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
-                            let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
-                                let start=expected_pos.saturating_sub(8);
-                                let end=(expected_pos+8).min(pixels.len());
-                                let mut s=0;
-                                for i in start..end {
-                                    if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
-                                }
-                                s
-                            };
-                            let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
-                                let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
-                                let len=crate::framebuffer::MAPPED_BYTES;
-                                unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
-                            };
-                            session.publish(&adjusted)?;last_frame=std::time::Instant::now();
+                            session.publish(pixels)?;last_frame=std::time::Instant::now();
                         }
                     }
                     if elapsed_ms()>=limit {return Err("Platform wall deadline exceeded".into());}
@@ -806,22 +641,7 @@ mod windows {
                                     eprintln!("NEXUS_INPUT_DIAG guest opened evdev");
                                 }
                                 if emitted.contains(&b'\n') {serial.flush().map_err(|e|e.to_string())?;}
-                                // Frame-complete handshake (Phase 0): when the guest prints
-                                // NEXUS_FRAME_COMPLETE, the frame is drawn and flushed. Flush the
-                                // entire display surface on the host (sfence + clflush every line)
-                                // so the capture path reads coherent data deterministically.
-                                if emitted.windows(23).any(|w| w==b"NEXUS_FRAME_COMPLETE") {
-                                    if let Some((surface,_))=display {
-                                        unsafe {
-                                            let base=surface.address.cast::<u8>();
-                                            let end=base.add(surface.bytes);
-                                            let mut p=base;
-                                            while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
-                                            core::arch::asm!("sfence",options(preserves_flags,nostack));
-                                        }
-                                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                                    }
-                                }
+
                             }
                             if let Some(rax)=input_resp {set_registers(partition,&[0,0x10],&[Register::scalar(rax),rip])?;}
                             else {set_registers(partition,&[0x10],&[rip])?;}

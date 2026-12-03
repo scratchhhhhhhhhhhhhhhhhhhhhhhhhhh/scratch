@@ -41,6 +41,20 @@ def pixel_mismatch_summary(actual, expected, width, height, limit=20):
     return [f'mismatched_pixels={total}']+rows
 
 
+def display_reference(sentinel_delta, xbyte):
+    """Independent expected PPM and submitted BGRX for a fixture variant."""
+    bgrx=bytearray(component for y in range(600) for x in range(800)
+                   for component in ((x*3)%256,(x*5+y)%256,(x*7)%256,xbyte))
+    if sentinel_delta is not None:
+        pos=len(bgrx)-4+sentinel_delta
+        if pos<len(bgrx):
+            bgrx[pos:pos+4]=b'\xde\xad\xbe\xef'
+    rgb=bytearray()
+    for at in range(0,len(bgrx),4):
+        rgb.extend([bgrx[at+2],bgrx[at+1],bgrx[at]])
+    return b'P6\n800 600\n255\n'+rgb, bgrx
+
+
 def main():
     config=Path('kernel-artifact/kernel.config').read_text()
     required=['FB','FB_SIMPLE','SYSFB_SIMPLEFB']
@@ -50,11 +64,14 @@ def main():
     kernel=Path('kernel-artifact/bzImage').resolve()
     expected=Path('kernel-artifact/SHA256SUMS.txt').read_text().split()[0]
     assert hashlib.sha256(kernel.read_bytes()).hexdigest()==expected
-    rd=Path('display-initramfs.cpio');rd.write_bytes(initramfs(display=True))
-    reference=b'P6\n800 600\n255\n'+bytes(component for y in range(600) for x in range(800) for component in ((x*7)%256,(x*5+y)%256,(x*3)%256))
-    reference=reference[:-3]+bytes([0xbe,0xad,0xde])  # guest mmap sentinel, independent of write() rows
+    rd=Path('display-initramfs.cpio')
+    # Three normal repetitions plus sentinel-like data on either side of the
+    # final pixel, and a frame with no sentinel and all X bytes zero.
+    variants=[(0,255),(0,255),(0,255),(-4,255),(8,255),(None,0)]
     samples=[]
-    for index in range(3):
+    for index,(sentinel_delta,xbyte) in enumerate(variants):
+        rd.write_bytes(initramfs(display=True,display_sentinel_delta=sentinel_delta,display_x=xbyte))
+        reference,bgrx=display_reference(sentinel_delta,xbyte)
         log=Path(f'display-serial-{index+1}.log');capture=Path(f'display-{index+1}.ppm')
         cmd=DISPLAY_KERNEL_CMDLINE
         p=subprocess.run([exe,'boot-kernel',str(kernel),str(log),cmd,str(rd),f'--framebuffer={capture}',
@@ -63,8 +80,11 @@ def main():
         pixels=capture.read_bytes() if capture.exists() else b''
         timing=Path(str(log)+'.timing.json')
         metrics=json.loads(timing.read_text()) if timing.exists() else {}
-        sample={'sample':index+1,'engine_exit':p.returncode,'stderr':p.stderr,'serial_tail':serial[-3500:],
-                'capture_sha256':hashlib.sha256(pixels).hexdigest(),'exact_pixels':pixels==reference,'metrics':metrics,'stdout':p.stdout}
+        sample={'sample':index+1,'sentinel_delta':sentinel_delta,'xbyte':xbyte,
+                'engine_exit':p.returncode,'stderr':p.stderr,'serial_tail':serial[-3500:],
+                'capture_sha256':hashlib.sha256(pixels).hexdigest(),
+                'reference_sha256':hashlib.sha256(reference).hexdigest(),
+                'exact_pixels':pixels==reference,'metrics':metrics,'stdout':p.stdout}
         samples.append(sample)
         Path('display-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
         print(json.dumps(sample,indent=2),flush=True)
@@ -84,12 +104,7 @@ def main():
                 diag.extend(pixel_mismatch_summary(pixels[len(header):], reference[len(header):], 800, 600))
             Path('display-diag.txt').write_text('\n'.join(diag)+'\n')
         player=json.loads(next(line.split('=',1)[1] for line in p.stdout.splitlines() if line.startswith('NATIVE_PLAYER_JSON=')))
-        # Independently derive BGRX data actually submitted to GDI from RGB reference.
-        rgb=reference.split(b'\n',3)[3]
-        bgrx=bytearray()
-        for at in range(0,len(rgb),3): bgrx.extend([rgb[at+2],rgb[at+1],rgb[at],255])
-        # The final mmap sentinel writes X=0xef; all other writes use X=255.
-        bgrx[-1]=0xef
+        # The expected BGRX also checks that presentation preserves X bytes.
         assert player['software_blits']>0
         assert player['last_submitted_bgrx_crc32']==zlib.crc32(bgrx),player
 
@@ -98,6 +113,9 @@ def main():
         assert pixels==reference,('Guest/host framebuffer pixel mismatch',len(pixels))
         assert metrics.get('linux_userspace_ready_ms') is not None
         assert metrics['total_boot_verified'] is False and metrics['android_home_ready_ms'] is None
+        if sentinel_delta is None:
+            # No guest handshake or fixed X byte should add the two old 8 s waits.
+            assert metrics['stopped_ms']-metrics['linux_userspace_ready_ms']<7000,metrics
         refusal=Path(f'display-refusal-{index+1}.log')
         Path('display-refusal-reached.txt').write_text(f'reached index={index} capture={capture} exists={capture.exists()}\n')
         try:
@@ -131,9 +149,11 @@ def main():
         assert refused_metrics['vcpu_run_requested_ms'] is None and refusal.read_bytes()==b''
 
     result={'verified':True,'scope':'800x600 XRGB8888 software scanout only; native Win32 software window; no accelerated GPU',
-            'kernel_sha256':expected,'reference_sha256':hashlib.sha256(reference).hexdigest(),'samples':samples}
+            'kernel_sha256':expected,'reference_sha256':samples[0]['reference_sha256'],'samples':samples}
     Path('display-checkpoint.json').write_text(json.dumps(result,indent=2))
-    print('::notice::DISPLAY_ACCEPTANCE='+json.dumps({'guest_fbdev_write':True,'guest_fbdev_mmap':True,'exact_host_pixels':True,'repetitions':3,'existing_capture_refused_before_vcpu':True,'accelerated_gpu':False,'android_ready':False}),flush=True)
+    print('::notice::DISPLAY_ACCEPTANCE='+json.dumps({'guest_fbdev_mmap':True,'exact_host_pixels':True,'repetitions':3,
+            'untrusted_pixel_patterns_verified':True,'arbitrary_x_without_handshake_verified':True,
+            'existing_capture_refused_before_vcpu':True,'accelerated_gpu':False,'android_ready':False}),flush=True)
 
 
 if __name__=='__main__':

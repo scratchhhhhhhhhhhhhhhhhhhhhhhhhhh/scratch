@@ -16,7 +16,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from native_initramfs import init_elf, initramfs
-from native_display_checkpoint import DISPLAY_KERNEL_CMDLINE, pixel_mismatch_summary
+from native_display_checkpoint import DISPLAY_KERNEL_CMDLINE, display_reference, pixel_mismatch_summary
 
 
 def _sha256(data):
@@ -40,6 +40,18 @@ class DisplayCheckpointTests(unittest.TestCase):
         args = DISPLAY_KERNEL_CMDLINE.split()
         self.assertIn('fbcon=map:1', args)
         self.assertIn('console=ttyS0,115200', args)
+
+    def test_reference_treats_sentinel_as_guest_data(self):
+        last,_=display_reference(0,255)
+        before,before_x=display_reference(-4,255)
+        padding,padding_x=display_reference(8,255)
+        plain,plain_x=display_reference(None,0)
+        self.assertEqual(last[-3:],bytes([0xbe,0xad,0xde]))
+        self.assertEqual(before[-6:-3],bytes([0xbe,0xad,0xde]))
+        self.assertEqual(before_x[-5],0xef)
+        self.assertEqual(padding,plain)
+        self.assertEqual(padding_x[-1],255)
+        self.assertEqual(plain_x[-1],0)
 
     def test_pixel_mismatch_summary_reports_coordinates_and_lengths(self):
         expected=bytes(range(18))  # two rows of three RGB pixels

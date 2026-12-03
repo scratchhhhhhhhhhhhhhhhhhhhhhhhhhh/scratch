@@ -70,6 +70,20 @@ padding/length rejection and overwrite refusal. Fixture/oracle tests cover the
 ELF/archive, geometry ioctl and exact write/mmap sentinel instructions. They do
 not substitute for real guest execution.
 
+## Capture and live-snapshot safety
+
+The WHP allocation's original host address is the mapping base. Framebuffer
+bytes are never interpreted as an address offset: an arbitrary pixel or padding
+pattern must not change the bounds of a capture or player snapshot. The X byte
+is ignored by RGB conversion and has no readiness meaning. Capture occurs after
+execution returns; a guest-provided magic value is not required and cannot prove
+that an arbitrary guest finished drawing a frame.
+
+The current display checkpoint retains three exact-pattern runs and also exercises
+sentinel-like data immediately before and after the last pixel, plus an all-zero
+X channel without a padding handshake. These are software scanout tests, not
+Android or accelerated graphics certification.
+
 ## Outstanding work
 
 Continuous frame presentation and input, an actual virtual GPU protocol and

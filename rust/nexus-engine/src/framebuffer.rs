@@ -57,6 +57,20 @@ mod tests {
         let bytes=rgb(&p).unwrap();assert_eq!(&bytes[..6],&[3,2,1,4,5,6]);assert_eq!(bytes.len(),WIDTH*HEIGHT*3);
         assert!(rgb(&p[..PIXEL_BYTES]).is_err());assert!(rgb(&[]).is_err());
     }
+    #[test] fn guest_magic_bytes_are_pixels_not_offsets() {
+        for delta in [-4isize,0,8] {
+            let mut pixels=vec![0;MAPPED_BYTES];
+            pixels[..4].copy_from_slice(&[1,2,3,4]);
+            let at=(PIXEL_BYTES as isize-4+delta) as usize;
+            pixels[at..at+4].copy_from_slice(&[0xde,0xad,0xbe,0xef]);
+            let rgb=rgb(&pixels).unwrap();
+            assert_eq!(&rgb[..3],&[3,2,1]);
+            if at<PIXEL_BYTES {
+                let rgb_at=(at/4)*3;
+                assert_eq!(&rgb[rgb_at..rgb_at+3],&[0xbe,0xad,0xde]);
+            }
+        }
+    }
     #[test] fn capture_refuses_overwrite() {
         let path=std::env::temp_dir().join(format!("nexus-scanout-{}.ppm",std::process::id()));
         let pixels=vec![0;MAPPED_BYTES];capture(&path,&pixels).unwrap();let saved=std::fs::read(&path).unwrap();
