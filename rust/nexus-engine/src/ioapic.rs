@@ -29,7 +29,7 @@ impl IoApic {
             selected.clear();selected.push(best);
         }
         if selected.iter().any(|&index|cpus[index].read(0xf0).unwrap_or(0)&0x100==0) {return None;}
-        Some((e,!self.edges[2]&&selected.iter().all(|&index|!cpus[index].edge_pending(e as u8))))
+        Some((e,self.owners[2]==0&&!self.edges[2]&&selected.iter().all(|&index|!cpus[index].edge_pending(e as u8))))
     }
     pub fn pit_masked(&self)->bool {self.entries[2]&(1<<16)!=0}
     pub fn redirection_entry(&self,pin:usize)->Option<u64> {self.entries.get(pin).copied()}
@@ -45,14 +45,19 @@ impl IoApic {
             0 if value<=255=>{self.select=value as u8;Ok(())},
             0x10=>match self.select {
                 0=>{self.id=(value>>24) as u8&15;Ok(())},
-                0x10..=0x3f=>{let n=usize::from((self.select-0x10)/2);
+                0x10..=0x3f=>{let n=usize::from((self.select-0x10)/2);let previous=self.entries[n];
                     if self.select%2==1 {self.entries[n]=(self.entries[n]&0xffffffff)|(u64::from(value&0xff000000)<<32);}
                     else {
                         // Fixed and lowest-priority are supported; active NMI/ExtINT are not.
                         if (value&0x700>0x100&&value&(1<<16)==0)||value&!0x1efff!=0 {return Err(format!("Unsupported IOAPIC delivery mode/reserved bits: reg=0x{:x} value=0x{value:x}",self.select));}
                         if value&255<16&&value&(1<<16)==0 {return Err("Invalid IOAPIC fixed vector".into());}
                         self.entries[n]=(self.entries[n]&!0xffffffff)|u64::from(value&0x1afff);
-                    }Ok(())},
+                    }
+                    // A PIT edge not yet accepted by service belongs to the
+                    // old redirection. Never resurrect it after a route/mask
+                    // change; already delivered LAPIC IRR/ISR is unaffected.
+                    if n==2&&previous!=self.entries[n] {self.edges[n]=false;}
+                    Ok(())},
                 _=>Err("Read-only or unsupported IOAPIC register".into())},
             _=>Err("Invalid IOAPIC MMIO write".into())}
     }
@@ -118,6 +123,16 @@ mod tests {
         io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();
         assert_eq!(c[1].pending(),Some(0x41));assert!(!io.pit_edge_route(&c).unwrap().1);
         c[1].acknowledge(0x41).unwrap();assert!(io.pit_edge_route(&c).unwrap().1);
+    }
+    #[test] fn pit_unserviced_edge_is_discarded_on_mask_or_route_change() {
+        let mut io=IoApic::new();let mut c=cpus();reg(&mut io,0x14,0x41);
+        io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();
+        reg(&mut io,0x14,0x10041);reg(&mut io,0x14,0x41);io.service(&mut c).unwrap();
+        assert_eq!(c[0].pending(),None);assert_eq!(io.delivery_count(2).unwrap(),0);
+        io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();reg(&mut io,0x14,0x42);io.service(&mut c).unwrap();
+        assert_eq!(c[0].pending(),None);assert_eq!(io.delivery_count(2).unwrap(),0);
+        io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();
+        assert_eq!(c[0].pending(),Some(0x42));assert_eq!(io.delivery_count(2).unwrap(),1);
     }
     #[test] fn edge_collision_counts_pending_irr_not_in_service() {
         let mut io=IoApic::new();let mut c=cpus();reg(&mut io,0x14,0x41);
