@@ -8,6 +8,10 @@ on:
       - 'tests/native_waydroid_vm_checkpoint.py'
   workflow_dispatch:
     inputs:
+      disk_run:
+        description: 'Optional run containing android11-drm-experimental-disk and evidence'
+        type: string
+        required: false
       collect_data:
         description: 'Export disposable data partition to recover crash evidence (not for user disks)'
         type: boolean
@@ -52,15 +56,15 @@ jobs:
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
-          name: experimental-android11-unbootable-disk
+          name: ${{ inputs.disk_run != '' && 'android11-drm-experimental-disk' || 'experimental-android11-unbootable-disk' }}
           path: android-disk
-          run-id: 47162022187
+          run-id: ${{ inputs.disk_run || '47162022187' }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
-          name: waydroid-android11-inventory
+          name: ${{ inputs.disk_run != '' && 'android11-drm-disk-evidence' || 'waydroid-android11-inventory' }}
           path: inventory
-          run-id: 47162022187
+          run-id: ${{ inputs.disk_run || '47162022187' }}
           github-token: ${{ github.token }}
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Build native engine and run host tests

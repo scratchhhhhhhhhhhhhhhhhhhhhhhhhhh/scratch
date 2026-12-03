@@ -1,0 +1,115 @@
+"""Create a disposable vendor image for a DRM HAL compatibility experiment.
+
+This cross-vendor experiment is NOT an ABI, graphics, SELinux, license or boot
+certification. The supplied HAL is not bundled or redistributed by this tool.
+Inputs are never modified; failures leave an explicitly named partial output.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
+              'ro.hardware.egl': 'swiftshader'}
+UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/dri/card0 0660 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
+DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
+DIAG_SH = b'''#!/system/bin/sh\nexec >/dev/ttyS0 2>&1\necho NEXUS_GRAPHICS_DIAG_BEGIN\nfor i in 1 2 3 4 5 6; do\n    sleep 10\n    echo NEXUS_GRAPHICS_DIAG_SAMPLE\n    getprop ro.hardware.hwcomposer\n    getprop ro.hardware.gralloc\n    getprop ro.hardware.egl\n    ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem\n    logcat -b all -d -t 100 -v brief 'wayland-hwc:V' 'hwcomposer:V' 'SurfaceFlinger:V' 'Gralloc:V' 'DEBUG:V' '*:S'\ndone\necho NEXUS_GRAPHICS_DIAG_END\n'''
+
+
+def sha(path):
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for b in iter(lambda: f.read(1024*1024), b''): h.update(b)
+    return h.hexdigest()
+
+
+def properties(data):
+    text=data.decode('utf-8')
+    if '\0' in text: raise ValueError('invalid property file')
+    lines=text.splitlines(); found=set(); result=[]
+    for line in lines:
+        key=line.split('=',1)[0].strip() if '=' in line and not line.lstrip().startswith('#') else ''
+        if key in PROPERTIES:
+            if key in found: raise ValueError('duplicate graphics property: '+key)
+            found.add(key); result.append(key+'='+PROPERTIES[key])
+        else: result.append(line)
+    for key,value in PROPERTIES.items():
+        if key not in found: result.append(key+'='+value)
+    return ('\n'.join(result)+'\n').encode()
+
+
+def stage(source, composer, output, manifest, source_hash, composer_hash):
+    source,composer,output,manifest=map(Path,(source,composer,output,manifest))
+    if any(p.is_symlink() or not p.is_file() for p in (source,composer)):
+        raise ValueError('source and composer must be regular files, not symlinks')
+    if len({source.resolve(),composer.resolve(),output.resolve(),manifest.resolve()})!=4:
+        raise ValueError('inputs and outputs must be distinct')
+    if sha(source)!=source_hash or sha(composer)!=composer_hash:
+        raise ValueError('input fingerprint mismatch')
+    with composer.open('rb') as f: head=f.read(20)
+    if len(head)<20 or head[:5]!=b'\x7fELF\x02' or head[5]!=1 or head[18:20]!=b'\x3e\0':
+        raise ValueError('composer must be a 64-bit little-endian x86-64 ELF')
+    with source.open('rb') as src, output.open('xb') as dst: shutil.copyfileobj(src,dst,1024*1024)
+    def debug(cmd,write=False):
+        p=subprocess.run(['debugfs',*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=45,check=True)
+        if any(x in p.stderr.lower() for x in ('file not found','no such file','error','filesystem full','not enough space')):
+            raise ValueError('debugfs failed: '+p.stderr.strip())
+        return p.stdout
+    with tempfile.TemporaryDirectory(prefix='nexus-drm-') as td:
+        tmp=Path(td)
+        def exists(path):
+            proc=subprocess.run(['debugfs','-R','stat '+path,str(output)],capture_output=True,text=True,timeout=45,check=True)
+            return 'Inode:' in proc.stdout
+        def get_label(path,name):
+            dest=tmp/name
+            p=subprocess.run(['debugfs','-R',f'ea_get -f {dest} {path} security.selinux',str(output)],capture_output=True,text=True,timeout=45,check=True)
+            if not dest.is_file() or not dest.read_bytes(): raise ValueError('missing source SELinux label for '+path+': '+p.stderr)
+            return dest
+        def install(payload,target,mode,label):
+            if exists(target): raise ValueError('refusing existing path: '+target)
+            input_file=tmp/('payload'+str(len(files)));input_file.write_bytes(payload)
+            debug(f'write {input_file} {target}',True)
+            debug(f'set_inode_field {target} mode 0{0o100000|mode:o}',True)
+            debug(f'ea_set -f {label} {target} security.selinux',True)
+            verify=tmp/('check'+str(len(files)))
+            debug(f'dump {target} {verify}')
+            if verify.read_bytes()!=payload: raise ValueError('readback differs: '+target)
+            check=get_label(target,'label'+str(len(files)))
+            if check.read_bytes()!=label.read_bytes(): raise ValueError('label readback differs: '+target)
+            info=debug('stat '+target)
+            if not re.search(r'Mode:\s*0?'+format(mode,'o')+r'\b',info): raise ValueError('mode mismatch: '+target)
+            files.append({'target':target,'sha256':hashlib.sha256(payload).hexdigest(),'mode':oct(mode)})
+        files=[]
+        label_hal=get_label('/lib64/hw/hwcomposer.waydroid.so','hal-label')
+        label_prop=get_label('/build.prop','prop-label')
+        label_rc=get_label('/etc/init/android.hardware.graphics.composer@2.1-service.rc','rc-label')
+        label_script=get_label('/bin/sh','script-label')
+        original=tmp/'original.prop';debug(f'dump /build.prop {original}')
+        updated=properties(original.read_bytes())
+        debug('rm /build.prop',True)
+        install(updated,'/build.prop',0o600,label_prop)
+        install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
+        install(UEVENTD,'/ueventd.rc',0o644,label_rc)
+        install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
+        install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
+    if sha(source)!=source_hash or sha(composer)!=composer_hash:
+        raise ValueError('input changed during staging')
+    result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
+            'derived_vendor_sha256':sha(output),'files':files,'properties':PROPERTIES,
+            'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
+    with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
+    return result
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for flag in ('source','composer','output','manifest','source-sha256','composer-sha256'): p.add_argument('--'+flag,required=True)
+    a=p.parse_args()
+    print(json.dumps(stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256),indent=2),flush=True)
+
+
+if __name__=='__main__': main()
