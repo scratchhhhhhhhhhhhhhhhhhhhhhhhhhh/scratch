@@ -126,3 +126,43 @@ or otherwise account for *all* relevant accesses on each supported host. A
 latch that changes without affecting guest `RDTSC`, or intercepting TSC writes
 while leaving a host-managed adjust register stale, would be incorrect. The
 probe does not activate either behavior in the production VM.
+
+### Catch-up gate and guest TSC rate observation (2026-11-24)
+
+The APIC clock checkpoint now fails closed if its final `NATIVE_PIT_DIAG`
+record is missing or has more than four deferred periods. Four is a small
+backlog guard, **not** a measurement or proof of sub-millisecond time accuracy;
+the independent guest sub-millisecond/monotonic and TSC watchdog checks remain
+required. The bounded replay policy is a virtual-device policy, not physical
+8254 behavior. PIT periods accumulated while the route is masked are discarded
+rather than replayed when it is unmasked.
+
+The prior green APIC matrix on `ccb3ce5` did not establish that replay keeps up:
+[run 47098271389](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47098271389)
+last sample (2 vCPUs) recorded 1507 generated, 649 deliveries, 648 replayed,
+and 756 still pending. On `6ef0880`, the tightened checkpoint correctly failed
+[run 47099501321](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47099501321)
+at 2 vCPUs with 397 pending. After preventing masked-edge replay,
+[run 47100128822](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47100128822)
+still failed at 1 vCPU with 724 pending (846 generated, 109 delivered). These
+are whole-run counts; debt discarded on reprogramming/route changes and early
+PIC routing mean the counters are not an exact lost-tick count. The route was
+`0x100000000000830`, and IRR collisions were zero. The cause of the slow
+replay needs further investigation; passing the older guest-only checks did
+not prove timer delivery was fixed.
+
+A new disposable real-WHP guest executes two RDTSCs separated by a host wait,
+with monotonic-time bracketing around both VP runs. In
+[foundation run 47100118389](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47100118389),
+the resulting rate bounds were 2,296,996,320–2,302,977,620 Hz versus WHP's
+2,299,999,492 Hz. This measures guest TSC progression against the host monotonic
+clock on that VP and includes scheduling/entry/exit uncertainty. It is not an
+independent host hardware counter measurement, proof of invariance or cross-CPU
+synchronization, nor proof that a different APIC run used the same clock rate.
+
+Phase 2 remains uncertified. The APIC path currently rejects player and
+framebuffer output, and GPU/input probes; the combined SMP + live input +
+GPU/display + COW ext4 + binder/ashmem checkpoint has not been implemented or
+run. CPUID `0x40000010` and invariant/constant/nonstop claims, active initial
+TSC baseline synchronization, and a delivery solution that meets the strict
+backlog/clock gate remain open. No Phase 3 readiness is implied.
