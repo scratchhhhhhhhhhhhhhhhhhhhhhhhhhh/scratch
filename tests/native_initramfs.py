@@ -335,6 +335,22 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xf0')  # mfence: ensure all read-backs completed before exit
         emit(b'\x31\xc0\x0f\xa2')  # xor eax,eax; cpuid: full serializer, drains ALL stores before the marker
         emit(b'\x0f\xae\xe8')  # lfence: drain remaining stores before the frame-complete marker
+        # Memory-mapped frame-complete handshake (Step 3): write a magic value to
+        # surface_base + PIXEL_BYTES (in the 64K-padded region after the pixel data).
+        # The host polls this location before capturing — it only captures after
+        # reading 0xDEADBEEF, proving all pixel stores + clflush + read-back have
+        # fully drained to the GPA surface. This replaces the flush-and-hope serial
+        # marker approach that raced on AMD EPYC (runs 589/669/670/672).
+        # Encodings (as/objdump): mov rdi,r14=4C 89 F7, add rdi,0x1D5000=48 81 C7 + imm32,
+        # mov eax,0xDEADBEEF=B8 + imm32, mov [rdi],eax=89 07, mfence=0F AE F0,
+        # clflush [rdi]=0F AE 3F, mfence=0F AE F0.
+        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
+        emit(b'\x48\x81\xc7'+struct.pack('<I',800*600*4))  # add rdi, 0x1D5000 (PIXEL_BYTES: first byte of padding)
+        emit(b'\xb8'+struct.pack('<I',0xDEADBEEF))  # mov eax, 0xDEADBEEF (handshake magic)
+        emit(b'\x89\x07')  # mov [rdi], eax (write magic to padding region)
+        emit(b'\x0f\xae\xf0')  # mfence: drain the magic store to cache
+        emit(b'\x0f\xae\x3f')  # clflush [rdi]: force magic store to memory
+        emit(b'\x0f\xae\xf0')  # mfence: ensure clflush completed
         # Frame-complete handshake (Phase 0): print NEXUS_FRAME_COMPLETE to serial.
         # The engine detects this marker in the serial output and performs a host-side
         # sfence+clflush of the entire framebuffer surface before capture. This replaces

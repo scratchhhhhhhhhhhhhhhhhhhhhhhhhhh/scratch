@@ -447,25 +447,33 @@ mod windows {
                 // barrier for the compiler, but an explicit fence ensures the
                 // CPU has fully written back all cache lines.
                 std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                // Retry clflush until the surface head is non-zero. On some hosts
-                // (AMD EPYC) the mfence drains the store buffer to the cache, but
-                // the dirty cache lines may not be coherent on the first clflush.
-                // Re-flushing gives the memory subsystem time to propagate the
-                // stores, ensuring the capture/publish reads observe the guest's
-                // pixel writes deterministically.
+                // Retry clflush until the surface head is non-zero AND the
+                // frame-complete handshake magic is present. The guest writes
+                // 0xDEADBEEF to surface_base + PIXEL_BYTES (in the 64K-padded
+                // region) after all pixel stores + clflush + read-back have
+                // drained. The host only captures after reading the magic,
+                // proving the guest's frame is fully committed to the GPA
+                // surface. This closes the AMD EPYC timing race where the
+                // first cache line's stores are still in flight when the
+                // host captures (runs 589/669/670/672).
                 //
                 // CAPTURE-PATH ONLY: this retry re-flushes cache lines, so gate it with `capture`
                 // just like the initial flush above — the live presentation path never enters it.
                 if capture {
                     let s=surface.as_ref().unwrap();
-                    let head_check=||unsafe {
+                    let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
+                    let handshake_magic:u32=0xDEADBEEF;
+                    let handshake_check=||unsafe {
                         let base=s.address.cast::<u8>();
                         let mut nonzero=false;
                         for i in 0..8usize {if std::ptr::read_volatile(base.add(i))!=0 {nonzero=true;break;}}
-                        nonzero
+                        if !nonzero {return false;}
+                        // Check the handshake magic at surface_base + PIXEL_BYTES.
+                        let hs_ptr=base.add(pixel_bytes).cast::<u32>();
+                        std::ptr::read_volatile(hs_ptr)==handshake_magic
                     };
-                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(2000);
-                    while !head_check()&&std::time::Instant::now()<deadline {
+                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(8000);
+                    while !handshake_check()&&std::time::Instant::now()<deadline {
                         unsafe {
                             let base=s.address.cast::<u8>();
                             let mut p=base;
