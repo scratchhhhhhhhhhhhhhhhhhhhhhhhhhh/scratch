@@ -48,7 +48,7 @@ on:
         required: false
         type: string
       evidence_kind:
-        description: 'Evidence artifact type: input (default), qt-input, apic, apic-baseline or apic-clocks'
+        description: 'Evidence artifact type: input (default), qt-input, apic, apic-baseline, apic-clocks or apic-clean-clocks'
         required: false
         type: string
 permissions:
@@ -72,8 +72,9 @@ jobs:
         run: |
           import base64, json, os
           from pathlib import Path
-          if os.environ.get('EVIDENCE_KIND') == 'apic-clocks':
-              source=list(Path('evidence').rglob('apic-checkpoint.json'))
+          if os.environ.get('EVIDENCE_KIND') in ('apic-clocks','apic-clean-clocks'):
+              name='apic-ext4-clean-checkpoint.json' if os.environ.get('EVIDENCE_KIND') == 'apic-clean-clocks' else 'apic-checkpoint.json'
+              source=list(Path('evidence').rglob(name))
               if len(source)!=1: raise RuntimeError('missing APIC baseline checkpoint')
               samples=json.loads(source[0].read_text())['samples']
               result=[]
@@ -82,7 +83,7 @@ jobs:
                   result.append({'sample':sample['sample'],'cpus':sample['cpus'],'returncode':sample['returncode'],
                                  'clock_lines':[line for line in lines if any(term in line for term in
                                   ['NATIVE_TSC_OBSERVE','NATIVE_PIT_DIAG','NATIVE_APIC_CLI_HLT','APIC_DIAG',
-                                   'clocksource:', 'NEXUS_CLOCK_', 'NEXUS_MONOTONIC_', 'NEXUS_SMP_AFFINITY'])]})
+                                   'clocksource:', 'tsc:', 'watchdog:', 'NEXUS_CLOCK_', 'NEXUS_MONOTONIC_', 'NEXUS_SMP_AFFINITY'])], 'checks':sample['checks']})
               encoded=base64.b64encode(json.dumps(result).encode()).decode()
               for index in range(0,len(encoded),3000):
                   print(f'::notice::apic-clock-summary.json part={index//3000:04d} data={encoded[index:index+3000]}')

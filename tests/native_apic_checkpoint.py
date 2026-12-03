@@ -85,6 +85,7 @@ def disk_sequence(prefix,raw,filesystem=False,unclean=False):
                 'base_unchanged':hashlib.sha256(base.read_bytes()).hexdigest()==base_sha,
                 'source_unchanged':hashlib.sha256(raw.read_bytes()).hexdigest()==source_sha}
         checks.update(clock_checks(text))
+        checks['no_unchecked_msr']='unchecked MSR access error' not in text
         if unclean and index==1:checks['journal_replayed']='recovery complete' in text
         results.append({'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'prefix':prefix,'marker':marker,'checks':checks,'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-8000:]})
         Path(prefix+'-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))
