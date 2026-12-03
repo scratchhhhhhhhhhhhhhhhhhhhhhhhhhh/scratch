@@ -502,6 +502,7 @@ pub fn smp_smoke()->Result<(),String> {
     tsc_rate_probe()?;
     interrupt_window_probe()?;
     cpuid_clock_probe()?;
+    hypervisor_leaf_probe()?;
     ap_halt_observation_fixture(false)?;
     ap_halt_observation_fixture(true)?;
     let mut halt_waits=0;for _ in 0..16 {halt_waits+=smp_cycle()?;}
@@ -697,6 +698,33 @@ fn cpuid_clock_probe()->Result<(),String> {
         results.push(format!("{leaf:08x}:{:08x},{:08x},{:08x},{:08x}",read(0),read(4),read(8),read(12)));
     }
     eprintln!("NATIVE_CPUID_PROBE whp_hz={} leaves={}",partition.1,results.join(";"));
+    Ok(())
+}
+// Disposable partition only: find out whether WHP actually allows and
+// returns the candidate vendor-neutral frequency-leaf layout.
+fn hypervisor_leaf_probe()->Result<(),String> {
+    use crate::cpu;
+    let partition=match create_machine_with_msr_probe(1,true,3) {
+        Ok(p)=>p,Err(error)=>{eprintln!("NATIVE_HV_LEAF_PROBE available=false setup={error}");return Ok(());}
+    };
+    let memory=allocate(&partition,cpu::RAM_BYTES)?;
+    unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"hypervisor leaf probe VP")?;}
+    let _vp=Processor(&partition,0);let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;let mut code=Vec::new();
+    for (i,leaf) in [0x40000000u32,0x40000010].iter().enumerate() {
+        code.push(0xb8);code.extend_from_slice(&leaf.to_le_bytes());code.extend_from_slice(&[0x31,0xc9,0x0f,0xa2]);
+        let base=0xa200u32+i as u32*16;code.push(0xa3);code.extend_from_slice(&base.to_le_bytes());
+        for (opcode,offset) in [(0x1d,4),(0x0d,8),(0x15,12)] {code.extend_from_slice(&[0x89,opcode]);code.extend_from_slice(&(base+offset).to_le_bytes());}
+    }
+    code.extend_from_slice(&[0xfa,0xf4]);f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+    unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+    configure_fixture(&partition,&f)?;
+    let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+    if expired||exit.reason()!=8 {return Err(format!("hypervisor leaf probe exit={:x} timeout={expired}",exit.reason()));}
+    let read=|offset|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(0xa200+offset).cast::<u32>())};
+    let expected=crate::tsc::hypervisor_frequency_probe_leaves(partition.1)?;
+    let actual=[read(0),read(4),read(8),read(12),read(16),read(20),read(24),read(28)];
+    let a=&expected[0];let b=&expected[16];let matches=actual==[a.eax,a.ebx,a.ecx,a.edx,b.eax,b.ebx,b.ecx,b.edx];
+    eprintln!("NATIVE_HV_LEAF_PROBE available={matches} whp_hz={} cpuid={actual:08x?}",partition.1);
     Ok(())
 }
 // A real AP runs a RAM-only loop inside WHvRun. The host observes the ready

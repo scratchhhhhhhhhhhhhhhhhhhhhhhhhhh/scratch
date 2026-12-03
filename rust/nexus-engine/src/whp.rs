@@ -117,7 +117,8 @@ mod windows {
             if clock_written!=8 {return Err("WHP processor clock capability size mismatch".into());}
             partition.1=hz;
             let native=std::arch::x86_64::__cpuid(0);
-            let clocks=crate::tsc::frequency_leaves(hz,[native.eax,native.ebx,native.ecx,native.edx])?;
+            let mut clocks=crate::tsc::frequency_leaves(hz,[native.eax,native.ebx,native.ecx,native.edx])?;
+            if probe==3 {clocks.extend(crate::tsc::hypervisor_frequency_probe_leaves(hz)?);}
             check(WHvSetPartitionProperty(partition.0,0x1004,clocks.as_ptr().cast(),(clocks.len()*32) as u32),"WHP TSC CPUID frequency contract")?;
             let cpuid_exits=if apic {3u64} else {1u64};
             check(WHvSetPartitionProperty(partition.0,1,(&cpuid_exits as *const u64).cast(),8),"WHP CPUID exits")?;
