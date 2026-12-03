@@ -349,3 +349,11 @@ Binder/ashmem and input fragments without duplicate labels or repeated
 only check structure and do not demonstrate that the combined fixture boots,
 that live UI input reaches the guest, or that the APIC path supports those
 devices. Device wiring and the actual combined checkpoint remain outstanding.
+
+For follow-up attribution, each VP logs at most 64 coalescing observations
+within the serial-observer interval. The record includes the elapsed advance,
+last exit type/port, stopped-VP flags, interrupt state, pending injection and
+exception, RIP, modeled ISR, and PPR. These are **after-interval samples**:
+none proves the IF/shadow state at the actual deadline or classifies an
+unknown period as blocked or as an engine stall. Logging itself can affect
+scheduling and the bounded sample list is not a complete event history.
