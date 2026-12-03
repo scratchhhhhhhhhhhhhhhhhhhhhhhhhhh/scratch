@@ -299,3 +299,14 @@ Do not relax the threshold or declare Phase 2 complete. Added separate
 cumulative counts for multiple periods in one timer advance versus the first
 edge colliding with a pending IRR bit, to distinguish where to investigate;
 these remain observer-delimited diagnostics, not continuous IF evidence.
+
+In [47114075070](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47114075070)
+on `b3a5ba2`, the 1-vCPU baseline again failed the strict interval gate:
+302 expirations and five coalesced periods during the observer window. The
+new breakdown reports zero batch coalescences and five collisions with an
+already-pending IRR bit. This does not distinguish time spent IF-clear,
+interrupt shadow, pending injection, or host scheduling delays. On `3c70ef9`,
+[47114169306](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47114169306)
+also failed interval coalescing in a 2-vCPU ext4 reopen; its clock agreement,
+watchdog-message and remaining listed checks passed. Further attribution and
+a genuine fix are needed, not a looser threshold.
