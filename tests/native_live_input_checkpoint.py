@@ -22,6 +22,8 @@ EVENTS = [
     (2, 0, 10), (2, 1, -5), (0, 0, 0),
     (1, 330, 1), (3, 57, 1), (3, 0, 4511), (3, 1, 3665),
     (3, 53, 4511), (3, 54, 3665), (1, 272, 1), (0, 0, 0),
+    (2, 0, 10), (2, 1, 10), (0, 0, 0),
+    (3, 0, 4921), (3, 1, 4212), (3, 53, 4921), (3, 54, 4212), (0, 0, 0),
     (2, 8, 1), (0, 0, 0), (3, 57, -1), (1, 30, 0),
     (1, 272, 0), (1, 330, 0), (0, 0, 0),
     (1, 330, 1), (3, 57, 1), (3, 0, 16424), (3, 1, 16438),
@@ -139,14 +141,17 @@ def main():
             send('mouse baseline', 0x200, 0, point(100, 100))
             send('mouse move', 0x200, 0, point(110, 95))
             send('left down held', 0x201, 1, point(110, 95))
+            send('drag', 0x200, 1, point(120, 105))
             send('wheel up', 0x20a, 120 << 16, point(110, 95))
             send('focus lost', 0x0008, 0, 0)
-            resize_client(hwnd, 400, 328)
-            report['resized_client_size'] = [400, 328]
+            resize_client(hwnd, 600, 328)
+            report['resized_client_size'] = [600, 328]
             # Reset relative origin after resizing; no guest keys remain held.
             send('post-resize focus reset', 0x0008, 0, 0)
-            send('left down after resize', 0x201, 1, point(200, 178))
-            send('left up after resize', 0x202, 0, point(200, 178))
+            send('letterbox click ignored', 0x201, 1, point(10, 178))
+            send('letterbox release ignored', 0x202, 0, point(10, 178))
+            send('left down after resize', 0x201, 1, point(300, 178))
+            send('left up after resize', 0x202, 0, point(300, 178))
             proc.wait(timeout=40)
             report['engine_exit'] = proc.returncode
             text = serial()

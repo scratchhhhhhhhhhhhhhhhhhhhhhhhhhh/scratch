@@ -30,6 +30,10 @@ static const struct expected_event expected[] = {
     {EV_ABS, ABS_X, 4511}, {EV_ABS, ABS_Y, 3665},
     {EV_ABS, ABS_MT_POSITION_X, 4511}, {EV_ABS, ABS_MT_POSITION_Y, 3665},
     {EV_KEY, BTN_LEFT, 1}, {EV_SYN, SYN_REPORT, 0},
+    {EV_REL, REL_X, 10}, {EV_REL, REL_Y, 10}, {EV_SYN, SYN_REPORT, 0},
+    {EV_ABS, ABS_X, 4921}, {EV_ABS, ABS_Y, 4212},
+    {EV_ABS, ABS_MT_POSITION_X, 4921}, {EV_ABS, ABS_MT_POSITION_Y, 4212},
+    {EV_SYN, SYN_REPORT, 0},
     {EV_REL, REL_WHEEL, 1}, {EV_SYN, SYN_REPORT, 0},
     {EV_ABS, ABS_MT_TRACKING_ID, -1}, {EV_KEY, KEY_A, 0},
     {EV_KEY, BTN_LEFT, 0}, {EV_KEY, BTN_TOUCH, 0}, {EV_SYN, SYN_REPORT, 0},
@@ -97,6 +101,16 @@ int main(int argc, char **argv)
             id.vendor != 0x5358 || id.product != 0x454e || id.version != 1) {
             fprintf(stderr, "wrong evdev device: name=%s id=%04x:%04x:%04x:%04x\n",
                     name, id.bustype, id.vendor, id.product, id.version);
+            close(fd);
+            return 1;
+        }
+        unsigned char keys[(KEY_MAX + 8) / 8] = {0};
+        unsigned char properties[(INPUT_PROP_MAX + 8) / 8] = {0};
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 ||
+            !(keys[BTN_TOUCH / 8] & (1u << (BTN_TOUCH % 8))) ||
+            ioctl(fd, EVIOCGPROP(sizeof(properties)), properties) < 0 ||
+            !(properties[INPUT_PROP_DIRECT / 8] & (1u << (INPUT_PROP_DIRECT % 8)))) {
+            fprintf(stderr, "touch capability missing\n");
             close(fd);
             return 1;
         }

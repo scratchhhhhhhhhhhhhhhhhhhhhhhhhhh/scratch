@@ -517,6 +517,7 @@ mod native {
             // Window, GetClientRect, mouse LPARAM and GDI viewport use the same
             // per-monitor physical coordinate space; restore it on thread exit.
             let previous_dpi=SetThreadDpiAwarenessContext(-4); // PER_MONITOR_AWARE_V2
+            if previous_dpi==0 {return Err("Per-monitor DPI awareness unavailable".into());}
             let _dpi_guard=DpiGuard(previous_dpi);
             let instance=GetModuleHandleW(std::ptr::null());
             let c=Class{style:3,proc,extra:0,window_extra:0,instance,icon:null,cursor:LoadCursorW(null,32512usize as *const u16),background:GetStockObject(4),menu:std::ptr::null(),name:class.as_ptr()};
