@@ -72,7 +72,11 @@ int main(void) {
     }
     must_mount("/proc","/newroot/proc",NULL,MS_MOVE,NULL);
     must_mount("/sys","/newroot/sys",NULL,MS_MOVE,NULL);
-    must_mount("/dev","/newroot/dev",NULL,MS_MOVE,NULL);
+    /* Android first-stage creates its own basic device nodes.  Do not pass
+     * the populated devtmpfs across the root switch: the Waydroid init
+     * reports EEXIST for those nodes.  Its ueventd must coldboot devices in
+     * this fresh tmpfs; retaining a devtmpfs would hide that requirement. */
+    must_mount("tmpfs","/newroot/dev","tmpfs",MS_NOSUID,"mode=0755");
     if(chdir("/newroot")) fail("chdir newroot");
     if(mount(".","/",NULL,MS_MOVE,NULL)) fail("move newroot");
     if(chroot(".")) fail("chroot");
