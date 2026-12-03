@@ -37,7 +37,7 @@ def interval_checks(serial, stderr, max_coalesced=4):
     """
     result={'post_handoff_timer_window':False, 'interval_coalescing_bounded':False,
             'monotonic_tsc_interval_agrees':False}
-    sample=re.findall(r'NEXUS_CLOCK_INTERVAL ns0=([0-9a-f]{16}) ns1=([0-9a-f]{16}) t0lo=([0-9a-f]{16}) t0hi=([0-9a-f]{16}) t1lo=([0-9a-f]{16}) t1hi=([0-9a-f]{16})',serial)
+    sample=re.findall(r'NEXUS_CLOCK_INTERVAL ns0=([0-9a-f]{16}) ns1=([0-9a-f]{16}) t0lo=([0-9a-f]{16}) t0hi=([0-9a-f]{16}) t1lo=([0-9a-f]{16}) t1hi=([0-9a-f]{16})(?=\r?$)',serial,re.M)
     hz_match=re.search(r'NATIVE_TSC_OBSERVE phase=created cpu=0 register=tsc .*? hz=(\d+)',stderr)
     if len(sample)==1 and serial.count('NEXUS_CLOCK_INTERVAL ns0=')==1 and hz_match:
         ns0,ns1,t0lo,t0hi,t1lo,t1hi=(int(x,16) for x in sample[0]);hz=int(hz_match.group(1))
@@ -49,12 +49,12 @@ def interval_checks(serial, stderr, max_coalesced=4):
             # make an arbitrarily broad bracket hide incorrect clock rates.
             width0=(t0hi-t0lo)*1_000_000_000//hz
             width1=(t1hi-t1lo)*1_000_000_000//hz
-            result['monotonic_tsc_interval_agrees']=(100_000_000<=elapsed<=10_000_000_000 and
+            result['monotonic_tsc_interval_agrees']=(1_000_000_000<=elapsed<=10_000_000_000 and
                 width0<=5_000_000 and width1<=5_000_000 and low-1_000_000<=elapsed<=high+1_000_000)
     pattern=(r'NATIVE_TIMER_WINDOW stage=(begin|end) host_ns=(\d+) cpus=(\d+) '
              r'pit_periodic=(true|false) pit_periodic_starts=(\d+) pit_coalesced=(\d+) lapic_lvt=0x([0-9a-f]+) lapic_initial=(\d+) '
-             r'lapic_expirations=([0-9,]+) lapic_coalesced=([0-9,]+)')
-    windows=re.findall(pattern,stderr)
+             r'lapic_expirations=([0-9,]+) lapic_coalesced=([0-9,]+)(?=\r?$)')
+    windows=re.findall(pattern,stderr,re.M)
     if len(windows)!=2 or stderr.count('NATIVE_TIMER_WINDOW stage=')!=2 or [x[0] for x in windows]!=['begin','end']:
         return result
     def decode(row):
@@ -63,7 +63,7 @@ def interval_checks(serial, stderr, max_coalesced=4):
                 [int(x) for x in exp.split(',')],[int(x) for x in coal.split(',')],int(starts))
     a,b=map(decode,windows)
     if (a[1]!=b[1] or a[1]<1 or a[1]>8 or len(a[6])!=a[1] or len(b[6])!=a[1] or
-        len(a[7])!=a[1] or len(b[7])!=a[1] or not 100_000_000<=b[0]-a[0]<=10_000_000_000 or
+        len(a[7])!=a[1] or len(b[7])!=a[1] or not 1_000_000_000<=b[0]-a[0]<=10_000_000_000 or
         a[2] or b[2] or a[8]!=b[8] or a[4]&(1<<16) or b[4]&(1<<16) or a[5]==0 or b[5]==0):
         return result
     result['post_handoff_timer_window']=True

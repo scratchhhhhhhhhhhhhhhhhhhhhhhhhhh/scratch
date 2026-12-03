@@ -763,7 +763,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
             label(name);emit(message)
         label('clock_begin');emit(clock_begin)
         label('clock_interval');emit(clock_interval)
-        label('clock_wait');emit(struct.pack('<qq',0,200_000_000))
+        label('clock_wait');emit(struct.pack('<qq',1,200_000_000))
         for field in clock_fields:
             label(field);emit(bytes(8))
         label('currentcpu');emit(bytes(4))

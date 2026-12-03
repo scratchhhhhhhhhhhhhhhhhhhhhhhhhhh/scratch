@@ -255,8 +255,8 @@ separate-device runs count. Phase 2 remains open and Phase 3 has not begun.
 
 The APIC fixture now brackets two guest `CLOCK_MONOTONIC` syscalls with
 serialized RDTSC reads on the last CPU selected by `sched_setaffinity`, with a
-200 ms nanosleep between samples. The oracle converts cycles with the WHP
-reported frequency, requires 100 ms–10 s elapsed, caps each read bracket at
+1.2 s nanosleep between samples. The oracle converts cycles with the WHP
+reported frequency, requires 1–10 s elapsed, caps each read bracket at
 5 ms, and allows 1 ms outside the resulting TSC interval. This is not an
 independent clock comparison when Linux itself uses TSC for CLOCK_MONOTONIC,
 and the capability is not proof of invariance or safe migration.
@@ -276,3 +276,13 @@ checks also reject watchdog/skew output and clocksource instability. The 1/2/4
 CPU matrix and separate disk fixtures are not the required combined-device
 certification; GPU/display/live input on the APIC path and active initial TSC
 baseline synchronization remain unfinished.
+
+On commit `d3b58fd`, strict separate APIC and disk checkpoint run
+[47112429232](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47112429232)
+passed with the original 200 ms measurement. Diagnostic-only run
+[47112434664](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47112434664)
+reported every interval check true at 1/2/4/6/8 CPUs; the 6/8 cases are not
+certifying. Neither run exercised the combined devices. The measurement was
+then lengthened to 1.2 s to cover more than a nominal watchdog interval, but
+this still cannot establish that Linux enabled its watchdog. The longer
+measurement needs fresh CI validation.
