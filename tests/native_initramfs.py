@@ -264,33 +264,25 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4c\x8b\x4b\x18')  # movq r9, [rbx+0x18] (word 3)
         emit(b'\x4c\x89\x0c\x24')  # movq [rsp], r9 (save word 3 to stack)
         label('drawrow')
-        # Pre-store first 16 bytes (2 words) of this row with an interleaved
-        # double-store BEFORE the copy loop. The first store to each new cache
-        # line (3200-byte row boundary is 64-byte aligned) is dropped by the
-        # store buffer, and the tint loop of the previous row drains the store
-        # buffer completely. The pre-store warms the cache line: w0 1st store
-        # may be dropped, but w0 2nd lands (double-store), and w1 stores land.
-        # Then the copy loop starts at word 2 (offset 16) — its first store goes
-        # to the already-warm cache line and lands. No loop branch between the
-        # double-stores, so the store buffer doesn't drain mid-pre-store.
+        # Read-allocate: the first store to each new cache line (3200-byte row
+        # boundary is 64-byte aligned) fails at write-allocate on AMD EPYC WHP
+        # vCPU — the line isn't allocated, so the store is dropped. Double-stores
+        # don't help because the line is never allocated. A READ allocates the
+        # cache line (fills it from memory), so after the read the line exists
+        # in the cache and the copy loop's first store to it lands. Read 2 words
+        # (16 bytes) from the destination r15 to allocate the first cache line
+        # of each row before the copy loop starts.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
-        emit(b'\x4c\x8b\x06')  # movq r8, [rsi] (load word 0 of row)
-        emit(b'\x4d\x89\x07')  # movq [rdi], r8 (store word 0, 1st)
-        emit(b'\x4c\x8b\x4e\x08')  # movq r9, [rsi+8] (load word 1 of row)
-        emit(b'\x4d\x89\x4f\x08')  # movq [rdi+8], r9 (store word 1, 1st)
-        emit(b'\x4d\x89\x07')  # movq [rdi], r8 (store word 0, 2nd)
-        emit(b'\x4d\x89\x4f\x08')  # movq [rdi+8], r9 (store word 1, 2nd)
+        emit(b'\x4c\x8b\x07')  # movq r8, [rdi] (read word 0: allocates cache line)
+        emit(b'\x4c\x8b\x4f\x08')  # movq r9, [rdi+8] (read word 1: allocates cache line)
         # Copy 3200 bytes from fbrow to the mmap surface at r15 via a mov
-        # store loop (8 bytes/iter), starting at word 2 (offset 16) since
-        # words 0-1 were pre-stored above. rep movsb uses a string-op store
-        # path that the guest clflush does not drain on AMD EPYC. Regular mov
-        # stores (like the deadbeef write) are drained correctly by the clflush
-        # loop. The pre-store above warmed the first cache line, so the copy
-        # loop's first store to it lands.
-        emit(b'\x48\x83\xc6\x10')  # add rsi, 16 (skip pre-stored words 0-1)
-        emit(b'\x48\x83\xc7\x10')  # add rdi, 16 (skip pre-stored words 0-1)
-        emit(b'\xb9\x8e\x01\x00\x00')  # mov ecx, 0x18e (398 iterations = 3200 - 16 bytes / 8B)
+        # store loop (8 bytes/iter). rep movsb uses a string-op store path that
+        # the guest clflush does not drain on AMD EPYC. Regular mov stores
+        # (like the deadbeef write) are drained correctly by the clflush loop.
+        # The read-allocate above populated the first cache line, so the copy
+        # loop's first store to it lands (write to an already-allocated line).
+        emit(b'\xb9\x90\x01\x00\x00')  # mov ecx, 0x190 (400 iterations = 800 pixels × 4B / 8B)
         label('fbcopy')
         emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load 8 bytes from source)
         emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store 8 bytes to dest)
