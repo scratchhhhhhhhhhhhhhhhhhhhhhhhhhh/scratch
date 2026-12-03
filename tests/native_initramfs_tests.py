@@ -126,7 +126,7 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'\xb9\x80\x0c\x00\x00\xfc\xf3\xa6',blob)  # compare the entire copied row
         self.assertIn(b'\x81\x3b\x5d\x9b\xd9\xff',blob)  # check the initial source's final pixel
         self.assertIn(b'NEXUS_FB_SOURCE_MISMATCH\n',blob)
-        self.assertIn(b'NEXUS_FB_COPY_MISMATCH\n',blob)
+        self.assertIn(b'NEXUS_FB_COPY_MISMATCH remaining=00000000 source=00000000 dest=00000000\n',blob)
         self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',blob)
         self.assertIn(b'\x49\x89\xc6',blob)  # mov r14, rax (mmap surface base)
         self.assertIn(b'\x48\x8b\x07',blob)  # mov rax,[rdi] (read-back loop forces write-back)

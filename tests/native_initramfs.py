@@ -659,7 +659,22 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         log('fbsourcemismatch', b'NEXUS_FB_SOURCE_MISMATCH\n')
         branch(b'\xe9', 'fail')
         label('fbcopyfail')
-        log('fbcopymismatch', b'NEXUS_FB_COPY_MISMATCH\n')
+        # repe cmpsb leaves RCX as the remaining byte count and RSI/RDI one
+        # byte beyond the mismatch. Preserve those details in the serial log.
+        copy_error=b'NEXUS_FB_COPY_MISMATCH remaining=00000000 source=00000000 dest=00000000\n'
+        for field,load in [('remaining',b'\x89\xc8'),  # mov eax, ecx
+                           ('source',b'\x0f\xb6\x46\xff'),  # movzx eax, byte [rsi-1]
+                           ('dest',b'\x0f\xb6\x47\xff')]:  # movzx eax, byte [rdi-1]
+            emit(load)
+            address(b'\x48\xbb', 'fbcopymismatch')
+            emit(b'\x48\x83\xc3'+bytes([copy_error.index(field.encode()+b'=')+len(field)+1]))
+            emit(b'\x41\xb8\x08\x00\x00\x00')  # mov r8d, 8
+            label('hex'+field)
+            emit(b'\xc1\xc0\x04\x89\xc2\x83\xe2\x0f\x80\xfa\x09')
+            emit(b'\x76\x03\x80\xc2\x07\x80\xc2\x30\x88\x13')
+            emit(b'\x48\xff\xc3\x41\xff\xc8')
+            branch(b'\x0f\x85', 'hex'+field)
+        log('fbcopymismatch', copy_error)
         branch(b'\xe9', 'fail')
     # Error handlers for binder/ashmem — only reached via their branch
     # instructions, never by the success path.
@@ -690,7 +705,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('fbrow',bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,255))),
                           ('framecompletemarker',b'NEXUS_FRAME_COMPLETE\n'),
                           ('fbsourcemismatch',b'NEXUS_FB_SOURCE_MISMATCH\n'),
-                          ('fbcopymismatch',b'NEXUS_FB_COPY_MISMATCH\n'),
+                          ('fbcopymismatch',b'NEXUS_FB_COPY_MISMATCH remaining=00000000 source=00000000 dest=00000000\n'),
                           ('displaymarker',display_marker)]:
             label(name)
             emit(data)
