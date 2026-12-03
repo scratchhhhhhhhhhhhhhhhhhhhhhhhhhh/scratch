@@ -1,5 +1,11 @@
 name: Android 11 Waydroid experimental inventory
 on:
+  push:
+    paths:
+      - '.github/workflows/android11-waydroid-inventory.yml'
+      - 'guest-os/tools/inspect_waydroid.py'
+      - 'guest-os/tools/assemble_disk.py'
+      - 'tests/test_phase3_disk.py'
   workflow_dispatch:
 permissions:
   contents: read
