@@ -377,6 +377,31 @@ fn tsc_control_probe()->Result<(),String> {
             eprintln!("NATIVE_TSC_CONTROL_PROBE tsc_write_bitmap=accepted guest_exit=true");
         }
     }
+    match create_machine_with_msr_probe(1,true,2) {
+        Err(e)=>eprintln!("NATIVE_TSC_CONTROL_PROBE adjust_bitmap=unavailable detail={e}"),
+        Ok(partition)=>{
+            let memory=allocate(&partition,cpu::RAM_BYTES)?;
+            unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"TSC adjust bitmap probe create VP")?;}
+            let _vp=Processor(&partition,0);
+            let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+            let code=[0xb9,0x3b,0,0,0,0x31,0xc0,0x31,0xd2,0x0f,0x30,0x0f,0x32,0xf4];
+            f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+            unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+            configure_fixture(&partition,&f)?;
+            let mut trapped=0;
+            for write in [true,false] {
+                let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+                let msr=u32::from_le_bytes(exit.0[52..56].try_into().unwrap());
+                let is_write=u32::from_le_bytes(exit.0[48..52].try_into().unwrap())&1!=0;
+                if expired||exit.reason()!=0x1000||msr!=0x3b||is_write!=write {break;}
+                trapped+=1;
+                let rip=u64::from_le_bytes(exit.0[32..40].try_into().unwrap());
+                let mode=crate::cpu::CpuMode::from_exit(&exit.0)?;
+                set_registers(&partition,&[0x10],&[Register::scalar(mode.next_rip(rip,exit.0[10]&15)?)])?;
+            }
+            eprintln!("NATIVE_TSC_CONTROL_PROBE adjust_bitmap=accepted observed_adjust_exits={trapped}");
+        }
+    }
     for (label,target) in [("virtual_offset",0x2087u32),("tsc",0x2000u32)] {
     let partition=create_machine(1,true)?;
     let memory=allocate(&partition,cpu::RAM_BYTES)?;
