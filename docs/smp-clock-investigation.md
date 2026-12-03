@@ -91,3 +91,38 @@ to narrow this observation without claiming exact watchdog-window timing.
 passed a real WHP fixture that executes an AP CLI/HLT both before and after
 an explicit host stop observation, checking the same classification used by
 the AP worker. This synthetic stop is not Linux graceful-shutdown coverage.
+
+## Clock-marker snapshots and WHP control probes
+
+[Run 47090265235](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47090265235)
+failed at 6 vCPUs. In its preserved
+[clock summary 47090739842](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47090739842),
+the early-TSC serial marker snapshot reported generated/poll-coalesced/IOAPIC
+transfers/LAPIC IRR collisions of `410/142/257/171`; the unstable-clock marker
+snapshot reported `806/215/580/194`. Both poll and LAPIC IRR coalescing thus
+occurred between those observer snapshots. They are not exact watchdog start
+and end samples, so they do not apportion the reported 343 ms skew or prove
+that the TSC is correctly synchronized.
+
+[WHP foundation run 47091882556](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47091882556)
+passed a separate disposable-VM probe on its Windows runner:
+
+* This host accepted the legacy MSR-exit bitmap with TSC-write exits. Guest
+  WRMSR `0x10`, and guest WRMSR/RDMSR `0x3b` as unhandled MSRs, actually
+  exited to the host in the probe. This is a host observation, not a promise
+  that another WHP implementation will treat `0x3b` as unhandled.
+* Setting `WHvX64RegisterTscVirtualOffset` returned `0xc0350005`. Setting the
+  `WHvX64RegisterTsc` register was accepted and shifted a subsequent guest
+  `RDTSC` by approximately the requested 2^40 ticks. That single-vCPU test
+  does not yet validate relative adjustments, cross-vCPU skew or AP reset.
+* The probed per-MSR action-list configuration reached partition setup but
+  `WHvSetupPartition` returned `0xc0350006`; we cannot rely on that
+  configuration on this runner. No production partition was changed by these
+  disposable tests.
+
+Correct `TSC_ADJUST` support still requires both coherent TSC-write and adjust
+semantics, per-vCPU state and reset behavior, and a verified way to intercept
+or otherwise account for *all* relevant accesses on each supported host. A
+latch that changes without affecting guest `RDTSC`, or intercepting TSC writes
+while leaving a host-managed adjust register stale, would be incorrect. The
+probe does not activate either behavior in the production VM.
