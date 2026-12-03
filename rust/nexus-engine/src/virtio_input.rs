@@ -89,10 +89,17 @@ pub trait InputBackend {
 /// A deterministic scripted backend that replays a fixed event sequence. Used
 /// by the CI checkpoint to prove the full guest-side virtio-input → evdev →
 /// /dev/input/event0 path without a real host input device.
-pub struct ScriptedInputBackend {events:Vec<InputEvent>,index:usize}
+///
+/// The script is replayed a LIMITED number of times (`max_rounds`) instead of
+/// looping forever. Infinite re-injection floods IRQ9 on every vCPU iteration
+/// and starves the vCPU during boot. The cap ensures the guest gets enough
+/// chances to consume the events (events injected before open() are discarded
+/// by evdev), while preventing unbounded IRQ flooding.
+pub struct ScriptedInputBackend {events:Vec<InputEvent>,index:usize,round:u32,max_rounds:u32}
 
 impl ScriptedInputBackend {
-    pub fn new(events:Vec<InputEvent>)->Self {Self{events,index:0}}
+    pub fn new(events:Vec<InputEvent>)->Self {Self{events,index:0,round:0,max_rounds:3}}
+    pub fn with_max_rounds(events:Vec<InputEvent>,max_rounds:u32)->Self {Self{events,index:0,round:0,max_rounds}}
     pub fn default_script()->Vec<InputEvent> {
         vec![
             InputEvent::new(EV_KEY,KEY_A,1),
@@ -111,17 +118,26 @@ impl ScriptedInputBackend {
 
 impl InputBackend for ScriptedInputBackend {
     fn next_event(&mut self)->Option<InputEvent> {
-        // Loop the script indefinitely. The kernel's evdev layer only
-        // allocates a client ring buffer when userspace calls open() on
-        // /dev/input/event0. If we inject all 10 events once at DRIVER_OK
-        // time (before open()), the virtio-input ISR consumes them and
-        // evdev_events() silently discards them — read() then returns
-        // -EAGAIN forever. By looping, every guest-posted buffer gets a
-        // fresh copy of the full event sequence, so events arrive after
-        // PID1 logs NEXUS_VIRTIO_INPUT_OPEN_OK.
+        // Replay the script a LIMITED number of times. The kernel's evdev
+        // layer only allocates a client ring buffer when userspace calls
+        // open() on /dev/input/event0. If we inject all 10 events once at
+        // DRIVER_OK time (before open()), the virtio-input ISR consumes them
+        // and evdev_events() silently discards them — read() then returns
+        // -EAGAIN forever. By replaying a few rounds, every guest-posted
+        // buffer gets a fresh copy of the full event sequence, so events
+        // arrive after PID1 logs NEXUS_VIRTIO_INPUT_OPEN_OK.
+        //
+        // CRITICAL: cap the rounds. Infinite re-injection floods IRQ9 on
+        // every vCPU iteration and starves the vCPU during boot. 3 rounds
+        // is enough for the guest to open() and read() the events, while
+        // keeping IRQ traffic bounded.
         if self.index>=self.events.len() {
+            if self.round+1>=self.max_rounds {
+                return None;
+            }
+            self.round+=1;
             self.index=0;
-            eprintln!("NEXUS_INPUT_DIAG script loop — re-injecting event sequence");
+            eprintln!("NEXUS_INPUT_DIAG script loop round {}/{} — re-injecting event sequence",self.round,self.max_rounds);
         }
         let event=self.events.get(self.index).copied()?;
         self.index+=1;
