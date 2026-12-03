@@ -78,6 +78,18 @@ def main():
     user.GetWindowThreadProcessId.restype = wintypes.DWORD
     user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user.SendMessageW.restype = ctypes.c_ssize_t
+    user.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    user.ClientToScreen.restype = wintypes.BOOL
+    user.SetCursorPos.argtypes = [ctypes.c_int,ctypes.c_int]
+    user.SetCursorPos.restype = wintypes.BOOL
+    def park_cursor(hwnd,x,y):
+        # SetCapture can synthesize a mouse move at the actual desktop cursor
+        # position. Match it to the upcoming synthetic button-down, then settle
+        # before resetting focus; never filter unexpected guest evdev data.
+        point=wintypes.POINT(x,y)
+        if not user.ClientToScreen(hwnd,ctypes.byref(point)) or not user.SetCursorPos(point.x,point.y):
+            raise OSError(ctypes.get_last_error(),'position test cursor')
+        time.sleep(0.2)
     def resize(hwnd, width, height):
         client, outer = wintypes.RECT(), wintypes.RECT()
         if not user.GetClientRect(hwnd, ctypes.byref(client)) or not user.GetWindowRect(hwnd, ctypes.byref(outer)):
@@ -132,7 +144,7 @@ def main():
                     if candidate:
                         pid=wintypes.DWORD();user.GetWindowThreadProcessId(candidate,ctypes.byref(pid))
                         if pid.value==proc.pid and hwnd is None:
-                            hwnd=candidate;resize(hwnd,800,628)
+                            hwnd=candidate;resize(hwnd,800,628);park_cursor(hwnd,110,95)
                     if hwnd and 'NEXUS_LIVE_INPUT_OPEN_OK' in serial(): break
                     time.sleep(0.02)
                 else: raise TimeoutError('player or guest evdev open not reached')
@@ -154,6 +166,7 @@ def main():
                 send('wheel up',0x20a,120<<16,point(110,95))
                 send('focus lost',0x0008,0,0)
                 resize(hwnd,600,328)
+                park_cursor(hwnd,300,178)
                 send('post-resize focus reset',0x0008,0,0)
                 send('letterbox click ignored',0x201,1,point(10,178))
                 send('letterbox release ignored',0x202,0,point(10,178))
