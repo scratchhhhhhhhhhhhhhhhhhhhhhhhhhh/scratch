@@ -57,7 +57,14 @@ int main(void) {
     must_mount("/dev/vda2","/newroot/vendor","ext4",MS_RDONLY,NULL);
     must_mount("/dev/vda3","/newroot/data","ext4",MS_NOSUID|MS_NODEV,NULL);
     for(const char *p[] = {"/newroot/dev","/newroot/proc","/newroot/sys","/newroot/apex","/newroot/linkerconfig","/newroot/mnt","/newroot/tmp",NULL},**v=p;*v;v++) require_dir(*v);
-    if(access("/newroot/init",X_OK)) fail("/newroot/init");
+    /* /init in this system-as-root image is an absolute symlink. Do not
+     * resolve it against the temporary initramfs root. Validate the expected
+     * binary directly; kernel resolution of /init occurs after root switch. */
+    char target[128];ssize_t link=readlink("/newroot/init",target,sizeof(target)-1);
+    if(link<0) fail("readlink /newroot/init");
+    target[link]='\0';
+    if(strcmp(target,"/system/bin/init")&&strcmp(target,"system/bin/init")) {errno=EINVAL;fail("unexpected /init symlink");}
+    if(access("/newroot/system/bin/init",X_OK)) fail("/newroot/system/bin/init");
     puts("NEXUS_VM_MOUNTS_COMPLETE system=ro vendor=ro data=rw");
     if(!has_handoff()) {
         puts("NEXUS_USERSPACE_READY"); /* Linux mount diagnostic only */
