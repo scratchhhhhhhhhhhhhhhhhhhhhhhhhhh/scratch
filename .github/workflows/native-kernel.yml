@@ -76,8 +76,8 @@ jobs:
                   print(f'::error::{name}: oversized ({len(data)} bytes)')
                   continue
               encoded=base64.b64encode(data).decode()
-              for index in range(0,len(encoded),6000):
-                  print(f'::notice::{name} part={index//6000:04d} data={encoded[index:index+6000]}')
+              for index in range(0,len(encoded),3000):
+                  print(f'::notice::{name} part={index//3000:04d} data={encoded[index:index+3000]}')
   kernel:
     if: ${{ inputs.kernel_run == '' && inputs.evidence_run == '' }}
     runs-on: ubuntu-24.04
