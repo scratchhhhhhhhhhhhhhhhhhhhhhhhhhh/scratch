@@ -48,7 +48,7 @@ on:
         required: false
         type: string
       evidence_kind:
-        description: 'Evidence artifact type: input (default), apic or apic-baseline'
+        description: 'Evidence artifact type: input (default), qt-input, apic or apic-baseline'
         required: false
         type: string
 permissions:
@@ -90,7 +90,10 @@ jobs:
               for index in range(0,len(encoded),3000):
                   print(f'::notice::apic-failure-summary.json part={index//3000:04d} data={encoded[index:index+3000]}')
               raise SystemExit(0)
-          names=['negative-input-checkpoint.json','negative-input-stderr.log','live-input-checkpoint.json','live-input-stderr.log']
+          if os.environ.get('EVIDENCE_KIND') == 'qt-input':
+              names=['qt-live-input-checkpoint.json','qt-live-input-stdout.log','qt-live-input-stderr.log','qt-live-input-serial.log']
+          else:
+              names=['negative-input-checkpoint.json','negative-input-stderr.log','live-input-checkpoint.json','live-input-stderr.log']
           for name in names:
               files=list(Path('evidence').rglob(name))
               if len(files)!=1:
