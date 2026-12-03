@@ -1,0 +1,42 @@
+name: Inspect Android VM boot evidence
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-boot-evidence.yml'
+  workflow_dispatch:
+    inputs:
+      boot_run:
+        description: 'Run containing android11-vm-apic-evidence'
+        required: true
+        default: '47221199612'
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-evidence
+          path: evidence
+          run-id: ${{ inputs.boot_run || '47221199612' }}
+          github-token: ${{ github.token }}
+      - name: Report selected real guest log lines
+        shell: python
+        run: |
+          import pathlib, re
+          log=pathlib.Path('evidence/waydroid-handoff.log').read_text(errors='replace')
+          terms={
+            'stages':r'init (first|second) stage started|NEXUS_VM_ANDROID_INIT_EXEC',
+            'selinux':r'(?i)selinux|avc: denied',
+            'ueventd':r'(?i)ueventd',
+            'binder_services':r"(?i)starting service '(?:hwservicemanager|servicemanager|vndservicemanager)'|binder:.*failed",
+            'startup_errors':r'(?i)boringssl|exec format error|cannot create parent ptty|/dev/cpuset',
+            'graphics':r'(?i)surfaceflinger|hwcomposer|composer|/dev/dri',
+          }
+          def escape(s): return s.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          for category,pattern in terms.items():
+            lines=[line for line in log.splitlines() if re.search(pattern,line)]
+            print('::notice::ANDROID_VM_'+category.upper()+'='+escape('\n'.join(lines[-18:])[-5000:]),flush=True)
