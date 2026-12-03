@@ -26,6 +26,14 @@ jobs:
             echo "$code" > "source-network/$name.exit"
             echo "::notice::SOURCE_HEAD $name curl_exit=$code error=$(tail -c 300 "source-network/$name.error")"
           done
+      - name: Bounded ranged GET of system payload
+        shell: bash
+        run: |
+          code=0
+          curl --location --connect-timeout 15 --max-time 45 --speed-limit 4096 --speed-time 20 --fail --silent --show-error --range 0-65535 --max-filesize 1048576 -o source-network/system-prefix.bin 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' 2>source-network/get.error || code=$?
+          bytes=$(wc -c < source-network/system-prefix.bin 2>/dev/null || echo 0)
+          echo "::notice::SOURCE_RANGE curl_exit=$code bytes=$bytes error=$(tail -c 300 source-network/get.error)"
+          rm -f source-network/system-prefix.bin
       - uses: actions/upload-artifact@v4
         if: always()
         with:

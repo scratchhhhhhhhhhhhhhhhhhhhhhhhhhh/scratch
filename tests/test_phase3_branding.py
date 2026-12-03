@@ -18,7 +18,7 @@ def fixtures(root):
     (source/'system/etc/NOTICE.html.gz').write_bytes(gzip.compress(b'<html>Upstream notices</html>'))
     animation=root/'boot.zip'
     with zipfile.ZipFile(animation,'x',compression=zipfile.ZIP_STORED) as z:
-        z.writestr('desc.txt','960 540 12\np 0 0 part0\n');z.writestr('part0/00000.png',b'fixture')
+        z.writestr('desc.txt','960 540 12\np 0 0 part0\n');z.writestr('part0/00000.png',b'\x89PNG\r\n\x1a\nfixture')
     return source,animation
 
 

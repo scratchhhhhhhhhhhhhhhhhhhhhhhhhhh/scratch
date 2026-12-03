@@ -68,6 +68,10 @@ def check_animation(path):
                 raise ValueError('Unsafe animation member')
         if sum(i.file_size for i in z.infolist())>128*1024*1024: raise ValueError('Animation too large')
         if len(z.read('desc.txt'))>4096: raise ValueError('Animation descriptor too large')
+        frames=[n for n in names if n.startswith('part0/') and n.endswith('.png')]
+        for frame in frames:
+            with z.open(frame) as f:
+                if f.read(8)!=b'\x89PNG\r\n\x1a\n': raise ValueError('Invalid PNG frame')
         bad=z.testzip()
         if bad: raise ValueError(f'Bad animation member: {bad}')
 
