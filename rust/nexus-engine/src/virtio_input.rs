@@ -98,7 +98,7 @@ pub trait InputBackend {
 pub struct ScriptedInputBackend {events:Vec<InputEvent>,index:usize,round:u32,max_rounds:u32}
 
 impl ScriptedInputBackend {
-    pub fn new(events:Vec<InputEvent>)->Self {Self{events,index:0,round:0,max_rounds:3}}
+    pub fn new(events:Vec<InputEvent>)->Self {Self{events,index:0,round:0,max_rounds:30}}
     pub fn with_max_rounds(events:Vec<InputEvent>,max_rounds:u32)->Self {Self{events,index:0,round:0,max_rounds}}
     pub fn default_script()->Vec<InputEvent> {
         vec![
@@ -128,9 +128,13 @@ impl InputBackend for ScriptedInputBackend {
         // arrive after PID1 logs NEXUS_VIRTIO_INPUT_OPEN_OK.
         //
         // CRITICAL: cap the rounds. Infinite re-injection floods IRQ9 on
-        // every vCPU iteration and starves the vCPU during boot. 3 rounds
-        // is enough for the guest to open() and read() the events, while
-        // keeping IRQ traffic bounded.
+        // every vCPU iteration and starves the vCPU during boot. 30 rounds
+        // (300 events) gives the guest's virtio-input driver enough time to
+        // post buffers, the evdev layer to allocate its client ring, and
+        // read() to consume all three event types (EV_KEY, EV_REL, EV_ABS).
+        // The service_events() peek returns None when no guest buffers are
+        // posted, so IRQ9 is only asserted when events are actually injected
+        // — the cap bounds total IRQ traffic without starving the guest.
         if self.index>=self.events.len() {
             if self.round+1>=self.max_rounds {
                 return None;
