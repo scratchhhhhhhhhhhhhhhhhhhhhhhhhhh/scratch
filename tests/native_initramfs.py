@@ -252,29 +252,46 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
-        # Full-row rep movsb after lock addl $0 write-allocation + clflush.
-        # The race: lock addl $0 creates a DIRTY cache line containing 0.
-        # rep movsb on AMD EPYC uses store-by-line optimization that bypasses
-        # the cache, writing correct pixel data directly to memory. But the
-        # later clflush in the drain loop writes back the stale 0 from the
-        # dirty cache line, overwriting the correct data. Which path wins is
-        # timing-dependent — CI 678 passed, 679/681 failed on same code.
+        # Deterministic first-cache-line fix: lock addl $0 allocates a DIRTY
+        # cache line containing 0. rep movsb NT stores either go through cache
+        # (updating the dirty line with correct data) or bypass cache via
+        # store-by-line optimization (writing correct data to memory while
+        # the dirty 0 stays in cache). The drain clflush then writes back
+        # the stale 0, overwriting correct data. Which path wins is
+        # timing-dependent (CI 678 green, 679/681/683 red on same code).
         #
-        # FIX: after lock addl $0 + mfence, clflush [rdi] writes the 0 to
-        # memory and INVALIDATES the cache line. Then rep movsb writes correct
-        # data with no stale cache line to corrupt. mfence after clflush
-        # ensures the writeback completes before rep movsb starts. Whether
-        # rep movsb goes through cache (write-allocates, clflush writes back
-        # correct data) or bypasses cache (writes directly to memory), the
-        # final memory state is correct pixel data.
+        # FIX: write the first 64 bytes (one cache line) with regular SSE
+        # stores (movdqu) that ALWAYS go through cache, updating the dirty
+        # line with correct pixel data. Then rep movsb for the remaining
+        # 3136 bytes (0xc20) — those cache lines are unallocated (no stale
+        # 0), so NT stores write correctly to memory and the drain clflush
+        # has nothing stale to write back. Deterministic on all paths.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xf0\x83\x07\x00')  # lock addl $0, [rdi] (force write-allocate, cannot be dropped)
-        emit(b'\x0f\xae\xf0')  # mfence: drain store buffer, 0 is now in cache (not memory)
-        emit(b'\x0f\xae\x3f')  # clflush [rdi]: write 0 to memory, invalidate the cache line
-        emit(b'\x0f\xae\xf0')  # mfence: ensure clflush writeback completes before rep movsb
-        emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes = full row)
-        emit(b'\xf3\xa4')  # rep movsb (copy entire row; no stale cache line to corrupt)
+        emit(b'\x0f\xae\xf0')  # mfence: drain store buffer, 0 is in cache (not memory)
+        # 4 × movdqu pairs = 64 bytes = first cache line (regular SSE stores
+        # go through cache, updating the dirty line with correct pixel data)
+        emit(b'\xf3\x0f\x6f\x06')  # movdqu [rsi], xmm0 (load 16 bytes from source)
+        emit(b'\xf3\x0f\x7f\x07')  # movdqu [rdi], xmm0 (store 16 bytes — goes through cache)
+        emit(b'\x48\x83\xc6\x10')  # add rsi, 16
+        emit(b'\x48\x83\xc7\x10')  # add rdi, 16
+        emit(b'\xf3\x0f\x6f\x06')  # movdqu [rsi], xmm0
+        emit(b'\xf3\x0f\x7f\x07')  # movdqu [rdi], xmm0
+        emit(b'\x48\x83\xc6\x10')  # add rsi, 16
+        emit(b'\x48\x83\xc7\x10')  # add rdi, 16
+        emit(b'\xf3\x0f\x6f\x06')  # movdqu [rsi], xmm0
+        emit(b'\xf3\x0f\x7f\x07')  # movdqu [rdi], xmm0
+        emit(b'\x48\x83\xc6\x10')  # add rsi, 16
+        emit(b'\x48\x83\xc7\x10')  # add rdi, 16
+        emit(b'\xf3\x0f\x6f\x06')  # movdqu [rsi], xmm0
+        emit(b'\xf3\x0f\x7f\x07')  # movdqu [rdi], xmm0
+        emit(b'\x48\x83\xc6\x10')  # add rsi, 16
+        emit(b'\x48\x83\xc7\x10')  # add rdi, 16
+        # remaining 3136 bytes (0xc20) via rep movsb NT stores
+        # (cache lines are unallocated — no stale 0 to corrupt)
+        emit(b'\xb9\x20\x0c\x00\x00')  # mov ecx, 0xc20 (3136 bytes = 3200 - 64)
+        emit(b'\xf3\xa4')  # rep movsb (NT stores to unallocated lines, correct in memory)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
