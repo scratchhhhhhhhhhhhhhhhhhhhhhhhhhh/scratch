@@ -7,7 +7,7 @@ import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from native_initramfs import initramfs
-from native_apic_clock_checks import checks as clock_checks, frequencies, interval_checks
+from native_apic_clock_checks import checks as clock_checks, frequencies, interval_checks, timer_observation
 
 exe=str(Path('rust/nexus-engine/target/release/nexus-engine.exe').resolve())
 kernel=Path('apic-kernel-artifact/bzImage').resolve()
@@ -24,7 +24,7 @@ if diagnostic_noaux:
 samples=[]
 diagnostic_matrix = os.environ.get('NEXUS_APIC_DIAGNOSTIC_CLOCK_MATRIX') == '1'
 if diagnostic_matrix:
-    print('::warning::DIAGNOSTIC ONLY: interval evidence is recorded but not gated; this run is not certification', flush=True)
+    print('::warning::DIAGNOSTIC ONLY: includes 6/8-vCPU stress; this run is not certification', flush=True)
 matrix=([(count,128*count) for count in (1,2,4,6,8)] if diagnostic_matrix else
         [(count,128*count) for count in (1,2,4)]+[(2,256),(2,512)])
 for index,(cpus,ram_mib) in enumerate(matrix):
@@ -34,6 +34,7 @@ for index,(cpus,ram_mib) in enumerate(matrix):
     text=log.read_text(errors='replace') if log.exists() else ''
     sample={'kernel_command_line':cmd,'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'returncode':p.returncode,'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-18000:]}
     sample['frequency_observation']=frequencies(text,p.stderr)
+    sample['timer_observation']=timer_observation(p.stderr)
     samples.append(sample);Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
     for name,value in sample.items():
         if name!='sample':
@@ -59,7 +60,7 @@ for index,(cpus,ram_mib) in enumerate(matrix):
     sample['checks']=checks
     Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
     print('::notice::APIC_CHECKS='+json.dumps(checks),flush=True)
-    gated_checks={key:value for key,value in checks.items() if not (diagnostic_matrix and key in ('interval_no_unproven_coalescing','post_handoff_timer_window','monotonic_tsc_interval_agrees'))}
+    gated_checks=checks
     if not all(gated_checks.values()):
         print('::error::APIC_FAILED_CHECKS='+json.dumps([key for key,value in checks.items() if not value]),flush=True)
         for line in text.splitlines():
@@ -107,7 +108,7 @@ def disk_sequence(prefix,raw,filesystem=False,unclean=False):
         checks.update(interval_checks(text,p.stderr))
         checks['no_unchecked_msr']='unchecked MSR access error' not in text
         if unclean and index==1:checks['journal_replayed']='recovery complete' in text
-        results.append({'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'prefix':prefix,'marker':marker,'checks':checks,'frequency_observation':frequencies(text,p.stderr),'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-8000:]})
+        results.append({'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'prefix':prefix,'marker':marker,'checks':checks,'frequency_observation':frequencies(text,p.stderr),'timer_observation':timer_observation(p.stderr),'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-8000:]})
         Path(prefix+'-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))
         print('::notice::APIC_DISK_CHECKS='+json.dumps({'prefix':prefix,'sample':index+1,**checks}),flush=True)
         if not all(checks.values()):

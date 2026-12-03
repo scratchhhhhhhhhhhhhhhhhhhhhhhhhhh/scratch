@@ -28,29 +28,48 @@ def frequencies(serial, stderr):
 
 
 def interval_checks(serial, stderr):
-    """Post-handoff snapshots and bracketed guest clock comparison, fail closed.
+    """Guest post-boot MONOTONIC/RDTSC comparison; fail closed on missing data.
 
-    Timer snapshots are serial-observer boundaries (include marker emission),
-    not exact IF-state instrumentation. WHP frequency is a capability, not an
-    independent host clock; a TSC-based Linux clock can make this comparison
-    correlated. Preserve the no-watchdog and sub-ms checks independently.
+    The guest samples on an affinity-pinned vCPU after PID1 starts and brackets
+    each clock syscall with serialized RDTSC. WHP's reported TSC rate converts
+    the cycles. The nearest point of the bracket must agree to strictly less
+    than 2%; each read bracket is limited to 5 ms and the guest elapsed time
+    must be 1--10 s. If Linux uses TSC as its clocksource the two observations
+    are correlated, not independent proof of wall-clock accuracy.
     """
-    result={'post_handoff_timer_window':False, 'interval_no_unproven_coalescing':False,
-            'monotonic_tsc_interval_agrees':False}
-    sample=re.findall(r'NEXUS_CLOCK_INTERVAL ns0=([0-9a-f]{16}) ns1=([0-9a-f]{16}) t0lo=([0-9a-f]{16}) t0hi=([0-9a-f]{16}) t1lo=([0-9a-f]{16}) t1hi=([0-9a-f]{16})(?=\r?$)',serial,re.M)
+    result={'monotonic_tsc_interval_agrees':False}
+    pattern=(r'NEXUS_CLOCK_INTERVAL ns0=([0-9a-f]{16}) ns1=([0-9a-f]{16}) '
+             r't0lo=([0-9a-f]{16}) t0hi=([0-9a-f]{16}) '
+             r't1lo=([0-9a-f]{16}) t1hi=([0-9a-f]{16})(?=\r?$)')
+    sample=re.findall(pattern,serial,re.M)
     hz_match=re.search(r'NATIVE_TSC_OBSERVE phase=created cpu=0 register=tsc .*? hz=(\d+)',stderr)
-    if len(sample)==1 and serial.count('NEXUS_CLOCK_INTERVAL ns0=')==1 and hz_match:
-        ns0,ns1,t0lo,t0hi,t1lo,t1hi=(int(x,16) for x in sample[0]);hz=int(hz_match.group(1))
-        if 1_000_000 <= hz <= 20_000_000_000 and ns0 < ns1 and t0lo <= t0hi < t1lo <= t1hi:
-            elapsed=ns1-ns0
-            low=(t1lo-t0hi)*1_000_000_000//hz
-            high=((t1hi-t0lo)*1_000_000_000+hz-1)//hz
-            # Bound time spent in each sample, otherwise a stalled VP could
-            # make an arbitrarily broad bracket hide incorrect clock rates.
-            width0=(t0hi-t0lo)*1_000_000_000//hz
-            width1=(t1hi-t1lo)*1_000_000_000//hz
-            result['monotonic_tsc_interval_agrees']=(1_000_000_000<=elapsed<=10_000_000_000 and
-                width0<=5_000_000 and width1<=5_000_000 and low-1_000_000<=elapsed<=high+1_000_000)
+    begin='NEXUS_CLOCK_INTERVAL_BEGIN'; pid1='NEXUS_USERSPACE_PID1'
+    if (len(sample)!=1 or serial.count('NEXUS_CLOCK_INTERVAL ns0=')!=1 or
+        serial.count(begin)!=1 or serial.count(pid1)!=1 or not hz_match or
+        not serial.index(pid1)<serial.index(begin)<serial.index('NEXUS_CLOCK_INTERVAL ns0=')):
+        return result
+    ns0,ns1,t0lo,t0hi,t1lo,t1hi=(int(x,16) for x in sample[0]);hz=int(hz_match.group(1))
+    if 1_000_000 <= hz <= 20_000_000_000 and ns0 < ns1 and t0lo <= t0hi < t1lo <= t1hi:
+        elapsed=ns1-ns0
+        low=(t1lo-t0hi)*1_000_000_000//hz
+        high=((t1hi-t0lo)*1_000_000_000+hz-1)//hz
+        width0=(t0hi-t0lo)*1_000_000_000//hz
+        width1=(t1hi-t1lo)*1_000_000_000//hz
+        nearest=min(max(elapsed,low),high)
+        result['monotonic_tsc_interval_agrees']=(1_000_000_000<=elapsed<=10_000_000_000 and
+            width0<=5_000_000 and width1<=5_000_000 and nearest>0 and
+            abs(elapsed-nearest)*100<nearest*2)
+    return result
+
+
+def timer_observation(stderr):
+    """Informational timer deltas; never a certification pass/fail condition.
+
+    `in_service` is the subset proved continuously in service by the engine.
+    Remaining coalescences are unclassified, not proof of an engine stall.
+    Serial observer boundaries only approximately bracket the guest interval.
+    """
+    result={'available':False}
     pattern=(r'NATIVE_TIMER_WINDOW stage=(begin|end) host_ns=(\d+) cpus=(\d+) '
              r'pit_periodic=(true|false) pit_periodic_starts=(\d+) pit_coalesced=(\d+) lapic_lvt=0x([0-9a-f]+) lapic_initial=(\d+) '
              r'lapic_expirations=([0-9]+(?:,[0-9]+)*) lapic_coalesced=([0-9]+(?:,[0-9]+)*) lapic_service=([0-9]+(?:,[0-9]+)*)(?=\r?$)')
@@ -62,16 +81,15 @@ def interval_checks(serial, stderr):
         return (int(host),int(cpus),periodic=='true',int(pit),int(lvt,16),int(initial),
                 [int(x) for x in exp.split(',')],[int(x) for x in coal.split(',')],int(starts),[int(x) for x in service.split(',')])
     a,b=map(decode,windows)
-    if (a[1]!=b[1] or a[1]<1 or a[1]>8 or len(a[6])!=a[1] or len(b[6])!=a[1] or
-        len(a[7])!=a[1] or len(b[7])!=a[1] or len(a[9])!=a[1] or len(b[9])!=a[1] or not 1_000_000_000<=b[0]-a[0]<=10_000_000_000 or
-        a[2] or b[2] or a[8]!=b[8] or a[4]&(1<<16) or b[4]&(1<<16) or a[5]==0 or b[5]==0):
+    if (a[1]!=b[1] or not 1<=a[1]<=8 or any(len(x)!=a[1] for x in (a[6],b[6],a[7],b[7],a[9],b[9])) or b[0]<=a[0]):
         return result
-    result['post_handoff_timer_window']=True
-    exp=[y-x for x,y in zip(a[6],b[6])];coal=[y-x for x,y in zip(a[7],b[7])]
-    pit=b[3]-a[3];service=[y-x for x,y in zip(a[9],b[9])]
-    # Only continuously proved in-service intervals are excused. All other
-    # coalescences, including sampled IF=0, remain unknown and fail closed.
-    result['interval_no_unproven_coalescing']=(pit==0 and all(x>=0 for x in exp+coal+service) and
-        sum(exp)>0 and all(c<=e and s==c for c,e,s in zip(coal,exp,service)) and
-        all(s<=c for s,c in zip(a[9],a[7])) and all(s<=c for s,c in zip(b[9],b[7])))
-    return result
+    exp=[y-x for x,y in zip(a[6],b[6])];coal=[y-x for x,y in zip(a[7],b[7])];service=[y-x for x,y in zip(a[9],b[9])]
+    pit=b[3]-a[3]
+    if (pit<0 or any(x<0 for x in exp+coal+service) or
+        any(c>e or s>c for c,e,s in zip(coal,exp,service)) or
+        any(s>c for s,c in zip(a[9],a[7])) or any(s>c for s,c in zip(b[9],b[7]))):
+        return result
+    return {'available':True,'observer_interval_ns':b[0]-a[0],
+            'pit_periodic_at_boundary':[a[2],b[2]],'pit_periodic_restarts':b[8]-a[8],
+            'pit_active_coalesced':pit,'lapic_expirations':exp,'lapic_coalesced':coal,
+            'lapic_proved_in_service':service,'lapic_unclassified':[c-s for c,s in zip(coal,service)]}

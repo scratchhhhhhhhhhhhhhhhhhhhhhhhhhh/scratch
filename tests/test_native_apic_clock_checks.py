@@ -1,10 +1,11 @@
 import unittest
-from native_apic_clock_checks import checks, frequencies, interval_checks
+from native_apic_clock_checks import checks, frequencies, interval_checks, timer_observation
 
 
 def clock(ns1=2_200_000_000, t1lo=3_400_000_000, t1hi=3_400_100_000):
     values=(1_000_000_000,ns1,1_000_000_000,1_000_100_000,t1lo,t1hi)
-    return 'NEXUS_CLOCK_INTERVAL '+ ' '.join(f'{k}={v:016x}' for k,v in zip(('ns0','ns1','t0lo','t0hi','t1lo','t1hi'),values))+'\n'
+    return ('NEXUS_USERSPACE_PID1\nNEXUS_CLOCK_INTERVAL_BEGIN\nNEXUS_CLOCK_INTERVAL '+
+            ' '.join(f'{k}={v:016x}' for k,v in zip(('ns0','ns1','t0lo','t0hi','t1lo','t1hi'),values))+'\n')
 
 
 def window(stage, host, exp, coal, pit=5, periodic='false', starts=2, lvt='ee', initial=100, service='0,0'):
@@ -23,8 +24,11 @@ class ClockOracleTests(unittest.TestCase):
         return interval_checks(clock() if serial is None else serial,
                                self.hz+self.begin+(self.end if tail is None else tail))
 
-    def test_complete_valid_interval(self):
+    def test_complete_interval_and_two_percent_tolerance(self):
         self.assertTrue(all(self.oracle().values()))
+        self.assertTrue(self.oracle(serial=clock(ns1=2_223_000_000))['monotonic_tsc_interval_agrees'])
+        self.assertFalse(self.oracle(serial=clock(ns1=2_225_000_000))['monotonic_tsc_interval_agrees'])
+        self.assertFalse(self.oracle(serial=clock(ns1=2_175_000_000))['monotonic_tsc_interval_agrees'])
 
     def test_missing_malformed_or_duplicate_samples_fail_closed(self):
         self.assertFalse(interval_checks('', '')['monotonic_tsc_interval_agrees'])
@@ -32,30 +36,23 @@ class ClockOracleTests(unittest.TestCase):
         self.assertFalse(self.oracle(serial=clock()*2)['monotonic_tsc_interval_agrees'])
         self.assertFalse(self.oracle(serial=clock().replace('t1hi=', 't1hi=x'))['monotonic_tsc_interval_agrees'])
         self.assertFalse(self.oracle(serial=clock().replace('\n','f\n'))['monotonic_tsc_interval_agrees'])
-        self.assertFalse(self.oracle(tail='')['post_handoff_timer_window'])
-        self.assertFalse(self.oracle(tail=self.end+self.end)['post_handoff_timer_window'])
-        self.assertFalse(self.oracle(tail=self.end.replace('\n','junk\n'))['post_handoff_timer_window'])
-        self.assertFalse(self.oracle(tail=self.end.replace('13,14','13'))['post_handoff_timer_window'])
-        self.assertFalse(self.oracle(tail=self.end.replace('13,14','13,,14'))['post_handoff_timer_window'])
+        self.assertFalse(self.oracle(serial=clock().replace('NEXUS_CLOCK_INTERVAL_BEGIN','missing'))['monotonic_tsc_interval_agrees'])
         self.assertFalse(interval_checks(clock(),self.begin+self.end)['monotonic_tsc_interval_agrees'])
 
-    def test_post_handoff_and_counter_consistency_required(self):
-        for end in (window('end',2_210_000_000,'13,14','2,3',periodic='true'),
-                    window('end',2_210_000_000,'13,14','2,3',starts=3),
-                    window('end',2_210_000_000,'13,14','2,3',lvt='100ee'),
-                    window('end',2_210_000_000,'13,14','2,3',initial=0),
-                    window('end',1_000_000_001,'13,14','2,3')):
-            self.assertFalse(self.oracle(tail=end)['post_handoff_timer_window'])
-        for end in (window('end',2_210_000_000,'12,13','2,3'),
-                    window('end',2_210_000_000,'11,14','2,3'),
-                    window('end',2_210_000_000,'13,14','3,9'),
-                    window('end',2_210_000_000,'20,20','5,6'),
-                    window('end',2_210_000_000,'13,14','2,3',pit=4)):
-            self.assertFalse(self.oracle(tail=end)['interval_no_unproven_coalescing'])
-        self.assertFalse(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5'))['interval_no_unproven_coalescing'])
-        self.assertTrue(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5',service='2,2'))['interval_no_unproven_coalescing'])
-        self.assertFalse(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5',service='2,3'))['interval_no_unproven_coalescing'])
-        self.assertFalse(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5',pit=6,service='2,2'))['interval_no_unproven_coalescing'])
+    def test_coalescence_is_informational_not_a_clock_gate(self):
+        end=window('end',2_210_000_000,'120,140','52,63',pit=12,service='5,6')
+        evidence=timer_observation(self.begin+end)
+        self.assertTrue(evidence['available'])
+        self.assertEqual(evidence['lapic_coalesced'],[50,60])
+        self.assertEqual(evidence['lapic_proved_in_service'],[5,6])
+        self.assertEqual(evidence['lapic_unclassified'],[45,54])
+        self.assertEqual(evidence['pit_active_coalesced'],7)
+        self.assertTrue(self.oracle(tail=end)['monotonic_tsc_interval_agrees'])
+        # Missing or malformed counters are diagnostic absence, not a failure
+        # of the separately measured guest clock contract.
+        for tail in ('', self.end+self.end, self.end.replace('13,14','13,,14')):
+            self.assertFalse(timer_observation(self.begin+tail)['available'])
+            self.assertTrue(self.oracle(tail=tail)['monotonic_tsc_interval_agrees'])
 
     def test_bad_clock_and_wide_brackets_fail(self):
         self.assertFalse(self.oracle(serial=clock(ns1=2_100_000_000))['monotonic_tsc_interval_agrees'])

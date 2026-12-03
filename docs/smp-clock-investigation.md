@@ -375,3 +375,21 @@ baseline and disk checkpoints require the per-CPU marker. Migration and host
 scheduling latency can hide smaller cross-vCPU skew, so this is a regression
 probe, not proof of simultaneous synchronization or a replacement for the
 combined-device gate. This addition requires a fresh real-WHP run.
+
+### Observable-clock oracle revision
+
+The requested Phase 2 clock criterion is now guest `CLOCK_MONOTONIC` versus
+bracketed RDTSC over the post-PID1 interval with strictly less than 2% error,
+1–10 seconds guest elapsed, and each sample bracket at most 5 ms. The RDTSC
+conversion uses the WHP frequency capability; guest TSC-based monotonic time
+is correlated with RDTSC, so this is not an independent wall-clock guarantee.
+The full boot serial log is checked for TSC instability and watchdog-skew
+warnings, with CPU-online/affinity and monotonic markers still required.
+
+PIT/LAPIC coalescing is now informational only, including proved-in-service
+and unclassified deltas when snapshots exist. Missing or high diagnostic
+counts cannot fail this clock oracle. Unclassified does not mean
+engine-stalled or guest-blocked. Older descriptions of a coalescing threshold
+and zero-unproven gate above are historical and superseded. A successful
+separate APIC clock run remains distinct from the required combined-device
+checkpoint and cannot certify Phase 2.
