@@ -96,3 +96,24 @@ UI state change; no definitive crash/ANR/hang; unchanged base hash; and host
 monotonic cold-start-to-usable-Home time **strictly below 100,000 ms**. Until
 there is an evidence producer and these checks pass, no Android Home,
 performance, visual branding or distributable image is claimed.
+
+## WHP APIC first-stage observations (experimental)
+
+The Windows two-vCPU [run 47218529960](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47218529960) mounted the candidate's system and vendor read-only and data read-write on an isolated COW, and reached its real `/init`. This is not a boot success. The image's `/init` is an absolute `/system/bin/init` symlink; the bootstrap checks that target beneath the mounted root before changing root. The original Phase 2 test kernel lacks `MULTIUSER` and `TMPFS`, among other Android prerequisites, and Android first-stage aborted with `setgroups` and tmpfs errors.
+
+The separately built experimental Android-oriented kernel [run 47219397522](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47219397522) eliminated those particular errors in [run 47220056065](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47220056065), but Android init still aborted:
+
+```
+NEXUS_VM_MOUNTS_COMPLETE system=ro vendor=ro data=rw
+NEXUS_VM_ANDROID_INIT_EXEC /init
+init: mknod("/dev/kmsg", S_IFCHR | 0600, makedev(1, 11)) failed File exists
+init: mknod("/dev/random", S_IFCHR | 0666, makedev(1, 8)) failed File exists
+init: mknod("/dev/urandom", S_IFCHR | 0666, makedev(1, 9)) failed File exists
+init: Init encountered errors starting first stage, aborting
+```
+
+The kernel saw virtio GPU with `-virgl`, 1 scanout and 0 cap sets, and initialized binder kernel devices and ashmem. This is not evidence of running ueventd, binder services, compositor, or input. The error snapshot reported AP CPU1 halted after the guest rebooted; the snapshot does not identify the cause of any other interrupt problem. The checkpoint confirmed the base ZLAG hash unchanged. An empty tmpfs device tree is now used for the handoff, but still needs a new real VM run and a coldboot/permission audit. Android is deliberately run permissive in this isolated experiment; this is not acceptable evidence of a production SELinux policy or verified boot.
+
+The new kernel has not been certified for Android compatibility, clocks, or Phase 2. APIC device routes remain COM2 GSI 3, block GSI 5, GPU GSI 7, input GSI 9; the Phase 2 Linux IRQ test does not prove Android service-level handlers. The Android probe intentionally remains noncertifying even if a second-stage log is observed. HWC/gralloc compatibility, real visual branding and licensing, Home, user input, and the strict sub-100-second host-clock criterion remain outstanding.
+
+The archive inventory run [47217547207](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47217547207) completed and saved the checked source cache; this first run does not prove a cache hit on a subsequent run. Matching fingerprints provide reproducibility, not independent upstream authenticity.
