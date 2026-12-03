@@ -4,7 +4,7 @@ Transport integrity only: output SHA-256 is a fingerprint, not publisher proof.
 The server must return exact 206 Content-Range responses for every chunk.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import os
 from pathlib import Path
 import re
@@ -47,8 +47,21 @@ def download(url,path):
                     return
                 except (OSError,ValueError) as error: last=error
             raise last
+        # Keep only a bounded number of tasks queued. A failure must not leave
+        # hundreds of retries draining before the caller sees it.
         with ThreadPoolExecutor(max_workers=6) as pool:
-            for _ in pool.map(block,range(0,total,CHUNK)): pass
+            starts=iter(range(0,total,CHUNK))
+            pending={pool.submit(block,start) for start in (next(starts,None) for _ in range(6)) if start is not None}
+            try:
+                while pending:
+                    done,pending=wait(pending,return_when=FIRST_COMPLETED)
+                    for task in done: task.result()
+                    for _ in done:
+                        start=next(starts,None)
+                        if start is not None: pending.add(pool.submit(block,start))
+            except BaseException:
+                for task in pending: task.cancel()
+                raise
         out.flush();os.fsync(out.fileno())
     return total
 
