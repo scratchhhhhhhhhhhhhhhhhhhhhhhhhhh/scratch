@@ -281,7 +281,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
     let os=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.os;
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(if os {30} else {5});
-    let mut halted=false;let mut halt_waits=0;
+    let mut halted=false;let mut halt_waits=0;let mut last_uart_exit=false;
     for _ in 0..500000 {
         if let Some(rx)=reset {
             match rx.try_recv() {
@@ -343,7 +343,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 local.acknowledge(vector)?;halted=false;fabric.injections+=1;if timer {fabric.timer_injections+=1;}
                 if index==0&&vector==fabric.io.redirection_entry(2).unwrap_or(0) as u8 {fabric.pit.injected+=1;}
             } else if index==0&&vector==fabric.io.redirection_entry(2).unwrap_or(0) as u8 {
-                if scalar(0)&0x200==0 {fabric.pit.window_if_blocked+=1;} else {fabric.pit.window_other_blocked+=1;}
+                if scalar(0)&0x200==0 {fabric.pit.window_if_blocked+=1;if last_uart_exit {fabric.pit.window_if_uart+=1;}} else {fabric.pit.window_other_blocked+=1;}
             }
         }
         }
@@ -354,6 +354,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
             let _running=ctx.ram_gate.read().map_err(|_|"RAM rendezvous poisoned")?;
             unsafe {check(WHvRunVirtualProcessor(ctx.partition,index,exit.0.as_mut_ptr().cast(),224),"WHP indexed run")?;}
         }
+        last_uart_exit=if exit.reason()==2 {crate::io::IoExit::decode(&exit.0).is_ok_and(|io|(0x3f8..=0x3ff).contains(&io.port))} else {false};
         if index==0 {
             let elapsed=run_started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
             let mut fabric=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
@@ -981,9 +982,9 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
                     state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.coalesced_active,state.pit.pulses,state.io.redirection_entry(2).unwrap_or(0));
                 let route=state.io.redirection_entry(2).unwrap_or(0);let vector=route as u8;
                 let (mode,reload,armed)=state.platform.pit0.diagnostic_state();
-                eprintln!("NATIVE_PIT_STATE stage={stage} mode={mode:?} reload={reload} armed={armed} pic_irq0_masked={} ioapic_masked={} active_generated={} blocked_generated={} inactive_generated={} cpu0_irr={} cpu0_isr={} cpu0_highest_isr={:?} cpu0_tpr=0x{:x} cpu0_ppr=0x{:x} cpu0_svr=0x{:x} cpu0_lvt=0x{:x} cpu0_timer_initial={} cpu0_timer_current={} pit_injected={} if_blocked={} window_blocked={} max_run_ns={} cancel_exits={}",
+                eprintln!("NATIVE_PIT_STATE stage={stage} mode={mode:?} reload={reload} armed={armed} pic_irq0_masked={} ioapic_masked={} active_generated={} blocked_generated={} inactive_generated={} cpu0_irr={} cpu0_isr={} cpu0_highest_isr={:?} cpu0_tpr=0x{:x} cpu0_ppr=0x{:x} cpu0_svr=0x{:x} cpu0_lvt=0x{:x} cpu0_timer_initial={} cpu0_timer_current={} pit_injected={} if_blocked={} if_blocked_after_uart={} window_blocked={} max_run_ns={} cancel_exits={}",
                     state.platform.pic.irq0_masked(),state.io.pit_masked(),state.pit.generated_active,state.pit.generated_blocked,state.pit.generated_inactive,
-                    state[0].edge_pending(vector),state[0].read(0x100+u32::from(vector/32)*16)?&(1<<u32::from(vector%32))!=0,state[0].service_vector(),state[0].read(0x80)?,state[0].read(0xa0)?,state[0].read(0xf0)?,state[0].read(0x320)?,state[0].read(0x380)?,state[0].read(0x390)?,state.pit.injected,state.pit.window_if_blocked,state.pit.window_other_blocked,state.pit.max_run_ns,state.pit.cancel_exits);
+                    state[0].edge_pending(vector),state[0].read(0x100+u32::from(vector/32)*16)?&(1<<u32::from(vector%32))!=0,state[0].service_vector(),state[0].read(0x80)?,state[0].read(0xa0)?,state[0].read(0xf0)?,state[0].read(0x320)?,state[0].read(0x380)?,state[0].read(0x390)?,state.pit.injected,state.pit.window_if_blocked,state.pit.window_if_uart,state.pit.window_other_blocked,state.pit.max_run_ns,state.pit.cancel_exits);
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}
