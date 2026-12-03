@@ -1124,6 +1124,9 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
                 let coalesced=state.cpus.iter().map(|cpu|cpu.timer_diagnostics().1.to_string()).collect::<Vec<_>>().join(",");
                 eprintln!("NATIVE_TIMER_WINDOW stage={stage} host_ns={} cpus={} pit_periodic={} pit_periodic_starts={} pit_coalesced={} lapic_lvt=0x{:x} lapic_initial={} lapic_expirations={expirations} lapic_coalesced={coalesced}",
                     state.epoch.elapsed().as_nanos(),state.cpus.len(),state.platform.pit0.is_periodic(),state.platform.pit0.periodic_starts,state.pit.coalesced_active,state[state.cpus.len()-1].read(0x320)?,state[state.cpus.len()-1].read(0x380)?);
+                let batch=state.cpus.iter().map(|cpu|cpu.timer_coalescing_causes().0.to_string()).collect::<Vec<_>>().join(",");
+                let pending=state.cpus.iter().map(|cpu|cpu.timer_coalescing_causes().1.to_string()).collect::<Vec<_>>().join(",");
+                eprintln!("NATIVE_TIMER_WINDOW_CAUSES stage={stage} lapic_batch={batch} lapic_pending={pending}");
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}

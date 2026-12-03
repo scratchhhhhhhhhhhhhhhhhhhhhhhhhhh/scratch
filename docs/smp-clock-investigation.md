@@ -286,3 +286,16 @@ certifying. Neither run exercised the combined devices. The measurement was
 then lengthened to 1.2 s to cover more than a nominal watchdog interval, but
 this still cannot establish that Linux enabled its watchdog. The longer
 measurement needs fresh CI validation.
+
+The longer 1.2 s strict run
+[47113347479](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47113347479)
+failed the interval gate on the 1-vCPU ext4 clean-reopen sample: LAPIC
+expirations rose 921→1223 while coalesced periods rose 840→845; active PIT
+coalescing stayed 83→83. The allowed combined delta is four, so five fails;
+clock delta, watchdog-message, and other checks passed for that sample. This
+is not proof of five periods lost while interrupts were enabled, nor proof of a
+specific root cause. The earlier 200 ms success cannot discharge this failure.
+Do not relax the threshold or declare Phase 2 complete. Added separate
+cumulative counts for multiple periods in one timer advance versus the first
+edge colliding with a pending IRR bit, to distinguish where to investigate;
+these remain observer-delimited diagnostics, not continuous IF evidence.

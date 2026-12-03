@@ -1,12 +1,12 @@
 //! Edge-triggered local APIC interrupt arbitration. Includes a 100 MHz virtual bus timer; no level-source EOI yet.
 //! Device state is independent of WHP; acknowledge only after CPU injection succeeds.
-pub struct LocalApic {id:u8,svr:u32,tpr:u8,ldr:u8,irr:[u32;8],isr:[u32;8],irr_level:[u32;8],isr_level:[u32;8],other_lvt:[u32;5],timer_lvt:u32,timer_initial:u32,timer_current:u32,timer_divide:u32,timer_fraction:u64,timer_expirations:u64,timer_coalesced:u64}
+pub struct LocalApic {id:u8,svr:u32,tpr:u8,ldr:u8,irr:[u32;8],isr:[u32;8],irr_level:[u32;8],isr_level:[u32;8],other_lvt:[u32;5],timer_lvt:u32,timer_initial:u32,timer_current:u32,timer_divide:u32,timer_fraction:u64,timer_expirations:u64,timer_coalesced:u64,timer_coalesced_batch:u64,timer_coalesced_pending:u64}
 fn highest(bits:&[u32;8])->Option<u8> {
     for i in (0..8).rev() {if bits[i]!=0 {return Some((i*32+31-bits[i].leading_zeros() as usize) as u8);}}
     None
 }
 impl LocalApic {
-    pub fn new(id:u8)->Self {Self{id,svr:255,tpr:0,ldr:0,irr:[0;8],isr:[0;8],irr_level:[0;8],isr_level:[0;8],other_lvt:[1<<16;5],timer_lvt:1<<16,timer_initial:0,timer_current:0,timer_divide:0,timer_fraction:0,timer_expirations:0,timer_coalesced:0}}
+    pub fn new(id:u8)->Self {Self{id,svr:255,tpr:0,ldr:0,irr:[0;8],isr:[0;8],irr_level:[0;8],isr_level:[0;8],other_lvt:[1<<16;5],timer_lvt:1<<16,timer_initial:0,timer_current:0,timer_divide:0,timer_fraction:0,timer_expirations:0,timer_coalesced:0,timer_coalesced_batch:0,timer_coalesced_pending:0}}
     /// CR8 aliases TPR[7:4]; native CR8 writes must preserve TPR[3:0].
     pub fn set_cr8(&mut self,value:u64)->Result<(),String> {
         if value>15 {return Err("CR8 priority must be 0..15".into());}
@@ -30,6 +30,11 @@ impl LocalApic {
             let already_pending=self.edge_pending(self.timer_lvt as u8);
             self.timer_expirations=self.timer_expirations.saturating_add(expirations);
             self.timer_coalesced=self.timer_coalesced.saturating_add(expirations.saturating_sub(u64::from(!already_pending)));
+            // Distinguish periods elapsed together in this advance from the
+            // first edge colliding with an already-pending IRR bit. Neither
+            // category claims the guest was interruptible during elapsed time.
+            self.timer_coalesced_batch=self.timer_coalesced_batch.saturating_add(expirations.saturating_sub(1));
+            self.timer_coalesced_pending=self.timer_coalesced_pending.saturating_add(u64::from(already_pending));
             self.request_edge(self.timer_lvt as u8)?;
         }
         Ok(())
@@ -37,6 +42,7 @@ impl LocalApic {
     /// Whole-lifetime diagnostics; snapshots can delimit a post-handoff interval.
     /// Coalescing is IRR/elapsed-period coalescing, not proof that IF was set.
     pub fn timer_diagnostics(&self)->(u64,u64) {(self.timer_expirations,self.timer_coalesced)}
+    pub fn timer_coalescing_causes(&self)->(u64,u64) {(self.timer_coalesced_batch,self.timer_coalesced_pending)}
     fn ppr(&self)->u8 {
         let service=highest(&self.isr).map_or(0,|v|v&0xf0);
         if self.tpr&0xf0>=service {self.tpr} else {service}
@@ -162,8 +168,8 @@ mod tests {
     #[test] fn timer_coalescing_counts_periods_not_synthetic_replays() {
         let mut a=LocalApic::new(0);a.write(0xf0,0x1ff).unwrap();
         a.write(0x3e0,0xb).unwrap();a.write(0x320,0x20050).unwrap();a.write(0x380,10).unwrap();
-        a.advance_ns(350).unwrap();assert_eq!(a.timer_diagnostics(),(3,2));assert_eq!(a.pending(),Some(0x50));
-        a.advance_ns(50).unwrap();assert_eq!(a.timer_diagnostics(),(4,3));
+        a.advance_ns(350).unwrap();assert_eq!(a.timer_diagnostics(),(3,2));assert_eq!(a.timer_coalescing_causes(),(2,0));assert_eq!(a.pending(),Some(0x50));
+        a.advance_ns(50).unwrap();assert_eq!(a.timer_diagnostics(),(4,3));assert_eq!(a.timer_coalescing_causes(),(2,1));
         a.acknowledge(0x50).unwrap();a.eoi();a.advance_ns(100).unwrap();assert_eq!(a.timer_diagnostics(),(5,3));
         a.write(0x320,0x30050).unwrap();a.advance_ns(1000).unwrap();assert_eq!(a.timer_diagnostics(),(5,3));
     }
