@@ -82,7 +82,7 @@ jobs:
                   lines=sample['stderr'].splitlines()+sample['serial_tail'].splitlines()
                   result.append({'sample':sample['sample'],'cpus':sample['cpus'],'returncode':sample.get('returncode'),
                                  'clock_lines':[line for line in lines if any(term in line for term in
-                                  ['NATIVE_TSC_OBSERVE','NATIVE_PIT_DIAG','NATIVE_APIC_CLI_HLT','APIC_DIAG',
+                                  ['NATIVE_TSC_OBSERVE','NATIVE_PIT_DIAG','NATIVE_PIT_SNAPSHOT','NATIVE_APIC_CLI_HLT','APIC_DIAG',
                                    'clocksource:', 'tsc:', 'watchdog:', 'NEXUS_CLOCK_', 'NEXUS_MONOTONIC_', 'NEXUS_SMP_AFFINITY'])], 'checks':sample.get('checks')})
               encoded=base64.b64encode(json.dumps(result).encode()).decode()
               for index in range(0,len(encoded),3000):

@@ -68,3 +68,26 @@ The 4-vCPU sample had 802 generated PIT edges, zero coalesced within polls,
 and 798 IOAPIC deliveries over the entire run. IOAPIC delivery alone does not
 establish guest timer handling: repeated edges can coalesce in LAPIC IRR or
 remain undelivered while the destination is preempted or masks interrupts.
+
+## LAPIC delivery evidence
+
+[Run 47089679871](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47089679871)
+failed on 5 vCPUs. The watchdog compared 2,024,665,134 ns of `tsc-early`
+against 512,032,000 ns of `refined-jiffies`, then Linux switched to
+`refined-jiffies`; PID1 reported `NEXUS_CLOCK_NO_SUBMS_DELTA` and panicked.
+The preserved failure is exposed in
+[inspection 47090011217](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47090011217).
+In the complete run, 942 PIT edges were generated, 102 coalesced in PIT
+polls, 836 were delivered through IOAPIC pin 2, and 433 destination requests
+found the same vector already pending in LAPIC IRR. The latter counter includes
+early boot before the watchdog starts and counts destinations rather than
+elapsed ticks; it proves a second place where arrivals can coalesce, not the
+amount of loss during this particular watchdog interval. Successful 1–4 CPU
+samples also had hundreds of such collisions, underscoring that run-wide
+counts alone cannot establish the cause. Stage snapshots now make it possible
+to narrow this observation without claiming exact watchdog-window timing.
+
+[Foundation 47089681468](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47089681468)
+passed a real WHP fixture that executes an AP CLI/HLT both before and after
+an explicit host stop observation, checking the same classification used by
+the AP worker. This synthetic stop is not Linux graceful-shutdown coverage.

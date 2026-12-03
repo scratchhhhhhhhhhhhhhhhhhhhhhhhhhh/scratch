@@ -648,12 +648,25 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         fabric.lock().map_err(|_|"LAPIC lock poisoned")?.disk=Some(ApicDisk{device,backend,accesses:0,completions:0});
     }
     if bridge_probe {fabric.lock().map_err(|_|"LAPIC lock poisoned")?.platform.bridge=Some(crate::bridge::Device::default());}
-    let mut emitted=0;
+    let mut emitted=0;let mut clock_observed=[false;3];
     trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);trace.vcpu_run_requested_ms=trace.vm_ready_ms;
     let mut observe=|state:&mut ApicState|->Result<bool,String> {
         let bytes=&state.platform.uart.output[emitted..];
         serial.write_all(bytes).map_err(|e|e.to_string())?;serial.flush().map_err(|e|e.to_string())?;
         trace.observe_serial(bytes,start.elapsed().as_millis() as u64);emitted=state.platform.uart.output.len();
+        // These snapshots are taken when the BSP observer sees the serial
+        // marker, not when the kernel generated it. Compare stages within one
+        // run; they do not measure a precise watchdog interval.
+        for (i,(stage,marker)) in [("tsc_early",b"clocksource: Switched to clocksource tsc-early".as_slice()),
+             ("watchdog",b"Marking clocksource 'tsc-early' as unstable".as_slice()),
+             ("ready",b"NEXUS_USERSPACE_READY".as_slice())].iter().enumerate() {
+            if !clock_observed[i]&&state.platform.uart.output.windows(marker.len()).any(|window|window==*marker) {
+                clock_observed[i]=true;
+                eprintln!("NATIVE_PIT_SNAPSHOT stage={stage} host_ns={} generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={}",
+                    state.epoch.elapsed().as_nanos(),state.platform.pit0.edges,state.platform.pit0.coalesced,
+                    state.io.delivery_count(2)?,state.io.edge_collisions(2)?);
+            }
+        }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}
         Ok(trace.linux_userspace_ready_ms.is_some()&&state.platform.bridge.as_ref().is_none_or(|b|b.client.complete()))
     };
