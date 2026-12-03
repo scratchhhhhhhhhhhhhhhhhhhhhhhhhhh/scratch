@@ -22,16 +22,12 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          for p in Path('evidence').rglob('*.json'):
-            print('FILE',p)
-            data=json.loads(p.read_text())
-            if p.name in ['disk-layout.json','source.json']:
-              print('::notice::PHASE3_'+p.name+'='+json.dumps(data))
-            if '.audit.json' in p.name:
-              found={}
-              for name,v in data['commands'].items():
-                if name.startswith('ls -p') or name.startswith('cat ') or (name.startswith('stat ') and 'Inode:' in v['stdout']): found[name]=v['stdout'][-5000:]
-              for key in ['stat /init','stat /system/bin/init','stat /system/bin/ueventd','stat /system/bin/servicemanager','stat /system/bin/hwservicemanager','stat /system/bin/vndservicemanager','stat /system/etc/NOTICE.html.gz','ls -p /lib64/hw','cat /system/build.prop']:
-                value=data['commands'].get(key,{}); text=json.dumps({'cmd':key,'output':value.get('stdout',''),'error':value.get('stderr','')})
-                print('::notice::PHASE3_DETAIL_'+p.name+'='+text.replace('%','%25').replace('\n','%0A')[:5000])
+          audits={p.name:json.loads(p.read_text()) for p in Path('evidence').rglob('*.audit.json')}
+          for name,data in audits.items():
+            commands=data['commands']; results={}
+            for key in ['stat /init','stat /system/bin/init','stat /system/bin/ueventd','stat /system/bin/servicemanager','stat /system/bin/hwservicemanager','stat /system/bin/vndservicemanager','stat /system/etc/NOTICE.html.gz']:
+              results[key]='Inode:' in commands.get(key,{}).get('stdout','')
+            hw=commands.get('ls -p /lib64/hw',{}).get('stdout','')
+            results['hardware_libraries']=[line for line in hw.splitlines() if 'hwcomposer' in line or 'gralloc.' in line]
+            print('::notice::PHASE3_FACTS_'+name+'='+json.dumps(results))
           PY

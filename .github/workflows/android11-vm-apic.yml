@@ -7,6 +7,11 @@ on:
       - 'guest-os/tools/build_vm_initramfs.py'
       - 'tests/native_waydroid_vm_checkpoint.py'
   workflow_dispatch:
+    inputs:
+      android_kernel_run:
+        description: 'Run containing android-vm-linux-kernel; leave empty to reuse Phase 2 test kernel'
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
@@ -36,9 +41,9 @@ jobs:
           path: vm-init
       - uses: actions/download-artifact@v4
         with:
-          name: native-apic-linux-kernel
+          name: ${{ inputs.android_kernel_run != '' && 'android-vm-linux-kernel' || 'native-apic-linux-kernel' }}
           path: apic-kernel
-          run-id: 47137942807
+          run-id: ${{ inputs.android_kernel_run || '47137942807' }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
