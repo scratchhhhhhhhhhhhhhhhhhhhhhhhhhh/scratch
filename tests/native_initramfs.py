@@ -251,18 +251,20 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x49\x89\xc6')  # mov r14, rax (surface base)
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
-        # Save the original first 32 bytes of fbrow (4 × 8-byte words) to r10/r11/r12
+        # Save the original first 32 bytes of fbrow (4 × 8-byte words) to r11/r12
         # and the stack BEFORE the drawrow loop starts. The tint loop modifies fbrow
         # in place over 600 rows, so by the time the drain+re-store runs, fbrow holds
-        # row-599 data. The re-store needs the ORIGINAL row-0 pattern. The 4th word
-        # goes to the stack (r13 is the row counter, r14=surface, r15=dest).
+        # row-599 data. The re-store needs the ORIGINAL row-0 pattern. r10 is NOT
+        # used for saving because the drawrow loop's inline re-store needs r10 as
+        # a scratch register. Words 0 and 3 go to the stack; words 1 and 2 to r11/r12.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
-        emit(b'\x4c\x8b\x13')  # movq r10, [rbx] (word 0)
         emit(b'\x4c\x8b\x5b\x08')  # movq r11, [rbx+8] (word 1)
         emit(b'\x4c\x8b\x63\x10')  # movq r12, [rbx+0x10] (word 2)
-        emit(b'\x48\x83\xec\x10')  # sub rsp, 16 (stack space for word 3, maintain 16B alignment)
+        emit(b'\x48\x83\xec\x20')  # sub rsp, 32 (stack space for words 0 and 3, maintain 16B alignment)
+        emit(b'\x4c\x8b\x0b')  # movq r9, [rbx] (word 0)
+        emit(b'\x4c\x89\x0c\x24')  # movq [rsp], r9 (save word 0 to stack)
         emit(b'\x4c\x8b\x4b\x18')  # movq r9, [rbx+0x18] (word 3)
-        emit(b'\x4c\x89\x0c\x24')  # movq [rsp], r9 (save word 3 to stack)
+        emit(b'\x4c\x89\x4c\x24\x08')  # movq [rsp+8], r9 (save word 3 to stack)
         label('drawrow')
         # Inline re-store for the first 2 words of each row. The first store
         # to each new cache line (3200-byte row boundary is 64-byte aligned)
@@ -336,7 +338,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xe8')  # lfence: on AMD EPYC, drains stores more aggressively than mfence alone
         emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
         # Re-store the first 32 bytes (4 × 8-byte words) of the ORIGINAL row-0
-        # pattern from r10/r11/r12/stack (saved before the tint loop). This MUST
+        # pattern from stack/r11/r12 (saved before the drawrow loop; r10 was
+        # clobbered by the inline re-store, so word 0 is on the stack). This MUST
         # happen BEFORE the clflush loop: the cache line is still valid from the
         # copy loop, so stores land in the cache. The clflush then flushes them to
         # memory. If done after clflush, the first store to the invalidated line
@@ -346,21 +349,22 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xb9\x04\x00\x00\x00')  # mov ecx, 4 (4 re-store iterations)
         label('fbrestore')
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
-        # First pass
+        # First pass: load word 0 from stack, store all 4 words
+        emit(b'\x4c\x8b\x0c\x24')  # movq r10, [rsp] (load word 0 from stack)
         emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
         emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
         emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
-        emit(b'\x4c\x8b\x0c\x24')  # movq r9, [rsp] (load word 3 from stack)
+        emit(b'\x4c\x8b\x4c\x24\x08')  # movq r9, [rsp+8] (load word 3 from stack)
         emit(b'\x4c\x89\x4f\x18')  # movq [rdi+0x18], r9 (word 3)
         # Second pass
         emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
         emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
         emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
-        emit(b'\x4c\x8b\x0c\x24')  # movq r9, [rsp] (load word 3 from stack)
+        emit(b'\x4c\x8b\x4c\x24\x08')  # movq r9, [rsp+8] (load word 3 from stack)
         emit(b'\x4c\x89\x4f\x18')  # movq [rdi+0x18], r9 (word 3)
         emit(b'\x48\xff\xc9')  # dec ecx
         branch(b'\x0f\x85', 'fbrestore')  # jne fbrestore
-        emit(b'\x48\x83\xc4\x10')  # add rsp, 16 (restore stack)
+        emit(b'\x48\x83\xc4\x20')  # add rsp, 32 (restore stack)
         emit(b'\x0f\xae\xf0')  # mfence: drain re-store stores to cache
         # clflush loop: flushes the re-stored data (and all other pixel data) to memory
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
