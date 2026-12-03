@@ -252,20 +252,21 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
-        # Full-row rep movsb after lock addl $0 write-allocation.
+        # Full-row rep movsb after lock addl $0 write-allocation + mfence.
         # (1) lock addl $0 forces write-allocation of the first cache line —
         # a locked op MUST complete and cannot be dropped on this AMD EPYC
-        # WHP vCPU. (2) rep movsb with ecx=0xc80 (3200 bytes = full row)
-        # copies the ENTIRE row using non-temporal stores. NT stores to the
-        # first cache line work because lock addl $0 has already allocated
-        # it — the same reason the remaining 3136 bytes always worked.
-        # This eliminates the movq store loop entirely: the movq stores were
-        # the source of the race (first few movq stores dropped while the
-        # cache line was being allocated, leaving the head zero even after
-        # the handshake magic was present — CI 676).
+        # WHP vCPU. (2) mfence drains the store buffer to the cache, ensuring
+        # the write-allocation has fully completed before the NT stores start.
+        # Without the mfence, the rep movsb NT stores can race with the
+        # write-allocation and the first cache line's data is dropped (CI 678
+        # green / 679 red on the same commit — still racy without the fence).
+        # (3) rep movsb with ecx=0xc80 (3200 bytes = full row) copies the
+        # ENTIRE row using non-temporal stores. NT stores to the first cache
+        # line work because lock addl $0 + mfence have already allocated it.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xf0\x83\x07\x00')  # lock addl $0, [rdi] (force write-allocate, cannot be dropped)
+        emit(b'\x0f\xae\xf0')  # mfence: drain store buffer, ensure write-allocation completed
         emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes = full row)
         emit(b'\xf3\xa4')  # rep movsb (copy entire row, NT stores to pre-allocated line)
         # Tint each next row differently so host comparison catches stride/vertical flips.
@@ -525,12 +526,14 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         address(b'\x48\xc7\xc6', 'probe')
         emit(b'\xba'+struct.pack('<I',len(probe))+b'\x0f\x05')  # mov edx,len; syscall
     if virtio_input:
-        # Open /dev/input/event0 O_RDONLY|O_NONBLOCK — the evdev node created
-        # by the kernel's virtio-input driver. O_NONBLOCK makes read() return
-        # -EAGAIN when no event is available so we can nanosleep and retry.
+        # Open /dev/input/event0 O_RDONLY (blocking) — the evdev node created
+        # by the kernel's virtio-input driver. Blocking read() waits for the
+        # kernel to deliver events via the virtio-input ISR, without depending
+        # on the TSC clocksource (which can go unstable on WHP, breaking
+        # nanosleep — CI 679: guest stuck in POLL_PRE forever).
         emit(b'\xb8\x02\x00\x00\x00')  # mov eax, 2 (open)
         address(b'\x48\xc7\xc7', 'inputdev')
-        emit(b'\xbe\x80\x08\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # mov esi,0x800 (O_RDONLY|O_NONBLOCK); xor edx,edx (mode); syscall; test eax,eax
+        emit(b'\xbe\x00\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # mov esi,0 (O_RDONLY); xor edx,edx (mode); syscall; test eax,eax
         branch(b'\x0f\x88', 'fail')  # js fail (open returned negative)
         emit(b'\x41\x89\xc4')  # r4d = input fd (REX.W=1,B=0: r/m=100→r4; loaded back via 44 89 e7)
         input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
@@ -543,18 +546,20 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # node. struct input_event = {timeval(16B), type(u16), code(u16),
         # value(i32)} = 24 bytes. The engine injects EV_KEY/EV_REL/EV_ABS
         # events into the virtqueue; the kernel's virtio-input driver delivers
-        # them via input_event_report() to the evdev read() path.
+        # them via input_event_report() to the evdev read() path. Blocking
+        # read() waits for the kernel to deliver events — no nanosleep needed.
         emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
         emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
         address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
         emit(b'\xba\x18\x00\x00\x00')  # mov edx, 24 (sizeof struct input_event)
         emit(b'\x0f\x05')  # syscall
         # Check read() return value directly in eax (no r9 needed).
-        # 24 = got a full struct input_event. Anything else (0, -EAGAIN=-11,
-        # etc.) means no event yet — sleep and retry.
+        # 24 = got a full struct input_event. Blocking read() only returns
+        # when an event is available (or on error). No -EAGAIN possible.
         emit(b'\x83\xf8\x18')  # cmp eax, 24
         branch(b'\x0f\x84', 'gotevent')  # je gotevent (got a full event)
-        branch(b'\xe9', 'inputretry')  # jmp inputretry (no event yet, sleep+retry)
+        branch(b'\x0f\x88', 'fail')  # js fail (read returned negative — error)
+        branch(b'\xe9', 'inputloop')  # jmp inputloop (short read, retry)
         label('gotevent')
         # Read the event type at offset 16 in struct input_event
         # (timeval is 16 bytes, then type:u16 at offset 16).
@@ -579,14 +584,6 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
         branch(b'\x0f\x84', 'inputdone')  # je inputdone (all three types verified)
         branch(b'\xe9', 'inputloop')  # jmp inputloop (retry for missing types)
-        label('inputretry')
-        # nanosleep(&timespec, NULL) — sleep 1ms to let the engine inject events.
-        # Syscall 35 (nanosleep): rdi=&timespec, rsi=NULL (rem).
-        emit(b'\xb8\x35\x00\x00\x00')  # mov eax, 35 (nanosleep)
-        address(b'\x48\xc7\xc7', 'timespec')  # mov rdi, &timespec
-        emit(b'\x31\xf6')  # xor esi, esi (rem = NULL)
-        emit(b'\x0f\x05')  # syscall
-        branch(b'\xe9', 'inputloop')  # jmp inputloop (retry read)
         label('inputdone')
         # Print READ_POST to confirm read() delivered events.
         log('inputdiag_read', b'READ_POST\n')

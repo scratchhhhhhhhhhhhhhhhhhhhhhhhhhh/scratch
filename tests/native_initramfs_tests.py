@@ -152,8 +152,8 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'NEXUS_VIRTIO_INPUT_OK',blob)
         # open() syscall (number 2)
         self.assertIn(b'\xb8\x02\x00\x00\x00',blob)
-        # O_NONBLOCK flag (0x800) in open flags
-        self.assertIn(b'\xbe\x80\x08\x00\x00',blob)
+        # O_RDONLY flag (0x0) in open flags — blocking read, no O_NONBLOCK
+        self.assertIn(b'\xbe\x00\x00\x00\x00',blob)
         # read() syscall (number 0)
         self.assertIn(b'\xb8\x00\x00\x00\x00',blob)
         # movzx ecx, word [rsi+16] — load event type from struct input_event
