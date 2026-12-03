@@ -21,7 +21,11 @@ if os.environ.get('NEXUS_APIC_DIAGNOSTIC_NOAUX') == '1':
     cmd += ' i8042.noaux'
     print('::warning::DIAGNOSTIC ONLY: i8042.noaux; this run is not Phase 2 certification', flush=True)
 samples=[]
-matrix=[(count,128*count) for count in range(1,9)]+[(2,256),(2,512)]
+diagnostic_matrix = os.environ.get('NEXUS_APIC_DIAGNOSTIC_CLOCK_MATRIX') == '1'
+if diagnostic_matrix:
+    print('::warning::DIAGNOSTIC ONLY: PIT coalescing is recorded but not gated; this run is not certification', flush=True)
+matrix=([(count,128*count) for count in (1,2,4,6,8)] if diagnostic_matrix else
+        [(count,128*count) for count in range(1,9)]+[(2,256),(2,512)])
 for index,(cpus,ram_mib) in enumerate(matrix):
     rd=Path(f'apic-diagnostic-{index+1}.cpio');rd.write_bytes(initramfs(expected_cpus=cpus))
     log=Path(f'apic-linux-{index+1}.log')
@@ -53,12 +57,16 @@ for index,(cpus,ram_mib) in enumerate(matrix):
     sample['checks']=checks
     Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
     print('::notice::APIC_CHECKS='+json.dumps(checks),flush=True)
-    if not all(checks.values()):
+    gated_checks={key:value for key,value in checks.items() if not (diagnostic_matrix and key=='pit_active_coalescing_bounded')}
+    if not all(gated_checks.values()):
         print('::error::APIC_FAILED_CHECKS='+json.dumps([key for key,value in checks.items() if not value]),flush=True)
         for line in text.splitlines():
             if 'MSR' in line or 'NEXUS_USERSPACE' in line:
                 print('::notice::APIC_MARKER='+line,flush=True)
-    assert all(checks.values()),checks
+    assert all(gated_checks.values()),checks
+if diagnostic_matrix:
+    Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'scope':'diagnostic clocks only; PIT coalescing not gated, not certification','samples':samples},indent=2))
+    sys.exit(0)
 Path('apic-checkpoint.json').write_text(json.dumps({'verified':True,'scope':'1..8 selected CPUs, selected RAM, Linux APIC enumeration, per-CPU PID1 affinity migration and clocks; not Android','samples':samples},indent=2))
 
 # Disk DMA acceptance: vary CPUs across reopen, including queue access from APs.

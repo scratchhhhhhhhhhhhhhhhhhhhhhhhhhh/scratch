@@ -9,6 +9,10 @@ on:
         description: 'Reuse native-apic-linux-kernel artifact from this run (optional)'
         required: false
         type: string
+      diagnostic_clock_matrix:
+        description: 'Diagnostic only: collect 1/2/4/6/8 CPU clocks despite whole-boot PIT coalescing; never certifies'
+        type: boolean
+        default: false
       diagnostic_noaux:
         description: 'Diagnostic only: disable probing the unimplemented legacy PS/2 AUX port; not certification'
         type: boolean
@@ -82,6 +86,7 @@ jobs:
       - name: Real Linux APIC enumeration and PID1 clock checkpoint
         env:
           NEXUS_APIC_DIAGNOSTIC_NOAUX: ${{ inputs.diagnostic_noaux && '1' || '0' }}
+          NEXUS_APIC_DIAGNOSTIC_CLOCK_MATRIX: ${{ inputs.diagnostic_clock_matrix && '1' || '0' }}
         shell: python
         run: |
           import runpy
