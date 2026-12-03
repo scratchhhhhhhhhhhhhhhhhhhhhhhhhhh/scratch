@@ -254,47 +254,31 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # Save the original first 32 bytes of fbrow (4 × 8-byte words) to r11/r12
         # and the stack BEFORE the drawrow loop starts. The tint loop modifies fbrow
         # in place over 600 rows, so by the time the drain+re-store runs, fbrow holds
-        # row-599 data. The re-store needs the ORIGINAL row-0 pattern. r10 is NOT
-        # used for saving because the drawrow loop's inline re-store needs r10 as
-        # a scratch register. Words 0 and 3 go to the stack; words 1 and 2 to r11/r12.
+        # row-599 data. The re-store needs the ORIGINAL row-0 pattern. All 4 words
+        # (32 bytes) are saved contiguously on the stack so rep movsb can restore
+        # them in one instruction (NT stores, bypassing cache write-allocate).
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
-        emit(b'\x4c\x8b\x5b\x08')  # movq r11, [rbx+8] (word 1)
-        emit(b'\x4c\x8b\x63\x10')  # movq r12, [rbx+0x10] (word 2)
-        emit(b'\x48\x83\xec\x20')  # sub rsp, 32 (stack space for words 0 and 3, maintain 16B alignment)
+        emit(b'\x48\x83\xec\x20')  # sub rsp, 32 (stack space for 4 words, maintain 16B alignment)
         emit(b'\x4c\x8b\x0b')  # movq r9, [rbx] (word 0)
-        emit(b'\x4c\x89\x0c\x24')  # movq [rsp], r9 (save word 0 to stack)
+        emit(b'\x4c\x89\x0c\x24')  # movq [rsp], r9 (save word 0)
+        emit(b'\x4c\x8b\x53\x08')  # movq r9, [rbx+8] (word 1)
+        emit(b'\x4c\x89\x4c\x24\x08')  # movq [rsp+8], r9 (save word 1)
+        emit(b'\x4c\x8b\x5b\x10')  # movq r9, [rbx+0x10] (word 2)
+        emit(b'\x4c\x89\x54\x24\x10')  # movq [rsp+0x10], r9 (save word 2)
         emit(b'\x4c\x8b\x4b\x18')  # movq r9, [rbx+0x18] (word 3)
-        emit(b'\x4c\x89\x4c\x24\x08')  # movq [rsp+8], r9 (save word 3 to stack)
+        emit(b'\x4c\x89\x4c\x24\x18')  # movq [rsp+0x18], r9 (save word 3)
         label('drawrow')
-        # Non-temporal stores (movnti) for the first 2 words of each row.
-        # The first store to each new cache line (3200-byte row boundary is
-        # 64-byte aligned) fails at write-allocate on AMD EPYC WHP vCPU — the
-        # line isn't allocated, so the store is dropped. Write-allocate itself
-        # is intermittent: double-stores, read-allocate, and multi-store
-        # approaches all fail intermittently. movnti bypasses the cache
-        # entirely — no write-allocate needed, so the store can't be dropped.
-        # Store words 0 and 1 via movnti, then the copy loop handles words 2+.
+        # Use rep movsb for the entire 3200-byte row copy. Modern x86 CPUs
+        # optimize large rep movsb copies with non-temporal stores internally,
+        # bypassing the cache entirely — no write-allocate needed, so the first
+        # store to each new 64-byte cache line (at 3200-byte row boundaries)
+        # cannot be dropped. Previous approaches (double-store, read-allocate,
+        # multi-store inline re-store, movnti) all failed because write-allocate
+        # itself is intermittent on this AMD EPYC WHP vCPU.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
-        # Word 0: load and non-temporal store (bypasses cache, no write-allocate)
-        emit(b'\x4c\x8b\x06')  # movq r10, [rsi] (load word 0)
-        emit(b'\x4c\x0f\xc3\x17')  # movnti [rdi], r10 (non-temporal store word 0)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance source to word 1)
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance dest to word 1)
-        # Word 1: load and non-temporal store (bypasses cache, no write-allocate)
-        emit(b'\x4c\x8b\x0e')  # movq r10, [rsi] (load word 1)
-        emit(b'\x4c\x0f\xc3\x57\x08')  # movnti [rdi+8], r10 (non-temporal store word 1)
-        emit(b'\x48\x83\xc6\x10')  # add rsi, 16 (advance to word 2)
-        emit(b'\x48\x83\xc7\x10')  # add rdi, 16 (advance to word 2)
-        # Copy words 2-399 (3200 - 16 = 3184 bytes / 8B = 398 iterations)
-        emit(b'\xb9\x8e\x01\x00\x00')  # mov ecx, 0x18e (398 iterations)
-        label('fbcopy')
-        emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load 8 bytes from source)
-        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store 8 bytes to dest)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
-        emit(b'\x48\xff\xc9')  # dec ecx
-        branch(b'\x0f\x85', 'fbcopy')  # jne fbcopy
+        emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes per row)
+        emit(b'\xf3\xa4')  # rep movsb (copy entire row, CPU uses NT stores internally)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
@@ -328,33 +312,17 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
         # Re-store the first 32 bytes (4 × 8-byte words) of the ORIGINAL row-0
         # pattern from stack/r11/r12 (saved before the drawrow loop; r10 was
-        # clobbered by the inline re-store, so word 0 is on the stack). This MUST
-        # happen BEFORE the clflush loop: the cache line is still valid from the
-        # copy loop, so stores land in the cache. The clflush then flushes them to
-        # memory. If done after clflush, the first store to the invalidated line
-        # is dropped (write-allocate failure on AMD EPYC WHP vCPU).
-        # Store each word TWICE per iteration, loop 4 times, no mfence in the
-        # loop (stores accumulate). The mfence after drains them to the cache.
-        emit(b'\xb9\x04\x00\x00\x00')  # mov ecx, 4 (4 re-store iterations)
-        label('fbrestore')
-        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
-        # First pass: load word 0 from stack, store all 4 words
-        emit(b'\x4c\x8b\x14\x24')  # movq r10, [rsp] (load word 0 from stack)
-        emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
-        emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
-        emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
-        emit(b'\x4c\x8b\x4c\x24\x08')  # movq r9, [rsp+8] (load word 3 from stack)
-        emit(b'\x4c\x89\x4f\x18')  # movq [rdi+0x18], r9 (word 3)
-        # Second pass
-        emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
-        emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
-        emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
-        emit(b'\x4c\x8b\x4c\x24\x08')  # movq r9, [rsp+8] (load word 3 from stack)
-        emit(b'\x4c\x89\x4f\x18')  # movq [rdi+0x18], r9 (word 3)
-        emit(b'\x48\xff\xc9')  # dec ecx
-        branch(b'\x0f\x85', 'fbrestore')  # jne fbrestore
+        # clobbered by the inline re-store, so all 4 words are on the stack).
+        # Use rep movsb (NT stores, bypassing cache) to restore 32 bytes from
+        # the stack to the surface base. This MUST happen BEFORE the clflush
+        # loop. rep movsb bypasses the cache, so no write-allocate is needed
+        # and the store cannot be dropped.
+        emit(b'\x48\x89\xe6')  # mov rsi, rsp (source = stack)
+        emit(b'\x4c\x89\xf7')  # mov rdi, r14 (dest = surface base)
+        emit(b'\xb9\x20\x00\x00\x00')  # mov ecx, 32 (32 bytes = 4 words)
+        emit(b'\xf3\xa4')  # rep movsb (restore 4 words, NT stores)
         emit(b'\x48\x83\xc4\x20')  # add rsp, 32 (restore stack)
-        emit(b'\x0f\xae\xf0')  # mfence: drain re-store stores to cache
+        emit(b'\x0f\xae\xf0')  # mfence: drain re-store stores
         # clflush loop: flushes the re-stored data (and all other pixel data) to memory
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
         emit(b'\x4c\x89\xf3')  # mov rbx, r14 (loop end pointer)

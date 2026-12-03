@@ -117,9 +117,11 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'/dev/fb0\0',blob)
         self.assertIn(b'\xbe\x00\x46\x00\x00',blob)  # FBIOGET_VSCREENINFO
         self.assertIn(b'\x41\xbd\x58\x02\x00\x00',blob)  # 600 rows
-        self.assertIn(b'\xb9\x8e\x01\x00\x00',blob)  # mov ecx, 0x18e (398 iterations, 8-byte stores, after movnti stores of 2 words)
-        self.assertIn(b'\x4c\x8b\x0e',blob)  # movq r9,[rsi] (mmap surface mov-store copy load, not fbdev write)
-        self.assertIn(b'\x4c\x89\x0f',blob)  # movq [rdi],r9 (mmap surface mov-store copy store)
+        self.assertIn(b'\xb9\x80\x0c\x00\x00',blob)  # mov ecx, 0xc80 (3200 bytes per row, rep movsb copy)
+        self.assertIn(b'\xf3\xa4',blob)  # rep movsb (row copy + re-store)
+        self.assertIn(b'\x4c\x8b\x0b',blob)  # movq r9,[rbx] (save original word 0 from fbrow)
+        self.assertIn(b'\x4c\x89\x0c\x24',blob)  # movq [rsp],r9 (save word 0 to stack)
+        self.assertIn(b'\x48\x89\xe6',blob)  # mov rsi,rsp (re-store source = stack)
         self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',blob)
         self.assertIn(b'\x49\x89\xc6',blob)  # mov r14, rax (mmap surface base)
         self.assertIn(b'\x48\x8b\x07',blob)  # mov rax,[rdi] (read-back loop forces write-back)
