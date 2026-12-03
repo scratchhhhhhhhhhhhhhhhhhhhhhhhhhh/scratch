@@ -1,0 +1,38 @@
+name: Inspect disposable Android tombstones
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-tombstones.yml'
+  workflow_dispatch:
+    inputs:
+      boot_run:
+        description: 'Diagnostic run with collect_data enabled'
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect ext4 tombstones without mounting or journal replay
+        run: |
+          python3 -m unittest discover -s tests -p test_phase3_tombstone_inspection.py
+          python3 guest-os/tools/inspect_android_tombstones.py snapshot/waydroid-data.img.gz crash-report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-disposable-tombstones
+          path: crash-report/tombstones/
+          if-no-files-found: warn
+          retention-days: 7
