@@ -45,19 +45,27 @@ static int test_ap_block_irqs(void)
     int disk=open("/dev/vda",O_RDONLY|O_DIRECT|O_CLOEXEC);
     if (disk<0) {perror("open direct block");return -1;}
     void *buffer=NULL;if (posix_memalign(&buffer,4096,4096)!=0) {close(disk);return -1;}
-    for (unsigned cpu=1;cpu<cpus;++cpu) {
+    for (unsigned cpu=0;cpu<cpus;++cpu) {
         char path[128],value[32];snprintf(path,sizeof(path),"/proc/irq/%u/smp_affinity_list",irq);
         int fd=open(path,O_WRONLY|O_CLOEXEC);if (fd<0) {perror("open IRQ affinity");goto fail;}
         int len=snprintf(value,sizeof(value),"%u\n",cpu);
         if (write(fd,value,(size_t)len)!=len) {perror("set IRQ affinity");close(fd);goto fail;}close(fd);
-        snprintf(path,sizeof(path),"/proc/irq/%u/effective_affinity_list",irq);
-        fd=open(path,O_RDONLY|O_CLOEXEC);if (fd<0) {perror("open effective IRQ affinity");goto fail;}
-        ssize_t got=read(fd,value,sizeof(value)-1);close(fd);
-        if (got<=0) {perror("read effective IRQ affinity");goto fail;}
-        value[got]=0;char *end;unsigned long effective=strtoul(value,&end,10);
-        if (end==value || effective!=cpu || (*end!='\n' && *end!='\0')) {
-            fprintf(stderr,"unexpected effective IRQ affinity: %s\n",value);goto fail;
+        // Linux may defer affinity migration until the next IRQ handler. A
+        // read after the write drives that transition; only sample the test
+        // counters once the effective mask is actually the requested CPU.
+        int migrated=0;
+        for (unsigned attempt=0;attempt<8;++attempt) {
+            if (pread(disk,buffer,4096,(off_t)(4096*(cpu*16+attempt)))!=4096) {perror("IRQ migration read");goto fail;}
+            snprintf(path,sizeof(path),"/proc/irq/%u/effective_affinity_list",irq);
+            fd=open(path,O_RDONLY|O_CLOEXEC);if (fd<0) {perror("open effective IRQ affinity");goto fail;}
+            ssize_t got=read(fd,value,sizeof(value)-1);close(fd);
+            if (got<=0) {perror("read effective IRQ affinity");goto fail;}
+            value[got]=0;char *end;unsigned long effective=strtoul(value,&end,10);
+            if (end==value || (*end!='\n' && *end!='\0')) {fprintf(stderr,"invalid effective IRQ affinity: %s\n",value);goto fail;}
+            if (effective==cpu) {migrated=1;break;}
         }
+        if (!migrated) {fprintf(stderr,"IRQ affinity migration did not reach CPU%u: %s\n",cpu,value);goto fail;}
+        printf("NEXUS_IRQ_AFFINITY_EFFECTIVE irq=%u cpu=%u\n",irq,cpu);fflush(stdout);
         if (block_interrupts(&irq,&cpus,before)<0) goto fail;
         for (unsigned n=0;n<4;++n) {
             if (pread(disk,buffer,4096,(off_t)(4096*(cpu*4+n)))!=4096) {perror("direct block read");goto fail;}
@@ -67,7 +75,7 @@ static int test_ap_block_irqs(void)
             after[cpu]<before[cpu] || after[cpu]-before[cpu]<2 || inb(0x21)!=0xff || inb(0xa1)!=0xff) {
             fprintf(stderr,"AP IRQ missing or PIC unmasked cpu=%u before=%llu after=%llu\n",cpu,before[cpu],after[cpu]);goto fail;
         }
-        printf("NEXUS_AP_BLOCK_IRQ_OK irq=%u cpu=%u before=%llu after=%llu pic=ffff\n",irq,cpu,before[cpu],after[cpu]);
+        printf("NEXUS_CPU_BLOCK_IRQ_OK irq=%u cpu=%u before=%llu after=%llu pic=ffff\n",irq,cpu,before[cpu],after[cpu]);
         fflush(stdout);tcdrain(STDOUT_FILENO);
     }
     free(buffer);close(disk);return 0;

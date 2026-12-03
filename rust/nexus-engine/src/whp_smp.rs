@@ -330,7 +330,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
     let os=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.os;
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(if os {30} else {5});
-    let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;let mut timer_samples=0u32;let mut window=ApicWindow{partition:ctx.partition,index,armed:0,supported:true};
+    let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;let mut timer_samples=0u32;let mut block_window_samples=0u32;let mut window=ApicWindow{partition:ctx.partition,index,armed:0,supported:true};
     for _ in 0..500000 {
         if let Some(rx)=reset {
             match rx.try_recv() {
@@ -413,13 +413,16 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 for (cpu,previous) in before.into_iter().enumerate().take(cpus.len()) {
                     let delta=io.target_delivery_count(5,cpu).unwrap_or(0).saturating_sub(previous);
                     if delta!=0 && disk.masked_pic_targets[cpu]==0 {
-                        eprintln!("NATIVE_MASKED_PIC_BLOCK_ROUTE cpu={cpu} gsi=5 route=0x{:x} master=ff slave=ff",io.redirection_entry(5).unwrap_or(0));
+                        eprintln!("NATIVE_MASKED_PIC_BLOCK_ROUTE cpu={cpu} gsi=5 route=0x{:x} lapic_id={} ldr={} svr=0x{:x} master=ff slave=ff",io.redirection_entry(5).unwrap_or(0),cpus[cpu].read(0x20)?>>24,cpus[cpu].read(0xd0)?>>24,cpus[cpu].read(0xf0)?);
                     }
                     disk.masked_pic_targets[cpu]=disk.masked_pic_targets[cpu].saturating_add(delta);
                 }
             }}
         }
         let sample_timer=fabric.timer_window_active&&timer_samples<64;
+        let block_vector=if fabric.disk.is_some()&&fabric.platform.pic.masks()==(0xff,0xff) {
+            fabric.io.redirection_entry(5).filter(|route|route&(1<<16)==0).map(|route|route as u8)
+        } else {None};
         let local=&mut fabric[index as usize];
         let before_coalesced=local.timer_diagnostics().1;
         let before_service=local.timer_service_coalesced();
@@ -452,6 +455,10 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
             let names=[0x11,0x80000001,0x80000000,0x80000002];let mut values=[Register::scalar(0);4];
             unsafe {check(WHvGetVirtualProcessorRegisters(ctx.partition,index,names.as_ptr(),4,values.as_mut_ptr()),"LAPIC interrupt window")?;}
             let scalar=|n:usize|u64::from_le_bytes(values[n].0[..8].try_into().unwrap());
+            if block_vector==Some(vector)&&block_window_samples<8 {
+                block_window_samples+=1;
+                eprintln!("NATIVE_BLOCK_IRQ_WINDOW cpu={index} vector=0x{vector:x} flags=0x{:x} shadow=0x{:x} pending=0x{:x} exception=0x{:x} notification=0x{:x} halted={halted}",scalar(0),scalar(1),scalar(2),scalar(3),window.armed);
+            }
             if scalar(0)&0x200!=0&&scalar(1)&1==0&&scalar(2)&1==0&&scalar(3)&1==0 {
                 let name=0x80000000;let value=Register::scalar(1|(u64::from(vector)<<16));
                 unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value),"LAPIC fixed interrupt injection")?;}

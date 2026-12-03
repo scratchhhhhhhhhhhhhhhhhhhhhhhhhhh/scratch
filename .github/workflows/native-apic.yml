@@ -113,8 +113,12 @@ jobs:
           name: apic-live-helper
           path: apic-live-helper
       - uses: ilammy/msvc-dev-cmd@v1
-      - name: Clock oracle unit tests
-        run: python -m unittest discover -s tests -p test_native_apic_clock_checks.py
+      - name: Clock and interrupt evidence oracle unit tests
+        run: |
+          python -m unittest discover -s tests -p test_native_apic_clock_checks.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_native_apic_irq_checks.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build strict native engine
         shell: python
         run: |

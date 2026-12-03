@@ -20,6 +20,29 @@ from native_apic_clock_checks import checks as clock_checks, interval_checks, ti
 from native_live_input_checkpoint import EVENTS
 
 
+def irq_route_checks(cpus, text, stdout, stderr):
+    checks={'legacy_pic_masked':f'NEXUS_PIC_MASKED master=ff slave=ff cpus={cpus}' in text}
+    target_match=re.search(r'NATIVE_APIC_BLOCK_MASKED_PIC_TARGETS counts=([0-9,]+)',stdout)
+    target_counts=[int(v) for v in target_match.group(1).split(',')] if target_match else []
+    checks['all_target_queues_masked_pic']=len(target_counts)==cpus and all(count>0 for count in target_counts)
+    for cpu in range(cpus):
+        pattern=rf'NEXUS_CPU_BLOCK_IRQ_OK irq=5 cpu={cpu} before=(\d+) after=(\d+) pic=ffff'
+        found=re.findall(pattern,text)
+        checks[f'cpu{cpu}_guest_block_irq']=len(found)==1 and int(found[0][1])>=int(found[0][0])+2
+        checks[f'cpu{cpu}_effective_affinity']=text.count(f'NEXUS_IRQ_AFFINITY_EFFECTIVE irq=5 cpu={cpu}\n')==1
+        pattern=(rf'NATIVE_MASKED_PIC_BLOCK_ROUTE cpu={cpu} gsi=5 route=0x([0-9a-f]+) '
+                 rf'lapic_id=(\d+) ldr=(\d+) svr=0x([0-9a-f]+) master=ff slave=ff')
+        routes=re.findall(pattern,stderr)
+        valid=False
+        for route_hex,id_text,ldr_text,svr_hex in routes:
+            route=int(route_hex,16);lapic_id=int(id_text);ldr=int(ldr_text);svr=int(svr_hex,16)
+            destination=(route>>56)&255
+            selected=(destination & ldr)!=0 if route&(1<<11) else destination==lapic_id
+            valid |= selected and lapic_id==cpu and svr&0x100!=0 and route&(1<<16)==0 and (route&255)>=16
+        checks[f'cpu{cpu}_ioapic_destination']=valid
+    return checks
+
+
 def main():
     if sys.platform != 'win32':
         raise RuntimeError('Windows WHP required')
@@ -147,15 +170,7 @@ def main():
                      f'NEXUS_SMP_AFFINITY_OK cpus={cpus}',f'NEXUS_SMP_RDTSC_NONDECREASING cpus={cpus}')
             checks={marker: marker in text for marker in markers}
             checks.update(clock_checks(text));checks.update(interval_checks(text,se))
-            checks['legacy_pic_masked']=f'NEXUS_PIC_MASKED master=ff slave=ff cpus={cpus}' in text
-            target_match=re.search(r'NATIVE_APIC_BLOCK_MASKED_PIC_TARGETS counts=([0-9,]+)',so)
-            target_counts=[int(v) for v in target_match.group(1).split(',')] if target_match else []
-            checks['ap_target_queues_masked_pic']=len(target_counts)==cpus and all(target_counts[cpu]>0 for cpu in range(1,cpus))
-            for cpu in range(1,cpus):
-                pattern=rf'NEXUS_AP_BLOCK_IRQ_OK irq=5 cpu={cpu} before=(\d+) after=(\d+) pic=ffff'
-                found=re.findall(pattern,text)
-                checks[f'ap{cpu}_guest_block_irq']=len(found)==1 and int(found[0][1])>=int(found[0][0])+2
-                checks[f'ap{cpu}_ioapic_route_logged']=f'NATIVE_MASKED_PIC_BLOCK_ROUTE cpu={cpu} gsi=5 ' in se
+            checks.update(irq_route_checks(cpus,text,so,se))
             player_lines=[line.split('=',1)[1] for line in so.splitlines() if line.startswith('NATIVE_PLAYER_JSON=')]
             player=json.loads(player_lines[0]) if len(player_lines)==1 else {}
             checks.update({'exit_success':proc.returncode==0,'exact_events':records==[(i,*e) for i,e in enumerate(EVENTS)],

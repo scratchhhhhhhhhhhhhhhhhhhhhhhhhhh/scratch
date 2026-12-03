@@ -466,3 +466,27 @@ Actual AP-directed device IRQ execution remains unverified. No three-run
 combined certification or Phase 3 work is claimed. Kernel lockup warnings are
 scanned in the full serial log; absence of a warning does not prove that a
 particular watchdog was configured and running (`nmi_watchdog=0` is present).
+
+### Four-vCPU affinity fixture failure (supersedes the earlier GPU status)
+
+Run [47139114217](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47139114217)
+reached the live-device fixture but failed before issuing the first targeted
+block read: after requesting CPU 1, the guest saw effective affinity CPU 3.
+It is not evidence that the IOAPIC delivered an interrupt to the wrong CPU.
+Linux 6.6's `irq_set_affinity_locked` can defer a migration until an IRQ; the
+fixture had required the effective mask to change *before* issuing that IRQ.
+The fixture now drives bounded direct reads to allow migration, then checks the
+effective mask and separately measures at least two subsequent guest handler
+counts for each CPU, with both PIC masks read back as `ff`. It also tests CPU 0.
+A host-side route record includes the programmed IOAPIC entry and the selected
+LAPIC's physical ID, logical destination register, and software-enable state;
+separate bounded WHP interrupt-window samples are diagnostic only. These
+changes need fresh WHP evidence; an affinity request by itself is not proof of
+routing or handler execution.
+
+Standard virtio-gpu 2D resource handling has since been added. The combined
+fixture draws a KMS dumb buffer with a pattern deliberately distinct from the
+simplefb pattern, and checks the captured output and player submission. A
+partial run observed matching KMS output at 1/2/4 CPUs, but the four-CPU IRQ
+failure means that run was not a combined pass. This is software 2D, not virgl,
+3D acceleration, Android boot, or a physical-input test.
