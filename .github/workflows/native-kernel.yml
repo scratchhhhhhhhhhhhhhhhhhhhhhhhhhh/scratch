@@ -48,7 +48,7 @@ on:
         required: false
         type: string
       evidence_kind:
-        description: 'Evidence artifact type: input (default), qt-input, apic, apic-baseline, apic-clocks, apic-last-clocks or apic-clean-clocks'
+        description: 'Evidence artifact type: input (default), qt-input, apic, apic-baseline, apic-clocks, apic-last-clocks, apic-clean-clocks or apic-matrix-brief'
         required: false
         type: string
 permissions:
@@ -72,6 +72,22 @@ jobs:
         run: |
           import base64, json, os
           from pathlib import Path
+          if os.environ.get('EVIDENCE_KIND') == 'apic-matrix-brief':
+              source=list(Path('evidence').rglob('apic-checkpoint.json'))
+              if len(source)!=1: raise RuntimeError('missing APIC checkpoint')
+              report=json.loads(source[0].read_text())
+              result={'verified':report.get('verified'),'scope':report.get('scope'),'samples':[]}
+              for sample in report['samples']:
+                  lines=sample['stderr'].splitlines()+sample['serial_tail'].splitlines()
+                  result['samples'].append({'sample':sample['sample'],'cpus':sample['cpus'],
+                      'returncode':sample.get('returncode'),'checks':sample.get('checks'),
+                      'frequency_observation':sample.get('frequency_observation'),
+                      'lines':[line for line in lines if any(term in line for term in
+                          ['NATIVE_PIT_STATE','NATIVE_PIT_DIAG','NATIVE_PIT_SNAPSHOT','watchdog:', 'Marking clocksource', 'Switched to clocksource'])]})
+              encoded=base64.b64encode(json.dumps(result).encode()).decode()
+              for index in range(0,len(encoded),3000):
+                  print(f'::notice::apic-matrix-brief.json part={index//3000:04d} data={encoded[index:index+3000]}')
+              raise SystemExit(0)
           if os.environ.get('EVIDENCE_KIND') in ('apic-clocks','apic-last-clocks','apic-clean-clocks'):
               name='apic-ext4-clean-checkpoint.json' if os.environ.get('EVIDENCE_KIND') == 'apic-clean-clocks' else 'apic-checkpoint.json'
               source=list(Path('evidence').rglob(name))
