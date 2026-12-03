@@ -266,60 +266,28 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4c\x8b\x4b\x18')  # movq r9, [rbx+0x18] (word 3)
         emit(b'\x4c\x89\x4c\x24\x08')  # movq [rsp+8], r9 (save word 3 to stack)
         label('drawrow')
-        # Inline re-store for the first 2 words of each row. The first store
-        # to each new cache line (3200-byte row boundary is 64-byte aligned)
-        # fails at write-allocate on AMD EPYC WHP vCPU — the line isn't
-        # allocated, so the store is dropped. Write-allocate itself is
-        # intermittent: sometimes the 1st store succeeds, sometimes the 1st
-        # few fail. Double-stores, read-allocate, and 3-store approaches
-        # are all intermittent. Fix: store 8 words (full 64-byte cache line)
-        # to give 8 chances for write-allocate to succeed, then re-store
-        # w0 and w1 to the now-allocated line. No branch between the
-        # allocating stores and the re-stores, so the store buffer stays warm.
-        # Then the normal copy loop handles words 8+ (392 iterations).
+        # Non-temporal stores (movnti) for the first 2 words of each row.
+        # The first store to each new cache line (3200-byte row boundary is
+        # 64-byte aligned) fails at write-allocate on AMD EPYC WHP vCPU — the
+        # line isn't allocated, so the store is dropped. Write-allocate itself
+        # is intermittent: double-stores, read-allocate, and multi-store
+        # approaches all fail intermittently. movnti bypasses the cache
+        # entirely — no write-allocate needed, so the store can't be dropped.
+        # Store words 0 and 1 via movnti, then the copy loop handles words 2+.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
-        # Word 0: load and store (may be dropped — line not yet allocated)
-        emit(b'\x4c\x8b\x06')  # movq r8, [rsi] (load word 0)
-        emit(b'\x4d\x89\x07')  # movq [rdi], r8 (store word 0, may be dropped)
+        # Word 0: load and non-temporal store (bypasses cache, no write-allocate)
+        emit(b'\x4c\x8b\x06')  # movq r10, [rsi] (load word 0)
+        emit(b'\x4c\x0f\xc3\x17')  # movnti [rdi], r10 (non-temporal store word 0)
         emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance source to word 1)
         emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance dest to word 1)
-        # Word 1: load and store (2nd chance to allocate the cache line)
-        emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load word 1)
-        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store word 1 — may allocate line)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance to word 2)
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance to word 2)
-        # Words 2-7: load and store (chances 3-8 to allocate the cache line)
-        emit(b'\x4c\x8b\x16')  # movq r10, [rsi] (load word 2)
-        emit(b'\x4c\x89\x17')  # movq [rdi], r10 (store word 2)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
-        emit(b'\x4c\x8b\x16')  # movq r10, [rsi] (load word 3)
-        emit(b'\x4c\x89\x17')  # movq [rdi], r10 (store word 3)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
-        emit(b'\x4c\x8b\x16')  # movq r10, [rsi] (load word 4)
-        emit(b'\x4c\x89\x17')  # movq [rdi], r10 (store word 4)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
-        emit(b'\x4c\x8b\x16')  # movq r10, [rsi] (load word 5)
-        emit(b'\x4c\x89\x17')  # movq [rdi], r10 (store word 5)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
-        emit(b'\x4c\x8b\x16')  # movq r10, [rsi] (load word 6)
-        emit(b'\x4c\x89\x17')  # movq [rdi], r10 (store word 6)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8
-        emit(b'\x4c\x8b\x16')  # movq r10, [rsi] (load word 7)
-        emit(b'\x4c\x89\x17')  # movq [rdi], r10 (store word 7)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance to word 8)
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance to word 8)
-        # Re-store word 0 and word 1 to the now-allocated line (no branch
-        # between the allocating stores and the re-stores, store buffer warm)
-        emit(b'\x4c\x89\x47\xc0')  # movq [rdi-64], r8 (re-store word 0)
-        emit(b'\x4c\x89\x4f\xc8')  # movq [rdi-56], r9 (re-store word 1)
-        # Copy words 8-399 (3200 - 64 = 3136 bytes / 8B = 392 iterations)
-        emit(b'\xb9\x88\x01\x00\x00')  # mov ecx, 0x188 (392 iterations)
+        # Word 1: load and non-temporal store (bypasses cache, no write-allocate)
+        emit(b'\x4c\x8b\x0e')  # movq r10, [rsi] (load word 1)
+        emit(b'\x4c\x0f\xc3\x57\x08')  # movnti [rdi+8], r10 (non-temporal store word 1)
+        emit(b'\x48\x83\xc6\x10')  # add rsi, 16 (advance to word 2)
+        emit(b'\x48\x83\xc7\x10')  # add rdi, 16 (advance to word 2)
+        # Copy words 2-399 (3200 - 16 = 3184 bytes / 8B = 398 iterations)
+        emit(b'\xb9\x8e\x01\x00\x00')  # mov ecx, 0x18e (398 iterations)
         label('fbcopy')
         emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load 8 bytes from source)
         emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (store 8 bytes to dest)

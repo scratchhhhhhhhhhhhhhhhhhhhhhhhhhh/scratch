@@ -117,7 +117,7 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'/dev/fb0\0',blob)
         self.assertIn(b'\xbe\x00\x46\x00\x00',blob)  # FBIOGET_VSCREENINFO
         self.assertIn(b'\x41\xbd\x58\x02\x00\x00',blob)  # 600 rows
-        self.assertIn(b'\xb9\x88\x01\x00\x00',blob)  # mov ecx, 0x188 (392 iterations, 8-byte stores, after inline re-store of 8 words)
+        self.assertIn(b'\xb9\x8e\x01\x00\x00',blob)  # mov ecx, 0x18e (398 iterations, 8-byte stores, after movnti stores of 2 words)
         self.assertIn(b'\x4c\x8b\x0e',blob)  # movq r9,[rsi] (mmap surface mov-store copy load, not fbdev write)
         self.assertIn(b'\x4c\x89\x0f',blob)  # movq [rdi],r9 (mmap surface mov-store copy store)
         self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',blob)
