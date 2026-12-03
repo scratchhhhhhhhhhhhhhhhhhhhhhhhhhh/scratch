@@ -452,6 +452,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
 pub fn smp_smoke()->Result<(),String> {
     priority_cycle()?;
     tsc_control_probe()?;
+    tsc_rate_probe()?;
     ap_halt_observation_fixture(false)?;
     ap_halt_observation_fixture(true)?;
     let mut halt_waits=0;for _ in 0..16 {halt_waits+=smp_cycle()?;}
@@ -558,6 +559,39 @@ fn tsc_control_probe()->Result<(),String> {
     eprintln!("NATIVE_TSC_CONTROL_PROBE target={label} set=accepted guest_rdtsc_shift_applied={applied} delta={delta} shift={shift} margin={margin}");
     if !applied {return Err(format!("WHP accepted {label} register but guest RDTSC did not reflect it"));}
     }
+    Ok(())
+}
+// Bracket two guest RDTSC instructions by host monotonic timestamps while
+// deliberately pausing the VP between them. The broad bounds include WHP
+// entry/exit and scheduler latency; this is a rate observation on one VP,
+// not proof of invariant TSC, cross-CPU synchronization or migration safety.
+fn tsc_rate_probe()->Result<(),String> {
+    use crate::cpu;
+    let partition=create_machine(1,true)?;let memory=allocate(&partition,cpu::RAM_BYTES)?;
+    unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"TSC rate probe VP")?;}
+    let _vp=Processor(&partition,0);
+    let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+    let mut code=vec![0x0f,0x31];store_pair(&mut code,0xa100);
+    code.extend_from_slice(&[0x66,0xba,0xe9,0,0xee,0x0f,0x31]);store_pair(&mut code,0xa108);
+    code.extend_from_slice(&[0xfa,0xf4]);
+    f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+    unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+    configure_fixture(&partition,&f)?;
+    let t0=std::time::Instant::now();let (first,expired)=bounded(&partition,5000,||run_once(&partition))?;let t1=std::time::Instant::now();
+    if expired||first.reason()!=2 {return Err(format!("TSC rate first probe exit={:x} timeout={expired}",first.reason()));}
+    let io=crate::io::IoExit::decode(&first.0)?;
+    if io.port!=0xe9||!io.write {return Err("TSC rate probe unexpected I/O".into());}
+    let mode=cpu::CpuMode::from_exit(&first.0)?;
+    set_registers(&partition,&[0x10],&[Register::scalar(mode.next_rip(io.rip,io.instruction_len)?)])?;
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let t2=std::time::Instant::now();let (last,expired)=bounded(&partition,5000,||run_once(&partition))?;let t3=std::time::Instant::now();
+    if expired||last.reason()!=8 {return Err(format!("TSC rate second probe exit={:x} timeout={expired}",last.reason()));}
+    let read=|at:usize|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(at).cast::<u64>())};
+    let cycles=read(0xa108).wrapping_sub(read(0xa100));
+    let low=t2.duration_since(t1).as_nanos();let high=t3.duration_since(t0).as_nanos();
+    let min_hz=if high==0 {0} else {u128::from(cycles)*1_000_000_000/high};
+    let max_hz=if low==0 {0} else {u128::from(cycles)*1_000_000_000/low};
+    eprintln!("NATIVE_TSC_RATE_PROBE guest_cycles={cycles} host_elapsed_min_ns={low} host_elapsed_max_ns={high} guest_rate_min_hz={min_hz} guest_rate_max_hz={max_hz} whp_reported_hz={}",partition.1);
     Ok(())
 }
 // A real AP runs a RAM-only loop inside WHvRun. The host observes the ready
