@@ -9,6 +9,7 @@ on:
       - 'tests/native_display_checkpoint.py'
       - 'tests/native_gpu_checkpoint.py'
       - 'tests/native_input_checkpoint.py'
+      - 'tests/native_input_negative_checkpoint.py'
       - 'tests/native_live_input*'
       - 'tests/test_native_input_exact_reader.py'
       - 'tests/test_native_live_input_initramfs.py'
@@ -230,6 +231,12 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/native_live_input_checkpoint.py',run_name='__main__')
+      - name: Verify guest logs and rejects an unexpected window event
+        if: always()
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_input_negative_checkpoint.py',run_name='__main__')
       - name: Verify guest fbdev writes against exact host framebuffer capture
         if: always()
         shell: python
@@ -386,6 +393,13 @@ jobs:
             gpu-initramfs.cpio
             gpu-serial*.log
             gpu-serial*.timing.json
+            negative-input-checkpoint.json
+            negative-input-serial.log
+            negative-input-serial.log.timing.json
+            negative-input-stdout.log
+            negative-input-stderr.log
+            negative-input-initramfs.cpio
+            negative-input.ppm
             live-input-checkpoint.json
             live-input-serial.log
             live-input-serial.log.timing.json
