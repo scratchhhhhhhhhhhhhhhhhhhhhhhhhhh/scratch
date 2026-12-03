@@ -393,3 +393,41 @@ engine-stalled or guest-blocked. Older descriptions of a coalescing threshold
 and zero-unproven gate above are historical and superseded. A successful
 separate APIC clock run remains distinct from the required combined-device
 checkpoint and cannot certify Phase 2.
+
+### APIC block/COM2 missing READY investigation
+
+The earlier [47121265885](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47121265885)
+reached exact block readback and the guest's exact COM2 query marker but timed
+out waiting for READY. It had one vCPU, so AP-thread contention cannot explain
+that specific failure. It did not capture enough device state to prove its
+cause directly.
+
+A reproduction, [47123895132](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47123895132),
+added endpoint snapshots: GSI5 had four IOAPIC deliveries and the block device
+four completions, no pending block work or asserted IRQ. GSI3 had 137 IOAPIC
+deliveries, and the bridge had received its complete response (117 bytes,
+result true, empty partial line and transmit queue); COM2 IRQ was deasserted.
+The snapshots do not prove latency, the timing of every interrupt, or behavior
+of AP-targeted IRQs under load. In this reproduction the guest nevertheless
+never printed READY.
+
+The Linux v6.6 `devkmsg_write` implementation returns the full byte count even
+when its per-open rate limiter discards a userspace write, and initializes a
+fresh rate limiter for each open. The PID1 fixture produces more than the
+standard burst of ten messages before READY. This suggested a missing marker,
+not an incomplete COM2 response. The test-only kernel command line now uses
+`printk.devkmsg=on` to disable that **userspace /dev/kmsg write** throttling;
+this does not suppress kernel watchdog warnings. With this change the complete
+existing APIC/block/ext4/COM2/fault checkpoint passed at
+[47124731502](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47124731502).
+That result supports the rate-limit explanation but does not retroactively
+prove the original run's exact kernel state. The checkpoint is not the combined
+GPU/display/live-input device gate and does not certify Phase 2.
+
+For routing, the current APIC platform mirrors COM2 to IOAPIC GSI3 and block
+to GSI5, then the redirection table selects a LAPIC IRR; each VP's run loop
+handles pending injection, HLT wake, and interrupt-window notifications. A
+model regression covers GSI3 and GSI5 directed to CPU1 rather than CPU0; the
+existing end-to-end SMP and disk tests do not establish that Linux routed a
+real device IRQ to an AP. GPU and input remain unavailable on the APIC path;
+no IRQ7/IRQ9 device delivery or live-player claim is made here.
