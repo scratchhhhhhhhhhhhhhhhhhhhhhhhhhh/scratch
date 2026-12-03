@@ -11,6 +11,7 @@ class ClockOracleTests(unittest.TestCase):
         self.assertFalse(pit_checks('NATIVE_PIT_DIAG backlog=1\nNATIVE_PIT_DIAG backlog=9\n')['pit_backlog_bounded'])
 
 
+    def test_frequency_observations_do_not_claim_host_invariance(self):
         result = frequencies('tsc: Detected 2445.425 MHz processor\n'
                              'tsc: Refined TSC clocksource calibration: 2445.426 MHz\n',
                              'NATIVE_TSC_OBSERVE phase=created cpu=0 register=tsc hr=0x0 hz=2445425222\n')
