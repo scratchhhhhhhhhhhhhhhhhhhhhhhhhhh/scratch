@@ -691,10 +691,12 @@ fn cpuid_clock_probe()->Result<(),String> {
     configure_fixture(&partition,&f)?;
     let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
     if expired||exit.reason()!=8 {return Err(format!("CPUID clock probe exit={:x} timeout={expired}",exit.reason()));}
+    let mut results=Vec::new();
     for (i,leaf) in leaves.iter().enumerate() {
         let address=0xa200+i*16;let read=|offset|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(address+offset).cast::<u32>())};
-        eprintln!("NATIVE_CPUID_PROBE leaf=0x{leaf:08x} eax=0x{:08x} ebx=0x{:08x} ecx=0x{:08x} edx=0x{:08x} whp_hz={}",read(0),read(4),read(8),read(12),partition.1);
+        results.push(format!("{leaf:08x}:{:08x},{:08x},{:08x},{:08x}",read(0),read(4),read(8),read(12)));
     }
+    eprintln!("NATIVE_CPUID_PROBE whp_hz={} leaves={}",partition.1,results.join(";"));
     Ok(())
 }
 // A real AP runs a RAM-only loop inside WHvRun. The host observes the ready
