@@ -166,3 +166,87 @@ GPU/display + COW ext4 + binder/ashmem checkpoint has not been implemented or
 run. CPUID `0x40000010` and invariant/constant/nonstop claims, active initial
 TSC baseline synchronization, and a delivery solution that meets the strict
 backlog/clock gate remain open. No Phase 3 readiness is implied.
+
+### Interrupt-window, PIT handoff and CPUID follow-up (2026-11-24)
+
+This section supersedes the earlier bounded-replay policy and its backlog
+threshold. The APIC path now models at most one pending edge/vector and does
+**not** replay an artificial queue of missed PIT ticks. When GSI2 is masked,
+its target is not eligible, or PIT channel 0 is not periodic, periodic periods
+are not accumulated as debt. The legacy PIC mask is independent of the IOAPIC
+mask: a masked PIC IRQ0 does not mask an unmasked IOAPIC GSI2. Mask/unmask,
+reprogramming, multiple elapsed periods, and no stale replay are covered by
+platform unit tests. The new whole-boot `coalesced_active <= 4` guard is an
+intentionally conservative diagnostic gate, not a measurement of an exact
+watchdog interval; the larger counts below still fail it. Before certification
+it needs an interval-aware replacement that distinguishes guest-IF-disabled
+boot periods and the handoff from genuine active-clockevent loss, together with
+an independent guest-versus-host elapsed-time oracle. Merely observing no FIFO
+or allowing the whole-boot guard to be bypassed is not a timer fix.
+
+The exact historical state in [run 47100128822](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47100128822)
+was not fully recorded. Its snapshots show GSI2 route `0x100000000000830`,
+whose IOAPIC mask bit 16 is **clear**; they do not prove the entire intervening
+route history. In a newly instrumented reproduction
+[47103222616](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47103222616),
+mode 2 reload was 4773 (~250 Hz, about 4 ms per period), the PIC IRQ0 was
+masked, IOAPIC GSI2 was unmasked, and LAPIC timer LVT `0x300ec` was masked
+with initial count zero at both snapshots. The GSI2 vector was in CPU0's IRR,
+not in its ISR. At the ready snapshot 28,904 pending-vector injection checks
+found guest IF clear: 7,364 immediately followed COM1 I/O exits and 20,048
+followed other I/O exits. In [47103534877](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47103534877),
+20,016 of the latter followed port `0x64`, the i8042 status port. The emulator
+currently accepts unimplemented i8042 commands without a response. Linux v6.6
+polls i8042 under `spin_lock_irqsave`, up to 10,000 iterations with 50 us
+udelay per read timeout; this supports a likely explanation for the long
+interrupt-disabled stretch, not a direct trace proving the exact command in
+the original run. A separate `i8042.noaux` comparison is diagnostic only and
+is never a certification substitute.
+
+WHP's delivery-window notification was exercised by a disposable real guest
+that executes CLI, an I/O exit, then STI/NOP; the observed exit was reason 7
+with IF set ([foundation 47106506747](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47106506747)).
+The APIC loop now requests this notification when an eligible pending interrupt
+is blocked by IF or the interrupt shadow, clears it after delivery/window exit
+and on worker teardown, and falls back to periodic cancellation if the host
+rejects the register. The one-millisecond timer pump remains for new timer
+edges; it is not a real-time scheduling guarantee. In a non-certifying
+[1/2/4/6/8 diagnostic matrix 47105422893](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47105422893),
+the ready snapshots showed mode 0 and an active periodic LAPIC timer, with
+46–52 whole-boot coalesced PIT periods and actual notification exits; the older
+watchdog failure did not recur in these samples. It is not possible to compute
+how much of the old watchdog skew disappeared because that run did not capture
+matching watchdog intervals. On 6/8 vCPUs the maximum measured run bracket was
+155–372 ms; this includes host scheduling and RAM-gate acquisition and is not a
+measurement of uninterrupted guest execution, but clearly precludes a blanket
+claim of prompt wakeup under oversubscription.
+
+The APIC profile now advertises hypervisor presence with the custom twelve-byte
+vendor `NexusNexusVM`, maximum leaf `0x40000010`, zero feature leaves in between,
+and the VMware-compatible frequency layout (EAX WHP-reported TSC kHz rounded
+down, EBX software LAPIC bus 100000 kHz). It does not impersonate VMware, KVM
+or Hyper-V or advertise their other interfaces. A real guest CPUID fixture in
+[foundation 47106923687](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47106923687)
+read the advertised vendor/frequencies and hypervisor bit; WHP capability was
+2,445,434,202 Hz and leaf EAX was 2,445,434 kHz. The observed guest
+`CPUID.80000007H:EDX[8]` was set by WHP on that host; it was not newly forced
+by this code and a 250 ms rate probe does not prove host invariance, drift
+bounds, suspend behavior or migration safety. CPUID leaf 0x15 remains derived
+from the WHP capability, not an independent host clock measurement.
+
+Linux v6.6's `check_system_tsc_reliable` disables the TSC clocksource watchdog
+if CONSTANT_TSC, NONSTOP_TSC and TSC_ADJUST are all present and the node count
+is within its bound; both AMD and Intel setup derive the first two from the
+invariant-TSC bit. Thus a lack of watchdog warnings does **not** prove the
+watchdog ran, nor that timer delivery was sound. The custom signature is not a
+recognized Linux hypervisor ABI and does not, by itself, provide a Linux
+paravirtualized clock. Actual guest flags and watchdog configuration still need
+runtime verification across hosts. See Linux v6.6
+[`tsc.c`](https://github.com/torvalds/linux/blob/v6.6/arch/x86/kernel/tsc.c),
+[`amd.c`](https://github.com/torvalds/linux/blob/v6.6/arch/x86/kernel/cpu/amd.c),
+and [`intel.c`](https://github.com/torvalds/linux/blob/v6.6/arch/x86/kernel/cpu/intel.c).
+
+The combined 1/2/4-vCPU COW/ext4 + GPU/display + live input + binder/ashmem
+checkpoint still does not exist. Three consecutive green runs on one SHA and
+green Emulator CI are still required; neither diagnostic matrices nor older
+separate-device runs count. Phase 2 remains open and Phase 3 has not begun.
