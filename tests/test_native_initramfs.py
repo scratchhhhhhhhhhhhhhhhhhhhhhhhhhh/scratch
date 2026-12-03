@@ -16,7 +16,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from native_initramfs import init_elf, initramfs
-from native_display_checkpoint import DISPLAY_KERNEL_CMDLINE
+from native_display_checkpoint import DISPLAY_KERNEL_CMDLINE, pixel_mismatch_summary
 
 
 def _sha256(data):
@@ -40,6 +40,18 @@ class DisplayCheckpointTests(unittest.TestCase):
         args = DISPLAY_KERNEL_CMDLINE.split()
         self.assertIn('fbcon=map:1', args)
         self.assertIn('console=ttyS0,115200', args)
+
+    def test_pixel_mismatch_summary_reports_coordinates_and_lengths(self):
+        expected=bytes(range(18))  # two rows of three RGB pixels
+        actual=bytearray(expected)
+        actual[3:6]=b'\x00\x00\x00'
+        actual[15:18]=b'\xff\xff\xff'
+        report=pixel_mismatch_summary(actual,expected,3,2)
+        self.assertEqual(report[0], 'mismatched_pixels=2')
+        self.assertIn('row=0 count=1 first_x=1 last_x=1 first_actual=000000 first_expected=030405',report[1])
+        self.assertIn('row=1 count=1 first_x=2 last_x=2 first_actual=ffffff first_expected=0f1011',report[2])
+        self.assertEqual(pixel_mismatch_summary(b'',expected,3,2),
+                         ['RGB data length mismatch: actual=0 expected=18 required=18'])
 
 
 class ModeIsolationTests(unittest.TestCase):

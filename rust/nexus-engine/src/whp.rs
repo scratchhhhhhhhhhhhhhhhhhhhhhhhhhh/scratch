@@ -798,6 +798,12 @@ mod windows {
                             if !emitted.is_empty() {
                                 serial.write_all(emitted).map_err(|e|e.to_string())?;
                                 trace.observe_serial(emitted,elapsed_ms());
+                                // Put the evdev open milestone on the same diagnostic stream
+                                // as event injection and ISR acknowledgements. UART exits may
+                                // deliver one byte at a time, so inspect the accumulated output.
+                                if input.is_some()&&platform.uart.output.ends_with(b"NEXUS_VIRTIO_INPUT_OPEN_OK") {
+                                    eprintln!("NEXUS_INPUT_DIAG guest opened evdev");
+                                }
                                 if emitted.contains(&b'\n') {serial.flush().map_err(|e|e.to_string())?;}
                                 // Frame-complete handshake (Phase 0): when the guest prints
                                 // NEXUS_FRAME_COMPLETE, the frame is drawn and flushed. Flush the

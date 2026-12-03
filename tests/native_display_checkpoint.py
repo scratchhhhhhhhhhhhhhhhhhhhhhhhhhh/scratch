@@ -18,6 +18,29 @@ DISPLAY_KERNEL_CMDLINE = ('earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 
                           'nokaslr noapic nolapic acpi=off pci=off maxcpus=1 fbcon=map:1 panic=-1')
 
 
+def pixel_mismatch_summary(actual, expected, width, height, limit=20):
+    """Summarize RGB pixel mismatches by row, without assuming they are zero."""
+    size=width*height*3
+    if len(actual)!=size or len(expected)!=size:
+        return [f'RGB data length mismatch: actual={len(actual)} expected={len(expected)} required={size}']
+    rows=[]
+    total=0
+    for y in range(height):
+        mismatches=[]
+        for x in range(width):
+            at=(y*width+x)*3
+            if actual[at:at+3]!=expected[at:at+3]:
+                mismatches.append(x)
+        if mismatches:
+            total+=len(mismatches)
+            if len(rows)<limit:
+                x=mismatches[0]
+                at=(y*width+x)*3
+                rows.append(f'row={y} count={len(mismatches)} first_x={x} last_x={mismatches[-1]} '
+                            f'first_actual={actual[at:at+3].hex()} first_expected={expected[at:at+3].hex()}')
+    return [f'mismatched_pixels={total}']+rows
+
+
 def main():
     config=Path('kernel-artifact/kernel.config').read_text()
     required=['FB','FB_SIMPLE','SYSFB_SIMPLEFB']
@@ -56,6 +79,9 @@ def main():
                 if pixels[i]!=reference[i]:
                     diag.append(f'first_diff_at={i} capture={pixels[i]:#04x} ref={reference[i]:#04x}')
                     break
+            header=b'P6\n800 600\n255\n'
+            if pixels.startswith(header):
+                diag.extend(pixel_mismatch_summary(pixels[len(header):], reference[len(header):], 800, 600))
             Path('display-diag.txt').write_text('\n'.join(diag)+'\n')
         player=json.loads(next(line.split('=',1)[1] for line in p.stdout.splitlines() if line.startswith('NATIVE_PLAYER_JSON=')))
         # Independently derive BGRX data actually submitted to GDI from RGB reference.
