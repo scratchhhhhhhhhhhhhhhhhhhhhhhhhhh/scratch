@@ -436,3 +436,33 @@ The expanded driver-capable SMP test kernel and the existing (not combined)
 APIC checkpoint also passed in
 [47124866559](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47124866559).
 Enabling kernel drivers alone does not wire the devices into the hypervisor.
+
+### Combined APIC device bring-up and an important GPU limitation
+
+The experimental APIC fabric now routes the block, GPU and input transports
+through the shared stopped-vCPU RAM rendezvous and IOAPIC; the player reads
+its framebuffer snapshot only under that same gate. A scripted-input matrix
+passed in [47129284326](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47129284326).
+A live-player matrix passed its then-current checks at 1/2/4 vCPUs in
+[47130964615](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47130964615):
+exact synthetic Win32-to-evdev event records (including touch bounds), ext4,
+COM2, binder/ashmem, simple framebuffer pixel capture and presentation, DRM
+version discovery, clock interval and serial watchdog checks. This is neither
+physical-device testing nor Android certification.
+
+**These results do not establish a working standard virtio-gpu rendering
+path.** The current GPU transport acknowledges Linux requests outside the
+engine's custom 24-byte command model without executing those requests, and
+`DRM_IOCTL_VERSION` merely identifies the driver. The captured 0xc0000000
+surface is the separate simplefb software framebuffer, not evidence that a
+standard DRM resource/scanout command rendered pixels. The live checkpoint
+now explicitly rejects compatibility acknowledgements; genuine protocol
+support and a guest-rendered GPU readback/scanout test are still needed. The
+previous green run is diagnostic only, not a Phase 2 pass.
+
+IOAPIC per-target queue counters and model tests for APs 1, 2 and 3 help trace
+routes but are not proof that a Linux guest handler executed on those APs.
+Actual AP-directed device IRQ execution remains unverified. No three-run
+combined certification or Phase 3 work is claimed. Kernel lockup warnings are
+scanned in the full serial log; absence of a warning does not prove that a
+particular watchdog was configured and running (`nmi_watchdog=0` is present).

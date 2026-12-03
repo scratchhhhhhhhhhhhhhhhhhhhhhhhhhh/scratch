@@ -147,8 +147,9 @@ def main():
                 'framebuffer_exact':image.exists() and image.read_bytes()==reference,
                 'player_presented':player.get('software_blits',0)>0 and player.get('last_submitted_bgrx_crc32')==zlib.crc32(bgrx),
                 'base_unchanged':hashlib.sha256(base.read_bytes()).hexdigest()==base_sha,
-                'block_irq':'NATIVE_APIC_DISK_OK' in so,'gpu_irq':'NATIVE_APIC_GPU_OK' in so,
+                'block_irq':'NATIVE_APIC_DISK_OK' in so,'gpu_irq':'NATIVE_APIC_GPU_TRANSPORT_DIAG' in so,
                 'input_irq':'NATIVE_APIC_INPUT_OK' in so,'bridge_irq':'NATIVE_APIC_BRIDGE_OK' in so,
+                'no_gpu_compatibility_ack':'acked success' not in se,
                 'no_kernel_panic':'Kernel panic' not in text})
             sample.update({'checks':checks,'guest_events':records,'stdout':so,'stderr':se,'serial_tail':text[-12000:],
                            'timer_observation':timer_observation(se)})

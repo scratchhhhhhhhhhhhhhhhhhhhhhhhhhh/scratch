@@ -1298,9 +1298,13 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         if disk.completions==0||disk.accesses==0||state.io.delivery_count(5)?==0 {return Err("APIC disk checkpoint completed without real block work".into());}
         println!("NATIVE_APIC_DISK_OK completions={} mmio_accesses={} ioapic_gsi5_deliveries={} dma_rendezvous={}",disk.completions,disk.accesses,state.io.delivery_count(5)?,state.dma_rendezvous);
     }
+    for pin in [3usize,5,7,9] {
+        let counts=(0..partition.2 as usize).map(|cpu|state.io.target_delivery_count(pin,cpu).unwrap_or(0).to_string()).collect::<Vec<_>>().join(",");
+        println!("NATIVE_APIC_IRQ_TARGETS gsi={pin} route=0x{:x} queued_by_cpu={counts}",state.io.redirection_entry(pin).unwrap_or(0));
+    }
     if let Some(gpu)=&state.gpu {
         if gpu.accesses==0||gpu.completions==0||state.io.delivery_count(7)?==0 {return Err("APIC GPU checkpoint completed without GPU work and IRQ7".into());}
-        println!("NATIVE_APIC_GPU_OK accesses={} completions={} gsi7_deliveries={}",gpu.accesses,gpu.completions,state.io.delivery_count(7)?);
+        println!("NATIVE_APIC_GPU_TRANSPORT_DIAG accesses={} completions={} gsi7_deliveries={}",gpu.accesses,gpu.completions,state.io.delivery_count(7)?);
     }
     if let Some(input)=&state.input {
         if input.accesses==0||input.completions==0||state.io.delivery_count(9)?==0 {return Err("APIC input checkpoint completed without input work and IRQ9".into());}

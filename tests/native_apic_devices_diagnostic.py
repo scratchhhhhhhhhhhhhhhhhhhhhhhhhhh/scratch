@@ -60,7 +60,7 @@ def main():
         check.update({'exit_success': proc.returncode == 0, 'framebuffer_exact': capture == expected,
                       'base_unchanged': hashlib.sha256(base.read_bytes()).hexdigest() == before,
                       'block_irq': 'NATIVE_APIC_DISK_OK' in proc.stdout,
-                      'gpu_irq': 'NATIVE_APIC_GPU_OK' in proc.stdout,
+                      'gpu_irq': 'NATIVE_APIC_GPU_TRANSPORT_DIAG' in proc.stdout,
                       'input_irq': 'NATIVE_APIC_INPUT_OK' in proc.stdout,
                       'bridge_irq': 'NATIVE_APIC_BRIDGE_OK' in proc.stdout,
                       'no_kernel_panic': 'Kernel panic' not in serial})

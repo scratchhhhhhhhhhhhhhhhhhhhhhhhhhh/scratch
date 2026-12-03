@@ -1,11 +1,15 @@
 //! 24-input IOAPIC: fixed delivery, physical/flat logical destinations.
 //! Remote IRR prevents level redelivery until the destination EOIs.
 use crate::lapic::{LocalApic,send_fixed,send_fixed_logical};
-pub struct IoApic {select:u8,id:u8,entries:[u64;24],lines:[bool;24],edges:[bool;24],owners:[u8;24],vectors:[u8;24],deliveries:[u64;24],edge_collisions:[u64;24]}
+pub struct IoApic {select:u8,id:u8,entries:[u64;24],lines:[bool;24],edges:[bool;24],owners:[u8;24],vectors:[u8;24],deliveries:[u64;24],delivery_targets:[[u64;8];24],edge_collisions:[u64;24]}
 impl Default for IoApic {fn default()->Self {Self::new()}}
 impl IoApic {
-    pub fn new()->Self {Self{select:0,id:0,entries:[1<<16;24],lines:[false;24],edges:[false;24],owners:[0;24],vectors:[0;24],deliveries:[0;24],edge_collisions:[0;24]}}
+    pub fn new()->Self {Self{select:0,id:0,entries:[1<<16;24],lines:[false;24],edges:[false;24],owners:[0;24],vectors:[0;24],deliveries:[0;24],delivery_targets:[[0;8];24],edge_collisions:[0;24]}}
     pub fn delivery_count(&self,pin:usize)->Result<u64,String> {self.deliveries.get(pin).copied().ok_or_else(||"Invalid IOAPIC input".into())}
+    /// IOAPIC requests queued by target. This is not a guest handler count.
+    pub fn target_delivery_count(&self,pin:usize,cpu:usize)->Option<u64> {
+        self.delivery_targets.get(pin).and_then(|row|row.get(cpu)).copied()
+    }
     /// Number of selected destination IRRs already set at edge delivery. This
     /// is separate from PIT poll coalescing and counts destinations, not IRQs.
     pub fn edge_collisions(&self,pin:usize)->Result<u64,String> {self.edge_collisions.get(pin).copied().ok_or_else(||"Invalid IOAPIC input".into())}
@@ -104,6 +108,9 @@ impl IoApic {
             if level||e&0x700==0x100 {
                 for (index,cpu) in cpus.iter_mut().enumerate() {if owners&(1<<index)!=0 {if level {cpu.request_level(e as u8)?;} else {cpu.request_edge(e as u8)?;}}}
             } else if logical {send_fixed_logical(cpus,0,destination,0,e as u8)?;} else {send_fixed(cpus,0,destination,0,e as u8)?;}
+            for index in 0..cpus.len() {if owners&(1<<index)!=0 {
+                self.delivery_targets[pin][index]=self.delivery_targets[pin][index].saturating_add(1);
+            }}
             self.deliveries[pin]=self.deliveries[pin].saturating_add(1);
             self.edges[pin]=false;if level {self.owners[pin]=owners;self.vectors[pin]=e as u8;}
         }Ok(())
@@ -137,6 +144,19 @@ mod tests {
         assert_eq!(c[0].pending(),None);assert_eq!(io.delivery_count(2).unwrap(),0);
         io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();
         assert_eq!(c[0].pending(),Some(0x42));assert_eq!(io.delivery_count(2).unwrap(),1);
+    }
+    #[test] fn irq_targets_track_all_apic_destinations_not_just_cpu0() {
+        let mut io=IoApic::new();
+        let mut c:Vec<_>=(0..4).map(|i|{let mut c=LocalApic::new(i);c.write(0xf0,0x1ff).unwrap();c}).collect();
+        for (pin,target) in [(3u8,1u8),(5,2),(7,3),(9,3)] {
+            let vector=0x40+pin;
+            reg(&mut io,0x11+2*pin,u32::from(target)<<24);reg(&mut io,0x10+2*pin,u32::from(vector));
+            io.set_line(pin as usize,true).unwrap();io.service(&mut c).unwrap();
+            for cpu in 0..4 {assert_eq!(io.target_delivery_count(pin as usize,cpu),Some(u64::from(cpu==usize::from(target))));}
+            assert_eq!(c[target as usize].pending(),Some(vector));
+            c[target as usize].acknowledge(vector).unwrap();c[target as usize].eoi();io.set_line(pin as usize,false).unwrap();
+        }
+        assert_eq!(io.target_delivery_count(24,0),None);assert_eq!(io.target_delivery_count(0,8),None);
     }
     #[test] fn com2_and_block_edge_irqs_follow_ap_destination_not_bsp() {
         let mut io=IoApic::new();let mut c=cpus();
