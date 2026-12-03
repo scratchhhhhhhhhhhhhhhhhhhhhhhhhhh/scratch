@@ -59,6 +59,7 @@ with tempfile.TemporaryDirectory() as folder:
             run('cpu-smoke'); run('io-smoke'); run('cancel-smoke'); run('transition-smoke'); run('protection-smoke')
             priority=run('smp-smoke')
             assert 'NATIVE_CR8_TPR_OK masked_irr=1 premature_delivery=0 delivered_after_lower=1 tpr_read=47 cr8_read=5' in priority.stdout,priority.stdout
+            assert priority.stdout.count('NATIVE_POWER_MSR_LATCH_OK msrs=198,199,1ad host_frequency_control=false')==16,priority.stdout
             assert priority.stdout.count('NATIVE_AP_RESET_OK restarts=3 starts=4 stops=4 stale_lapic=0 duplicate_sipi_ignored=true active_reset=true')==16,priority.stdout
             run('protected-smoke'); run('long-smoke'); run('kernel-contract-smoke'); run('timer-irq-smoke'); run('mmio-smoke')
         print('::notice::PASS: real WHP MMIO reads/writes in protected32 and long64, feature negotiation/reset/RO write ignore, forced instruction fetch through nonidentity guest paging, guest-notified write/flush/read DMA, used-ring/status and IRQ latch/ACK, COW reopen persistence/base integrity; three repetitions; protected32 external IRQ5 handler captures status, ACKs device, EOIs PIC and IRETD restores stack; fixture-seeded rings, not Linux discovery',flush=True)

@@ -18,7 +18,7 @@ struct StopApic(ApicFabric);
 impl Drop for StopApic {fn drop(&mut self) {
     let mut state=self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);state.stop=true;
 }}
-struct ApicContext {ram_gate:RamGate,timer_clock:std::time::Instant,partition:*mut c_void,index:u32,ram:*mut u8,bytes:usize,icr_high:u32,lapics:ApicFabric,error:Option<String>}
+struct ApicContext {ram_gate:RamGate,timer_clock:std::time::Instant,partition:*mut c_void,index:u32,ram:*mut u8,bytes:usize,icr_high:u32,power_msr:crate::power_msr::PowerMsrs,lapics:ApicFabric,error:Option<String>}
 fn sync_cr8(c:&ApicContext,local:&mut crate::lapic::LocalApic)->Result<(),String> {
     let name=0x20;let mut value=Register::scalar(0);
     unsafe {check(WHvGetVirtualProcessorRegisters(c.partition,c.index,&name,1,&mut value),"APIC read CR8")?;}
@@ -174,7 +174,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
     if emulator.is_null() {return Err("APIC emulator returned null handle".into());}
     let emulator=Emulator{handle:emulator,_callbacks:callbacks};
     let ram_gate=lapics.lock().map_err(|_|"LAPIC lock poisoned")?.ram_gate.clone();
-    let mut ctx=ApicContext{ram_gate,timer_clock:std::time::Instant::now(),partition:handle as *mut c_void,index,ram:ram as *mut u8,bytes,icr_high:0,lapics,error:None};
+    let mut ctx=ApicContext{ram_gate,timer_clock:std::time::Instant::now(),partition:handle as *mut c_void,index,ram:ram as *mut u8,bytes,icr_high:0,power_msr:crate::power_msr::PowerMsrs::default(),lapics,error:None};
     let os=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.os;
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(if os {30} else {5});
@@ -253,7 +253,9 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
             let word=|at|u32::from_le_bytes(exit.0[at..at+4].try_into().unwrap());
             let msr=word(52);let write=word(48)&1!=0;
             let invariant_hwcr=msr==0xc0010015&&!write;
-            if msr!=0x1b&&!invariant_hwcr {
+            let msr_value=u64::from(word(56))|(u64::from(word(64))<<32);
+            let fallback=ctx.power_msr.access(msr,if write {Some(msr_value)} else {None});
+            if msr!=0x1b&&!invariant_hwcr&&fallback.is_none() {
                 // Unsupported RDMSR/WRMSR architecturally faults at the current RIP.
                 // Linux rdmsr_safe probes rely on #GP fixups, not invented values.
                 let name=0x80000002;let value=Register::scalar(1|(1<<8)|(13<<16));
@@ -262,11 +264,11 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
             }
             let base=if invariant_hwcr {1<<24} else {0xfee00800u64|if index==0 {0x100} else {0}};
             if write {
-                let value=u64::from(word(56))|(u64::from(word(64))<<32);
-                if value!=base {return Err(format!("APIC base relocation/disable unsupported: 0x{value:x}"));}
+                if fallback.is_none()&&msr_value!=base {return Err(format!("APIC base relocation/disable unsupported: 0x{msr_value:x}"));}
             } else {
-                let names=[0,2];let values=[Register::scalar(base),Register::scalar(0)];
-                unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,names.as_ptr(),2,values.as_ptr()),"APIC base MSR read")?;}
+                let result=fallback.unwrap_or(base);
+                let names=[0,2];let values=[Register::scalar(result&0xffff_ffff),Register::scalar(result>>32)];
+                unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,names.as_ptr(),2,values.as_ptr()),"APIC MSR read")?;}
             }
             let mode=crate::cpu::CpuMode::from_exit(&exit.0)?;
             let rip=u64::from_le_bytes(exit.0[32..40].try_into().unwrap());let rip=Register::scalar(mode.next_rip(rip,exit.0[10]&15)?);let name=0x10;
@@ -406,6 +408,19 @@ fn smp_cycle()->Result<u64,String> {
     let mut msr_probe=vec![0xb8,0x34,0x12,0,0,0xba,0x78,0x56,0,0,0xb9,0xef,0xbe,0xad,0xde,
         0x0f,0x32,0x0f,0x30,0xa3,0xb8,0xa0,0,0,0x89,0x15,0xbc,0xa0,0,0];
     msr_probe.extend_from_slice(&code);code=msr_probe;
+    // Guest exercises real RDMSR/WRMSR exit handling, including high halves.
+    // Do not treat this inert virtual interface as host frequency control.
+    let mut power_probe=Vec::new();
+    for (slot,msr) in [0x198u32,0x199,0x1ad].iter().enumerate() {
+        let at=0xa0d0u32+(slot as u32)*16;
+        power_probe.push(0xb9);power_probe.extend_from_slice(&msr.to_le_bytes());
+        power_probe.extend_from_slice(&[0x0f,0x32,0xa3]);power_probe.extend_from_slice(&at.to_le_bytes());
+        power_probe.extend_from_slice(&[0x89,0x15]);power_probe.extend_from_slice(&(at+4).to_le_bytes());
+        power_probe.extend_from_slice(&[0xb8,0x78,0x56,0x34,0x12,0xba,0xef,0xcd,0xab,0x90,0x0f,0x30,
+            0x31,0xc0,0x31,0xd2,0x0f,0x32,0xa3]);power_probe.extend_from_slice(&(at+8).to_le_bytes());
+        power_probe.extend_from_slice(&[0x89,0x15]);power_probe.extend_from_slice(&(at+12).to_le_bytes());
+    }
+    power_probe.extend_from_slice(&code);code=power_probe;
     f.ram[cpu::IDT+0x68..cpu::IDT+0x70].copy_from_slice(&[0,0xba,8,0,0,0x8e,0,0]);
     let gp_handler=[0xff,0x05,0xb0,0xa0,0,0,0x50,0x8b,0x44,0x24,4,0xa3,0xb4,0xa0,0,0,0x58,
         0x83,0x44,0x24,4,2,0x83,0xc4,4,0xcf];
@@ -501,6 +516,12 @@ fn smp_cycle()->Result<u64,String> {
     let marker=unsafe {*memory.address.cast::<u8>().add(0xa000)};
     if marker!=0x5a {return Err("AP startup marker missing".into());}
     let word=|at:usize|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(at).cast::<u32>())};
+    for slot in 0..3 {let at=0xa0d0+slot*16;
+        if [word(at),word(at+4),word(at+8),word(at+12)]!=[0,0,0x12345678,0x90abcdef] {
+            return Err(format!("Power MSR guest latch mismatch slot={slot}"));
+        }
+    }
+    println!("NATIVE_POWER_MSR_LATCH_OK msrs=198,199,1ad host_frequency_control=false");
     if word(0xa0b0)!=2||word(0xa0b4)!=0||word(0xa0b8)!=0x1234||word(0xa0bc)!=0x5678 {return Err("Unsupported RDMSR/WRMSR #GP recovery/preserved register verification failed".into());}
     if word(0xa080)!=0||word(0xa084)!=crate::firmware::CONFIG_BASE as u32||word(0xa088)!=0||word(0xa08c)!=2||word(0xa090)!=3||word(0xa094)!=crate::firmware::LAPIC_ADDRESS||word(0xa098)!=crate::firmware::IOAPIC_ADDRESS||word(0xa09c)!=u32::from_le_bytes(*b"_MP_")||word(0xa0a0)!=u32::from_le_bytes(*b"PCMP") {
         return Err("Guest MP table checksum/topology/controller enumeration mismatch".into());
@@ -536,8 +557,23 @@ fn smp_cycle()->Result<u64,String> {
     Ok(ap_halts)
 }
 
+// Diagnostic observations, not a synchronization algorithm. TSC register
+// samples are sequential; host timestamps bracket each API call so a reader
+// cannot mistake API scheduling latency for measured vCPU TSC skew.
+fn trace_initial_tsc(partition:&Partition) {
+    let start=std::time::Instant::now();
+    for cpu in 0..partition.2 {
+        for (label,name) in [("tsc",0x2000u32),("virtual_offset",0x2087),("adjust",0x2096)] {
+            let before=start.elapsed().as_nanos();let mut value=Register::scalar(0);
+            let hr=unsafe {WHvGetVirtualProcessorRegisters(partition.0,cpu,&name,1,&mut value)};
+            let after=start.elapsed().as_nanos();
+            eprintln!("NATIVE_TSC_OBSERVE cpu={cpu} register={label} hr=0x{:08x} value=0x{:x} before_ns={before} after_ns={after} hz={}",hr as u32,u64::from_le_bytes(value.0[..8].try_into().unwrap()),partition.1);
+        }
+    }
+}
 fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:(Option<crate::overlay::Overlay>,bool,Option<crate::kernel::DmaFailure>))->Result<(),String> {
     let (backend,bridge_probe,dma_failure)=devices;
+    trace_initial_tsc(partition);
     let mut io=crate::ioapic::IoApic::new();io.write(0,0)?;io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;
     let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
     fabric.lock().map_err(|_|"LAPIC lock poisoned")?.dma_failure=dma_failure;
@@ -591,7 +627,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     })));
     let state=fabric.lock().map_err(|_|"LAPIC lock poisoned")?;
     observe_serial_tail(&state.platform.uart.output,emitted,serial,trace,start)?;
-    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.pit_edges,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
+    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.pit_edges,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
     if trace.linux_userspace_ready_ms.is_none()||expired||reason!=0||state.io_accesses==0||state.injections==0||state.timer_injections==0 {return Err(format!("APIC OS checkpoint incomplete reason=0x{reason:x} expired={expired} io_mmio={} injections={}",state.io_accesses,state.injections));}
     if let Some(bridge)=&state.platform.bridge {
         if !bridge.client.complete()||state.io.delivery_count(3)?==0 {return Err("APIC COM2 query/interrupt incomplete".into());}
@@ -601,6 +637,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         if disk.completions==0||disk.accesses==0||state.io.delivery_count(5)?==0 {return Err("APIC disk checkpoint completed without real block work".into());}
         println!("NATIVE_APIC_DISK_OK completions={} mmio_accesses={} ioapic_gsi5_deliveries={} dma_rendezvous={}",disk.completions,disk.accesses,state.io.delivery_count(5)?,state.dma_rendezvous);
     }
+    eprintln!("NATIVE_PIT_DIAG generated={} coalesced_in_poll={} ioapic_deliveries={}",state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2)?);
     println!("NATIVE_APIC_OS_PID1_OK cpus={} ram_bytes={} io_mmio={} injections={} lapic_timer_irqs={} pit_edges={}; not Android certification",partition.2,memory.bytes,state.io_accesses,state.injections,state.timer_injections,state.platform.pit0.edges);
     Ok(())
 }

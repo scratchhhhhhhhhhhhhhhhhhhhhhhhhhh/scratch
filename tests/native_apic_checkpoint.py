@@ -6,6 +6,7 @@ import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from native_initramfs import initramfs
+from native_apic_clock_checks import checks as clock_checks
 
 exe=str(Path('rust/nexus-engine/target/release/nexus-engine.exe').resolve())
 kernel=Path('apic-kernel-artifact/bzImage').resolve()
@@ -42,6 +43,7 @@ for index,(cpus,ram_mib) in enumerate(matrix):
         'no_unchecked_msr':'unchecked MSR access error' not in text,
         'lapic_timer_irqs':'lapic_timer_irqs=' in p.stdout and 'lapic_timer_irqs=0 ' not in p.stdout,
     }
+    checks.update(clock_checks(text))
     print('::notice::APIC_CHECKS='+json.dumps(checks),flush=True)
     if not all(checks.values()):
         print('::error::APIC_FAILED_CHECKS='+json.dumps([key for key,value in checks.items() if not value]),flush=True)
@@ -82,6 +84,7 @@ def disk_sequence(prefix,raw,filesystem=False,unclean=False):
                 'no_disk_error':'EXT4-fs error' not in text and 'I/O error' not in text,
                 'base_unchanged':hashlib.sha256(base.read_bytes()).hexdigest()==base_sha,
                 'source_unchanged':hashlib.sha256(raw.read_bytes()).hexdigest()==source_sha}
+        checks.update(clock_checks(text))
         if unclean and index==1:checks['journal_replayed']='recovery complete' in text
         results.append({'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'prefix':prefix,'marker':marker,'checks':checks,'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-8000:]})
         Path(prefix+'-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))

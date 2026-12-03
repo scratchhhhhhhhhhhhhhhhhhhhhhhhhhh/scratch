@@ -4,7 +4,7 @@ const HZ:u128=1_193_182;
 #[derive(Default)]
 pub struct Pit0 {
     mode:Option<u8>,low:Option<u8>,reload:u32,start:Option<u64>,
-    read_high:bool,latch:Option<(u16,bool)>,reported:u64,pub programs:u64,pub edges:u64,
+    read_high:bool,latch:Option<(u16,bool)>,reported:u64,pub programs:u64,pub edges:u64,pub coalesced:u64,
 }
 impl Pit0 {
     fn ticks(&self,now:u64)->u64 {self.start.map_or(0,|s|((u128::from(now.saturating_sub(s))*HZ)/1_000_000_000) as u64)}
@@ -17,7 +17,7 @@ impl Pit0 {
     pub fn poll(&mut self,now:u64)->bool {
         if self.start.is_none() {return false;}
         let total=if self.mode==Some(2) {self.ticks(now)/u64::from(self.reload)} else {u64::from(self.ticks(now)>=u64::from(self.reload)+u64::from(self.mode==Some(4)))};
-        let new=total.saturating_sub(self.reported);self.reported=total;self.edges=self.edges.saturating_add(new);new!=0
+        let new=total.saturating_sub(self.reported);self.reported=total;self.edges=self.edges.saturating_add(new);self.coalesced=self.coalesced.saturating_add(new.saturating_sub(1));new!=0
     }
     pub fn access(&mut self,port:u16,write:bool,value:u8,now:u64)->Result<Option<u8>,String> {
         match (port,write) {
@@ -60,7 +60,7 @@ mod tests {
         let mut p=setup(0x34,1193);
         for _ in 0..1000 {assert!(!p.poll(0));}
         assert!(!p.poll(999_000));assert!(p.poll(1_000_000));assert!(!p.poll(1_000_000));
-        assert!(p.poll(10_000_000));assert_eq!(p.edges,10);assert_eq!(p.count(10_000_000),1192);
+        assert!(p.poll(10_000_000));assert_eq!(p.edges,10);assert_eq!(p.coalesced,8);assert_eq!(p.count(10_000_000),1192);
     }
     #[test] fn oneshot_zero_reload_and_reprogram() {
         let mut p=setup(0x30,0);assert!(!p.poll(54_000_000));assert!(p.poll(55_000_000));assert!(!p.poll(100_000_000));
