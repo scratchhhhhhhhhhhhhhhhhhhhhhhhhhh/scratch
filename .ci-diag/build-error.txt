@@ -1,19 +1,18 @@
 RETURN=101
 STDOUT:
    Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 51.95s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.48s
      Running unittests src\lib.rs (rust\nexus-engine\target\debug\build\nexus-engine/40fdc0cbb35ec1a2\out\nexus_engine-40fdc0cbb35ec1a2.exe)
 
-running 218 tests
-test ata::tests::reset_slave_and_corrupt_images ... ok
+running 222 tests
 test ata::tests::identify_capacity_and_pio_sector_data_not_container_header ... ok
-test ata::tests::write_dma_and_bounds_refused_and_source_unchanged ... ok
+test ata::tests::reset_slave_and_corrupt_images ... ok
 test boot::tests::requires_boot_signature ... ok
+test bridge::tests::apk_stream_is_binary_safe_acknowledged_and_not_complete_until_verification ... ok
 test bridge::tests::backpressure_does_not_overwrite_receiver ... ok
 test bridge::tests::fragmented_greeting_query_and_result_not_home_or_install_success ... ok
 test bridge::tests::hardware_irq_probe_preface_is_bounded_and_not_allowed_after_greeting ... ok
 test bridge::tests::home_check_flow_sends_check_home_on_ready_and_completes_on_ok ... ok
-test bridge::tests::apk_stream_is_binary_safe_acknowledged_and_not_complete_until_verification ... ok
 test bridge::tests::home_check_rejects_failed_result ... ok
 test bridge::tests::push_command_queues_valid_lines_and_rejects_bad ... ok
 test bridge::tests::rejects_versions_injection_overflow_and_out_of_order_result ... ok
@@ -25,8 +24,9 @@ test cpu::tests::protected_start_state ... ok
 test cpu::tests::protection_fixture_enables_wp_and_keeps_fault_targets_unmapped_or_readonly ... ok
 test cpu::tests::transition_tables_and_real_entry_are_independent_of_seeded_long_state ... ok
 test firmware::tests::mp_layout_checksum_and_routes_match_machine_for_all_cpu_counts ... ok
+test ata::tests::write_dma_and_bounds_refused_and_source_unchanged ... ok
+test framebuffer::tests::capture_refuses_overwrite ... ok
 test ata::tests::cow_guest_words_persist_and_partial_sector_is_discarded_on_reset ... ok
-test framebuffer::tests::exact_rgb_channels_ignore_x_and_mapping_padding ... ok
 test framebuffer::tests::screen_info_and_reserved_surface ... ok
 test gpio::tests::byte_and_word_access_masks ... ok
 test gpio::tests::direction_output_input_roundtrip ... ok
@@ -35,6 +35,7 @@ test gpio::tests::status_irq_and_unsupported_offsets ... ok
 test graphics::tests::asymmetric_reference ... ok
 test graphics::tests::reject_known_cpu_renderer_even_when_dxgi_software_flag_is_missing ... ok
 test graphics::windows::tests::ffi_layout ... ok
+test framebuffer::tests::exact_rgb_channels_ignore_x_and_mapping_padding ... ok
 test guest_memory::tests::holes_overflow_and_readonly_are_rejected_before_any_copy ... ok
 test guest_memory::tests::overlapping_and_overflowing_regions_fail ... ok
 test guest_memory::tests::scatter_gather_across_adjacent_noncontiguous_host_allocations ... ok
@@ -49,11 +50,9 @@ test i8042::tests::multiple_scan_codes_fifo_order ... ok
 test i8042::tests::read_config_returns_config_byte ... ok
 test i8042::tests::scan_code_injection_sets_obf_and_irq ... ok
 test i8042::tests::self_test_returns_0x55 ... ok
-test framebuffer::tests::capture_refuses_overwrite ... ok
 test image::tests::crc_vector ... ok
 test ata::tests::zero_count_means_256_sectors_and_upper_rax_is_preserved ... ok
-test image::tests::corruption_rejected ... ok
-test image::tests::renamed_containers_refused ... ok
+test framebuffer::tests::guest_magic_bytes_are_pixels_not_offsets ... ok
 test io::tests::bus_is_private_and_bounded ... ok
 test io::tests::decode_and_width_rules ... ok
 test io::tests::reject_unsupported_contexts ... ok
@@ -61,8 +60,8 @@ test ioapic::tests::com2_and_block_edge_irqs_follow_ap_destination_not_bsp ... o
 test ioapic::tests::edge_collision_counts_pending_irr_not_in_service ... ok
 test ioapic::tests::edge_logical_polarity_and_validation ... ok
 test ioapic::tests::irq_targets_track_all_apic_destinations_not_just_cpu0 ... ok
-test ioapic::tests::lowest_priority_selects_one_logical_destination_by_ppr ... ok
 test ioapic::tests::level_remote_irr_eoi_reassert_and_mask ... ok
+test ioapic::tests::lowest_priority_selects_one_logical_destination_by_ppr ... ok
 test ioapic::tests::pit_route_tracks_logical_lowest_priority_destination ... ok
 test ioapic::tests::pit_unserviced_edge_is_discarded_on_mask_or_route_change ... ok
 test ioapic::tests::reprogramming_preserves_inflight_eoi_vector ... ok
@@ -80,6 +79,7 @@ test kernel::tests::overlap_validation ... ok
 test kernel::tests::real_audio_backend_requires_audio_probe ... ok
 test kernel::tests::selected_cpu_count_requires_matching_boot_profile ... ok
 test kernel::tests::software_renderer_validates ... ok
+test image::tests::renamed_containers_refused ... ok
 test lapic::tests::disabled_masked_priority_and_deferred_acknowledgement ... ok
 test lapic::tests::edge_coalescing_and_invalid_registers_leave_requests_intact ... ok
 test lapic::tests::flat_logical_destinations_and_mode_validation ... ok
@@ -90,11 +90,11 @@ test lapic::tests::timer_all_dividers_and_disabled_apic ... ok
 test lapic::tests::timer_coalescing_counts_periods_not_synthetic_replays ... ok
 test lapic::tests::timer_countdown_periodic_masking_and_reprogramming ... ok
 test lapic::tests::trigger_mode_tracks_acknowledged_vector_and_clears_on_eoi ... ok
-test lapic::tests::cr8_priority_classes_preserve_subpriority_and_defer_without_losing_irr ... ok
+test image::tests::corruption_rejected ... ok
 test image::tests::round_trip_bounds_and_no_overwrite ... ok
-test framebuffer::tests::guest_magic_bytes_are_pixels_not_offsets ... ok
-test overlay::tests::host_write_failure_poisoning_preserves_committed_data ... ok
+test lapic::tests::cr8_priority_classes_preserve_subpriority_and_defer_without_losing_irr ... ok
 test overlay::tests::single_writer_no_overwrite_and_bounds ... ok
+test overlay::tests::host_write_failure_poisoning_preserves_committed_data ... ok
 test pci::tests::address_roundtrip_and_empty_configuration ... ok
 test pci::tests::rejects_reset_ports_crossing_and_misalignment_without_mutation ... ok
 test pic::tests::auto_eoi_does_not_block_subsequent_edges_and_reinitialization_resets_it ... ok
@@ -127,7 +127,6 @@ test platform::tests::pit_ioapic_edge_is_not_duplicated_by_repeated_routing ... 
 test platform::tests::reprogramming_does_not_replay_coalesced_edges ... ok
 test player::native::abi_tests::win32_x64_layouts_match_sdk_contract ... ok
 test player::tests::aspect_and_minimize ... ok
-test overlay::tests::incomplete_tail_requires_explicit_recovery_and_crc_damage_never_repaired ... ok
 test player::tests::button_layout_hits_and_gaps ... ok
 test player::tests::command_queue_is_bounded_ordered_and_drains ... ok
 test player::tests::console_input_is_bounded_ordered_and_text_only ... ok
@@ -135,8 +134,9 @@ test player::tests::default_volume_and_app_state ... ok
 test player::tests::fullscreen_keymap_volume_toggle ... ok
 test player::tests::keymaps_translate_per_app_with_default_fallback ... ok
 test player::tests::live_input_frames_repeat_and_focus_releases ... ok
-test player::tests::session_translate_key_uses_active_app ... ok
 test player::tests::live_input_overflow_is_fatal_not_a_silent_lost_release ... ok
+test player::tests::session_translate_key_uses_active_app ... ok
+test overlay::tests::incomplete_tail_requires_explicit_recovery_and_crc_damage_never_repaired ... ok
 test player::tests::touch_mapping_matches_letterboxed_viewport_and_clamps_drags ... ok
 test player::tests::touch_release_and_focus_loss_are_complete_and_idempotent ... ok
 test power_msr::tests::inert_latches_are_isolated_per_cpu_and_per_register ... ok
@@ -150,6 +150,7 @@ test spi::tests::enable_and_transfer ... ok
 test spi::tests::no_transfer_when_disabled ... ok
 test spi::tests::read_only_registers ... ok
 test spi::tests::unsupported_offsets_and_sizes ... ok
+test timing::apic_deadline_tests::deadlines_are_scoped_to_android_os ... ok
 test timing::tests::android_second_stage_is_neither_framework_nor_home ... ok
 test timing::tests::banner_across_chunks_is_not_android_readiness ... ok
 test timing::tests::diagnostic_userspace_marker_is_not_android_home ... ok
@@ -183,8 +184,8 @@ test virtio_audio_mmio::tests::mac_config_is_readable_from_config_space ... ok
 test virtio_audio_mmio::tests::notify_before_driver_ok_is_rejected ... ok
 test virtio_audio_mmio::tests::rx_notify_service_delivers_capture ... ok
 test virtio_audio_mmio::tests::status_negotiation_requires_ack_driver_features_then_ok ... ok
+test player::tests::snapshots_are_owned_and_bounded ... ok
 test virtio_audio_mmio::tests::tx_notify_service_and_irq ... ok
-test overlay::tests::wrong_base_and_header_refused_without_mutating_overlay ... ok
 test virtio_block_tests::backend_errors_report_ioerr_without_publishing_read_payload ... ok
 test virtio_block_tests::device_write_to_readonly_ram_is_fatal_without_side_effects ... ok
 test virtio_block_tests::flush_two_descriptors_and_unused_sector ... ok
@@ -193,9 +194,12 @@ test virtio_block_tests::over_limit_transfer_is_ioerr_before_backend_io ... ok
 test virtio_block_tests::protocol_errors_complete_only_valid_status_without_backend_access ... ok
 test virtio_block_tests::queue_configuration_and_owned_index_tampering_refused ... ok
 test virtio_block_tests::read_scatter_buffers_status_and_used_lengths ... ok
-test player::tests::snapshots_are_owned_and_bounded ... ok
+test sha256::tests::known_vectors_and_limit ... ok
 test virtio_block_tests::requests_crossing_a_ram_hole_fail_before_status_publication ... ok
 test virtio_block_tests::write_and_suppressed_interrupt_hint ... ok
+test virtio_gpu_2d::tests::malformed_commands_fail_without_fake_success_or_mutation ... ok
+test virtio_gpu_2d::tests::standard_2d_scatter_transfer_flush_and_lifecycle ... ok
+test virtio_gpu_mmio::tests::standard_control_queue_display_info_and_capabilities ... ok
 test virtio_input::tests::diagnostic_script_waits_for_open_marker_across_serial_chunks ... ok
 test virtio_input::tests::regular_script_remains_immediately_available ... ok
 test virtio_input_mmio::touch_capability_tests::advertises_direct_touch_and_only_supported_axis_bounds ... ok
@@ -221,10 +225,10 @@ test virtio_net_mmio::tests::status_negotiation_requires_ack_driver_features_the
 test virtio_net_mmio::tests::tx_notify_service_and_irq ... ok
 test virtqueue::tests::indices_wrap_without_replaying_or_losing_a_descriptor ... ok
 test virtio_block_tests::actual_cow_backend_write_flush_reopen_and_base_preservation ... ok
+test overlay::tests::wrong_base_and_header_refused_without_mutating_overlay ... ok
 test virtio_mmio_tests::mmio_model_cow_write_flush_reset_reopen_read_preserves_base ... ok
-test sha256::tests::known_vectors_and_limit ... ok
 
-test result: ok. 218 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+test result: ok. 222 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
 
      Running unittests src\main.rs (rust\nexus-engine\target\debug\build\nexus-engine/077c42b30b0afb35\out\nexus_engine-077c42b30b0afb35.exe)
 
@@ -234,31 +238,21 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 
     Checking nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
-error: the loop variable `index` is used to index `self.delivery_targets[pin]`
-   --> src\ioapic.rs:111:26
+error: this function has too many arguments (8/7)
+   --> src\whp_smp.rs:322:1
     |
-111 |             for index in 0..cpus.len() {if owners&(1<<index)!=0 {
-    |                          ^^^^^^^^^^^^^
+322 | fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut observe:ApicObserver<'_>,reset:Option<&std::sync::mpsc::Receiver<StartupEvent>>,android:bool)->Result<(u32,u64),String> {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |
-note: for this index operation
-   --> src\ioapic.rs:112:51
-    |
-112 |                 self.delivery_targets[pin][index]=self.delivery_targets[pin][index].saturating_add(1);
-    |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_range_loop
-    = note: `-D clippy::needless-range-loop` implied by `-D warnings`
-    = help: to override `-D warnings` add `#[allow(clippy::needless_range_loop)]`
-help: consider using an iterator and `.enumerate()`
-    |
-111 -             for index in 0..cpus.len() {if owners&(1<<index)!=0 {
-111 +             for (index, <item>) in self.delivery_targets[pin].iter_mut().enumerate().take(cpus.len()) {if owners&(1<<index)!=0 {
-    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#too_many_arguments
+    = note: `-D clippy::too-many-arguments` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::too_many_arguments)]`
 
 error: could not compile `nexus-engine` (lib) due to 1 previous error
 warning: build failed, waiting for other jobs to finish...
 error: could not compile `nexus-engine` (lib test) due to 1 previous error
 
-::error::    Checking nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror: the loop variable `index` is used to index `self.delivery_targets[pin]`%0A   --> src\ioapic.rs:111:26%0A    |%0A111 |             for index in 0..cpus.len() {if owners&(1<<index)!=0 {%0A    |                          ^^^^^^^^^^^^^%0A    |%0Anote: for this index operation%0A   --> src\ioapic.rs:112:51%0A    |%0A112 |                 self.delivery_targets[pin][index]=self.delivery_targets[pin][index].saturating_add(1);%0A    |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^%0A    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_range_loop%0A    = note: `-D clippy::needless-range-loop` implied by `-D warnings`%0A    = help: to override `-D warnings` add `#[allow(clippy::needless_range_loop)]`%0Ahelp: consider using an iterator and `.enumerate()`%0A    |%0A111 -             for index in 0..cpus.len() {if owners&(1<<index)!=0 {%0A111 +             for (index, <item>) in self.delivery_targets[pin].iter_mut().enumerate().take(cpus.len()) {if owners&(1<<index)!=0 {%0A    |%0A%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
+::error::    Checking nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)%0Aerror: this function has too many arguments (8/7)%0A   --> src\whp_smp.rs:322:1%0A    |%0A322 | fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut observe:ApicObserver<'_>,reset:Option<&std::sync::mpsc::Receiver<StartupEvent>>,android:bool)->Result<(u32,u64),String> {%0A    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^%0A    |%0A    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#too_many_arguments%0A    = note: `-D clippy::too-many-arguments` implied by `-D warnings`%0A    = help: to override `-D warnings` add `#[allow(clippy::too_many_arguments)]`%0A%0Aerror: could not compile `nexus-engine` (lib) due to 1 previous error%0Awarning: build failed, waiting for other jobs to finish...%0Aerror: could not compile `nexus-engine` (lib test) due to 1 previous error%0A
 
 STDERR:
 
