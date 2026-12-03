@@ -252,17 +252,25 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
-        # Use rep movsb for the entire 3200-byte row copy. Modern x86 CPUs
-        # optimize large rep movsb copies with non-temporal stores internally,
-        # bypassing the cache entirely — no write-allocate needed, so the first
-        # store to each new 64-byte cache line (at 3200-byte row boundaries)
-        # cannot be dropped. Previous approaches (double-store, read-allocate,
-        # multi-store inline re-store, movnti) all failed because write-allocate
-        # itself is intermittent on this AMD EPYC WHP vCPU.
+        # Copy the row using a hybrid: explicit movnti NT stores for the first
+        # 64 bytes (8 words = first cache line), then rep movsb for the remaining
+        # 3136 bytes. rep movsb alone was dropping the first ~24 bytes on this
+        # AMD EPYC WHP vCPU — its internal NT-store optimization doesn't kick in
+        # for the beginning of the copy, so the first cache line hits
+        # write-allocate and gets dropped. Explicit movnti guarantees NT stores
+        # for the first cache line; rep movsb handles the bulk.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
-        emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes per row)
-        emit(b'\xf3\xa4')  # rep movsb (copy entire row, CPU uses NT stores internally)
+        emit(b'\x41\xb8\x08\x00\x00\x00')  # mov r8d, 8 (8 words = 64 bytes = 1 cache line)
+        label('ntpre')
+        emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load word from source)
+        emit(b'\x4c\x0f\xc3\x0f')  # movnti [rdi], r9 (NT store word to dest)
+        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance source)
+        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance dest)
+        emit(b'\x41\xff\xc8')  # dec r8d
+        branch(b'\x0f\x85', 'ntpre')  # jne ntpre
+        emit(b'\xb9\x40\x0c\x00\x00')  # mov ecx, 0xc40 (3136 bytes remaining)
+        emit(b'\xf3\xa4')  # rep movsb (copy remaining 3136 bytes, CPU uses NT stores internally)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
