@@ -1,20 +1,1312 @@
 === gpu-checkpoint.json ===
+{
+  "verified": true,
+  "scope": "virtio-gpu DRM device discovery and DRM_IOCTL_VERSION round trip; no Mesa userspace, no accelerated GPU, no Android",
+  "kernel_sha256": "8fb0517b78262a0c0f8d181996843de8936dc3640b6509355eeae7a7b7dc9ea5",
+  "initramfs_sha256": "e79205976543d4eb5d885577ef1b3fd83999814752b1f9f5280d2234dc75ebd7",
+  "samples": [
+    {
+      "sample": 1,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: gpu-serial-1.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x101 header_len=40 acked success\nNexus native engine: GPU cmd opcode=0x106 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x200 header_len=96 acked success\nNexus native engine: GPU cmd opcode=0x202 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x203 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\n",
+      "serial_tail": "https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0006000-0xd0006fff, IRQ 7.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 4K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\n[drm] features: +virgl +edid +resource_blob -host_visible\n[drm] features: +context_init\n[drm] number of scanouts: 3\n[drm] number of cap sets: 0\nclocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x256bf35d379, max_idle_ns: 440795294646 ns\nclocksource: Switched to clocksource tsc\n[drm] Initialized virtio_gpu 0.1.0 0 for virtio-mmio.0 on minor 0\nConsole: switching to colour frame buffer device 128x48\nvirtio-mmio virtio-mmio.0: [drm] fb0: virtio_gpudrmfb frame buffer device\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (6485082663, 10218675)->(6560412243, -65110905)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_GPU_MOUNT_OK\nNEXUS_GPU_OPEN_OK\nNEXUS_GPU_IOCTL_OK\nNEXUS_DRM_VIRTIO_GPU_VERSION_OK\nNEXUS_USERSPACE_READY",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 4,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 181,
+        "linux_userspace_ready_ms": 6804,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 6809,
+        "vcpu_exits": 44409,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 37,
+        "pic_accesses": 5163,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 1626,
+        "irq0_injections": 1284,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 1268,
+        "serial_bytes": 7656,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": ""
+    },
+    {
+      "sample": 2,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: gpu-serial-2.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x101 header_len=40 acked success\nNexus native engine: GPU cmd opcode=0x106 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x200 header_len=96 acked success\nNexus native engine: GPU cmd opcode=0x202 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x203 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\n",
+      "serial_tail": " https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0006000-0xd0006fff, IRQ 7.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 4K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\n[drm] features: +virgl +edid +resource_blob -host_visible\n[drm] features: +context_init\n[drm] number of scanouts: 3\n[drm] number of cap sets: 0\nclocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x256bf35d379, max_idle_ns: 440795294646 ns\nclocksource: Switched to clocksource tsc\n[drm] Initialized virtio_gpu 0.1.0 0 for virtio-mmio.0 on minor 0\nConsole: switching to colour frame buffer device 128x48\nvirtio-mmio virtio-mmio.0: [drm] fb0: virtio_gpudrmfb frame buffer device\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (5206263219, 9465272)->(5269174119, -53445628)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_GPU_MOUNT_OK\nNEXUS_GPU_OPEN_OK\nNEXUS_GPU_IOCTL_OK\nNEXUS_DRM_VIRTIO_GPU_VERSION_OK\nNEXUS_USERSPACE_READY",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 4,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 205,
+        "linux_userspace_ready_ms": 6809,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 6814,
+        "vcpu_exits": 44404,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 39,
+        "pic_accesses": 5159,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 1621,
+        "irq0_injections": 1283,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 1269,
+        "serial_bytes": 7655,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": ""
+    },
+    {
+      "sample": 3,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: gpu-serial-3.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x10a header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x101 header_len=40 acked success\nNexus native engine: GPU cmd opcode=0x106 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x200 header_len=96 acked success\nNexus native engine: GPU cmd opcode=0x202 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x203 header_len=32 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x103 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\nNexus native engine: GPU cmd opcode=0x105 header_len=56 acked success\nNexus native engine: GPU cmd opcode=0x104 header_len=48 acked success\n",
+      "serial_tail": "https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0006000-0xd0006fff, IRQ 7.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 4K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\n[drm] features: +virgl +edid +resource_blob -host_visible\n[drm] features: +context_init\n[drm] number of scanouts: 3\n[drm] number of cap sets: 0\nclocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x256bf35d379, max_idle_ns: 440795294646 ns\nclocksource: Switched to clocksource tsc\n[drm] Initialized virtio_gpu 0.1.0 0 for virtio-mmio.0 on minor 0\nConsole: switching to colour frame buffer device 128x48\nvirtio-mmio virtio-mmio.0: [drm] fb0: virtio_gpudrmfb frame buffer device\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (6479429321, 10057414)->(6533060331, -43573596)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_GPU_MOUNT_OK\nNEXUS_GPU_OPEN_OK\nNEXUS_GPU_IOCTL_OK\nNEXUS_DRM_VIRTIO_GPU_VERSION_OK\nNEXUS_USERSPACE_READY",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 4,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 182,
+        "linux_userspace_ready_ms": 6779,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 6784,
+        "vcpu_exits": 44373,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 39,
+        "pic_accesses": 5163,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 1620,
+        "irq0_injections": 1284,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 1267,
+        "serial_bytes": 7656,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": ""
+    }
+  ]
+}=== gpu-serial-1.log (tail) ===
+Failed to access perfctr msr (MSR c0010000 is ffffffffffffffff)
+signal: max sigframe size: 2960
+devtmpfs: initialized
+clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+clocksource: Switched to clocksource tsc-early
+virtio-mmio: Registering device virtio-mmio.0 at 0xd0006000-0xd0006fff, IRQ 7.
+platform rtc_cmos: registered platform RTC device (no PNP device found)
+Unpacking initramfs...
+Freeing initrd memory: 4K
+workingset: timestamp_bits=62 max_order=16 bucket_order=0
+io scheduler mq-deadline registered
+io scheduler kyber registered
+Serial: 8250/16550 driver, 4 ports, IRQ sharing disabled
+serial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450
+[drm] features: +virgl +edid +resource_blob -host_visible
+[drm] features: +context_init
+[drm] number of scanouts: 3
+[drm] number of cap sets: 0
+clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x256bf35d379, max_idle_ns: 440795294646 ns
+clocksource: Switched to clocksource tsc
+[drm] Initialized virtio_gpu 0.1.0 0 for virtio-mmio.0 on minor 0
+Console: switching to colour frame buffer device 128x48
+virtio-mmio virtio-mmio.0: [drm] fb0: virtio_gpudrmfb frame buffer device
+i8042: Warning: Keylock active
+serio: i8042 KBD port at 0x60,0x64 irq 1
+BINDER_DBG: binder_init entered
+BINDER_DBG: shrinker ret=0
+BINDER_DBG: init_binder_device(binder)
+BINDER_DBG: misc_register ret=0 name=binder
+BINDER_DBG: init_binder_device(hwbinder)
+BINDER_DBG: misc_register ret=0 name=hwbinder
+BINDER_DBG: init_binder_device(vndbinder)
+BINDER_DBG: misc_register ret=0 name=vndbinder
+ashmem: initialized
+microcode: CPU0: patch_level=0xffffffff
+microcode: Microcode Update Driver: v2.2.
+sched_clock: Marking stable (6485082663, 10218675)->(6560412243, -65110905)
+Freeing unused kernel image (initmem) memory: 516K
+Write protecting the kernel read-only data: 8192k
+Freeing unused kernel image (rodata/data gap) memory: 1576K
+Run /init as init process
+NEXUS_USERSPACE_PID1
+NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA
+NEXUS_USERSPACE_TICK
+NEXUS_USERSPACE_TICK
+NEXUS_GPU_MOUNT_OK
+NEXUS_GPU_OPEN_OK
+NEXUS_GPU_IOCTL_OK
+NEXUS_DRM_VIRTIO_GPU_VERSION_OK
+NEXUS_USERSPACE_READY=== input-checkpoint.json ===
+{
+  "verified": true,
+  "scope": "virtio-input evdev device open and EV_KEY/EV_REL/EV_ABS event round trip; no X11, no libinput, no Android",
+  "kernel_sha256": "8fb0517b78262a0c0f8d181996843de8936dc3640b6509355eeae7a7b7dc9ea5",
+  "initramfs_sha256": "bda1093759a5b96017e9b5499f9c13c3f5f41bdab7e06433a8146f79b6cc6dc1",
+  "samples": [
+    {
+      "sample": 1,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: input-serial-1.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG guest opened evdev\nNEXUS_INPUT_DIAG inject type=1 code=30 value=1 addr=0x1df0e0 len=8\nNEXUS_INPUT_DIAG complete head=0 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=1 code=30 value=0 addr=0x1df0e8 len=8\nNEXUS_INPUT_DIAG complete head=1 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=2 code=0 value=10 addr=0x1df0f0 len=8\nNEXUS_INPUT_DIAG complete head=2 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=2 code=1 value=0 addr=0x1df0f8 len=8\nNEXUS_INPUT_DIAG complete head=3 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=47 value=0 addr=0x1df100 len=8\nNEXUS_INPUT_DIAG complete head=4 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=57 value=1 addr=0x1df108 len=8\nNEXUS_INPUT_DIAG complete head=5 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=53 value=100 addr=0x1df110 len=8\nNEXUS_INPUT_DIAG complete head=6 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=54 value=200 addr=0x1df118 len=8\nNEXUS_INPUT_DIAG complete head=7 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=57 value=0 addr=0x1df120 len=8\nNEXUS_INPUT_DIAG complete head=8 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=0 code=0 value=0 addr=0x1df128 len=8\nNEXUS_INPUT_DIAG complete head=9 used_addr=0x256000\nNEXUS_INPUT_IRQ high=1\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x61 irr=0x02 isr=0x02\nNEXUS_INPUT_DIAG ISR read value=0x1\nNEXUS_INPUT_DIAG ISR_ACK write value=0x1\nNEXUS_INPUT_IRQ high=0\n",
+      "serial_tail": "pectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization\nSpectre V2 : Kernel not compiled with retpoline; no mitigation available!\nSpectre V2 : Vulnerable\nSpectre V2 : Spectre v2 / SpectreRSB mitigation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 4K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (102327835, 10363590)->(165789260, -53097835)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_VIRTIO_INPUT_OPEN_OK\nPOLL_PRE\nREAD_POST\nNEXUS_VIRTIO_INPUT_OK\nNEXUS_USERSPACE_READY",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 4,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 186,
+        "linux_userspace_ready_ms": 1727,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 1732,
+        "vcpu_exits": 36029,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 37,
+        "pic_accesses": 80,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 356,
+        "irq0_injections": 12,
+        "irq1_injections": 2,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 5,
+        "serial_bytes": 7232,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": ""
+    },
+    {
+      "sample": 2,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: input-serial-2.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG guest opened evdev\nNEXUS_INPUT_DIAG inject type=1 code=30 value=1 addr=0x1df0e0 len=8\nNEXUS_INPUT_DIAG complete head=0 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=1 code=30 value=0 addr=0x1df0e8 len=8\nNEXUS_INPUT_DIAG complete head=1 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=2 code=0 value=10 addr=0x1df0f0 len=8\nNEXUS_INPUT_DIAG complete head=2 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=2 code=1 value=0 addr=0x1df0f8 len=8\nNEXUS_INPUT_DIAG complete head=3 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=47 value=0 addr=0x1df100 len=8\nNEXUS_INPUT_DIAG complete head=4 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=57 value=1 addr=0x1df108 len=8\nNEXUS_INPUT_DIAG complete head=5 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=53 value=100 addr=0x1df110 len=8\nNEXUS_INPUT_DIAG complete head=6 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=54 value=200 addr=0x1df118 len=8\nNEXUS_INPUT_DIAG complete head=7 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=57 value=0 addr=0x1df120 len=8\nNEXUS_INPUT_DIAG complete head=8 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=0 code=0 value=0 addr=0x1df128 len=8\nNEXUS_INPUT_DIAG complete head=9 used_addr=0x256000\nNEXUS_INPUT_IRQ high=1\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x61 irr=0x02 isr=0x02\nNEXUS_INPUT_DIAG ISR read value=0x1\nNEXUS_INPUT_DIAG ISR_ACK write value=0x1\nNEXUS_INPUT_IRQ high=0\n",
+      "serial_tail": "pectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization\nSpectre V2 : Kernel not compiled with retpoline; no mitigation available!\nSpectre V2 : Vulnerable\nSpectre V2 : Spectre v2 / SpectreRSB mitigation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 4K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (109534190, 10278923)->(177032083, -57218970)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_VIRTIO_INPUT_OPEN_OK\nPOLL_PRE\nREAD_POST\nNEXUS_VIRTIO_INPUT_OK\nNEXUS_USERSPACE_READY",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 4,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 183,
+        "linux_userspace_ready_ms": 1708,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 1713,
+        "vcpu_exits": 36005,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 37,
+        "pic_accesses": 72,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 352,
+        "irq0_injections": 10,
+        "irq1_injections": 2,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 4,
+        "serial_bytes": 7232,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": ""
+    },
+    {
+      "sample": 3,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: input-serial-3.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=0 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG guest opened evdev\nNEXUS_INPUT_DIAG inject type=1 code=30 value=1 addr=0x1df0e0 len=8\nNEXUS_INPUT_DIAG complete head=0 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=1 code=30 value=0 addr=0x1df0e8 len=8\nNEXUS_INPUT_DIAG complete head=1 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=2 code=0 value=10 addr=0x1df0f0 len=8\nNEXUS_INPUT_DIAG complete head=2 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=2 code=1 value=0 addr=0x1df0f8 len=8\nNEXUS_INPUT_DIAG complete head=3 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=47 value=0 addr=0x1df100 len=8\nNEXUS_INPUT_DIAG complete head=4 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=57 value=1 addr=0x1df108 len=8\nNEXUS_INPUT_DIAG complete head=5 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=53 value=100 addr=0x1df110 len=8\nNEXUS_INPUT_DIAG complete head=6 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=54 value=200 addr=0x1df118 len=8\nNEXUS_INPUT_DIAG complete head=7 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=3 code=57 value=0 addr=0x1df120 len=8\nNEXUS_INPUT_DIAG complete head=8 used_addr=0x256000\nNEXUS_INPUT_DIAG inject type=0 code=0 value=0 addr=0x1df128 len=8\nNEXUS_INPUT_DIAG complete head=9 used_addr=0x256000\nNEXUS_INPUT_IRQ high=1\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x61 irr=0x02 isr=0x02\nNEXUS_INPUT_DIAG ISR read value=0x1\nNEXUS_INPUT_DIAG ISR_ACK write value=0x1\nNEXUS_INPUT_IRQ high=0\n",
+      "serial_tail": "pectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization\nSpectre V2 : Kernel not compiled with retpoline; no mitigation available!\nSpectre V2 : Vulnerable\nSpectre V2 : Spectre v2 / SpectreRSB mitigation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 4K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (106939091, 10291403)->(173420527, -56190033)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_VIRTIO_INPUT_OPEN_OK\nPOLL_PRE\nREAD_POST\nNEXUS_VIRTIO_INPUT_OK\nNEXUS_USERSPACE_READY",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 4,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 181,
+        "linux_userspace_ready_ms": 1725,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 1730,
+        "vcpu_exits": 36027,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 39,
+        "pic_accesses": 76,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 357,
+        "irq0_injections": 11,
+        "irq1_injections": 2,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 4,
+        "serial_bytes": 7232,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": ""
+    }
+  ]
+}=== input-diag.txt ===
+main() entered
+kernel.config read
+exe=D:\a\scratch\scratch\rust\nexus-engine\target\release\nexus-engine.exe
+kernel=D:\a\scratch\scratch\kernel-artifact\bzImage
+kernel sha256 verified
+initramfs written: input-initramfs.cpio (1444 bytes)
+iteration 0: launching engine...
+iteration 0: engine exited with code 0
+iteration 0: serial log exists=True len=7093
+iteration 0: input-checkpoint.json written
+iteration 1: launching engine...
+iteration 1: engine exited with code 0
+iteration 1: serial log exists=True len=7093
+iteration 1: input-checkpoint.json written
+iteration 2: launching engine...
+iteration 2: engine exited with code 0
+iteration 2: serial log exists=True len=7093
+iteration 2: input-checkpoint.json written
+=== input-serial-1.log (tail) ===
+x86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.
+pid_max: default: 4096 minimum: 301
+Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+Performance Events: 
+no APIC, boot with the "lapic" boot parameter to force-enable it.
+no hardware sampling interrupt available.
+Broken PMU hardware detected, using software events only.
+Failed to access perfctr msr (MSR c0010000 is ffffffffffffffff)
+signal: max sigframe size: 2960
+devtmpfs: initialized
+clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+clocksource: Switched to clocksource tsc-early
+virtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.
+platform rtc_cmos: registered platform RTC device (no PNP device found)
+Unpacking initramfs...
+Freeing initrd memory: 4K
+workingset: timestamp_bits=62 max_order=16 bucket_order=0
+io scheduler mq-deadline registered
+io scheduler kyber registered
+input: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0
+Serial: 8250/16550 driver, 4 ports, IRQ sharing disabled
+serial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450
+i8042: Warning: Keylock active
+serio: i8042 KBD port at 0x60,0x64 irq 1
+BINDER_DBG: binder_init entered
+BINDER_DBG: shrinker ret=0
+BINDER_DBG: init_binder_device(binder)
+BINDER_DBG: misc_register ret=0 name=binder
+BINDER_DBG: init_binder_device(hwbinder)
+BINDER_DBG: misc_register ret=0 name=hwbinder
+BINDER_DBG: init_binder_device(vndbinder)
+BINDER_DBG: misc_register ret=0 name=vndbinder
+ashmem: initialized
+microcode: CPU0: patch_level=0xffffffff
+microcode: Microcode Update Driver: v2.2.
+sched_clock: Marking stable (102327835, 10363590)->(165789260, -53097835)
+Freeing unused kernel image (initmem) memory: 516K
+Write protecting the kernel read-only data: 8192k
+Freeing unused kernel image (rodata/data gap) memory: 1576K
+Run /init as init process
+NEXUS_USERSPACE_PID1
+NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA
+NEXUS_USERSPACE_TICK
+NEXUS_USERSPACE_TICK
+NEXUS_VIRTIO_INPUT_OPEN_OK
+POLL_PRE
+READ_POST
+NEXUS_VIRTIO_INPUT_OK
+NEXUS_USERSPACE_READY=== display-checkpoint.json ===
+{
+  "verified": true,
+  "scope": "800x600 XRGB8888 software scanout only; native Win32 software window; no accelerated GPU",
+  "kernel_sha256": "8fb0517b78262a0c0f8d181996843de8936dc3640b6509355eeae7a7b7dc9ea5",
+  "reference_sha256": "012da430beb6c694959ae5c2dd1b1e69acdf562d0cbea273bbde4c339714f683",
+  "samples": [
+    {
+      "sample": 1,
+      "sentinel_delta": 0,
+      "xbyte": 255,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: display-serial-1.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\n",
+      "serial_tail": "ation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 8K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nsimple-framebuffer simple-framebuffer.0: framebuffer at 0xc0000000, 0x1d5000 bytes\nsimple-framebuffer simple-framebuffer.0: format=x8r8g8b8, mode=800x600x32, linelength=3200\nsimple-framebuffer simple-framebuffer.0: fb0: simplefb registered!\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (1586936141, 9116483)->(1654180500, -58127876)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_FRAME_COMPLETE\nNEXUS_FB0_PATTERN_WRITTEN\nNEXUS_USERSPACE_READY",
+      "capture_sha256": "012da430beb6c694959ae5c2dd1b1e69acdf562d0cbea273bbde4c339714f683",
+      "reference_sha256": "012da430beb6c694959ae5c2dd1b1e69acdf562d0cbea273bbde4c339714f683",
+      "exact_pixels": true,
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 17,
+        "vm_ready_ms": 22,
+        "vcpu_run_requested_ms": 22,
+        "linux_banner_ms": 225,
+        "linux_userspace_ready_ms": 2582,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 2597,
+        "vcpu_exits": 37597,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 37,
+        "pic_accesses": 663,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 557,
+        "irq0_injections": 159,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7543,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": "NATIVE_PLAYER_JSON={\"software_blits\":57,\"last_submitted_bgrx_crc32\":3095562920,\"guest_input_verified\":false,\"gpu_accelerated\":false,\"titlebar_buttons\":10,\"fullscreen\":false,\"volume\":50,\"active_app\":\"none\",\"keymap_selector\":0}\n"
+    },
+    {
+      "sample": 2,
+      "sentinel_delta": 0,
+      "xbyte": 255,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: display-serial-2.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\n",
+      "serial_tail": "igation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 8K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nsimple-framebuffer simple-framebuffer.0: framebuffer at 0xc0000000, 0x1d5000 bytes\nsimple-framebuffer simple-framebuffer.0: format=x8r8g8b8, mode=800x600x32, linelength=3200\nsimple-framebuffer simple-framebuffer.0: fb0: simplefb registered!\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (132570582, 9158475)->(201018276, -59289219)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_FRAME_COMPLETE\nNEXUS_FB0_PATTERN_WRITTEN\nNEXUS_USERSPACE_READY",
+      "capture_sha256": "012da430beb6c694959ae5c2dd1b1e69acdf562d0cbea273bbde4c339714f683",
+      "reference_sha256": "012da430beb6c694959ae5c2dd1b1e69acdf562d0cbea273bbde4c339714f683",
+      "exact_pixels": true,
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 17,
+        "vm_ready_ms": 22,
+        "vcpu_run_requested_ms": 22,
+        "linux_banner_ms": 225,
+        "linux_userspace_ready_ms": 2590,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 2605,
+        "vcpu_exits": 37638,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 35,
+        "pic_accesses": 647,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 558,
+        "irq0_injections": 155,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7575,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": "NATIVE_PLAYER_JSON={\"software_blits\":57,\"last_submitted_bgrx_crc32\":3095562920,\"guest_input_verified\":false,\"gpu_accelerated\":false,\"titlebar_buttons\":10,\"fullscreen\":false,\"volume\":50,\"active_app\":\"none\",\"keymap_selector\":0}\n"
+    },
+    {
+      "sample": 3,
+      "sentinel_delta": 0,
+      "xbyte": 255,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: display-serial-3.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\n",
+      "serial_tail": "gation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 8K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nsimple-framebuffer simple-framebuffer.0: framebuffer at 0xc0000000, 0x1d5000 bytes\nsimple-framebuffer simple-framebuffer.0: format=x8r8g8b8, mode=800x600x32, linelength=3200\nsimple-framebuffer simple-framebuffer.0: fb0: simplefb registered!\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (128371541, 14813906)->(211663390, -68477943)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_FRAME_COMPLETE\nNEXUS_FB0_PATTERN_WRITTEN\nNEXUS_USERSPACE_READY",
+      "capture_sha256": "012da430beb6c694959ae5c2dd1b1e69acdf562d0cbea273bbde4c339714f683",
+      "reference_sha256": "012da430beb6c694959ae5c2dd1b1e69acdf562d0cbea273bbde4c339714f683",
+      "exact_pixels": true,
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 17,
+        "vm_ready_ms": 21,
+        "vcpu_run_requested_ms": 22,
+        "linux_banner_ms": 228,
+        "linux_userspace_ready_ms": 2596,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 2610,
+        "vcpu_exits": 37609,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 43,
+        "pic_accesses": 667,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 557,
+        "irq0_injections": 160,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7542,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": "NATIVE_PLAYER_JSON={\"software_blits\":57,\"last_submitted_bgrx_crc32\":3095562920,\"guest_input_verified\":false,\"gpu_accelerated\":false,\"titlebar_buttons\":10,\"fullscreen\":false,\"volume\":50,\"active_app\":\"none\",\"keymap_selector\":0}\n"
+    },
+    {
+      "sample": 4,
+      "sentinel_delta": -4,
+      "xbyte": 255,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: display-serial-4.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\n",
+      "serial_tail": "gation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 8K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nsimple-framebuffer simple-framebuffer.0: framebuffer at 0xc0000000, 0x1d5000 bytes\nsimple-framebuffer simple-framebuffer.0: format=x8r8g8b8, mode=800x600x32, linelength=3200\nsimple-framebuffer simple-framebuffer.0: fb0: simplefb registered!\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (117356245, 10253386)->(194672087, -67062456)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_FRAME_COMPLETE\nNEXUS_FB0_PATTERN_WRITTEN\nNEXUS_USERSPACE_READY",
+      "capture_sha256": "80b01b51bb74c8ee1880fbfa0196ca1345046535435bf39ea435c1a117a069a9",
+      "reference_sha256": "80b01b51bb74c8ee1880fbfa0196ca1345046535435bf39ea435c1a117a069a9",
+      "exact_pixels": true,
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 15,
+        "vm_ready_ms": 20,
+        "vcpu_run_requested_ms": 20,
+        "linux_banner_ms": 223,
+        "linux_userspace_ready_ms": 2576,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 2591,
+        "vcpu_exits": 37584,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 41,
+        "pic_accesses": 647,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 556,
+        "irq0_injections": 155,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7542,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": "NATIVE_PLAYER_JSON={\"software_blits\":56,\"last_submitted_bgrx_crc32\":2603200782,\"guest_input_verified\":false,\"gpu_accelerated\":false,\"titlebar_buttons\":10,\"fullscreen\":false,\"volume\":50,\"active_app\":\"none\",\"keymap_selector\":0}\n"
+    },
+    {
+      "sample": 5,
+      "sentinel_delta": 8,
+      "xbyte": 255,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: display-serial-5.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\n",
+      "serial_tail": "gation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 8K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nsimple-framebuffer simple-framebuffer.0: framebuffer at 0xc0000000, 0x1d5000 bytes\nsimple-framebuffer simple-framebuffer.0: format=x8r8g8b8, mode=800x600x32, linelength=3200\nsimple-framebuffer simple-framebuffer.0: fb0: simplefb registered!\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (123923467, 13579358)->(194276247, -56773422)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_FRAME_COMPLETE\nNEXUS_FB0_PATTERN_WRITTEN\nNEXUS_USERSPACE_READY",
+      "capture_sha256": "663f5496615bac0a23e01489cab8c248c170534117f265b86ca0da60c8838ac3",
+      "reference_sha256": "663f5496615bac0a23e01489cab8c248c170534117f265b86ca0da60c8838ac3",
+      "exact_pixels": true,
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 17,
+        "vm_ready_ms": 22,
+        "vcpu_run_requested_ms": 22,
+        "linux_banner_ms": 228,
+        "linux_userspace_ready_ms": 2600,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 2614,
+        "vcpu_exits": 37621,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 39,
+        "pic_accesses": 675,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 558,
+        "irq0_injections": 162,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7542,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": "NATIVE_PLAYER_JSON={\"software_blits\":57,\"last_submitted_bgrx_crc32\":394598388,\"guest_input_verified\":false,\"gpu_accelerated\":false,\"titlebar_buttons\":10,\"fullscreen\":false,\"volume\":50,\"active_app\":\"none\",\"keymap_selector\":0}\n"
+    },
+    {
+      "sample": 6,
+      "sentinel_delta": null,
+      "xbyte": 0,
+      "engine_exit": 0,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: display-serial-6.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\nNEXUS_INPUT_DIAG vq_state avail_idx=64 used_idx=0 next_used=0 status=0xf irq=0\n",
+      "serial_tail": "gation: Filling RSB on context switch\nSpeculative Store Bypass: Vulnerable\nSpeculative Return Stack Overflow: IBPB-extending microcode not applied!\nSpeculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.\nSpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.\nx86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'\nx86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'\nx86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'\nx86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'\nx86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'\nx86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'\nx86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'\nx86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256\nx86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64\nx86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512\nx86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024\nx86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16\nx86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.\npid_max: default: 4096 minimum: 301\nMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)\nPerformance Events: \nno APIC, boot with the \"lapic\" boot parameter to force-enable it.\nno hardware sampling interrupt available.\nBroken PMU hardware detected, using software events only.\nFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)\nsignal: max sigframe size: 2960\ndevtmpfs: initialized\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\nclocksource: Switched to clocksource tsc-early\nvirtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.\nplatform rtc_cmos: registered platform RTC device (no PNP device found)\nUnpacking initramfs...\nFreeing initrd memory: 8K\nworkingset: timestamp_bits=62 max_order=16 bucket_order=0\nio scheduler mq-deadline registered\nio scheduler kyber registered\nsimple-framebuffer simple-framebuffer.0: framebuffer at 0xc0000000, 0x1d5000 bytes\nsimple-framebuffer simple-framebuffer.0: format=x8r8g8b8, mode=800x600x32, linelength=3200\nsimple-framebuffer simple-framebuffer.0: fb0: simplefb registered!\ninput: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0\nSerial: 8250/16550 driver, 4 ports, IRQ sharing disabled\nserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450\ni8042: Warning: Keylock active\nserio: i8042 KBD port at 0x60,0x64 irq 1\nBINDER_DBG: binder_init entered\nBINDER_DBG: shrinker ret=0\nBINDER_DBG: init_binder_device(binder)\nBINDER_DBG: misc_register ret=0 name=binder\nBINDER_DBG: init_binder_device(hwbinder)\nBINDER_DBG: misc_register ret=0 name=hwbinder\nBINDER_DBG: init_binder_device(vndbinder)\nBINDER_DBG: misc_register ret=0 name=vndbinder\nashmem: initialized\nmicrocode: CPU0: patch_level=0xffffffff\nmicrocode: Microcode Update Driver: v2.2.\nsched_clock: Marking stable (130955833, 10377831)->(201834410, -60500746)\nFreeing unused kernel image (initmem) memory: 516K\nWrite protecting the kernel read-only data: 8192k\nFreeing unused kernel image (rodata/data gap) memory: 1576K\nRun /init as init process\nNEXUS_USERSPACE_PID1\nNEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\nNEXUS_USERSPACE_TICK\nNEXUS_USERSPACE_TICK\nNEXUS_FRAME_COMPLETE\nNEXUS_FB0_PATTERN_WRITTEN\nNEXUS_USERSPACE_READY",
+      "capture_sha256": "663f5496615bac0a23e01489cab8c248c170534117f265b86ca0da60c8838ac3",
+      "reference_sha256": "663f5496615bac0a23e01489cab8c248c170534117f265b86ca0da60c8838ac3",
+      "exact_pixels": true,
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 16,
+        "vm_ready_ms": 22,
+        "vcpu_run_requested_ms": 22,
+        "linux_banner_ms": 225,
+        "linux_userspace_ready_ms": 2578,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 2593,
+        "vcpu_exits": 37583,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 39,
+        "pic_accesses": 667,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 555,
+        "irq0_injections": 160,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7542,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      },
+      "stdout": "NATIVE_PLAYER_JSON={\"software_blits\":56,\"last_submitted_bgrx_crc32\":3981309587,\"guest_input_verified\":false,\"gpu_accelerated\":false,\"titlebar_buttons\":10,\"fullscreen\":false,\"volume\":50,\"active_app\":\"none\",\"keymap_selector\":0}\n"
+    }
+  ]
+}=== display-error.txt ===
 not found
-=== gpu-serial-1.log (tail) ===
+=== display-serial-1.log (tail) ===
+On node 0, zone DMA32: 1 pages in unavailable ranges
+On node 0, zone DMA32: 97 pages in unavailable ranges
+No local APIC present
+APIC: disable apic facility
+APIC: Switched APIC routing to: noop
+[mem 0x10000000-0xbfffffff] available for PCI devices
+clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645519600211568 ns
+Kernel command line: earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 fbcon=map:1 panic=-1 virtio_mmio.device=4K@0xd0007000:9 tsc_early_khz=2596129
+Unknown kernel command line parameters "nokaslr acpi=off pci=off maxcpus=1", will be passed to user space.
+random: crng init done
+Dentry cache hash table entries: 32768 (order: 6, 262144 bytes, linear)
+Inode-cache hash table entries: 16384 (order: 5, 131072 bytes, linear)
+Built 1 zonelists, mobility grouping on.  Total pages: 64256
+mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+Memory: 246036K/261752K available (6144K kernel code, 776K rwdata, 472K rodata, 516K init, 748K bss, 15460K reserved, 0K cma-reserved)
+SLUB: HWalign=64, Order=0-1, MinObjects=0, CPUs=1, Nodes=1
+NR_IRQS: 4352, nr_irqs: 24, preallocated irqs: 16
+Console: colour dummy device 80x25
+printk: console [ttyS0] enabled
+printk: console [ttyS0] enabled
+printk: bootconsole [earlyser0] disabled
+printk: bootconsole [earlyser0] disabled
+APIC disabled via kernel command line
+APIC: Keep in PIC mode(8259)
+clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x256bf35d379, max_idle_ns: 440795294646 ns
+Calibrating delay loop (skipped), value calculated using timer frequency.. 5192.25 BogoMIPS (lpj=10384516)
+Last level iTLB entries: 4KB 512, 2MB 512, 4MB 256
+Last level dTLB entries: 4KB 3072, 2MB 3072, 4MB 1536, 1GB 0
+CPU: AMD EPYC 9V74 80-Core Processor (family: 0x19, model: 0x11, stepping: 0x1)
+Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
+Spectre V2 : Kernel not compiled with retpoline; no mitigation available!
+Spectre V2 : Vulnerable
+Spectre V2 : Spectre v2 / SpectreRSB mitigation: Filling RSB on context switch
+Speculative Store Bypass: Vulnerable
+Speculative Return Stack Overflow: IBPB-extending microcode not applied!
+Speculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.
+Speculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.
+x86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'
+x86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'
+x86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'
+x86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'
+x86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'
+x86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'
+x86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'
+x86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256
+x86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64
+x86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512
+x86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024
+x86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16
+x86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.
+pid_max: default: 4096 minimum: 301
+Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+Performance Events: 
+no APIC, boot with the "lapic" boot parameter to force-enable it.
+no hardware sampling interrupt available.
+Broken PMU hardware detected, using software events only.
+Failed to access perfctr msr (MSR c0010000 is ffffffffffffffff)
+signal: max sigframe size: 2960
+devtmpfs: initialized
+clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+clocksource: Switched to clocksource tsc-early
+virtio-mmio: Registering device virtio-mmio.0 at 0xd0007000-0xd0007fff, IRQ 9.
+platform rtc_cmos: registered platform RTC device (no PNP device found)
+Unpacking initramfs...
+Freeing initrd memory: 8K
+workingset: timestamp_bits=62 max_order=16 bucket_order=0
+io scheduler mq-deadline registered
+io scheduler kyber registered
+simple-framebuffer simple-framebuffer.0: framebuffer at 0xc0000000, 0x1d5000 bytes
+simple-framebuffer simple-framebuffer.0: format=x8r8g8b8, mode=800x600x32, linelength=3200
+simple-framebuffer simple-framebuffer.0: fb0: simplefb registered!
+input: Nexus Input as /devices/virtio-mmio-cmdline/virtio-mmio.0/virtio0/input/input0
+Serial: 8250/16550 driver, 4 ports, IRQ sharing disabled
+serial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450
+i8042: Warning: Keylock active
+serio: i8042 KBD port at 0x60,0x64 irq 1
+BINDER_DBG: binder_init entered
+BINDER_DBG: shrinker ret=0
+BINDER_DBG: init_binder_device(binder)
+BINDER_DBG: misc_register ret=0 name=binder
+BINDER_DBG: init_binder_device(hwbinder)
+BINDER_DBG: misc_register ret=0 name=hwbinder
+BINDER_DBG: init_binder_device(vndbinder)
+BINDER_DBG: misc_register ret=0 name=vndbinder
+ashmem: initialized
+microcode: CPU0: patch_level=0xffffffff
+microcode: Microcode Update Driver: v2.2.
+sched_clock: Marking stable (1586936141, 9116483)->(1654180500, -58127876)
+Freeing unused kernel image (initmem) memory: 516K
+Write protecting the kernel read-only data: 8192k
+Freeing unused kernel image (rodata/data gap) memory: 1576K
+Run /init as init process
+NEXUS_USERSPACE_PID1
+NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA
+NEXUS_USERSPACE_TICK
+NEXUS_USERSPACE_TICK
+NEXUS_FRAME_COMPLETE
+NEXUS_FB0_PATTERN_WRITTEN
+NEXUS_USERSPACE_READY=== display-diag.txt ===
 not found
-=== display-checkpoint.json ===
-not found
-=== display-diag.txt ===
+=== display-refusal-diag.txt ===
+exception=NO_EXCEPTION
+returncode=1
+stderr=Starting experimental Linux entry at 0x100000; polled serial log: display-refusal-6.log. Full kernel/platform boot is NOT implemented.
+Nexus native engine: The file exists. (os error 80)
+
+stdout=
+refusal_exists=True refusal_size=0
+timing_exists=True
+timing_vcpu_run_requested_ms=None
+capture_exists=True capture_size=1440015
+capture_sha=663f5496615bac0a23e01489cab8c248c170534117f265b86ca0da60c8838ac3
+ref_sha=663f5496615bac0a23e01489cab8c248c170534117f265b86ca0da60c8838ac3
+capture_eq_ref=True
+=== display-refusal-reached.txt ===
+reached index=5 capture=display-6.ppm exists=True
+=== display-refusal-diag-error.txt ===
 not found
 === display-1.ppm (head) ===
+00000000: 5036 0a38 3030 2036 3030 0a32 3535 0a00  P6.800 600.255..
+00000010: 0000 0705 030e 0a06 150f 091c 140c 2319  ..............#.
+00000020: 0f2a 1e12 3123 1538 2818 3f2d 1b46 321e  .*..1#.8(.?-.F2.
+00000030: 4d37 2154 3c24 5b41 2762 462a 694b 2d70  M7!T<$[A'bF*iK-p
+00000040: 5030 7755 337e 5a36 855f 398c 643c 9369  P0wU3~Z6._9.d<.i
+00000050: 3f9a 6e42 a173 45a8 7848 af7d 4bb6 824e  ?.nB.sE.xH.}K..N
+00000060: bd87 51c4 8c54 cb91 57d2 965a d99b 5de0  ..Q..T..W..Z..].
+00000070: a060 e7a5 63ee aa66 f5af 69fc b46c 03b9  .`..c..f..i..l..
+00000080: 6f0a be72 11c3 7518 c878 1fcd 7b26 d27e  o..r..u..x..{&.~
+00000090: 2dd7 8134 dc84 3be1 8742 e68a 49eb 8d50  -..4..;..B..I..P
+000000a0: f090 57f5 935e fa96 65ff 996c 049c 7309  ..W..^..e..l..s.
+000000b0: 9f7a 0ea2 8113 a588 18a8 8f1d ab96 22ae  .z............".
+000000c0: 9d27 b1a4 2cb4 ab31 b7b2 36ba b93b bdc0  .'..,..1..6..;..
+000000d0: 40c0 c745 c3ce 4ac6 d54f c9dc 54cc e359  @..E..J..O..T..Y
+000000e0: cfea 5ed2 f163 d5f8 68d8 ff6d db06 72de  ..^..c..h..m..r.
+000000f0: 0d77 e114 7ce4 1b81 e722 86ea 298b ed30  .w..|...."..)..0
+00000100: 90f0 3795 f33e 9af6 459f f94c a4fc 53a9  ..7..>..E..L..S.
+00000110: ff5a ae02 61b3 0568 b808 6fbd 0b76 c20e  .Z..a..h..o..v..
+00000120: 7dc7 1184 cc14 8bd1 1792 d61a 99db 1da0  }...............
+00000130: e020 a7e5 23ae ea26 b5ef 29bc f42c c3f9  . ..#..&..)..,..
 not found
+=== binder-ashmem-run.log ===
+::notice::BINDER_ASHMEM_SAMPLE_1={"sample": 1, "engine_exit": 0, "binder_open_seen": true, "binder_ioctl_seen": true, "ashmem_open_seen": true, "ashmem_set_size_seen": true, "ashmem_get_size_seen": true, "binder_ashmem_marker_seen": true, "initramfs_sha256": "aa8e17413094d2d8f19bdeefa83883511e7e41385214de518548c2da180ed6be", "serial_sha256": "f4244b6d780265a53c3bd029d23f5880203df6a81c60798eb1881167daf715d9", "serial_bytes": 7104, "metrics": {"schema": 1, "clock": "host_monotonic", "origin": "engine_main_including_input_load", "android_home_target_ms": 100000, "android_home_ready_ms": null, "total_boot_verified": false, "target_met": null, "header_validated_ms": 1, "vm_ready_ms": 3, "vcpu_run_requested_ms": 4, "linux_banner_ms": 184, "linux_userspace_ready_ms": 1673, "android_init_second_stage_ms": null, "stopped_ms": 1678, "vcpu_exits": 35513, "pit_channel2_programs": 1, "pit_accesses": 39, "pic_accesses": 54, "pic_initializations": 2, "pit0_programs": 1, "pit0_edges": 344, "irq0_injections": 7, "irq1_injections": 1, "irq3_injections": 0, "irq4_injections": 1, "irq5_injections": 0, "halt_waits": 3, "serial_bytes": 7104, "renderer": "software", "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"}}
+::notice::BINDER_ASHMEM_SERIAL_TAIL_1=%0ASpeculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.%0D%0Ax86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'%0D%0Ax86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'%0D%0Ax86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'%0D%0Ax86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'%0D%0Ax86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256%0D%0Ax86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64%0D%0Ax86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512%0D%0Ax86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024%0D%0Ax86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16%0D%0Ax86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.%0D%0Apid_max: default: 4096 minimum: 301%0D%0AMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)%0D%0AMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)%0D%0APerformance Events: %0D%0Ano APIC, boot with the "lapic" boot parameter to force-enable it.%0D%0Ano hardware sampling interrupt available.%0D%0ABroken PMU hardware detected, using software events only.%0D%0AFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)%0D%0Asignal: max sigframe size: 2960%0D%0Adevtmpfs: initialized%0D%0Aclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns%0D%0Aclocksource: Switched to clocksource tsc-early%0D%0Aplatform rtc_cmos: registered platform RTC device (no PNP device found)%0D%0Aworkingset: timestamp_bits=62 max_order=16 bucket_order=0%0D%0Aio scheduler mq-deadline registered%0D%0Aio scheduler kyber registered%0D%0AUnpacking initramfs...%0D%0AFreeing initrd memory: 4K%0D%0ASerial: 8250/16550 driver, 4 ports, IRQ sharing disabled%0D%0Aserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450%0D%0Ai8042: Warning: Keylock active%0D%0Aserio: i8042 KBD port at 0x60,0x64 irq 1%0D%0ABINDER_DBG: binder_init entered%0D%0ABINDER_DBG: shrinker ret=0%0D%0ABINDER_DBG: init_binder_device(binder)%0D%0ABINDER_DBG: misc_register ret=0 name=binder%0D%0ABINDER_DBG: init_binder_device(hwbinder)%0D%0ABINDER_DBG: misc_register ret=0 name=hwbinder%0D%0ABINDER_DBG: init_binder_device(vndbinder)%0D%0ABINDER_DBG: misc_register ret=0 name=vndbinder%0D%0Aashmem: initialized%0D%0Amicrocode: CPU0: patch_level=0xffffffff%0D%0Amicrocode: Microcode Update Driver: v2.2.%0D%0Asched_clock: Marking stable (87855593, 9763456)->(146189769, -48570720)%0D%0AFreeing unused kernel image (initmem) memory: 516K%0D%0AWrite protecting the kernel read-only data: 8192k%0D%0AFreeing unused kernel image (rodata/data gap) memory: 1576K%0D%0ARun /init as init process%0D%0ANEXUS_USERSPACE_PID1%0D%0ANEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA%0D%0ANEXUS_USERSPACE_TICK%0D%0ANEXUS_USERSPACE_TICK%0D%0ANEXUS_BINDER_OPEN_OK%0D%0ANEXUS_BINDER_IOCTL_VERSION_OK%0D%0ANEXUS_ASHMEM_OPEN_OK%0D%0ANEXUS_ASHMEM_SET_SIZE_OK%0D%0ANEXUS_ASHMEM_GET_SIZE_MATCH%0D%0ANEXUS_BINDER_ASHMEM_DEVICES_OK%0D%0ANEXUS_PROBE_FRESHFD%0D%0ANEXUS_USERSPACE_READY
+::notice::BINDER_ASHMEM_SAMPLE_2={"sample": 2, "engine_exit": 0, "binder_open_seen": true, "binder_ioctl_seen": true, "ashmem_open_seen": true, "ashmem_set_size_seen": true, "ashmem_get_size_seen": true, "binder_ashmem_marker_seen": true, "initramfs_sha256": "aa8e17413094d2d8f19bdeefa83883511e7e41385214de518548c2da180ed6be", "serial_sha256": "3d33f19c98c95f19765fdfbc00345c9cf0c89d363009feb90b7c11b6c231aaac", "serial_bytes": 7105, "metrics": {"schema": 1, "clock": "host_monotonic", "origin": "engine_main_including_input_load", "android_home_target_ms": 100000, "android_home_ready_ms": null, "total_boot_verified": false, "target_met": null, "header_validated_ms": 1, "vm_ready_ms": 4, "vcpu_run_requested_ms": 4, "linux_banner_ms": 183, "linux_userspace_ready_ms": 1667, "android_init_second_stage_ms": null, "stopped_ms": 1672, "vcpu_exits": 35516, "pit_channel2_programs": 1, "pit_accesses": 39, "pic_accesses": 58, "pic_initializations": 2, "pit0_programs": 1, "pit0_edges": 342, "irq0_injections": 8, "irq1_injections": 1, "irq3_injections": 0, "irq4_injections": 1, "irq5_injections": 0, "halt_waits": 3, "serial_bytes": 7105, "renderer": "software", "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"}}
+::notice::BINDER_ASHMEM_SERIAL_TAIL_2=Speculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.%0D%0Ax86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'%0D%0Ax86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'%0D%0Ax86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'%0D%0Ax86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'%0D%0Ax86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256%0D%0Ax86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64%0D%0Ax86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512%0D%0Ax86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024%0D%0Ax86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16%0D%0Ax86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.%0D%0Apid_max: default: 4096 minimum: 301%0D%0AMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)%0D%0AMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)%0D%0APerformance Events: %0D%0Ano APIC, boot with the "lapic" boot parameter to force-enable it.%0D%0Ano hardware sampling interrupt available.%0D%0ABroken PMU hardware detected, using software events only.%0D%0AFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)%0D%0Asignal: max sigframe size: 2960%0D%0Adevtmpfs: initialized%0D%0Aclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns%0D%0Aclocksource: Switched to clocksource tsc-early%0D%0Aplatform rtc_cmos: registered platform RTC device (no PNP device found)%0D%0Aworkingset: timestamp_bits=62 max_order=16 bucket_order=0%0D%0Aio scheduler mq-deadline registered%0D%0Aio scheduler kyber registered%0D%0AUnpacking initramfs...%0D%0AFreeing initrd memory: 4K%0D%0ASerial: 8250/16550 driver, 4 ports, IRQ sharing disabled%0D%0Aserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450%0D%0Ai8042: Warning: Keylock active%0D%0Aserio: i8042 KBD port at 0x60,0x64 irq 1%0D%0ABINDER_DBG: binder_init entered%0D%0ABINDER_DBG: shrinker ret=0%0D%0ABINDER_DBG: init_binder_device(binder)%0D%0ABINDER_DBG: misc_register ret=0 name=binder%0D%0ABINDER_DBG: init_binder_device(hwbinder)%0D%0ABINDER_DBG: misc_register ret=0 name=hwbinder%0D%0ABINDER_DBG: init_binder_device(vndbinder)%0D%0ABINDER_DBG: misc_register ret=0 name=vndbinder%0D%0Aashmem: initialized%0D%0Amicrocode: CPU0: patch_level=0xffffffff%0D%0Amicrocode: Microcode Update Driver: v2.2.%0D%0Asched_clock: Marking stable (87543729, 10146366)->(154135389, -56445294)%0D%0AFreeing unused kernel image (initmem) memory: 516K%0D%0AWrite protecting the kernel read-only data: 8192k%0D%0AFreeing unused kernel image (rodata/data gap) memory: 1576K%0D%0ARun /init as init process%0D%0ANEXUS_USERSPACE_PID1%0D%0ANEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA%0D%0ANEXUS_USERSPACE_TICK%0D%0ANEXUS_USERSPACE_TICK%0D%0ANEXUS_BINDER_OPEN_OK%0D%0ANEXUS_BINDER_IOCTL_VERSION_OK%0D%0ANEXUS_ASHMEM_OPEN_OK%0D%0ANEXUS_ASHMEM_SET_SIZE_OK%0D%0ANEXUS_ASHMEM_GET_SIZE_MATCH%0D%0ANEXUS_BINDER_ASHMEM_DEVICES_OK%0D%0ANEXUS_PROBE_FRESHFD%0D%0ANEXUS_USERSPACE_READY
+::notice::BINDER_ASHMEM_SAMPLE_3={"sample": 3, "engine_exit": 0, "binder_open_seen": true, "binder_ioctl_seen": true, "ashmem_open_seen": true, "ashmem_set_size_seen": true, "ashmem_get_size_seen": true, "binder_ashmem_marker_seen": true, "initramfs_sha256": "aa8e17413094d2d8f19bdeefa83883511e7e41385214de518548c2da180ed6be", "serial_sha256": "4f1fee6d3d567369ce5d51287bd3e86bbd8c38198d47987a32d829fd0736a127", "serial_bytes": 7139, "metrics": {"schema": 1, "clock": "host_monotonic", "origin": "engine_main_including_input_load", "android_home_target_ms": 100000, "android_home_ready_ms": null, "total_boot_verified": false, "target_met": null, "header_validated_ms": 1, "vm_ready_ms": 4, "vcpu_run_requested_ms": 4, "linux_banner_ms": 183, "linux_userspace_ready_ms": 1685, "android_init_second_stage_ms": null, "stopped_ms": 1689, "vcpu_exits": 35560, "pit_channel2_programs": 1, "pit_accesses": 19, "pic_accesses": 54, "pic_initializations": 2, "pit0_programs": 1, "pit0_edges": 346, "irq0_injections": 7, "irq1_injections": 1, "irq3_injections": 0, "irq4_injections": 1, "irq5_injections": 0, "halt_waits": 3, "serial_bytes": 7139, "renderer": "software", "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"}}
+::notice::BINDER_ASHMEM_SERIAL_TAIL_3=Speculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.%0D%0Ax86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'%0D%0Ax86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'%0D%0Ax86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'%0D%0Ax86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'%0D%0Ax86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'%0D%0Ax86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256%0D%0Ax86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64%0D%0Ax86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512%0D%0Ax86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024%0D%0Ax86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16%0D%0Ax86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.%0D%0Apid_max: default: 4096 minimum: 301%0D%0AMount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)%0D%0AMountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)%0D%0APerformance Events: %0D%0Ano APIC, boot with the "lapic" boot parameter to force-enable it.%0D%0Ano hardware sampling interrupt available.%0D%0ABroken PMU hardware detected, using software events only.%0D%0AFailed to access perfctr msr (MSR c0010000 is ffffffffffffffff)%0D%0Asignal: max sigframe size: 2960%0D%0Adevtmpfs: initialized%0D%0Aclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns%0D%0Aclocksource: Switched to clocksource tsc-early%0D%0Aplatform rtc_cmos: registered platform RTC device (no PNP device found)%0D%0Aworkingset: timestamp_bits=62 max_order=16 bucket_order=0%0D%0Aio scheduler mq-deadline registered%0D%0Aio scheduler kyber registered%0D%0AUnpacking initramfs...%0D%0AFreeing initrd memory: 4K%0D%0ASerial: 8250/16550 driver, 4 ports, IRQ sharing disabled%0D%0Aserial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450%0D%0Ai8042: Warning: Keylock active%0D%0Aserio: i8042 KBD port at 0x60,0x64 irq 1%0D%0ABINDER_DBG: binder_init entered%0D%0ABINDER_DBG: shrinker ret=0%0D%0ABINDER_DBG: init_binder_device(binder)%0D%0ABINDER_DBG: misc_register ret=0 name=binder%0D%0ABINDER_DBG: init_binder_device(hwbinder)%0D%0ABINDER_DBG: misc_register ret=0 name=hwbinder%0D%0ABINDER_DBG: init_binder_device(vndbinder)%0D%0ABINDER_DBG: misc_register ret=0 name=vndbinder%0D%0Aashmem: initialized%0D%0Amicrocode: CPU0: patch_level=0xffffffff%0D%0Amicrocode: Microcode Update Driver: v2.2.%0D%0Asched_clock: Marking stable (91125752, 10152966)->(158023302, -56744584)%0D%0AFreeing unused kernel image (initmem) memory: 516K%0D%0AWrite protecting the kernel read-only data: 8192k%0D%0AFreeing unused kernel image (rodata/data gap) memory: 1576K%0D%0ARun /init as init process%0D%0ANEXUS_USERSPACE_PID1%0D%0ANEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA%0D%0ANEXUS_USERSPACE_TICK%0D%0ANEXUS_USERSPACE_TICK%0D%0ANEXUS_BINDER_OPEN_OK%0D%0ANEXUS_BINDER_IOCTL_VERSION_OK%0D%0ANEXUS_ASHMEM_OPEN_OK%0D%0ANEXUS_ASHMEM_SET_SIZE_OK%0D%0ANEXUS_ASHMEM_GET_SIZE_MATCH%0D%0ANEXUS_BINDER_ASHMEM_DEVICES_OK%0D%0ANEXUS_PROBE_FRESHFD%0D%0ANEXUS_USERSPACE_READY
+::notice::BINDER_ASHMEM_ACCEPTANCE={"verified": true, "binder_device": true, "binder_ioctl": true, "ashmem_device": true, "ashmem_set_size": true, "ashmem_get_size_match": true, "android_framework": false, "android_home": false}
+=== binder-ashmem-diag.txt ===
+step: sample 3 log_exists=True log_size=7139wrapper: runpy returned normally
+=== kernel.config binder/ashmem lines ===
+CONFIG_ANDROID_BINDER_IPC=y
+# CONFIG_ANDROID_BINDERFS is not set
+CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
+# CONFIG_ANDROID_BINDER_IPC_SELFTEST is not set
+CONFIG_ASHMEM=y
+=== binder-ashmem-checkpoint.json ===
+{
+  "schema": 1,
+  "verified": true,
+  "scope": "Guest Linux 6.6 binder misc device open + BINDER_GET_PROTOCOL_VERSION ioctl, ashmem misc device open + SET_SIZE/GET_SIZE ioctl round-trip. NOT Android framework, NOT binder IPC benchmark, NOT ashmem eviction test.",
+  "kernel_config": {
+    "ANDROID_BINDER_IPC": "y",
+    "ANDROID_BINDERFS": "n",
+    "ASHMEM": "y"
+  },
+  "initramfs_sha256": "aa8e17413094d2d8f19bdeefa83883511e7e41385214de518548c2da180ed6be",
+  "samples": [
+    {
+      "sample": 1,
+      "engine_exit": 0,
+      "binder_open_seen": true,
+      "binder_ioctl_seen": true,
+      "ashmem_open_seen": true,
+      "ashmem_set_size_seen": true,
+      "ashmem_get_size_seen": true,
+      "binder_ashmem_marker_seen": true,
+      "initramfs_sha256": "aa8e17413094d2d8f19bdeefa83883511e7e41385214de518548c2da180ed6be",
+      "serial_sha256": "f4244b6d780265a53c3bd029d23f5880203df6a81c60798eb1881167daf715d9",
+      "serial_bytes": 7104,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: binder-ashmem-serial-1.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\n",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 3,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 184,
+        "linux_userspace_ready_ms": 1673,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 1678,
+        "vcpu_exits": 35513,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 39,
+        "pic_accesses": 54,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 344,
+        "irq0_injections": 7,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7104,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      }
+    },
+    {
+      "sample": 2,
+      "engine_exit": 0,
+      "binder_open_seen": true,
+      "binder_ioctl_seen": true,
+      "ashmem_open_seen": true,
+      "ashmem_set_size_seen": true,
+      "ashmem_get_size_seen": true,
+      "binder_ashmem_marker_seen": true,
+      "initramfs_sha256": "aa8e17413094d2d8f19bdeefa83883511e7e41385214de518548c2da180ed6be",
+      "serial_sha256": "3d33f19c98c95f19765fdfbc00345c9cf0c89d363009feb90b7c11b6c231aaac",
+      "serial_bytes": 7105,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: binder-ashmem-serial-2.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\n",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 4,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 183,
+        "linux_userspace_ready_ms": 1667,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 1672,
+        "vcpu_exits": 35516,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 39,
+        "pic_accesses": 58,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 342,
+        "irq0_injections": 8,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7105,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      }
+    },
+    {
+      "sample": 3,
+      "engine_exit": 0,
+      "binder_open_seen": true,
+      "binder_ioctl_seen": true,
+      "ashmem_open_seen": true,
+      "ashmem_set_size_seen": true,
+      "ashmem_get_size_seen": true,
+      "binder_ashmem_marker_seen": true,
+      "initramfs_sha256": "aa8e17413094d2d8f19bdeefa83883511e7e41385214de518548c2da180ed6be",
+      "serial_sha256": "4f1fee6d3d567369ce5d51287bd3e86bbd8c38198d47987a32d829fd0736a127",
+      "serial_bytes": 7139,
+      "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: binder-ashmem-serial-3.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\n",
+      "metrics": {
+        "schema": 1,
+        "clock": "host_monotonic",
+        "origin": "engine_main_including_input_load",
+        "android_home_target_ms": 100000,
+        "android_home_ready_ms": null,
+        "total_boot_verified": false,
+        "target_met": null,
+        "header_validated_ms": 1,
+        "vm_ready_ms": 4,
+        "vcpu_run_requested_ms": 4,
+        "linux_banner_ms": 183,
+        "linux_userspace_ready_ms": 1685,
+        "android_init_second_stage_ms": null,
+        "stopped_ms": 1689,
+        "vcpu_exits": 35560,
+        "pit_channel2_programs": 1,
+        "pit_accesses": 19,
+        "pic_accesses": 54,
+        "pic_initializations": 2,
+        "pit0_programs": 1,
+        "pit0_edges": 346,
+        "irq0_injections": 7,
+        "irq1_injections": 1,
+        "irq3_injections": 0,
+        "irq4_injections": 1,
+        "irq5_injections": 0,
+        "halt_waits": 3,
+        "serial_bytes": 7139,
+        "renderer": "software",
+        "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+      }
+    }
+  ]
+}=== binder-ashmem-serial-1.log (tail) ===
+pid_max: default: 4096 minimum: 301
+Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+Performance Events: 
+no APIC, boot with the "lapic" boot parameter to force-enable it.
+no hardware sampling interrupt available.
+Broken PMU hardware detected, using software events only.
+Failed to access perfctr msr (MSR c0010000 is ffffffffffffffff)
+signal: max sigframe size: 2960
+devtmpfs: initialized
+clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+clocksource: Switched to clocksource tsc-early
+platform rtc_cmos: registered platform RTC device (no PNP device found)
+workingset: timestamp_bits=62 max_order=16 bucket_order=0
+io scheduler mq-deadline registered
+io scheduler kyber registered
+Unpacking initramfs...
+Freeing initrd memory: 4K
+Serial: 8250/16550 driver, 4 ports, IRQ sharing disabled
+serial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450
+i8042: Warning: Keylock active
+serio: i8042 KBD port at 0x60,0x64 irq 1
+BINDER_DBG: binder_init entered
+BINDER_DBG: shrinker ret=0
+BINDER_DBG: init_binder_device(binder)
+BINDER_DBG: misc_register ret=0 name=binder
+BINDER_DBG: init_binder_device(hwbinder)
+BINDER_DBG: misc_register ret=0 name=hwbinder
+BINDER_DBG: init_binder_device(vndbinder)
+BINDER_DBG: misc_register ret=0 name=vndbinder
+ashmem: initialized
+microcode: CPU0: patch_level=0xffffffff
+microcode: Microcode Update Driver: v2.2.
+sched_clock: Marking stable (87855593, 9763456)->(146189769, -48570720)
+Freeing unused kernel image (initmem) memory: 516K
+Write protecting the kernel read-only data: 8192k
+Freeing unused kernel image (rodata/data gap) memory: 1576K
+Run /init as init process
+NEXUS_USERSPACE_PID1
+NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA
+NEXUS_USERSPACE_TICK
+NEXUS_USERSPACE_TICK
+NEXUS_BINDER_OPEN_OK
+NEXUS_BINDER_IOCTL_VERSION_OK
+NEXUS_ASHMEM_OPEN_OK
+NEXUS_ASHMEM_SET_SIZE_OK
+NEXUS_ASHMEM_GET_SIZE_MATCH
+NEXUS_BINDER_ASHMEM_DEVICES_OK
+NEXUS_PROBE_FRESHFD
+NEXUS_USERSPACE_READY=== guest-zlag-checkpoint.json ===
+not found
+=== guest-zlag-manifest.json ===
+not found
+=== guest-zlag-serial-1.log (tail) ===
+not found
+=== display-1.ppm per-row first-nonzero scan ===
+head_hist= {0: 597, 1: 3}
+n_head8= 0
+first12= [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+last12= [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+head8_rows= 0 [] 
 === kernel-checkpoint.txt ===
-not found
-=== kernel-serial.log (tail) ===
-not found
+[
+  {
+    "sample": 1,
+    "kind": "first_process_launch",
+    "host_cache_state": "uncontrolled; NOT a cold-cache measurement",
+    "engine_exit": 0,
+    "ram_mib": 256,
+    "virtio_disk_enabled": true,
+    "virtio_expected_operation": "write_fsync_read",
+    "launch_to_engine_exit_ms": 1732.3414,
+    "full_boot_verified": false,
+    "kernel_sha256": "8fb0517b78262a0c0f8d181996843de8936dc3640b6509355eeae7a7b7dc9ea5",
+    "initramfs_sha256": "2016d3d4b96f60d56d495efe7060cd063e93e760ef4dcdf36a75a5c5608fc543",
+    "serial_sha256": "0aca26211680c3dabf8f90133c1e66856d359c971e5974b140cb9416b4092965",
+    "serial_bytes": 7234,
+    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\n",
+    "metrics": {
+      "schema": 1,
+      "clock": "host_monotonic",
+      "origin": "engine_main_including_input_load",
+      "android_home_target_ms": 100000,
+      "android_home_ready_ms": null,
+      "total_boot_verified": false,
+      "target_met": null,
+      "header_validated_ms": 1,
+      "vm_ready_ms": 24,
+      "vcpu_run_requested_ms": 24,
+      "linux_banner_ms": 206,
+      "linux_userspace_ready_ms": 1718,
+      "android_init_second_stage_ms": null,
+      "stopped_ms": 1723,
+      "vcpu_exits": 35859,
+      "pit_channel2_programs": 1,
+      "pit_accesses": 39,
+      "pic_accesses": 88,
+      "pic_initializations": 2,
+      "pit0_programs": 1,
+      "pit0_edges": 349,
+      "irq0_injections": 11,
+      "irq1_injections": 1,
+      "irq3_injections": 0,
+      "irq4_injections": 1,
+      "irq5_injections": 4,
+      "halt_waits": 3,
+      "serial_bytes": 7234,
+      "renderer": "software",
+      "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+    }
+  },
+  {
+    "sample": 2,
+    "kind": "repeat_process_launch",
+    "host_cache_state": "uncontrolled; NOT a cold-cache measurement",
+    "engine_exit": 0,
+    "ram_mib": 512,
+    "virtio_disk_enabled": true,
+    "virtio_expected_operation": "separate_boot_read",
+    "launch_to_engine_exit_ms": 1723.7687,
+    "full_boot_verified": false,
+    "kernel_sha256": "8fb0517b78262a0c0f8d181996843de8936dc3640b6509355eeae7a7b7dc9ea5",
+    "initramfs_sha256": "ecfd07b66b5e4486917295c79ed23454881f02fd99d2f3ca034db85b1d4f74dc",
+    "serial_sha256": "7152d93bd6c493f4a65ceba95d734e31205b11aed1a3e0cc5226d773da811d4e",
+    "serial_bytes": 7232,
+    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial-2.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\n",
+    "metrics": {
+      "schema": 1,
+      "clock": "host_monotonic",
+      "origin": "engine_main_including_input_load",
+      "android_home_target_ms": 100000,
+      "android_home_ready_ms": null,
+      "total_boot_verified": false,
+      "target_met": null,
+      "header_validated_ms": 1,
+      "vm_ready_ms": 10,
+      "vcpu_run_requested_ms": 10,
+      "linux_banner_ms": 190,
+      "linux_userspace_ready_ms": 1706,
+      "android_init_second_stage_ms": null,
+      "stopped_ms": 1714,
+      "vcpu_exits": 35817,
+      "pit_channel2_programs": 1,
+      "pit_accesses": 39,
+      "pic_accesses": 72,
+      "pic_initializations": 2,
+      "pit0_programs": 1,
+      "pit0_edges": 344,
+      "irq0_injections": 9,
+      "irq1_injections": 1,
+      "irq3_injections": 0,
+      "irq4_injections": 1,
+      "irq5_injections": 2,
+      "halt_waits": 3,
+      "serial_bytes": 7232,
+      "renderer": "software",
+      "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+    }
+  },
+  {
+    "sample": 3,
+    "kind": "repeat_process_launch",
+    "host_cache_state": "uncontrolled; NOT a cold-cache measurement",
+    "engine_exit": 0,
+    "ram_mib": 1024,
+    "virtio_disk_enabled": true,
+    "virtio_expected_operation": "separate_boot_read",
+    "launch_to_engine_exit_ms": 1767.0793,
+    "full_boot_verified": false,
+    "kernel_sha256": "8fb0517b78262a0c0f8d181996843de8936dc3640b6509355eeae7a7b7dc9ea5",
+    "initramfs_sha256": "ecfd07b66b5e4486917295c79ed23454881f02fd99d2f3ca034db85b1d4f74dc",
+    "serial_sha256": "f6f921445c3faeb6f1914b8cfd49afd9ce797523d35e9e4d7e0975fcbec8e654",
+    "serial_bytes": 7237,
+    "stderr": "Starting experimental Linux entry at 0x100000; polled serial log: kernel-serial-3.log. Full kernel/platform boot is NOT implemented.\nNEXUS_PIC_DIAG slave port=0xa0 write=true value=0x11 irr=0x00 isr=0x00\n",
+    "metrics": {
+      "schema": 1,
+      "clock": "host_monotonic",
+      "origin": "engine_main_including_input_load",
+      "android_home_target_ms": 100000,
+      "android_home_ready_ms": null,
+      "total_boot_verified": false,
+      "target_met": null,
+      "header_validated_ms": 1,
+      "vm_ready_ms": 14,
+      "vcpu_run_requested_ms": 14,
+      "linux_banner_ms": 195,
+      "linux_userspace_ready_ms": 1743,
+      "android_init_second_stage_ms": null,
+      "stopped_ms": 1758,
+      "vcpu_exits": 35842,
+      "pit_channel2_programs": 1,
+      "pit_accesses": 39,
+      "pic_accesses": 84,
+      "pic_initializations": 2,
+      "pit0_programs": 1,
+      "pit0_edges": 343,
+      "irq0_injections": 12,
+      "irq1_injections": 1,
+      "irq3_injections": 0,
+      "irq4_injections": 1,
+      "irq5_injections": 2,
+      "halt_waits": 2,
+      "serial_bytes": 7237,
+      "renderer": "software",
+      "stop_reason": "Linux diagnostic userspace checkpoint reached; Android boot not implemented"
+    }
+  }
+]=== kernel-serial.log (tail) ===
+Console: colour dummy device 80x25
+printk: console [ttyS0] enabled
+printk: console [ttyS0] enabled
+printk: bootconsole [earlyser0] disabled
+printk: bootconsole [earlyser0] disabled
+APIC disabled via kernel command line
+APIC: Keep in PIC mode(8259)
+clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x256bf35d379, max_idle_ns: 440795294646 ns
+Calibrating delay loop (skipped), value calculated using timer frequency.. 5192.25 BogoMIPS (lpj=10384516)
+Last level iTLB entries: 4KB 512, 2MB 512, 4MB 256
+Last level dTLB entries: 4KB 3072, 2MB 3072, 4MB 1536, 1GB 0
+CPU: AMD EPYC 9V74 80-Core Processor (family: 0x19, model: 0x11, stepping: 0x1)
+Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
+Spectre V2 : Kernel not compiled with retpoline; no mitigation available!
+Spectre V2 : Vulnerable
+Spectre V2 : Spectre v2 / SpectreRSB mitigation: Filling RSB on context switch
+Speculative Store Bypass: Vulnerable
+Speculative Return Stack Overflow: IBPB-extending microcode not applied!
+Speculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.
+Speculative Return Stack Overflow: WARNING: kernel not compiled with CPU_SRSO.
+x86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'
+x86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'
+x86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'
+x86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'
+x86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'
+x86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'
+x86/fpu: Supporting XSAVE feature 0x800: 'Control-flow User registers'
+x86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256
+x86/fpu: xstate_offset[5]:  832, xstate_sizes[5]:   64
+x86/fpu: xstate_offset[6]:  896, xstate_sizes[6]:  512
+x86/fpu: xstate_offset[7]: 1408, xstate_sizes[7]: 1024
+x86/fpu: xstate_offset[11]: 2432, xstate_sizes[11]:   16
+x86/fpu: Enabled xstate features 0x8e7, context size is 2448 bytes, using 'compacted' format.
+pid_max: default: 4096 minimum: 301
+Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+Performance Events: 
+no APIC, boot with the "lapic" boot parameter to force-enable it.
+no hardware sampling interrupt available.
+Broken PMU hardware detected, using software events only.
+Failed to access perfctr msr (MSR c0010000 is ffffffffffffffff)
+signal: max sigframe size: 2960
+devtmpfs: initialized
+clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+clocksource: Switched to clocksource tsc-early
+virtio-mmio: Registering device virtio-mmio.0 at 0xd0000000-0xd0000fff, IRQ 5.
+platform rtc_cmos: registered platform RTC device (no PNP device found)
+Unpacking initramfs...
+Freeing initrd memory: 4K
+workingset: timestamp_bits=62 max_order=16 bucket_order=0
+io scheduler mq-deadline registered
+io scheduler kyber registered
+Serial: 8250/16550 driver, 4 ports, IRQ sharing disabled
+serial8250: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16450
+virtio_blk virtio0: 1/0/0 default/read/poll queues
+virtio_blk virtio0: [vda] 4096 512-byte logical blocks (2.10 MB/2.00 MiB)
+i8042: Warning: Keylock active
+serio: i8042 KBD port at 0x60,0x64 irq 1
+BINDER_DBG: binder_init entered
+BINDER_DBG: shrinker ret=0
+BINDER_DBG: init_binder_device(binder)
+BINDER_DBG: misc_register ret=0 name=binder
+BINDER_DBG: init_binder_device(hwbinder)
+BINDER_DBG: misc_register ret=0 name=hwbinder
+BINDER_DBG: init_binder_device(vndbinder)
+BINDER_DBG: misc_register ret=0 name=vndbinder
+ashmem: initialized
+microcode: CPU0: patch_level=0xffffffff
+microcode: Microcode Update Driver: v2.2.
+sched_clock: Marking stable (107414073, 10160157)->(174946493, -57372263)
+Freeing unused kernel image (initmem) memory: 516K
+Write protecting the kernel read-only data: 8192k
+Freeing unused kernel image (rodata/data gap) memory: 1576K
+Run /init as init process
+NEXUS_USERSPACE_PID1
+NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA
+NEXUS_USERSPACE_TICK
+NEXUS_USERSPACE_TICK
+NEXUS_VDA_WRITE_FLUSH_READ_MATCH
+NEXUS_USERSPACE_READY=== native-engine-test.log (tail) ===
+test uart::tests::thre_interrupt_enable_ack_rearm_and_out2_gate ... ok
+test virtio_audio::tests::audio_real_smoke_passes ... ok
+test virtio_audio::tests::real_backend_records_playback_and_tones_capture ... ok
+test virtio_audio::tests::round_trip_tx_then_rx ... ok
+test virtio_audio::tests::rx_captures_silence_and_completes ... ok
+test virtio_audio::tests::rx_rejects_readonly_buffer ... ok
+test virtio_audio::tests::tx_plays_samples_and_completes_with_status ... ok
+test virtio_audio::tests::tx_rejects_wrong_direction_and_empty ... ok
+test virtio_audio_mmio::tests::mac_config_is_readable_from_config_space ... ok
+test virtio_audio_mmio::tests::notify_before_driver_ok_is_rejected ... ok
+test virtio_audio_mmio::tests::rx_notify_service_delivers_capture ... ok
+test virtio_audio_mmio::tests::status_negotiation_requires_ack_driver_features_then_ok ... ok
+test virtio_audio_mmio::tests::tx_notify_service_and_irq ... ok
+test overlay::tests::persistence_latest_write_fallback_and_source_unchanged ... ok
+test virtio_block_tests::backend_errors_report_ioerr_without_publishing_read_payload ... ok
+test virtio_block_tests::device_write_to_readonly_ram_is_fatal_without_side_effects ... ok
+test virtio_block_tests::flush_two_descriptors_and_unused_sector ... ok
+test virtio_block_tests::malformed_chains_never_write_status_used_or_disk ... ok
+test virtio_block_tests::over_limit_transfer_is_ioerr_before_backend_io ... ok
+test virtio_block_tests::protocol_errors_complete_only_valid_status_without_backend_access ... ok
+test virtio_block_tests::queue_configuration_and_owned_index_tampering_refused ... ok
+test virtio_block_tests::read_scatter_buffers_status_and_used_lengths ... ok
+test sha256::tests::known_vectors_and_limit ... ok
+test virtio_block_tests::requests_crossing_a_ram_hole_fail_before_status_publication ... ok
+test virtio_block_tests::write_and_suppressed_interrupt_hint ... ok
+test virtio_input::tests::diagnostic_script_waits_for_open_marker_across_serial_chunks ... ok
+test virtio_input::tests::regular_script_remains_immediately_available ... ok
+test virtio_mmio_tests::fatal_queue_fault_requires_reset_without_disk_or_status_write ... ok
+test virtio_mmio_tests::identity_selectors_config_byte_reads_and_access_shapes ... ok
+test virtio_mmio_tests::invalid_negotiation_clears_features_ok_and_reset_unlocks_features ... ok
+test virtio_mmio_tests::invalid_ring_gpa_is_checked_before_backend_and_demands_reset ... ok
+test virtio_mmio_tests::lifecycle_requires_features_and_ready_and_protects_live_queue ... ok
+test overlay::tests::wrong_base_and_header_refused_without_mutating_overlay ... ok
+test virtio_mmio_tests::ordinary_io_error_does_not_poison_device_and_suppression_is_honored ... ok
+test virtio_mmio_tests::read_completion_irq_latch_ack_and_no_repeat_io ... ok
+test virtio_mmio_tests::readonly_and_flush_feature_policy_enforced_before_backend ... ok
+test virtio_mmio_tests::service_budget_retains_pending_work_and_reasserts_after_ack ... ok
+test virtio_net::tests::loopback_round_trip_tx_then_rx ... ok
+test virtio_net::tests::rx_prepends_header_and_completes_with_total_length ... ok
+test virtio_net::tests::rx_returns_none_without_consuming_buffer_when_no_frame ... ok
+test virtio_net::tests::tx_rejects_short_packet_and_wrong_direction ... ok
+test virtio_net::tests::tx_strips_header_transmits_and_completes_with_status ... ok
+test virtio_net_mmio::tests::mac_config_is_readable_from_config_space ... ok
+test virtio_net_mmio::tests::notify_before_driver_ok_is_rejected ... ok
+test virtio_net_mmio::tests::rx_notify_service_delivers_loopback_frame ... ok
+test virtio_net_mmio::tests::status_negotiation_requires_ack_driver_features_then_ok ... ok
+test virtio_net_mmio::tests::tx_notify_service_and_irq ... ok
+test virtqueue::tests::indices_wrap_without_replaying_or_losing_a_descriptor ... ok
+test virtio_block_tests::readonly_backend_requires_verified_payload_and_refuses_writes ... ok
+test virtio_block_tests::actual_cow_backend_write_flush_reopen_and_base_preservation ... ok
+test virtio_mmio_tests::mmio_model_cow_write_flush_reset_reopen_read_preserves_base ... ok
+
+test result: ok. 198 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+
+     Running unittests src\main.rs (rust\nexus-engine\target\debug\build\nexus-engine/2d847dd113b5de05\out\nexus_engine-2d847dd113b5de05.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
 === native-engine-release.log (tail) ===
-not found
+   Compiling nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
+    Finished `release` profile [optimized] target(s) in 18.61s
 === native-engine-clippy.log (tail) ===
-not found
+    Checking nexus-engine v0.1.0 (D:\a\scratch\scratch\rust\nexus-engine)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.50s
 === engine binary check ===
-engine exe NOT found
+-rwxr-xr-x 2 runneradmin 197121 1101312 Dec  3 09:08 rust/nexus-engine/target/release/nexus-engine.exe
+MMIO_DBG occurrences in binary:
+0
+0
