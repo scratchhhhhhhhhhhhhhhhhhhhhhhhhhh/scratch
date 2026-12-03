@@ -36,11 +36,23 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           cp kernel.config ../phase3-kernel-config.txt
           grep -E '^CONFIG_(ANDROID_BINDER|ASHMEM|DRM_VIRTIO_GPU|VIRTIO_INPUT|DEVTMPFS|TMPFS|EXT4_FS|BLK_DEV_INITRD|MSDOS_PARTITION|SECURITY_SELINUX)' kernel.config || true
+      - uses: actions/cache/restore@v4
+        id: candidate-cache
+        with:
+          path: phase3-source
+          key: waydroid18-20230902-x86-64-6877cf87-a0e79cc5-v1
       - name: Download matching upstream 2023-09-02 Waydroid x86_64 system and vendor
         run: |
           mkdir -p phase3-source phase3-evidence
-          python3 guest-os/tools/fetch_ranges.py 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' phase3-source/system.zip
-          python3 guest-os/tools/fetch_ranges.py 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/vendor/waydroid_x86_64/lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip' phase3-source/vendor.zip
+          if [ ! -f phase3-source/system.zip ]; then python3 guest-os/tools/fetch_ranges.py 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' phase3-source/system.zip; fi
+          if [ ! -f phase3-source/vendor.zip ]; then python3 guest-os/tools/fetch_ranges.py 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/vendor/waydroid_x86_64/lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip' phase3-source/vendor.zip; fi
+          echo '6877cf870ecd7c1552015c2b88a1efc9fab55e570cb0695dd8f1a5a7f6d2110e  phase3-source/system.zip' | sha256sum -c -
+          echo 'a0e79cc5b347ef14bf333f3c72e0e5a9603140f4bdf2d46836c05dcdb338520c  phase3-source/vendor.zip' | sha256sum -c -
+      - uses: actions/cache/save@v4
+        if: steps.candidate-cache.outputs.cache-hit != 'true'
+        with:
+          path: phase3-source
+          key: waydroid18-20230902-x86-64-6877cf87-a0e79cc5-v1
       - name: Inspect without executing guest code
         run: |
           python3 guest-os/tools/inspect_waydroid.py phase3-source/system.zip phase3-source/vendor.zip phase3-images
