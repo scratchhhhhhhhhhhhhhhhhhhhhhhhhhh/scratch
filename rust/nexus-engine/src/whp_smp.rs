@@ -1233,7 +1233,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         let bytes=&state.platform.uart.output[emitted..];
         serial.write_all(bytes).map_err(|e|e.to_string())?;serial.flush().map_err(|e|e.to_string())?;
         trace.observe_serial(bytes,start.elapsed().as_millis() as u64);
-        if state.platform.uart.output.split(|byte|*byte==b'\n').any(|line|line.starts_with(b"NEXUS_VM_INIT_FAILED ")) {
+        if state.platform.uart.output.split_inclusive(|byte|*byte==b'\n').any(|line|line.starts_with(b"NEXUS_VM_INIT_FAILED ")&&line.ends_with(b"\n")) {
             return Err("Experimental VM first-stage init reported failure".into());
         }
         if let Some(input)=&mut state.input {input.backend.observe_probe_serial(bytes);}
