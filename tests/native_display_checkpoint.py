@@ -10,6 +10,13 @@ import zlib
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from native_initramfs import initramfs
 
+# fb0 is the fixture's output surface, not a console. When fbcon takes it over,
+# its blinking text cursor can overwrite the guest's pattern after it is drawn.
+# With only fb0 present, mapping consoles to fb1 prevents fbcon takeover while
+# leaving the simple framebuffer device available to /init.
+DISPLAY_KERNEL_CMDLINE = ('earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 '
+                          'nokaslr noapic nolapic acpi=off pci=off maxcpus=1 fbcon=map:1 panic=-1')
+
 
 def main():
     config=Path('kernel-artifact/kernel.config').read_text()
@@ -26,7 +33,7 @@ def main():
     samples=[]
     for index in range(3):
         log=Path(f'display-serial-{index+1}.log');capture=Path(f'display-{index+1}.ppm')
-        cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1'
+        cmd=DISPLAY_KERNEL_CMDLINE
         p=subprocess.run([exe,'boot-kernel',str(kernel),str(log),cmd,str(rd),f'--framebuffer={capture}',
                           '--ram-mib=256','--window'],capture_output=True,text=True,timeout=45)
         serial=log.read_text(errors='replace') if log.exists() else ''

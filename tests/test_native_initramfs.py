@@ -16,6 +16,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from native_initramfs import init_elf, initramfs
+from native_display_checkpoint import DISPLAY_KERNEL_CMDLINE
 
 
 def _sha256(data):
@@ -32,6 +33,13 @@ MODES = {
     "binder_ashmem": {"binder_ashmem": True},
     "virtio_input": {"virtio_input": True},
 }
+
+
+class DisplayCheckpointTests(unittest.TestCase):
+    def test_framebuffer_is_not_used_as_a_console(self):
+        args = DISPLAY_KERNEL_CMDLINE.split()
+        self.assertIn('fbcon=map:1', args)
+        self.assertIn('console=ttyS0,115200', args)
 
 
 class ModeIsolationTests(unittest.TestCase):

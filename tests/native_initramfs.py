@@ -252,20 +252,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
-        # Deterministic first-cache-line fix: lock addl $0 allocates a DIRTY
-        # cache line containing 0. rep movsb NT stores either go through cache
-        # (updating the dirty line with correct data) or bypass cache via
-        # store-by-line optimization (writing correct data to memory while
-        # the dirty 0 stays in cache). The drain clflush then writes back
-        # the stale 0, overwriting correct data. Which path wins is
-        # timing-dependent (CI 678 green, 679/681/683 red on same code).
-        #
-        # FIX: write the first 64 bytes (one cache line) with regular SSE
-        # stores (movdqu) that ALWAYS go through cache, updating the dirty
-        # line with correct pixel data. Then rep movsb for the remaining
-        # 3136 bytes (0xc20) — those cache lines are unallocated (no stale
-        # 0), so NT stores write correctly to memory and the drain clflush
-        # has nothing stale to write back. Deterministic on all paths.
+        # Copy the first cache line with SSE stores and the rest with rep movsb.
+        # Exact host capture is checked separately by native_display_checkpoint.py.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xf0\x83\x07\x00')  # lock addl $0, [rdi] (force write-allocate, cannot be dropped)
