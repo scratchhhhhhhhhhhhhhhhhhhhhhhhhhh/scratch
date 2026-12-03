@@ -90,16 +90,30 @@ pub trait InputBackend {
 /// by the CI checkpoint to prove the full guest-side virtio-input → evdev →
 /// /dev/input/event0 path without a real host input device.
 ///
-/// The script is replayed a LIMITED number of times (`max_rounds`) instead of
-/// looping forever. Infinite re-injection floods IRQ9 on every vCPU iteration
-/// and starves the vCPU during boot. The cap ensures the guest gets enough
-/// chances to consume the events (events injected before open() are discarded
-/// by evdev), while preventing unbounded IRQ flooding.
-pub struct ScriptedInputBackend {events:Vec<InputEvent>,index:usize,round:u32,max_rounds:u32}
+/// Replay is bounded. The diagnostic probe can additionally wait until its
+/// userspace client has opened evdev before offering any events.
+pub struct ScriptedInputBackend {events:Vec<InputEvent>,index:usize,round:u32,max_rounds:u32,armed:bool,open_matched:usize}
 
 impl ScriptedInputBackend {
-    pub fn new(events:Vec<InputEvent>)->Self {Self{events,index:0,round:0,max_rounds:30}}
-    pub fn with_max_rounds(events:Vec<InputEvent>,max_rounds:u32)->Self {Self{events,index:0,round:0,max_rounds}}
+    pub fn new(events:Vec<InputEvent>)->Self {Self::with_max_rounds(events,30)}
+    pub fn with_max_rounds(events:Vec<InputEvent>,max_rounds:u32)->Self {Self{events,index:0,round:0,max_rounds,armed:true,open_matched:0}}
+    /// The diagnostic fixture signals after opening evdev; its client cannot
+    /// receive earlier events. Use one bounded script after that signal.
+    pub fn awaiting_guest_open(events:Vec<InputEvent>)->Self {
+        let mut backend=Self::with_max_rounds(events,1);
+        backend.armed=false;
+        backend
+    }
+    /// Observe serial incrementally because a marker can span many UART exits.
+    pub fn observe_probe_serial(&mut self,bytes:&[u8]) {
+        const OPEN:&[u8]=b"NEXUS_VIRTIO_INPUT_OPEN_OK";
+        if self.armed {return;}
+        for &byte in bytes {
+            if byte==OPEN[self.open_matched] {self.open_matched+=1;}
+            else {self.open_matched=usize::from(byte==OPEN[0]);}
+            if self.open_matched==OPEN.len() {self.armed=true;self.open_matched=0;break;}
+        }
+    }
     pub fn default_script()->Vec<InputEvent> {
         vec![
             InputEvent::new(EV_KEY,KEY_A,1),
@@ -118,23 +132,8 @@ impl ScriptedInputBackend {
 
 impl InputBackend for ScriptedInputBackend {
     fn next_event(&mut self)->Option<InputEvent> {
-        // Replay the script a LIMITED number of times. The kernel's evdev
-        // layer only allocates a client ring buffer when userspace calls
-        // open() on /dev/input/event0. If we inject all 10 events once at
-        // DRIVER_OK time (before open()), the virtio-input ISR consumes them
-        // and evdev_events() silently discards them — read() then returns
-        // -EAGAIN forever. By replaying a few rounds, every guest-posted
-        // buffer gets a fresh copy of the full event sequence, so events
-        // arrive after PID1 logs NEXUS_VIRTIO_INPUT_OPEN_OK.
-        //
-        // CRITICAL: cap the rounds. Infinite re-injection floods IRQ9 on
-        // every vCPU iteration and starves the vCPU during boot. 30 rounds
-        // (300 events) gives the guest's virtio-input driver enough time to
-        // post buffers, the evdev layer to allocate its client ring, and
-        // read() to consume all three event types (EV_KEY, EV_REL, EV_ABS).
-        // The service_events() peek returns None when no guest buffers are
-        // posted, so IRQ9 is only asserted when events are actually injected
-        // — the cap bounds total IRQ traffic without starving the guest.
+        if !self.armed {return None;}
+        // Replay is bounded so the guest cannot be flooded indefinitely.
         if self.index>=self.events.len() {
             if self.round+1>=self.max_rounds {
                 return None;
@@ -170,7 +169,7 @@ pub fn service_events(
     let mut injected=0u32;
     let mut asserted=false;
     for _ in 0..budget.max(1) {
-        let Some(chain)=queue.peek(m)? else {eprintln!("NEXUS_INPUT_DIAG peek none — no guest buffers");break;};
+        let Some(chain)=queue.peek(m)? else {break;};
         let mut chain_events=0u32;
         for descriptor in &chain.descriptors {
             // Events-queue descriptors are writable (device writes into them).
@@ -237,4 +236,31 @@ pub fn validate_queue_size(size:u16)->Result<(),String> {
         return Err(format!("Invalid virtio-input queue size {size}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_script_waits_for_open_marker_across_serial_chunks() {
+        let event=InputEvent::new(EV_KEY,KEY_A,1);
+        let mut backend=ScriptedInputBackend::awaiting_guest_open(vec![event]);
+        assert_eq!(backend.next_event(),None);
+        backend.observe_probe_serial(b"noise NEXUS_VIRTIO_INPUT_OPEN_");
+        assert_eq!(backend.next_event(),None);
+        backend.observe_probe_serial(b"OK\n");
+        assert_eq!(backend.next_event(),Some(event));
+        assert_eq!(backend.next_event(),None);
+        backend.observe_probe_serial(b"NEXUS_VIRTIO_INPUT_OPEN_OK");
+        assert_eq!(backend.next_event(),None);
+    }
+
+    #[test]
+    fn regular_script_remains_immediately_available() {
+        let event=InputEvent::new(EV_REL,REL_X,10);
+        let mut backend=ScriptedInputBackend::with_max_rounds(vec![event],1);
+        assert_eq!(backend.next_event(),Some(event));
+        assert_eq!(backend.next_event(),None);
+    }
 }

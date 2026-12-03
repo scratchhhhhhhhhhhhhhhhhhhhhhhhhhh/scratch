@@ -798,6 +798,7 @@ mod windows {
                             if !emitted.is_empty() {
                                 serial.write_all(emitted).map_err(|e|e.to_string())?;
                                 trace.observe_serial(emitted,elapsed_ms());
+                                if let Some(input_dev)=input.as_mut() {input_dev.backend.observe_probe_serial(emitted);}
                                 // Put the evdev open milestone on the same diagnostic stream
                                 // as event injection and ISR acknowledgements. UART exits may
                                 // deliver one byte at a time, so inspect the accumulated output.
@@ -866,7 +867,7 @@ mod windows {
             let mut input:Option<LiveInput>=None;
             if plan.input_probe {
                 input=Some(LiveInput{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_input::ScriptedInputBackend::new(crate::virtio_input::ScriptedInputBackend::default_script())});
+                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script())});
             }
             let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
                 device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
@@ -905,7 +906,7 @@ mod windows {
             let mut input:Option<LiveInput>=None;
             if plan.input_probe {
                 input=Some(LiveInput{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
-                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_input::ScriptedInputBackend::new(crate::virtio_input::ScriptedInputBackend::default_script())});
+                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script())});
             }
             let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
                 device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
