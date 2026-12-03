@@ -1,12 +1,12 @@
 //! Edge-triggered local APIC interrupt arbitration. Includes a 100 MHz virtual bus timer; no level-source EOI yet.
 //! Device state is independent of WHP; acknowledge only after CPU injection succeeds.
-pub struct LocalApic {id:u8,svr:u32,tpr:u8,ldr:u8,irr:[u32;8],isr:[u32;8],irr_level:[u32;8],isr_level:[u32;8],other_lvt:[u32;5],timer_lvt:u32,timer_initial:u32,timer_current:u32,timer_divide:u32,timer_fraction:u64,timer_expirations:u64,timer_coalesced:u64,timer_coalesced_batch:u64,timer_coalesced_pending:u64}
+pub struct LocalApic {id:u8,svr:u32,tpr:u8,ldr:u8,irr:[u32;8],isr:[u32;8],irr_level:[u32;8],isr_level:[u32;8],other_lvt:[u32;5],timer_lvt:u32,timer_initial:u32,timer_current:u32,timer_divide:u32,timer_fraction:u64,timer_expirations:u64,timer_coalesced:u64,timer_coalesced_batch:u64,timer_coalesced_pending:u64,timer_coalesced_service:u64,timer_epoch:u64,service_proof:Option<u64>}
 fn highest(bits:&[u32;8])->Option<u8> {
     for i in (0..8).rev() {if bits[i]!=0 {return Some((i*32+31-bits[i].leading_zeros() as usize) as u8);}}
     None
 }
 impl LocalApic {
-    pub fn new(id:u8)->Self {Self{id,svr:255,tpr:0,ldr:0,irr:[0;8],isr:[0;8],irr_level:[0;8],isr_level:[0;8],other_lvt:[1<<16;5],timer_lvt:1<<16,timer_initial:0,timer_current:0,timer_divide:0,timer_fraction:0,timer_expirations:0,timer_coalesced:0,timer_coalesced_batch:0,timer_coalesced_pending:0}}
+    pub fn new(id:u8)->Self {Self{id,svr:255,tpr:0,ldr:0,irr:[0;8],isr:[0;8],irr_level:[0;8],isr_level:[0;8],other_lvt:[1<<16;5],timer_lvt:1<<16,timer_initial:0,timer_current:0,timer_divide:0,timer_fraction:0,timer_expirations:0,timer_coalesced:0,timer_coalesced_batch:0,timer_coalesced_pending:0,timer_coalesced_service:0,timer_epoch:0,service_proof:None}}
     /// CR8 aliases TPR[7:4]; native CR8 writes must preserve TPR[3:0].
     pub fn set_cr8(&mut self,value:u64)->Result<(),String> {
         if value>15 {return Err("CR8 priority must be 0..15".into());}
@@ -14,7 +14,20 @@ impl LocalApic {
     }
     /// Advance monotonic virtual bus time, independent of host scheduling frequency.
     /// Fractional divider ticks survive rendezvous; missed periods coalesce in IRR.
-    pub fn advance_ns(&mut self,ns:u64)->Result<(),String> {
+    pub fn advance_ns(&mut self,ns:u64)->Result<(),String> {self.advance_ns_with_service_proof(ns,false)}
+    /// `delivered` means WHP's pending-interruption register was clear at this
+    /// stopped-VP observation. This is not an IF or interrupt-shadow sample.
+    /// Prove a blocked interval only if the timer ISR bit was already set at
+    /// the prior observation AND no ISR/timer configuration changed since.
+    pub fn advance_ns_with_service_proof(&mut self,ns:u64,delivered:bool)->Result<(),String> {
+        let proved=self.service_proof==Some(self.timer_epoch)&&self.timer_epoch!=u64::MAX&&self.timer_in_service();
+        let before=self.timer_coalesced;
+        self.advance_timer(ns)?;
+        if proved {self.timer_coalesced_service=self.timer_coalesced_service.saturating_add(self.timer_coalesced.saturating_sub(before));}
+        self.service_proof=if delivered&&self.timer_in_service()&&self.timer_epoch!=u64::MAX {Some(self.timer_epoch)} else {None};
+        Ok(())
+    }
+    fn advance_timer(&mut self,ns:u64)->Result<(),String> {
         let shift=match self.timer_divide&0xb {0=>1,1=>2,2=>3,3=>4,8=>5,9=>6,10=>7,_=>0};
         let quantum=10u64<<shift;
         if self.timer_current==0 {return Ok(());}
@@ -43,6 +56,12 @@ impl LocalApic {
     /// Coalescing is IRR/elapsed-period coalescing, not proof that IF was set.
     pub fn timer_diagnostics(&self)->(u64,u64) {(self.timer_expirations,self.timer_coalesced)}
     pub fn timer_coalescing_causes(&self)->(u64,u64) {(self.timer_coalesced_batch,self.timer_coalesced_pending)}
+    pub fn timer_service_coalesced(&self)->u64 {self.timer_coalesced_service}
+    pub fn timer_in_service(&self)->bool {
+        let vector=self.timer_lvt as u8;
+        self.isr[usize::from(vector/32)]&(1u32<<(vector%32))!=0
+    }
+    fn invalidate_timer_proof(&mut self) {self.timer_epoch=self.timer_epoch.saturating_add(1);}
     fn ppr(&self)->u8 {
         let service=highest(&self.isr).map_or(0,|v|v&0xf0);
         if self.tpr&0xf0>=service {self.tpr} else {service}
@@ -63,13 +82,14 @@ impl LocalApic {
     }
     pub fn acknowledge(&mut self,vector:u8)->Result<(),String> {
         if self.pending()!=Some(vector) {return Err("APIC acknowledge without deliverable vector".into());}
+        self.invalidate_timer_proof();
         self.irr[usize::from(vector/32)]&=!(1u32<<(vector%32));
         let index=usize::from(vector/32);let bit=1u32<<(vector%32);
         self.isr[index]|=bit;self.isr_level[index]=(self.isr_level[index]&!bit)|(self.irr_level[index]&bit);self.irr_level[index]&=!bit;Ok(())
     }
     pub fn service_vector(&self)->Option<u8> {highest(&self.isr)}
     pub fn eoi(&mut self)->Option<u8> {
-        let v=highest(&self.isr)?;self.isr[usize::from(v/32)]&=!(1u32<<(v%32));self.isr_level[usize::from(v/32)]&=!(1u32<<(v%32));Some(v)
+        let v=highest(&self.isr)?;self.invalidate_timer_proof();self.isr[usize::from(v/32)]&=!(1u32<<(v%32));self.isr_level[usize::from(v/32)]&=!(1u32<<(v%32));Some(v)
     }
     pub fn read(&self,offset:u32)->Result<u32,String> {
         match offset {
@@ -88,9 +108,9 @@ impl LocalApic {
         match offset {
             0x280=>Ok(()), // no local APIC error source is generated
             0x330..=0x370 if offset%16==0&&value&!0x1a7ff==0=>{self.other_lvt[((offset-0x330)/16) as usize]=value;Ok(())},
-            0x320 if value&!0x300ff==0&&value&(1<<18)==0&&((value&0xff)>=16||value&(1<<16)!=0)=>{self.timer_lvt=value;Ok(())},
-            0x380=>{self.timer_initial=value;self.timer_current=value;self.timer_fraction=0;Ok(())},
-            0x3e0 if value&!0xb==0=>{self.timer_divide=value;self.timer_fraction=0;Ok(())},
+            0x320 if value&!0x300ff==0&&value&(1<<18)==0&&((value&0xff)>=16||value&(1<<16)!=0)=>{self.invalidate_timer_proof();self.timer_lvt=value;Ok(())},
+            0x380=>{self.invalidate_timer_proof();self.timer_initial=value;self.timer_current=value;self.timer_fraction=0;Ok(())},
+            0x3e0 if value&!0xb==0=>{self.invalidate_timer_proof();self.timer_divide=value;self.timer_fraction=0;Ok(())},
             0x80=>{self.tpr=value as u8;Ok(())},
             0xb0=>{self.eoi();Ok(())},
             0xd0=>{self.ldr=(value>>24) as u8;Ok(())},
@@ -164,6 +184,21 @@ mod tests {
         a.eoi();assert_eq!(a.pending(),Some(0x50));
         a.write(0x380,0).unwrap();a.advance_ns(u64::MAX).unwrap();assert_eq!(a.read(0x390).unwrap(),0);
         assert!(a.write(0x320,0x40050).is_err());assert!(a.write(0x390,9).is_err());
+    }
+    #[test] fn service_proof_requires_confirmed_delivery_and_no_state_changes() {
+        let mut a=LocalApic::new(0);a.write(0xf0,0x1ff).unwrap();
+        a.write(0x3e0,0xb).unwrap();a.write(0x320,0x20050).unwrap();a.write(0x380,10).unwrap();
+        a.advance_ns_with_service_proof(100,false).unwrap();a.acknowledge(0x50).unwrap();
+        // Unconfirmed injection is not proof of guest ISR service.
+        a.advance_ns_with_service_proof(100,false).unwrap();a.advance_ns_with_service_proof(100,true).unwrap();
+        assert_eq!(a.timer_service_coalesced(),0);
+        // The ISR stays set throughout the next interval, even for a batch.
+        a.advance_ns_with_service_proof(300,true).unwrap();assert_eq!(a.timer_service_coalesced(),3);
+        // EOI and a re-ack, or a timer reprogram, invalidate the full interval.
+        a.eoi();a.acknowledge(0x50).unwrap();a.advance_ns_with_service_proof(100,true).unwrap();assert_eq!(a.timer_service_coalesced(),3);
+        a.write(0x380,10).unwrap();a.advance_ns_with_service_proof(100,true).unwrap();assert_eq!(a.timer_service_coalesced(),3);
+        a.advance_ns_with_service_proof(100,true).unwrap();assert_eq!(a.timer_service_coalesced(),4);
+        assert!(a.timer_service_coalesced()<=a.timer_diagnostics().1);
     }
     #[test] fn timer_coalescing_counts_periods_not_synthetic_replays() {
         let mut a=LocalApic::new(0);a.write(0xf0,0x1ff).unwrap();

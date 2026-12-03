@@ -7,10 +7,10 @@ def clock(ns1=2_200_000_000, t1lo=3_400_000_000, t1hi=3_400_100_000):
     return 'NEXUS_CLOCK_INTERVAL '+ ' '.join(f'{k}={v:016x}' for k,v in zip(('ns0','ns1','t0lo','t0hi','t1lo','t1hi'),values))+'\n'
 
 
-def window(stage, host, exp, coal, pit=5, periodic='false', starts=2, lvt='ee', initial=100):
+def window(stage, host, exp, coal, pit=5, periodic='false', starts=2, lvt='ee', initial=100, service='0,0'):
     return (f'NATIVE_TIMER_WINDOW stage={stage} host_ns={host} cpus=2 pit_periodic={periodic} '
             f'pit_periodic_starts={starts} pit_coalesced={pit} lapic_lvt=0x{lvt} '
-            f'lapic_initial={initial} lapic_expirations={exp} lapic_coalesced={coal}\n')
+            f'lapic_initial={initial} lapic_expirations={exp} lapic_coalesced={coal} lapic_service={service}\n')
 
 
 class ClockOracleTests(unittest.TestCase):
@@ -51,8 +51,11 @@ class ClockOracleTests(unittest.TestCase):
                     window('end',2_210_000_000,'13,14','3,9'),
                     window('end',2_210_000_000,'20,20','5,6'),
                     window('end',2_210_000_000,'13,14','2,3',pit=4)):
-            self.assertFalse(self.oracle(tail=end)['interval_coalescing_bounded'])
-        self.assertTrue(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5'))['interval_coalescing_bounded'])
+            self.assertFalse(self.oracle(tail=end)['interval_no_unproven_coalescing'])
+        self.assertFalse(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5'))['interval_no_unproven_coalescing'])
+        self.assertTrue(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5',service='2,2'))['interval_no_unproven_coalescing'])
+        self.assertFalse(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5',service='2,3'))['interval_no_unproven_coalescing'])
+        self.assertFalse(self.oracle(tail=window('end',2_210_000_000,'20,20','4,5',pit=6,service='2,2'))['interval_no_unproven_coalescing'])
 
     def test_bad_clock_and_wide_brackets_fail(self):
         self.assertFalse(self.oracle(serial=clock(ns1=2_100_000_000))['monotonic_tsc_interval_agrees'])

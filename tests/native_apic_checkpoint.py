@@ -58,7 +58,7 @@ for index,(cpus,ram_mib) in enumerate(matrix):
     sample['checks']=checks
     Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
     print('::notice::APIC_CHECKS='+json.dumps(checks),flush=True)
-    gated_checks={key:value for key,value in checks.items() if not (diagnostic_matrix and key in ('interval_coalescing_bounded','post_handoff_timer_window','monotonic_tsc_interval_agrees'))}
+    gated_checks={key:value for key,value in checks.items() if not (diagnostic_matrix and key in ('interval_no_unproven_coalescing','post_handoff_timer_window','monotonic_tsc_interval_agrees'))}
     if not all(gated_checks.values()):
         print('::error::APIC_FAILED_CHECKS='+json.dumps([key for key,value in checks.items() if not value]),flush=True)
         for line in text.splitlines():

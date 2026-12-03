@@ -163,7 +163,7 @@ mod windows {
         unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(),memory.address.cast::<u8>().add(entry),code.len()); }
         let mut processors=Vec::new();
         for index in 0..profile.0 {unsafe {check(WHvCreateVirtualProcessor(partition.0,index,0),"WHvCreateVirtualProcessor")?;}processors.push(Processor(&partition,index));}
-        if profile.1 {verify_initial_tsc(&partition)?;}
+        if profile.1 {initialize_tsc_baseline(&partition)?;}
         let names=[0x1c,0x1e,0x1f,0x13,0x15,0x12,0x14,0x10,0x11,0x00];
         let values=[Register::scalar(0x60000010),Register::scalar(0),Register::scalar(0),Register::segment(0x9b),Register::segment(0x93),Register::segment(0x93),Register::segment(0x93),Register::scalar(entry as u64),Register::scalar(2),Register::scalar(0)];
         set_registers(&partition,&names,&values)?;

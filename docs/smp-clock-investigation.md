@@ -310,3 +310,27 @@ interrupt shadow, pending injection, or host scheduling delays. On `3c70ef9`,
 also failed interval coalescing in a 2-vCPU ext4 reopen; its clock agreement,
 watchdog-message and remaining listed checks passed. Further attribution and
 a genuine fix are needed, not a looser threshold.
+
+### Continuous in-service proof and initial TSC setup
+
+The strict interval check now permits coalescences only when the timer vector
+was provably in service across the entire timer-advance interval. A proof
+starts only at a stopped-VP observation with the modeled timer ISR bit set
+and WHP's pending-interruption register clear (injection consumed). Any ISR
+acknowledge/EOI or timer configuration write invalidates the proof. Sampling
+IF, interrupt shadow, or TPR at the end of a WHP run cannot establish their
+state at the earlier expiration, so those cases are not excused: they remain
+unclassified and fail closed, even if guest blocking is plausible. Unclassified
+is **not** a claim that the engine stalled. No unclassified period or active
+PIT coalescence is allowed in this strict interval; the previous four-period
+allowance is superseded. The existing serial-observer timing, TSC correlation,
+and watchdog-disabled caveats still apply. More work is required to observe
+IF/shadow transitions and distinguish proven engine stalls from unknown time.
+
+All vCPUs are now actively written to TSC baseline zero while stopped, before
+any vCPU thread enters guest execution. A readback must match on every VP;
+the native backend also requires initial TSC_ADJUST to read zero or refuses
+the VM. This is initialization and stopped-VP verification, not a measurement
+of simultaneous running-vCPU skew or evidence of migration safety. The real
+WHP/Linux gates must validate it across supported backends; no combined-device
+or Phase 2 certification is claimed by this change.

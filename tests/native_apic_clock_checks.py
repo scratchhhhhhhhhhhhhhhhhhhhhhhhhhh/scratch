@@ -27,7 +27,7 @@ def frequencies(serial, stderr):
             if guest is not None and hz else None}
 
 
-def interval_checks(serial, stderr, max_coalesced=4):
+def interval_checks(serial, stderr):
     """Post-handoff snapshots and bracketed guest clock comparison, fail closed.
 
     Timer snapshots are serial-observer boundaries (include marker emission),
@@ -35,7 +35,7 @@ def interval_checks(serial, stderr, max_coalesced=4):
     independent host clock; a TSC-based Linux clock can make this comparison
     correlated. Preserve the no-watchdog and sub-ms checks independently.
     """
-    result={'post_handoff_timer_window':False, 'interval_coalescing_bounded':False,
+    result={'post_handoff_timer_window':False, 'interval_no_unproven_coalescing':False,
             'monotonic_tsc_interval_agrees':False}
     sample=re.findall(r'NEXUS_CLOCK_INTERVAL ns0=([0-9a-f]{16}) ns1=([0-9a-f]{16}) t0lo=([0-9a-f]{16}) t0hi=([0-9a-f]{16}) t1lo=([0-9a-f]{16}) t1hi=([0-9a-f]{16})(?=\r?$)',serial,re.M)
     hz_match=re.search(r'NATIVE_TSC_OBSERVE phase=created cpu=0 register=tsc .*? hz=(\d+)',stderr)
@@ -53,22 +53,25 @@ def interval_checks(serial, stderr, max_coalesced=4):
                 width0<=5_000_000 and width1<=5_000_000 and low-1_000_000<=elapsed<=high+1_000_000)
     pattern=(r'NATIVE_TIMER_WINDOW stage=(begin|end) host_ns=(\d+) cpus=(\d+) '
              r'pit_periodic=(true|false) pit_periodic_starts=(\d+) pit_coalesced=(\d+) lapic_lvt=0x([0-9a-f]+) lapic_initial=(\d+) '
-             r'lapic_expirations=([0-9]+(?:,[0-9]+)*) lapic_coalesced=([0-9]+(?:,[0-9]+)*)(?=\r?$)')
+             r'lapic_expirations=([0-9]+(?:,[0-9]+)*) lapic_coalesced=([0-9]+(?:,[0-9]+)*) lapic_service=([0-9]+(?:,[0-9]+)*)(?=\r?$)')
     windows=re.findall(pattern,stderr,re.M)
     if len(windows)!=2 or stderr.count('NATIVE_TIMER_WINDOW stage=')!=2 or [x[0] for x in windows]!=['begin','end']:
         return result
     def decode(row):
-        stage,host,cpus,periodic,starts,pit,lvt,initial,exp,coal=row
+        stage,host,cpus,periodic,starts,pit,lvt,initial,exp,coal,service=row
         return (int(host),int(cpus),periodic=='true',int(pit),int(lvt,16),int(initial),
-                [int(x) for x in exp.split(',')],[int(x) for x in coal.split(',')],int(starts))
+                [int(x) for x in exp.split(',')],[int(x) for x in coal.split(',')],int(starts),[int(x) for x in service.split(',')])
     a,b=map(decode,windows)
     if (a[1]!=b[1] or a[1]<1 or a[1]>8 or len(a[6])!=a[1] or len(b[6])!=a[1] or
-        len(a[7])!=a[1] or len(b[7])!=a[1] or not 1_000_000_000<=b[0]-a[0]<=10_000_000_000 or
+        len(a[7])!=a[1] or len(b[7])!=a[1] or len(a[9])!=a[1] or len(b[9])!=a[1] or not 1_000_000_000<=b[0]-a[0]<=10_000_000_000 or
         a[2] or b[2] or a[8]!=b[8] or a[4]&(1<<16) or b[4]&(1<<16) or a[5]==0 or b[5]==0):
         return result
     result['post_handoff_timer_window']=True
     exp=[y-x for x,y in zip(a[6],b[6])];coal=[y-x for x,y in zip(a[7],b[7])]
-    pit=b[3]-a[3]
-    result['interval_coalescing_bounded']=(pit>=0 and all(x>=0 for x in exp+coal) and
-        sum(exp)>0 and all(c<=e for c,e in zip(coal,exp)) and pit+sum(coal)<=max_coalesced)
+    pit=b[3]-a[3];service=[y-x for x,y in zip(a[9],b[9])]
+    # Only continuously proved in-service intervals are excused. All other
+    # coalescences, including sampled IF=0, remain unknown and fail closed.
+    result['interval_no_unproven_coalescing']=(pit==0 and all(x>=0 for x in exp+coal+service) and
+        sum(exp)>0 and all(c<=e and s==c for c,e,s in zip(coal,exp,service)) and
+        all(s<=c for s,c in zip(a[9],a[7])) and all(s<=c for s,c in zip(b[9],b[7])))
     return result

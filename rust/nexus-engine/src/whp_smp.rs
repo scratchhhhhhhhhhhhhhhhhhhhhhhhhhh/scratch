@@ -90,15 +90,30 @@ fn verify_native_tsc()->Result<(),String> {
     }
     Ok(())
 }
-fn verify_initial_tsc(partition:&Partition)->Result<(),String> {
-    let name=0x2000;let mut first=None;
+// All VPs exist and none has executed when this runs. Initialize their WHP
+// virtual TSC registers to a common baseline; verify every read back rather
+// than assuming a successful set synchronized the clocks. This does not prove
+// concurrent running-vCPU skew or host migration safety.
+fn initialize_tsc_baseline(partition:&Partition)->Result<(),String> {
+    let name=0x2000u32;let baseline=Register::scalar(0);
+    for cpu in 0..partition.2 {
+        unsafe {check(WHvSetVirtualProcessorRegisters(partition.0,cpu,&name,1,&baseline),"Initialize TSC baseline")?;}
+    }
     for cpu in 0..partition.2 {
         let mut value=Register::scalar(0);
-        unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,cpu,&name,1,&mut value),"Initial TSC baseline")?;}
+        unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,cpu,&name,1,&mut value),"Verify initial TSC baseline")?;}
         let value=u64::from_le_bytes(value.0[..8].try_into().unwrap());
-        if let Some(expected)=first {if value!=expected {return Err(format!("Unequal stopped WHP TSC baselines CPU{cpu}: {value} != {expected}; refusing unsafe alignment"));}}
-        else {first=Some(value);}
+        if value!=0 {return Err(format!("WHP initial TSC synchronization failed CPU{cpu}: {value} != 0"));}
+        // Native IA32_TSC_ADJUST is architecturally visible. Do not silently
+        // start with a nonzero adjustment introduced by host initialization.
+        if !partition.4 {
+            let adjust_name=0x2096u32;let mut adjust=Register::scalar(0);
+            unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,cpu,&adjust_name,1,&mut adjust),"Verify initial native TSC_ADJUST")?;}
+            let adjust=u64::from_le_bytes(adjust.0[..8].try_into().unwrap());
+            if adjust!=0 {return Err(format!("Nonzero initial native TSC_ADJUST CPU{cpu}: {adjust}"));}
+        }
     }
+    eprintln!("NATIVE_TSC_BASELINE_INITIALIZED cpus={} tsc=0 backend={}",partition.2,if partition.4 {"software"} else {"native"});
     Ok(())
 }
 // Included inside whp::windows. Experimental two-vCPU startup frontend.
@@ -337,8 +352,18 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
             platform.route_ioapic(io,cpus,pit,disk.as_ref().is_some_and(|d|d.device.irq_asserted()))?;io.service(cpus)?;
         }
         let local=&mut fabric[index as usize];
+        // An ISR bit alone is not enough: we set it when WHP accepts an
+        // injection, possibly before the guest actually receives it. A clear
+        // pending-interruption register proves acceptance only at this stopped
+        // VP observation; LocalApic additionally requires uninterrupted ISR
+        // and timer state over the whole subsequent timer-advance interval.
+        let delivered=if local.timer_in_service() {
+            let name=0x80000000;let mut value=Register::scalar(0);
+            let hr=unsafe {WHvGetVirtualProcessorRegisters(ctx.partition,index,&name,1,&mut value)};
+            hr>=0&&u64::from_le_bytes(value.0[..8].try_into().unwrap())&1==0
+        } else {false};
         let now=std::time::Instant::now();
-        local.advance_ns(now.duration_since(ctx.timer_clock).as_nanos().min(u128::from(u64::MAX)) as u64)?;ctx.timer_clock=now;
+        local.advance_ns_with_service_proof(now.duration_since(ctx.timer_clock).as_nanos().min(u128::from(u64::MAX)) as u64,delivered)?;ctx.timer_clock=now;
         let mut want_window=0u64;
         if let Some(vector)=local.pending() {
             let names=[0x11,0x80000001,0x80000000,0x80000002];let mut values=[Register::scalar(0);4];
@@ -789,7 +814,7 @@ fn smp_cycle()->Result<u64,String> {
         unsafe {check(WHvCreateVirtualProcessor(partition.0,index,0),"WHP create SMP vCPU")?;}
         processors.push(Processor(&partition,index));
     }
-    verify_initial_tsc(&partition)?;
+    initialize_tsc_baseline(&partition)?;
     let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
     let tables=crate::firmware::mp_tables(2)?;
     f.ram[crate::firmware::MP_BASE..crate::firmware::MP_BASE+tables.len()].copy_from_slice(&tables);
@@ -1122,7 +1147,8 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
                 timer_window_observed[i]=true;
                 let expirations=state.cpus.iter().map(|cpu|cpu.timer_diagnostics().0.to_string()).collect::<Vec<_>>().join(",");
                 let coalesced=state.cpus.iter().map(|cpu|cpu.timer_diagnostics().1.to_string()).collect::<Vec<_>>().join(",");
-                eprintln!("NATIVE_TIMER_WINDOW stage={stage} host_ns={} cpus={} pit_periodic={} pit_periodic_starts={} pit_coalesced={} lapic_lvt=0x{:x} lapic_initial={} lapic_expirations={expirations} lapic_coalesced={coalesced}",
+                let service=state.cpus.iter().map(|cpu|cpu.timer_service_coalesced().to_string()).collect::<Vec<_>>().join(",");
+                eprintln!("NATIVE_TIMER_WINDOW stage={stage} host_ns={} cpus={} pit_periodic={} pit_periodic_starts={} pit_coalesced={} lapic_lvt=0x{:x} lapic_initial={} lapic_expirations={expirations} lapic_coalesced={coalesced} lapic_service={service}",
                     state.epoch.elapsed().as_nanos(),state.cpus.len(),state.platform.pit0.is_periodic(),state.platform.pit0.periodic_starts,state.pit.coalesced_active,state[state.cpus.len()-1].read(0x320)?,state[state.cpus.len()-1].read(0x380)?);
                 let batch=state.cpus.iter().map(|cpu|cpu.timer_coalescing_causes().0.to_string()).collect::<Vec<_>>().join(",");
                 let pending=state.cpus.iter().map(|cpu|cpu.timer_coalescing_causes().1.to_string()).collect::<Vec<_>>().join(",");
