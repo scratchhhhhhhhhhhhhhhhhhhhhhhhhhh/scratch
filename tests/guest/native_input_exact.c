@@ -13,6 +13,7 @@
 #include <linux/input.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <termios.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -30,6 +31,21 @@ static const struct expected_event expected[] = {
     {EV_KEY, KEY_A, 0}, {EV_KEY, BTN_LEFT, 0}, {EV_SYN, SYN_REPORT, 0},
 };
 
+/* fflush only moves libc data to the TTY queue. PID 1 must also wait for
+ * serial transmission before returning failure and triggering a kernel panic. */
+static void flush_failure(void)
+{
+    fflush(stdout);
+    if (isatty(STDOUT_FILENO)) {
+        int result;
+        do { result = tcdrain(STDOUT_FILENO); } while (result < 0 && errno == EINTR);
+        if (result < 0) {
+            fprintf(stdout, "NEXUS_LIVE_INPUT_DRAIN_ERROR errno=%d\n", errno);
+            fflush(stdout);
+        }
+    }
+}
+
 static int read_record(int fd, struct input_event *event)
 {
     ssize_t count;
@@ -37,7 +53,7 @@ static int read_record(int fd, struct input_event *event)
     if (count != (ssize_t)sizeof(*event)) {
         fprintf(stdout, "NEXUS_LIVE_INPUT_READ_ERROR expected=%zu got=%zd errno=%d\n",
                 sizeof(*event), count, count < 0 ? errno : 0);
-        fflush(stdout);
+        flush_failure();
         return -1;
     }
     return 0;
@@ -91,7 +107,7 @@ int main(int argc, char **argv)
             fprintf(stdout, "NEXUS_LIVE_INPUT_MISMATCH event %zu: got (%u,%u,%d), expected (%u,%u,%d)\n", i,
                     event.type, event.code, event.value,
                     expected[i].type, expected[i].code, expected[i].value);
-            fflush(stdout);
+            flush_failure();
             close(fd);
             return 1;
         }
@@ -112,7 +128,7 @@ int main(int argc, char **argv)
         } else {
             fprintf(stdout, "NEXUS_LIVE_INPUT_POLL_FLAGS revents=0x%x\n", pfd.revents);
         }
-        fflush(stdout);
+        flush_failure();
         close(fd);
         return 1;
     }
