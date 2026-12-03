@@ -1,6 +1,6 @@
 //! Early bring-up platform; not a complete PC chipset. Host ports never exposed.
 use crate::{ata::AtaPio,io::IoExit,i8042::I8042,pit::Pit2,pit0::Pit0,pic::PicPair,rtc::Rtc,uart::EarlyUart};
-/// Bounded catch-up of elapsed PIT periods for an active, fixed-edge GSI2
+/// Bounded catch-up of elapsed PIT periods for an active, fixed/lowest-priority edge GSI2
 /// route. This is a virtual timer delivery policy (real IRR bits coalesce),
 /// not a claim about physical 8254 hardware. Masking, reprogramming and route
 /// changes discard debt so stale interrupts are not injected into a new route.

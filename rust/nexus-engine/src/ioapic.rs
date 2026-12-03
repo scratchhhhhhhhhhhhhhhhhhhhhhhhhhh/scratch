@@ -9,17 +9,29 @@ impl IoApic {
     /// Number of selected destination IRRs already set at edge delivery. This
     /// is separate from PIT poll coalescing and counts destinations, not IRQs.
     pub fn edge_collisions(&self,pin:usize)->Result<u64,String> {self.edge_collisions.get(pin).copied().ok_or_else(||"Invalid IOAPIC input".into())}
-    /// An unmasked, physical fixed-edge route to exactly one LAPIC. `ready`
-    /// means neither the IOAPIC nor the target's IRR already holds its vector.
-    /// Used only by the elapsed-PIT catch-up policy, not ordinary edge sources.
+    /// An unmasked, active-high fixed/lowest-priority edge route. Resolve
+    /// destinations exactly as service() does, and do not send another pulse
+    /// until every selected IRR bit is clear. A disabled target is not yet a
+    /// clock receiver and must not accumulate catch-up debt.
     pub fn pit_edge_route(&self,cpus:&[LocalApic])->Option<(u64,bool)> {
         let e=self.entries[2];
-        if e&((1<<16)|(1<<15)|(1<<13)|(1<<11)|0x700)!=0 || (e as u8)<16 {return None;}
-        let dest=(e>>56) as u8;
-        let mut selected=cpus.iter().filter(|cpu|cpu.read(0x20)==Ok(u32::from(dest)<<24));
-        let cpu=selected.next()?;if selected.next().is_some() {return None;}
-        Some((e,!self.edges[2]&&!cpu.edge_pending(e as u8)))
+        if e&((1<<16)|(1<<15)|(1<<13))!=0 || (e as u8)<16 || (e&0x700)>0x100 {return None;}
+        let dest=(e>>56) as u8;let logical=e&(1<<11)!=0;
+        let mut selected=Vec::new();
+        for (index,cpu) in cpus.iter().enumerate() {
+            let identity=if logical {((cpu.read(0xd0).ok()?>>24) as u8)&dest!=0}
+                         else {((cpu.read(0x20).ok()?>>24) as u8)==dest};
+            if identity {selected.push(index);}
+        }
+        if selected.is_empty() {return None;}
+        if e&0x700==0x100 {
+            let best=*selected.iter().min_by_key(|&&index|cpus[index].read(0xa0).unwrap_or(u32::MAX))?;
+            selected.clear();selected.push(best);
+        }
+        if selected.iter().any(|&index|cpus[index].read(0xf0).unwrap_or(0)&0x100==0) {return None;}
+        Some((e,!self.edges[2]&&selected.iter().all(|&index|!cpus[index].edge_pending(e as u8))))
     }
+    pub fn redirection_entry(&self,pin:usize)->Option<u64> {self.entries.get(pin).copied()}
     pub fn read(&self,offset:u32)->Result<u32,String> {
         match offset {0=>Ok(u32::from(self.select)),0x10=>match self.select {
             0=>Ok(u32::from(self.id)<<24),1=>Ok(0x00170011),2=>Ok(u32::from(self.id)<<24),
@@ -97,6 +109,15 @@ mod tests {
     use super::*;
     fn reg(io:&mut IoApic,r:u8,v:u32) {io.write(0,u32::from(r)).unwrap();io.write(0x10,v).unwrap();}
     fn cpus()->Vec<LocalApic> {(0..2).map(|i|{let mut c=LocalApic::new(i);c.write(0xf0,0x1ff).unwrap();c}).collect()}
+    #[test] fn pit_route_tracks_logical_lowest_priority_destination() {
+        let mut io=IoApic::new();let mut c=cpus();
+        c[0].write(0xd0,1<<24).unwrap();c[1].write(0xd0,2<<24).unwrap();c[0].write(0x80,0x50).unwrap();
+        reg(&mut io,0x15,3<<24);reg(&mut io,0x14,0x941);
+        assert!(io.pit_edge_route(&c).unwrap().1);
+        io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();
+        assert_eq!(c[1].pending(),Some(0x41));assert!(!io.pit_edge_route(&c).unwrap().1);
+        c[1].acknowledge(0x41).unwrap();assert!(io.pit_edge_route(&c).unwrap().1);
+    }
     #[test] fn edge_collision_counts_pending_irr_not_in_service() {
         let mut io=IoApic::new();let mut c=cpus();reg(&mut io,0x14,0x41);
         for _ in 0..2 {io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();}

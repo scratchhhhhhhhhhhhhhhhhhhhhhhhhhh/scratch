@@ -932,9 +932,9 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
              ("ready",b"NEXUS_USERSPACE_READY".as_slice())].iter().enumerate() {
             if !clock_observed[i]&&state.platform.uart.output.windows(marker.len()).any(|window|window==*marker) {
                 clock_observed[i]=true;
-                eprintln!("NATIVE_PIT_SNAPSHOT stage={stage} host_ns={} generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} backlog={} replayed={}",
+                eprintln!("NATIVE_PIT_SNAPSHOT stage={stage} host_ns={} generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} backlog={} replayed={} route=0x{:x}",
                     state.epoch.elapsed().as_nanos(),state.platform.pit0.edges,state.platform.pit0.coalesced,
-                    state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.pending,state.pit.replayed);
+                    state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.pending,state.pit.replayed,state.io.redirection_entry(2).unwrap_or(0));
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}
