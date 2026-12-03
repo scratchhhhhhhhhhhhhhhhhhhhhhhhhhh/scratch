@@ -5,9 +5,12 @@ import io
 import math
 import zipfile
 from PIL import Image, ImageDraw, ImageFont
+from brand_profile import DEFAULT, load, validate
 
 
-def build(output):
+def build(output, profile=None):
+    profile = validate(profile if profile is not None else DEFAULT)
+    boot = profile['boot']
     output = Path(output)
     if output.exists():
         raise FileExistsError(output)
@@ -15,11 +18,14 @@ def build(output):
     with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_STORED) as archive:
         archive.writestr('desc.txt', '960 540 12\np 0 0 part0\n')
         for frame in range(24):
-            image = Image.new('RGB', (960, 540), '#0b0d17')
+            image = Image.new('RGB', (960, 540), boot['background'])
             draw = ImageDraw.Draw(image)
-            draw.rounded_rectangle((432, 152, 528, 248), 22, fill='#162844', outline='#63b7ff', width=3)
-            draw.line([(459, 225), (459, 175), (501, 225), (501, 175)], fill='#e0efff', width=8)
-            draw.text((480, 295), 'NEXUS', font=font, fill='#e0efff', anchor='mm')
+            draw.rounded_rectangle((432, 152, 528, 248), 22, fill=boot['badge_fill'], outline=boot['accent'], width=3)
+            if profile is DEFAULT:
+                draw.line([(459, 225), (459, 175), (501, 225), (501, 175)], fill=boot['foreground'], width=8)
+            else:
+                draw.text((480, 200), boot['badge_letter'], font=font, fill=boot['foreground'], anchor='mm')
+            draw.text((480, 295), profile['os_label'], font=font, fill=boot['foreground'], anchor='mm')
             for dot in range(3):
                 strength = int(100 + 130 * (1 + math.sin(frame * math.pi / 12 - dot)) / 2)
                 x = 456 + dot * 24
@@ -31,4 +37,6 @@ def build(output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('output')
-    build(parser.parse_args().output)
+    parser.add_argument('--profile', help='opt-in visual-only JSON profile')
+    args = parser.parse_args()
+    build(args.output, load(args.profile) if args.profile else None)
