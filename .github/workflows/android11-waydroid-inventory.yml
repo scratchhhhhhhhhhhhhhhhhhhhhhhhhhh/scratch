@@ -1,0 +1,70 @@
+name: Android 11 Waydroid experimental inventory
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install offline inspection tools
+        run: sudo apt-get update && sudo apt-get install -y e2fsprogs android-sdk-libsparse-utils
+      - name: Unit checks for diagnostic disk assembly
+        run: python3 -m unittest discover -s tests -p test_phase3_disk.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-apic-linux-kernel
+          path: phase3-kernel
+          run-id: 47137942807
+          github-token: ${{ github.token }}
+      - name: Verify test kernel and record config
+        run: |
+          cd phase3-kernel
+          sha256sum -c SHA256SUMS.txt
+          cp kernel.config ../phase3-kernel-config.txt
+          grep -E '^CONFIG_(ANDROID_BINDER|ASHMEM|DRM_VIRTIO_GPU|VIRTIO_INPUT|DEVTMPFS|TMPFS|EXT4_FS|BLK_DEV_INITRD|MSDOS_PARTITION|SECURITY_SELINUX)' kernel.config || true
+      - name: Download matching upstream 2023-09-02 Waydroid x86_64 system and vendor
+        run: |
+          mkdir -p phase3-source phase3-evidence
+          curl --fail --location --retry 2 --max-time 900 --max-filesize 2000000000 'https://downloads.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' -o phase3-source/system.zip
+          curl --fail --location --retry 2 --max-time 900 --max-filesize 2000000000 'https://downloads.sourceforge.net/project/waydroid/images/vendor/waydroid_x86_64/lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip' -o phase3-source/vendor.zip
+      - name: Inspect without executing guest code
+        run: |
+          python3 guest-os/tools/inspect_waydroid.py phase3-source/system.zip phase3-source/vendor.zip phase3-images
+          cp phase3-images/*.json phase3-images/inspection-complete phase3-evidence/
+          cp phase3-kernel-config.txt phase3-evidence/
+          for path in phase3-images/system.{raw,img} phase3-images/vendor.{raw,img}; do
+            [ ! -e "$path" ] || e2fsck -fn "$path" > "phase3-evidence/$(basename "$path").fsck.txt" 2>&1 || true
+          done
+      - name: Assemble isolated MBR data scaffold and verify sparse format
+        run: |
+          set -o pipefail
+          truncate -s 1G phase3-data.raw
+          mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file phase3-data.raw
+          system=phase3-images/system.img; [ ! -f phase3-images/system.raw ] || system=phase3-images/system.raw
+          vendor=phase3-images/vendor.img; [ ! -f phase3-images/vendor.raw ] || vendor=phase3-images/vendor.raw
+          python3 guest-os/tools/assemble_disk.py --system "$system" --vendor "$vendor" --data phase3-data.raw --output phase3-disk.raw --manifest phase3-evidence/disk-layout.json
+          cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
+          rust/nexus-engine/target/release/nexus-engine import-raw phase3-disk.raw phase3-guest.zlag
+          rust/nexus-engine/target/release/nexus-engine verify phase3-guest.zlag | tee phase3-evidence/zlag-verify.txt
+          sha256sum phase3-guest.zlag > phase3-evidence/zlag-sha256.txt
+          printf '%s\n' 'EXPERIMENTAL NONBOOTABLE IMAGE: no VM initramfs, mount rules, direct DRM composer, branding or licence clearance; never distribute as release.' > phase3-evidence/NOT-BOOTABLE.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: waydroid-android11-inventory
+          path: |
+            phase3-evidence/
+            phase3-kernel-config.txt
+            phase3-images/*.json
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: experimental-android11-unbootable-disk
+          path: phase3-guest.zlag
+          retention-days: 1
