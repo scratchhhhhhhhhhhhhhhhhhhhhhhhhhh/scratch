@@ -1,0 +1,98 @@
+# Android 11 native guest: in-progress bring-up
+
+## Candidate and evidence status
+
+The **provisional experimental candidate** is the matching Waydroid LineageOS
+18.1 Vanilla x86_64 system and Mainline vendor pair dated 2023-09-02. This is a
+container userspace pair, not a complete VM image. It was chosen for comparative
+Android 11 userspace inspection, **not** because its native-engine compatibility
+has been established. Specifically, the upstream [18.1 device definition](https://github.com/waydroid/android_device_waydroid_waydroid/blob/lineage-18.1/device.mk)
+selects `hwcomposer.waydroid` and Mesa/SwiftShader components in its current
+branch; that does not prove this particular 2023 binary contains a direct DRM
+composer, nor that it can present to our virtio-gpu. Wayland-specific container
+integration likely needs replacement/adaptation. The engine's virtio-gpu is a
+**2D subset**, not virgl or guest 3D. Never imply Mesa/virgl acceleration from
+successful 2D Linux DRM tests.
+
+Source files: `lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip` and
+`lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip` from Waydroid's
+SourceForge distribution. The sandbox cannot fetch SourceForge directly;
+GitHub CI is used for the isolated download. No publisher checksum/signature has
+been verified yet, no redistribution rights determined, and no guest code is
+executed during inspection. The inventory records SHA-256 fingerprints, which
+are **not publisher authentication**. `VANILLA` does not establish complete
+licence compliance or absence of all proprietary components.
+
+## Disk layout (implemented assembler; candidate build still pending)
+
+`guest-os/tools/assemble_disk.py` writes a fresh sparse raw MBR disk:
+
+| Guest node, when an MBR-capable Linux kernel enumerates it | Contents |
+|---|---|
+| `/dev/vda1` | Unmodified upstream raw ext4 `system.img`, copied byte-for-byte |
+| `/dev/vda2` | Unmodified upstream raw ext4 `vendor.img`, copied byte-for-byte |
+| `/dev/vda3` | New, empty 1 GiB ext4 `NEXUS_DATA` scaffold |
+
+Partitions are type `0x83`, 512-byte sectors, 1 MiB aligned; exact offsets,
+sizes, input hashes and raw-disk SHA are emitted into the manifest. ZLAG v1
+import and verification are wired into the CI inventory job. This does **not**
+make the output bootable: there is no bootloader, Android first-stage ramdisk,
+fstab, mount/SELinux policy, hardware composer adaptation or functioning
+launcher integration. Kernel and initramfs are external to ZLAG in the direct
+Linux loader. A new per-boot COW overlay will be mandatory once a boot fixture
+exists. Do not use the diagnostic image as a distributable or overwrite a user
+base. The assembler has local positive and negative tests using synthetic images;
+those are not a real Android disk test.
+
+## Measured roadblocks
+
+- [Inventory run 47154986761](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47154986761)
+  reached and checksum-verified the Linux 6.6 APIC test-kernel artifact, but its
+  bulk SourceForge download failed with curl exit **28** (timeout). It never
+  reached candidate inspection or disk assembly. The [network probe 47157005052](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47157005052)
+  showed a successful 65,536-byte ranged GET from the Phoenix mirror; a different
+  mirror failed DNS. A newer inventory uses bounded checked ranges, and its run
+  status must be inspected before claiming any images were assembled.
+- The test kernel enables virtio-mmio GPU/input/block, binder, ashmem and MBR
+  partitions, but it was built for small Linux diagnostic fixtures. Its presence
+  alone does not validate Android kernel feature, SELinux, cgroup, mount,
+  properties or Android userspace requirements.
+- `rust/nexus-engine/src/main.rs` rejects `--apic-probe` with
+  `probe-android-*`: `--apic-probe supports Linux diagnostics only, not Android/APK`.
+  The Phase 2 combined APIC player cannot yet be substituted into the Android
+  probe by flipping that flag. Removing the guard without integrating the
+  Android stop conditions, private bridge and memory/presentation synchronization
+  would not prove correctness.
+- The older, **different Bliss Android 11** observation
+  [45865579002](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/45865579002)
+  reached Android second-stage init at 15,456 ms, but exited with
+  `Kernel exit budget exceeded; last reason=0x2, RIP=0xffffffff81d33b77, IO=0x3fd`
+  at 69,171 ms, with `android_home_ready_ms: null`. Its logs include missing
+  cpuset/stune task profiles. This is historical diagnostic evidence from a
+  different source/engine commit, **not a boot log for Waydroid or the current
+  certified Phase 2 engine**, and it does not identify the cause of all hangs.
+
+## Branding staging and remaining gate
+
+`guest-os/branding/stage.py` and its README create a separate overlay with the
+requested Android 11 identity properties and opt-in animation. It checks the
+source-reported API level, validates property limits and preserves the upstream
+source tree. It **has not been applied to a candidate**. Original notices are
+not replaced, but the tool does not establish a complete combined AOSP,
+LineageOS, Linux, Mesa and third-party notice. Wallpaper and launcher resources,
+image insertion, SELinux xattrs and effective properties require candidate-specific
+work and verification. [Brand profile CI 47157004707](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47157004707)
+passed host-side staging/profile tests only.
+
+The existing `tests/native_android_home_checkpoint.py` targets an older Bliss
+layout and uses a nonuniform screenshot; it does not prove that Win32 input
+changes Android UI or that a capture depicts the launcher. Do not reuse its
+success as this mission's acceptance. A future actual fixture must capture,
+from the same cold boot and isolated overlay: ordered init/binder/HAL stages;
+actual Android 11 `getprop` branding; SurfaceFlinger/composer and virtio-gpu
+scanout evidence; a verified resumed launcher correlated to its captured pixels;
+Win32 keyboard/mouse events reaching Android EventHub and causing an observable
+UI state change; no definitive crash/ANR/hang; unchanged base hash; and host
+monotonic cold-start-to-usable-Home time **strictly below 100,000 ms**. Until
+there is an evidence producer and these checks pass, no Android Home,
+performance, visual branding or distributable image is claimed.
