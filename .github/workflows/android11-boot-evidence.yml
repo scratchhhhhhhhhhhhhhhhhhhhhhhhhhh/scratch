@@ -17,6 +17,7 @@ jobs:
   inspect:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: android11-vm-apic-evidence
@@ -40,3 +41,12 @@ jobs:
           for category,pattern in terms.items():
             lines=[line for line in log.splitlines() if re.search(pattern,line)]
             print('::notice::ANDROID_VM_'+category.upper()+'='+escape('\n'.join(lines[-18:])[-5000:]),flush=True)
+      - name: Extract bounded crash contexts from captured serial
+        run: |
+          python3 -m unittest discover -s tests -p test_phase3_crash_analysis.py
+          python3 guest-os/tools/analyze_android_crashes.py evidence/waydroid-handoff.log crash-context.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-crash-context
+          path: crash-context.json
+          retention-days: 14
