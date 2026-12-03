@@ -252,29 +252,22 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
-        # Hybrid row copy: (1) lock addl $0 forces write-allocation of the first
-        # cache line — a locked op MUST complete and cannot be dropped on this
-        # AMD EPYC WHP vCPU. (2) Regular movq stores for the first 64 bytes (8
-        # words) hit the now-allocated cache line and succeed. (3) rep movsb for
-        # the remaining 3136 bytes — its NT stores work because the first cache
-        # line is already allocated, so no write-allocate drop occurs.
-        # The lock xaddq variant was tried and rejected: as a read-modify-write
-        # it corrupted the vCPU store state across many rows (CI 674: 584/600
-        # rows entirely zero). lock addl $0 does not modify data, so even if
-        # the RMW path is flaky, the data stays correct.
+        # Full-row rep movsb after lock addl $0 write-allocation.
+        # (1) lock addl $0 forces write-allocation of the first cache line —
+        # a locked op MUST complete and cannot be dropped on this AMD EPYC
+        # WHP vCPU. (2) rep movsb with ecx=0xc80 (3200 bytes = full row)
+        # copies the ENTIRE row using non-temporal stores. NT stores to the
+        # first cache line work because lock addl $0 has already allocated
+        # it — the same reason the remaining 3136 bytes always worked.
+        # This eliminates the movq store loop entirely: the movq stores were
+        # the source of the race (first few movq stores dropped while the
+        # cache line was being allocated, leaving the head zero even after
+        # the handshake magic was present — CI 676).
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xf0\x83\x07\x00')  # lock addl $0, [rdi] (force write-allocate, cannot be dropped)
-        emit(b'\x41\xb8\x08\x00\x00\x00')  # mov r8d, 8 (8 words = 64 bytes = 1 cache line)
-        label('regpre')
-        emit(b'\x4c\x8b\x0e')  # movq r9, [rsi] (load word from source)
-        emit(b'\x4c\x89\x0f')  # movq [rdi], r9 (regular store to already-allocated line)
-        emit(b'\x48\x83\xc6\x08')  # add rsi, 8 (advance source)
-        emit(b'\x48\x83\xc7\x08')  # add rdi, 8 (advance dest)
-        emit(b'\x41\xff\xc8')  # dec r8d
-        branch(b'\x0f\x85', 'regpre')  # jne regpre
-        emit(b'\xb9\x40\x0c\x00\x00')  # mov ecx, 0xc40 (3136 bytes remaining)
-        emit(b'\xf3\xa4')  # rep movsb (copy remaining 3136 bytes)
+        emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes = full row)
+        emit(b'\xf3\xa4')  # rep movsb (copy entire row, NT stores to pre-allocated line)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx

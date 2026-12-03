@@ -117,10 +117,9 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'/dev/fb0\0',blob)
         self.assertIn(b'\xbe\x00\x46\x00\x00',blob)  # FBIOGET_VSCREENINFO
         self.assertIn(b'\x41\xbd\x58\x02\x00\x00',blob)  # 600 rows
-        self.assertIn(b'\xb9\x40\x0c\x00\x00',blob)  # mov ecx, 0xc40 (3136 bytes, rep movsb after locked pre-store)
+        self.assertIn(b'\xb9\x80\x0c\x00\x00',blob)  # mov ecx, 0xc80 (3200 bytes = full row, rep movsb after lock addl)
         self.assertIn(b'\xf0\x83\x07\x00',blob)  # lock addl $0,[rdi] (force write-allocate, cannot be dropped)
-        self.assertIn(b'\x4c\x89\x0f',blob)  # movq [rdi],r9 (regular store to pre-allocated cache line)
-        self.assertIn(b'\xf3\xa4',blob)  # rep movsb (bulk row copy after first cache line)
+        self.assertIn(b'\xf3\xa4',blob)  # rep movsb (full-row copy, NT stores to pre-allocated line)
         self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',blob)
         self.assertIn(b'\x49\x89\xc6',blob)  # mov r14, rax (mmap surface base)
         self.assertIn(b'\x48\x8b\x07',blob)  # mov rax,[rdi] (read-back loop forces write-back)
