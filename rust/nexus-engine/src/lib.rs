@@ -12,6 +12,7 @@ pub mod virtio_audio;
 pub mod virtio_audio_mmio;
 pub mod virtio_mmio;
 pub mod virtio_gpu;
+pub mod virtio_gpu_2d;
 pub mod virtio_gpu_mmio;
 pub mod virtio_input;
 pub mod virtio_input_mmio;
