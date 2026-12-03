@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import zipfile
 
@@ -26,6 +27,11 @@ def extract(archive, name, output):
             shutil.copyfileobj(source,target,1024*1024)
     with output.open('rb') as f: magic=f.read(4)
     if magic==b'\x3a\xff\x26\xed':
+        with output.open('rb') as f: header=f.read(28)
+        if len(header)!=28: raise ValueError('Truncated sparse header')
+        _,major,_,file_header,chunk_header,block_size,total_blocks,_,_=struct.unpack('<IHHHHIIII',header)
+        if major!=1 or file_header<28 or chunk_header<12 or not block_size or block_size*total_blocks>LIMIT:
+            raise ValueError('Invalid or oversized sparse image')
         raw=output.with_suffix('.raw')
         subprocess.run(['simg2img',str(output),str(raw)],check=True,timeout=600)
         return raw

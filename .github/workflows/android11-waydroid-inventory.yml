@@ -35,15 +35,17 @@ jobs:
       - name: Download matching upstream 2023-09-02 Waydroid x86_64 system and vendor
         run: |
           mkdir -p phase3-source phase3-evidence
-          curl --fail --location --retry 2 --max-time 900 --max-filesize 2000000000 'https://downloads.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' -o phase3-source/system.zip
-          curl --fail --location --retry 2 --max-time 900 --max-filesize 2000000000 'https://downloads.sourceforge.net/project/waydroid/images/vendor/waydroid_x86_64/lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip' -o phase3-source/vendor.zip
+          curl --fail --location --retry 1 --connect-timeout 20 --speed-limit 4096 --speed-time 60 --max-time 600 --max-filesize 2000000000 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' -o phase3-source/system.zip
+          curl --fail --location --retry 1 --connect-timeout 20 --speed-limit 4096 --speed-time 60 --max-time 600 --max-filesize 2000000000 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/vendor/waydroid_x86_64/lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip' -o phase3-source/vendor.zip
       - name: Inspect without executing guest code
         run: |
           python3 guest-os/tools/inspect_waydroid.py phase3-source/system.zip phase3-source/vendor.zip phase3-images
           cp phase3-images/*.json phase3-images/inspection-complete phase3-evidence/
           cp phase3-kernel-config.txt phase3-evidence/
-          for path in phase3-images/system.{raw,img} phase3-images/vendor.{raw,img}; do
-            [ ! -e "$path" ] || e2fsck -fn "$path" > "phase3-evidence/$(basename "$path").fsck.txt" 2>&1 || true
+          system=phase3-images/system.img; [ ! -f phase3-images/system.raw ] || system=phase3-images/system.raw
+          vendor=phase3-images/vendor.img; [ ! -f phase3-images/vendor.raw ] || vendor=phase3-images/vendor.raw
+          for path in "$system" "$vendor"; do
+            e2fsck -fn "$path" > "phase3-evidence/$(basename "$path").fsck.txt" 2>&1 || { cat "phase3-evidence/$(basename "$path").fsck.txt"; exit 1; }
           done
       - name: Assemble isolated MBR data scaffold and verify sparse format
         run: |
