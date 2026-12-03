@@ -59,8 +59,10 @@ with tempfile.TemporaryDirectory() as folder:
             run('cpu-smoke'); run('io-smoke'); run('cancel-smoke'); run('transition-smoke'); run('protection-smoke')
             priority=run('smp-smoke')
             assert 'NATIVE_CR8_TPR_OK masked_irr=1 premature_delivery=0 delivered_after_lower=1 tpr_read=47 cr8_read=5' in priority.stdout,priority.stdout
-            for line in priority.stderr.splitlines():
-                if line.startswith(('NATIVE_TSC_CONTROL_PROBE ','NATIVE_TSC_RATE_PROBE ','NATIVE_TSC_BACKEND ','NATIVE_INTERRUPT_WINDOW_PROBE ','NATIVE_CPUID_PROBE ','NATIVE_HV_LEAF_PROBE ')):print('::notice::'+line,flush=True)
+            probes=[line for line in priority.stderr.splitlines() if line.startswith((
+                'NATIVE_TSC_CONTROL_PROBE ','NATIVE_TSC_RATE_PROBE ','NATIVE_TSC_BACKEND ',
+                'NATIVE_INTERRUPT_WINDOW_PROBE ','NATIVE_CPUID_PROBE ','NATIVE_HV_LEAF_PROBE '))]
+            print('::notice::NATIVE_CLOCK_PROBES='+'%0A'.join(probes).replace('%','%25').replace('%250A','%0A'),flush=True)
             assert priority.stderr.count('NATIVE_TSC_CONTROL_PROBE ')==5,priority.stderr
             assert 'NATIVE_HV_LEAF_PROBE ' in priority.stderr,priority.stderr
             assert priority.stderr.count('NATIVE_CPUID_PROBE ')==1 and all(f'{leaf}:' in priority.stderr for leaf in ('00000001','00000015','40000000','40000010','80000007')),priority.stderr
