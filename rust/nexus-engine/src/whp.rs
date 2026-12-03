@@ -502,7 +502,7 @@ mod windows {
         // they still terminate via this global deadline and the bridge's completion exit.
         let limit=if goal==RunGoal::AndroidHome {460000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::AndroidObserve|RunGoal::NativeBridge) {180000} else {30000};
         let elapsed_ms=||start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-        let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);
+        let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);let mut input_irq_high=false;
         timer_pump(partition,|| {
             let (result,timed_out)=bounded(partition,limit,|| {
                 loop {
@@ -570,7 +570,11 @@ mod windows {
                     // Injecting events before the vCPU runs lets the kernel process
                     // them and queue them for the next read() syscall.
                     if let Some(input_dev)=input.as_mut() {input_dev.service()?;}
-                    if let Some(input)=input.as_ref() {platform.pic.set_irq9(input.context.device.irq_asserted());}
+                    if let Some(input)=input.as_ref() {
+                        let high=input.context.device.irq_asserted();
+                        if high!=input_irq_high {eprintln!("NEXUS_INPUT_IRQ high={}",u8::from(high));input_irq_high=high;}
+                        platform.pic.set_irq9(high);
+                    }
                     if halted {
                         std::thread::sleep(std::time::Duration::from_millis(1));
                         continue;

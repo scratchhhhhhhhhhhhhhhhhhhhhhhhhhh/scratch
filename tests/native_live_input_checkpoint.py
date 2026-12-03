@@ -77,11 +77,25 @@ def main():
                 time.sleep(0.02)
             else:
                 raise TimeoutError('player or guest evdev open not reached')
-            # A quiet period after guest open: the guest blocks in read and no
-            # event should be generated without a window message.
+            # Reset the pointer origin through the real focus-loss handler.
+            # The desktop may already have delivered WM_MOUSEMOVE before the
+            # guest opened, so a fixed test coordinate is not an origin yet.
+            user.SendMessageW(hwnd, 0x0008, 0, 0)
+            report['messages'].append({'name': 'initial focus reset', 'message': 0x0008, 'wparam': 0, 'lparam': 0})
+            save()
+            # A quiet period after guest open: no new device IRQ assertion or
+            # guest event should occur without another window message.
+            irq_log = err.read_text(errors='replace')
+            transitions = re.findall(r'NEXUS_INPUT_IRQ high=(\d)', irq_log)
+            if transitions and transitions[-1] == '1':
+                raise AssertionError('input IRQ already asserted at start of idle interval')
+            irq_before = irq_log.count('NEXUS_INPUT_IRQ high=1')
             time.sleep(0.4)
+            if err.read_text(errors='replace').count('NEXUS_INPUT_IRQ high=1') != irq_before:
+                raise AssertionError('input IRQ asserted during idle interval')
             if 'NEXUS_LIVE_INPUT_EVENT' in serial():
                 raise AssertionError('unsolicited guest event before window input')
+            report['idle_irq_assertions'] = 0
             def send(name, msg, wparam, lparam):
                 report['messages'].append({'name': name, 'message': msg, 'wparam': wparam, 'lparam': lparam})
                 save()

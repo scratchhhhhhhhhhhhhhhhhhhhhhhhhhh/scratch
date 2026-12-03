@@ -79,7 +79,8 @@ class ExactReaderTest(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertNotIn(b'EXACT_OK', out)
         self.assertIn(b'NEXUS_LIVE_INPUT_EVENT index=9 type=2 code=1 value=0', out)
-        self.assertIn(b'event 9:', err)
+        self.assertEqual(err, b'')
+        self.assertIn(b'NEXUS_LIVE_INPUT_MISMATCH event 9:', out)
 
     def test_missing_release_or_syn_is_rejected(self):
         for events in (EVENTS[:-2] + EVENTS[-1:], EVENTS[:-1]):

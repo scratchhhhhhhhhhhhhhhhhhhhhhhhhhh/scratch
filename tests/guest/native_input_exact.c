@@ -35,8 +35,9 @@ static int read_record(int fd, struct input_event *event)
     ssize_t count;
     do { count = read(fd, event, sizeof(*event)); } while (count < 0 && errno == EINTR);
     if (count != (ssize_t)sizeof(*event)) {
-        fprintf(stderr, "evdev read: expected %zu bytes, got %zd%s%s\n", sizeof(*event), count,
-                count < 0 ? ": " : "", count < 0 ? strerror(errno) : "");
+        fprintf(stdout, "NEXUS_LIVE_INPUT_READ_ERROR expected=%zu got=%zd errno=%d\n",
+                sizeof(*event), count, count < 0 ? errno : 0);
+        fflush(stdout);
         return -1;
     }
     return 0;
@@ -87,9 +88,10 @@ int main(int argc, char **argv)
         fflush(stdout);
         if (event.type != expected[i].type || event.code != expected[i].code ||
             event.value != expected[i].value) {
-            fprintf(stderr, "event %zu: got (%u,%u,%d), expected (%u,%u,%d)\n", i,
+            fprintf(stdout, "NEXUS_LIVE_INPUT_MISMATCH event %zu: got (%u,%u,%d), expected (%u,%u,%d)\n", i,
                     event.type, event.code, event.value,
                     expected[i].type, expected[i].code, expected[i].value);
+            fflush(stdout);
             close(fd);
             return 1;
         }
