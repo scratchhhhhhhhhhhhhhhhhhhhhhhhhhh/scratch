@@ -350,7 +350,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         label('fbrestore')
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
         # First pass: load word 0 from stack, store all 4 words
-        emit(b'\x4c\x8b\x0c\x24')  # movq r10, [rsp] (load word 0 from stack)
+        emit(b'\x4c\x8b\x14\x24')  # movq r10, [rsp] (load word 0 from stack)
         emit(b'\x4d\x89\x16')  # movq [rdi], r10 (word 0)
         emit(b'\x4d\x89\x5e\x08')  # movq [rdi+8], r11 (word 1)
         emit(b'\x4d\x89\x66\x10')  # movq [rdi+0x10], r12 (word 2)
