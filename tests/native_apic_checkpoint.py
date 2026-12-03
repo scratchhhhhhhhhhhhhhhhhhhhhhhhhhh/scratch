@@ -1,6 +1,7 @@
 """Actual Linux APIC boot and per-selected-CPU PID1 migration, not Android."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,9 @@ for option in ('SMP','X86_LOCAL_APIC','X86_IO_APIC','X86_MPPARSE'):
 expected=Path('apic-kernel-artifact/SHA256SUMS.txt').read_text().split()[0]
 assert hashlib.sha256(kernel.read_bytes()).hexdigest()==expected
 cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr acpi=off pci=off nmi_watchdog=0 panic=-1 apic=verbose'
+if os.environ.get('NEXUS_APIC_DIAGNOSTIC_NOAUX') == '1':
+    cmd += ' i8042.noaux'
+    print('::warning::DIAGNOSTIC ONLY: i8042.noaux; this run is not Phase 2 certification', flush=True)
 samples=[]
 matrix=[(count,128*count) for count in range(1,9)]+[(2,256),(2,512)]
 for index,(cpus,ram_mib) in enumerate(matrix):
@@ -23,7 +27,7 @@ for index,(cpus,ram_mib) in enumerate(matrix):
     log=Path(f'apic-linux-{index+1}.log')
     p=subprocess.run([exe,'boot-kernel',str(kernel),str(log),cmd+f' maxcpus={cpus}',str(rd),'--apic-probe',f'--cpus={cpus}',f'--ram-mib={ram_mib}'],capture_output=True,text=True,timeout=45)
     text=log.read_text(errors='replace') if log.exists() else ''
-    sample={'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'returncode':p.returncode,'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-18000:]}
+    sample={'kernel_command_line':cmd,'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'returncode':p.returncode,'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-18000:]}
     sample['frequency_observation']=frequencies(text,p.stderr)
     samples.append(sample);Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
     for name,value in sample.items():
