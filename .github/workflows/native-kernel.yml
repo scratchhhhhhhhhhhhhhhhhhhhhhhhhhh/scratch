@@ -42,12 +42,44 @@ on:
         description: 'Reuse native-test-linux-kernel artifact from this run (optional)'
         required: false
         type: string
+      evidence_run:
+        description: 'Inspect saved native-kernel-entry-evidence from this run; do not start a checkpoint'
+        required: false
+        type: string
 permissions:
   contents: write
   actions: read
 jobs:
+  inspect-live-evidence:
+    if: ${{ inputs.evidence_run != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-kernel-entry-evidence
+          path: evidence
+          run-id: ${{ inputs.evidence_run }}
+          github-token: ${{ github.token }}
+      - name: Expose preserved diagnostics as bounded base64 annotations
+        shell: python
+        run: |
+          import base64
+          from pathlib import Path
+          names=['live-input-checkpoint.json','live-input-serial.log','live-input-stdout.log','live-input-stderr.log']
+          for name in names:
+              files=list(Path('evidence').rglob(name))
+              if len(files)!=1:
+                  print(f'::error::{name}: expected one file, found {len(files)}')
+                  continue
+              data=files[0].read_bytes()
+              if len(data)>120000:
+                  print(f'::error::{name}: oversized ({len(data)} bytes)')
+                  continue
+              encoded=base64.b64encode(data).decode()
+              for index in range(0,len(encoded),6000):
+                  print(f'::notice::{name} part={index//6000:04d} data={encoded[index:index+6000]}')
   kernel:
-    if: ${{ inputs.kernel_run == '' }}
+    if: ${{ inputs.kernel_run == '' && inputs.evidence_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -126,6 +158,7 @@ jobs:
           name: native-test-linux-kernel
           path: kernel-artifact/
   live-input-fixture:
+    if: ${{ inputs.evidence_run == '' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -142,7 +175,7 @@ jobs:
           path: live-input-fixture/
   early-entry:
     needs: [kernel, live-input-fixture]
-    if: ${{ always() && needs.live-input-fixture.result == 'success' && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
+    if: ${{ always() && inputs.evidence_run == '' && needs.live-input-fixture.result == 'success' && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
     runs-on: windows-2022
     timeout-minutes: 10
     steps:
