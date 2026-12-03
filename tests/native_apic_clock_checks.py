@@ -24,3 +24,9 @@ def frequencies(serial, stderr):
             'guest_refined_mhz': mhz(refined),
             'detected_minus_whp_ppm': ((guest * 1_000_000 / hz - 1) * 1_000_000)
             if guest is not None and hz else None}
+
+
+def pit_checks(stderr, max_backlog=4):
+    """A backlog is deferred, not delivered; don't certify a lagging clock."""
+    matches = re.findall(r'NATIVE_PIT_DIAG [^\n]*\bbacklog=(\d+)\b', stderr)
+    return {'pit_backlog_bounded': bool(matches) and int(matches[-1]) <= max_backlog}
