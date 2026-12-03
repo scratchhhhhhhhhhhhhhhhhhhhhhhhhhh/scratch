@@ -250,6 +250,12 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         branch(b'\x0f\x88', 'fail')
         emit(b'\x49\x89\xc6')  # mov r14, rax (surface base)
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
+        # Check the last source pixel before the first row is modified. This
+        # distinguishes a damaged source buffer from a faulty framebuffer copy.
+        address(b'\x48\xbb', 'fbrow')
+        emit(b'\x48\x81\xc3'+struct.pack('<I',3196))  # add rbx, 3196
+        emit(b'\x81\x3b\x5d\x9b\xd9\xff')  # cmp dword [rbx], 0xffd99b5d
+        branch(b'\x0f\x85', 'fbsourcefail')
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
         # Copy the first cache line with SSE stores and the rest with rep movsb.
@@ -279,7 +285,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # remaining 3136 bytes (0xc20) via rep movsb NT stores
         # (cache lines are unallocated — no stale 0 to corrupt)
         emit(b'\xb9\x20\x0c\x00\x00')  # mov ecx, 0xc20 (3136 bytes = 3200 - 64)
-        emit(b'\xf3\xa4')  # rep movsb (NT stores to unallocated lines, correct in memory)
+        emit(b'\xf3\xa4')  # rep movsb
+        # Compare the complete row through the guest mapping before tinting
+        # the source. A failure identifies a guest-visible copy mismatch.
+        address(b'\x48\xc7\xc6', 'fbrow')
+        emit(b'\x4c\x89\xff')  # mov rdi, r15
+        emit(b'\xb9\x80\x0c\x00\x00\xfc\xf3\xa6')  # 3200 bytes; cld; repe cmpsb
+        branch(b'\x0f\x85', 'fbcopyfail')
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
@@ -642,6 +654,13 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xba\x01\x00\x00\x00')  # mov edx,1
         emit(b'\x0f\x05')  # syscall
     emit(b'\x0f\x0b')  # visible PID1 failure, never a success marker
+    if display:
+        label('fbsourcefail')
+        log('fbsourcemismatch', b'NEXUS_FB_SOURCE_MISMATCH\n')
+        branch(b'\xe9', 'fail')
+        label('fbcopyfail')
+        log('fbcopymismatch', b'NEXUS_FB_COPY_MISMATCH\n')
+        branch(b'\xe9', 'fail')
     # Error handlers for binder/ashmem — only reached via their branch
     # instructions, never by the success path.
     if binder_ashmem:
@@ -670,6 +689,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         for name,data in [('fbdev',b'/dev/fb0\0'),('fbinfo',bytes(160)),
                           ('fbrow',bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,255))),
                           ('framecompletemarker',b'NEXUS_FRAME_COMPLETE\n'),
+                          ('fbsourcemismatch',b'NEXUS_FB_SOURCE_MISMATCH\n'),
+                          ('fbcopymismatch',b'NEXUS_FB_COPY_MISMATCH\n'),
                           ('displaymarker',display_marker)]:
             label(name)
             emit(data)
