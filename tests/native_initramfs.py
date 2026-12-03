@@ -252,23 +252,29 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x4d\x89\xf7')  # mov r15, r14 (dest pointer = surface base)
         emit(b'\x41\xbd\x58\x02\x00\x00')  # mov r13d, 0x258 (600 rows)
         label('drawrow')
-        # Full-row rep movsb after lock addl $0 write-allocation + mfence.
-        # (1) lock addl $0 forces write-allocation of the first cache line —
-        # a locked op MUST complete and cannot be dropped on this AMD EPYC
-        # WHP vCPU. (2) mfence drains the store buffer to the cache, ensuring
-        # the write-allocation has fully completed before the NT stores start.
-        # Without the mfence, the rep movsb NT stores can race with the
-        # write-allocation and the first cache line's data is dropped (CI 678
-        # green / 679 red on the same commit — still racy without the fence).
-        # (3) rep movsb with ecx=0xc80 (3200 bytes = full row) copies the
-        # ENTIRE row using non-temporal stores. NT stores to the first cache
-        # line work because lock addl $0 + mfence have already allocated it.
+        # Full-row rep movsb after lock addl $0 write-allocation + clflush.
+        # The race: lock addl $0 creates a DIRTY cache line containing 0.
+        # rep movsb on AMD EPYC uses store-by-line optimization that bypasses
+        # the cache, writing correct pixel data directly to memory. But the
+        # later clflush in the drain loop writes back the stale 0 from the
+        # dirty cache line, overwriting the correct data. Which path wins is
+        # timing-dependent — CI 678 passed, 679/681 failed on same code.
+        #
+        # FIX: after lock addl $0 + mfence, clflush [rdi] writes the 0 to
+        # memory and INVALIDATES the cache line. Then rep movsb writes correct
+        # data with no stale cache line to corrupt. mfence after clflush
+        # ensures the writeback completes before rep movsb starts. Whether
+        # rep movsb goes through cache (write-allocates, clflush writes back
+        # correct data) or bypasses cache (writes directly to memory), the
+        # final memory state is correct pixel data.
         address(b'\x48\xc7\xc6', 'fbrow')  # mov rsi, fbrow (source)
         emit(b'\x4c\x89\xff')  # mov rdi, r15 (dest)
         emit(b'\xf0\x83\x07\x00')  # lock addl $0, [rdi] (force write-allocate, cannot be dropped)
-        emit(b'\x0f\xae\xf0')  # mfence: drain store buffer, ensure write-allocation completed
+        emit(b'\x0f\xae\xf0')  # mfence: drain store buffer, 0 is now in cache (not memory)
+        emit(b'\x0f\xae\x3f')  # clflush [rdi]: write 0 to memory, invalidate the cache line
+        emit(b'\x0f\xae\xf0')  # mfence: ensure clflush writeback completes before rep movsb
         emit(b'\xb9\x80\x0c\x00\x00')  # mov ecx, 0xc80 (3200 bytes = full row)
-        emit(b'\xf3\xa4')  # rep movsb (copy entire row, NT stores to pre-allocated line)
+        emit(b'\xf3\xa4')  # rep movsb (copy entire row; no stale cache line to corrupt)
         # Tint each next row differently so host comparison catches stride/vertical flips.
         address(b'\x48\xbb', 'fbrow')  # mov rbx, fbrow
         emit(b'\x48\xff\xc3')  # inc rbx
