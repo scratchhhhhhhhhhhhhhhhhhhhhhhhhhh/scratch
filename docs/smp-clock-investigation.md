@@ -431,3 +431,8 @@ model regression covers GSI3 and GSI5 directed to CPU1 rather than CPU0; the
 existing end-to-end SMP and disk tests do not establish that Linux routed a
 real device IRQ to an AP. GPU and input remain unavailable on the APIC path;
 no IRQ7/IRQ9 device delivery or live-player claim is made here.
+
+The expanded driver-capable SMP test kernel and the existing (not combined)
+APIC checkpoint also passed in
+[47124866559](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47124866559).
+Enabling kernel drivers alone does not wire the devices into the hypervisor.
