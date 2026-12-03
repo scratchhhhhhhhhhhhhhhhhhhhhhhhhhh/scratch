@@ -13,6 +13,10 @@ on:
         description: 'Diagnostic only: collect 1/2/4/6/8 CPU clocks; 6/8 stress and run never certify'
         type: boolean
         default: false
+      diagnostic_live_devices:
+        description: 'Diagnostic only: combined live player/device matrix; AP-target IRQ verification still separate'
+        type: boolean
+        default: false
       diagnostic_devices:
         description: 'Diagnostic only: combined scripted-input device bring-up, not certification'
         type: boolean
@@ -76,9 +80,22 @@ jobs:
         with:
           name: native-apic-linux-kernel
           path: apic-kernel-artifact/
+  live-helper:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build static exact evdev helper (no host stream bypass)
+        run: |
+          mkdir -p apic-live-helper
+          cc -std=c11 -D_GNU_SOURCE -DNEXUS_INPUT_CHILD -static -O2 -Wall -Wextra -Werror tests/guest/native_input_init.c -o apic-live-helper/native-input-helper
+          (cd apic-live-helper && sha256sum native-input-helper > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apic-live-helper
+          path: apic-live-helper/
   apic-os:
-    needs: kernel
-    if: ${{ always() && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
+    needs: [kernel, live-helper]
+    if: ${{ always() && needs.live-helper.result == 'success' && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
     runs-on: windows-2022
     timeout-minutes: 10
     steps:
@@ -89,6 +106,11 @@ jobs:
           path: apic-kernel-artifact
           run-id: ${{ inputs.kernel_run || github.run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.diagnostic_live_devices }}
+        with:
+          name: apic-live-helper
+          path: apic-live-helper
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Clock oracle unit tests
         run: python -m unittest discover -s tests -p test_native_apic_clock_checks.py
@@ -97,6 +119,12 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/build_native_engine.py',run_name='__main__')
+      - name: Combined APIC live player diagnostic (not certification)
+        if: ${{ inputs.diagnostic_live_devices }}
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_apic_live_devices_checkpoint.py',run_name='__main__')
       - name: Scripted combined APIC device diagnostic (not live-input certification)
         if: ${{ inputs.diagnostic_devices }}
         shell: python
@@ -104,7 +132,7 @@ jobs:
           import runpy
           runpy.run_path('tests/native_apic_devices_diagnostic.py',run_name='__main__')
       - name: Real Linux APIC enumeration and PID1 clock checkpoint
-        if: ${{ !inputs.diagnostic_devices }}
+        if: ${{ !inputs.diagnostic_devices && !inputs.diagnostic_live_devices }}
         env:
           NEXUS_APIC_DIAGNOSTIC_NOAUX: ${{ inputs.diagnostic_noaux && '1' || '0' }}
           NEXUS_APIC_DIAGNOSTIC_CLOCK_MATRIX: ${{ inputs.diagnostic_clock_matrix && '1' || '0' }}
@@ -120,4 +148,5 @@ jobs:
             apic-*.log
             apic-*.json
             apic-*.cpio
+            apic-*.ppm
             native-engine-*.log

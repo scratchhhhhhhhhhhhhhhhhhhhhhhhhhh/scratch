@@ -5,7 +5,9 @@ PID1 proves getpid and two real nanosleep returns via /dev/kmsg markers.
 import struct
 
 
-def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False, display_sentinel_delta=0, display_x=255):
+def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False, display_sentinel_delta=0, display_x=255, live_input=False):
+    if live_input and not virtio_input:
+        raise ValueError("Live input helper requires virtio input")
     if display_sentinel_delta not in (None, -4, 0, 8) or not isinstance(display_x,int) or not 0<=display_x<=255:
         raise ValueError("Invalid display fixture pixel data")
     if stress_cpus is not None and (not isinstance(stress_cpus,int) or not 2<=stress_cpus<=8 or disk_write is None or filesystem or expected_cpus!=stress_cpus):
@@ -559,79 +561,97 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         # The input fragment reuses r12 for evdev and closes it. Preserve the
         # fresh kmsg descriptor in EBP, the shared log() descriptor instead.
         emit(b'\x44\x89\xe5')  # mov ebp,r12d
-    if virtio_input:
-        # Open /dev/input/event0 O_RDONLY (blocking) — the evdev node created
-        # by the kernel's virtio-input driver. Blocking read() waits for the
-        # kernel to deliver events via the virtio-input ISR, without depending
-        # on the TSC clocksource (which can go unstable on WHP, breaking
-        # nanosleep — CI 679: guest stuck in POLL_PRE forever).
-        emit(b'\xb8\x02\x00\x00\x00')  # mov eax, 2 (open)
-        address(b'\x48\xc7\xc7', 'inputdev')
-        emit(b'\xbe\x00\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # mov esi,0 (O_RDONLY); xor edx,edx (mode); syscall; test eax,eax
-        branch(b'\x0f\x88', 'fail')  # js fail (open returned negative)
-        emit(b'\x41\x89\xc4')  # r4d = input fd (REX.W=1,B=0: r/m=100→r4; loaded back via 44 89 e7)
-        input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
-        log('inputopenmarker', input_open_marker)
-        # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
-        emit(b'\x45\x31\xed')  # xor r13d, r13d (REX.R|REX.B: reg=101→r13, r/m=101→r13; zero the mask)
-        log('inputdiag_pre', b'POLL_PRE\n')
-        label('inputloop')
-        # read(fd, &eventbuf, 24) — read one struct input_event from the evdev
-        # node. struct input_event = {timeval(16B), type(u16), code(u16),
-        # value(i32)} = 24 bytes. The engine injects EV_KEY/EV_REL/EV_ABS
-        # events into the virtqueue; the kernel's virtio-input driver delivers
-        # them via input_event_report() to the evdev read() path. Blocking
-        # read() waits for the kernel to deliver events — no nanosleep needed.
-        emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
-        emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
-        address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
-        emit(b'\xba\x18\x00\x00\x00')  # mov edx, 24 (sizeof struct input_event)
-        emit(b'\x0f\x05')  # syscall
-        # Check read() return value directly in eax (no r9 needed).
-        # 24 = got a full struct input_event. Blocking read() only returns
-        # when an event is available (or on error). No -EAGAIN possible.
-        emit(b'\x83\xf8\x18')  # cmp eax, 24
-        branch(b'\x0f\x84', 'gotevent')  # je gotevent (got a full event)
-        branch(b'\x0f\x88', 'fail')  # js fail (read returned negative — error)
-        branch(b'\xe9', 'inputloop')  # jmp inputloop (short read, retry)
-        label('gotevent')
-        # Read the event type at offset 16 in struct input_event
-        # (timeval is 16 bytes, then type:u16 at offset 16).
-        emit(b'\x0f\xb6\x4e\x10')  # movzx ecx, word [rsi+16] (load event type)
-        # Check type and set the corresponding bit in r13d.
-        emit(b'\x83\xf9\x01')  # cmp ecx, 1 (EV_KEY)
-        branch(b'\x0f\x84', 'evkey')  # je evkey
-        emit(b'\x83\xf9\x02')  # cmp ecx, 2 (EV_REL)
-        branch(b'\x0f\x84', 'evrerel')  # je evrel
-        emit(b'\x83\xf9\x03')  # cmp ecx, 3 (EV_ABS)
-        branch(b'\x0f\x84', 'evabs')  # je evabs
-        branch(b'\xe9', 'inputloop')  # jmp inputloop (unknown type, retry)
-        label('evkey')
-        emit(b'\x41\x83\xcd\x01')  # or r13d, 1 (EV_KEY seen)
-        branch(b'\xe9', 'checkdone')  # jmp checkdone
-        label('evrerel')
-        emit(b'\x41\x83\xcd\x02')  # or r13d, 2 (EV_REL seen)
-        branch(b'\xe9', 'checkdone')  # jmp checkdone
-        label('evabs')
-        emit(b'\x41\x83\xcd\x04')  # or r13d, 4 (EV_ABS seen)
-        label('checkdone')
-        emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
-        branch(b'\x0f\x84', 'inputdone')  # je inputdone (all three types verified)
-        branch(b'\xe9', 'inputloop')  # jmp inputloop (retry for missing types)
-        label('inputdone')
-        # Print READ_POST to confirm read() delivered events.
-        log('inputdiag_read', b'READ_POST\n')
-        # All three event types (EV_KEY, EV_REL, EV_ABS) received via read()
-        # on /dev/input/event0. The host engine injected them through the
-        # virtio-input events queue, the kernel's virtio-input driver delivered
-        # them via input_event_report(), and the evdev read() path returned
-        # them as struct input_event.
-        input_marker = b'NEXUS_VIRTIO_INPUT_OK\n'
-        log('inputmarker', input_marker)
-        # close(fd)
-        emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
-        emit(b'\x44\x89\xe7')  # mov rdi, r12d
-        emit(b'\x0f\x05')  # syscall
+    if virtio_input and live_input:
+        # Fork a static evdev helper. Parent requires a clean exit before READY;
+        # the helper discovers the device, checks identity/bounds and compares
+        # every real player event in order. No synthetic stream bypass in guest.
+        emit(b'\xb8\x39\x00\x00\x00\x0f\x05\x48\x85\xc0')
+        branch(b'\x0f\x88','fail');branch(b'\x0f\x84','liveinputchild')
+        emit(b'\x48\x89\xc7\xb8\x3d\x00\x00\x00')
+        address(b'\x48\xc7\xc6','liveinputstatus')
+        emit(b'\x31\xd2\x45\x31\xd2\x0f\x05\x48\x85\xc0')
+        branch(b'\x0f\x8e','fail')
+        address(b'\x48\xbb','liveinputstatus');emit(b'\x83\x3b\x00')
+        branch(b'\x0f\x85','fail');branch(b'\xe9','liveinputdone')
+        label('liveinputchild')
+        emit(b'\x31\xc0\x50')
+        address(b'\x48\xc7\xc7','liveinputpath')
+        emit(b'\x57\x48\x89\xe6\x31\xd2\xb8\x3b\x00\x00\x00\x0f\x05')
+        branch(b'\xe9','fail')
+        label('liveinputdone')
+    elif virtio_input:
+            # Open /dev/input/event0 O_RDONLY (blocking) — the evdev node created
+            # by the kernel's virtio-input driver. Blocking read() waits for the
+            # kernel to deliver events via the virtio-input ISR, without depending
+            # on the TSC clocksource (which can go unstable on WHP, breaking
+            # nanosleep — CI 679: guest stuck in POLL_PRE forever).
+            emit(b'\xb8\x02\x00\x00\x00')  # mov eax, 2 (open)
+            address(b'\x48\xc7\xc7', 'inputdev')
+            emit(b'\xbe\x00\x00\x00\x00\x31\xd2\x0f\x05\x85\xc0')  # mov esi,0 (O_RDONLY); xor edx,edx (mode); syscall; test eax,eax
+            branch(b'\x0f\x88', 'fail')  # js fail (open returned negative)
+            emit(b'\x41\x89\xc4')  # r4d = input fd (REX.W=1,B=0: r/m=100→r4; loaded back via 44 89 e7)
+            input_open_marker = b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'
+            log('inputopenmarker', input_open_marker)
+            # Bitmask in r13d: bit0=EV_KEY, bit1=EV_REL, bit2=EV_ABS.
+            emit(b'\x45\x31\xed')  # xor r13d, r13d (REX.R|REX.B: reg=101→r13, r/m=101→r13; zero the mask)
+            log('inputdiag_pre', b'POLL_PRE\n')
+            label('inputloop')
+            # read(fd, &eventbuf, 24) — read one struct input_event from the evdev
+            # node. struct input_event = {timeval(16B), type(u16), code(u16),
+            # value(i32)} = 24 bytes. The engine injects EV_KEY/EV_REL/EV_ABS
+            # events into the virtqueue; the kernel's virtio-input driver delivers
+            # them via input_event_report() to the evdev read() path. Blocking
+            # read() waits for the kernel to deliver events — no nanosleep needed.
+            emit(b'\xb8\x00\x00\x00\x00')  # mov eax, 0 (read)
+            emit(b'\x44\x89\xe7')  # mov rdi, r12d (fd)
+            address(b'\x48\xc7\xc6', 'eventbuf')  # mov rsi, &eventbuf
+            emit(b'\xba\x18\x00\x00\x00')  # mov edx, 24 (sizeof struct input_event)
+            emit(b'\x0f\x05')  # syscall
+            # Check read() return value directly in eax (no r9 needed).
+            # 24 = got a full struct input_event. Blocking read() only returns
+            # when an event is available (or on error). No -EAGAIN possible.
+            emit(b'\x83\xf8\x18')  # cmp eax, 24
+            branch(b'\x0f\x84', 'gotevent')  # je gotevent (got a full event)
+            branch(b'\x0f\x88', 'fail')  # js fail (read returned negative — error)
+            branch(b'\xe9', 'inputloop')  # jmp inputloop (short read, retry)
+            label('gotevent')
+            # Read the event type at offset 16 in struct input_event
+            # (timeval is 16 bytes, then type:u16 at offset 16).
+            emit(b'\x0f\xb6\x4e\x10')  # movzx ecx, word [rsi+16] (load event type)
+            # Check type and set the corresponding bit in r13d.
+            emit(b'\x83\xf9\x01')  # cmp ecx, 1 (EV_KEY)
+            branch(b'\x0f\x84', 'evkey')  # je evkey
+            emit(b'\x83\xf9\x02')  # cmp ecx, 2 (EV_REL)
+            branch(b'\x0f\x84', 'evrerel')  # je evrel
+            emit(b'\x83\xf9\x03')  # cmp ecx, 3 (EV_ABS)
+            branch(b'\x0f\x84', 'evabs')  # je evabs
+            branch(b'\xe9', 'inputloop')  # jmp inputloop (unknown type, retry)
+            label('evkey')
+            emit(b'\x41\x83\xcd\x01')  # or r13d, 1 (EV_KEY seen)
+            branch(b'\xe9', 'checkdone')  # jmp checkdone
+            label('evrerel')
+            emit(b'\x41\x83\xcd\x02')  # or r13d, 2 (EV_REL seen)
+            branch(b'\xe9', 'checkdone')  # jmp checkdone
+            label('evabs')
+            emit(b'\x41\x83\xcd\x04')  # or r13d, 4 (EV_ABS seen)
+            label('checkdone')
+            emit(b'\x41\x83\xfd\x07')  # cmp r13d, 7 (all three types seen?)
+            branch(b'\x0f\x84', 'inputdone')  # je inputdone (all three types verified)
+            branch(b'\xe9', 'inputloop')  # jmp inputloop (retry for missing types)
+            label('inputdone')
+            # Print READ_POST to confirm read() delivered events.
+            log('inputdiag_read', b'READ_POST\n')
+            # All three event types (EV_KEY, EV_REL, EV_ABS) received via read()
+            # on /dev/input/event0. The host engine injected them through the
+            # virtio-input events queue, the kernel's virtio-input driver delivered
+            # them via input_event_report(), and the evdev read() path returned
+            # them as struct input_event.
+            input_marker = b'NEXUS_VIRTIO_INPUT_OK\n'
+            log('inputmarker', input_marker)
+            # close(fd)
+            emit(b'\xb8\x03\x00\x00\x00')  # mov eax, 3 (close)
+            emit(b'\x44\x89\xe7')  # mov rdi, r12d
+            emit(b'\x0f\x05')  # syscall
     # Guest-side full memory barrier before READY. This is retained from the
     # display diagnostic; its necessity and the cause of the older partial
     # capture have not been established. READY is not an explicit frame/capture
@@ -741,6 +761,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                           ('inputopenmarker',b'NEXUS_VIRTIO_INPUT_OPEN_OK\n'),
                           ('inputmarker',b'NEXUS_VIRTIO_INPUT_OK\n')]:
             label(name);emit(data)
+    if live_input:
+        label('liveinputpath');emit(b'/native-input-helper\0')
+        label('liveinputstatus');emit(bytes(4))
     if bridge:
         cc=bytearray(20);cc[7]=1  # c_line then NCCS: VMIN index 6.
         for name,body in [('bridgepath',b'/dev/ttyS1\0'),('bridgetermios',struct.pack('<IIII',0,0,0x8bd,0)+cc),
@@ -808,7 +831,7 @@ def newc(name, mode, body=b'', rmajor=0, rminor=0, inode=1):
     return data + bytes(-len(data) % 4)
 
 
-def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False, display_sentinel_delta=0, display_x=255):
+def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=False, bridge=False, expected_cpus=None, stress_cpus=None, stress_readonly=False, gpu=False, binder_ashmem=False, virtio_input=False, display_sentinel_delta=0, display_x=255, live_input_elf=None):
     # NOTE: binder/ashmem/input device nodes are NOT created statically here. The
     # kernel's boot-time devtmpfs creates them with the correct major/minor
     # when the binder/ashmem/virtio-input drivers register. Static nodes with
@@ -817,8 +840,17 @@ def initramfs(disk_write=None, filesystem=False, clean_unmount=True, display=Fal
     # When binder_ashmem or virtio_input is enabled, we must NOT create a
     # dev/ directory in the initramfs — it would shadow the kernel's devtmpfs
     # and hide the device nodes. The kernel's devtmpfs provides /dev.
+    if live_input_elf is not None and not virtio_input:
+        raise ValueError("Live input helper requires virtio input")
     if binder_ashmem or virtio_input:
-        return ((newc('mnt', 0o40755, inode=6) if filesystem else b'') + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input, display_sentinel_delta, display_x), inode=4) + newc('TRAILER!!!', 0, inode=5))
+        if live_input_elf is not None:
+            # Reuse the independent strict static-x86-64 ELF validator.
+            from native_live_input_initramfs import initramfs as validate_helper
+            validate_helper(live_input_elf)
+        return ((newc('mnt', 0o40755, inode=6) if filesystem else b'')
+                + (newc('native-input-helper', 0o100755, live_input_elf, inode=9) if live_input_elf is not None else b'')
+                + newc('init', 0o100755, init_elf(disk_write, filesystem, clean_unmount, display, bridge, expected_cpus, stress_cpus, stress_readonly, gpu, binder_ashmem, virtio_input, display_sentinel_delta, display_x, live_input_elf is not None), inode=4)
+                + newc('TRAILER!!!', 0, inode=5))
     return (newc('dev', 0o40755, inode=1) + newc('dev/console', 0o20600, rmajor=5, rminor=1, inode=2)
             + newc('dev/kmsg', 0o20600, rmajor=1, rminor=11, inode=3)
             + (newc('dev/ttyS1',0o20600,rmajor=4,rminor=65,inode=7) if bridge else b'')

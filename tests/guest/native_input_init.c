@@ -10,6 +10,13 @@
 
 int main(void)
 {
+#ifdef NEXUS_INPUT_CHILD
+    /* Combined PID1 already mounted devtmpfs; direct all helper diagnostics to
+     * the actual guest console even if PID1 inherited no console descriptor. */
+    int console = open("/dev/console", O_WRONLY | O_CLOEXEC);
+    if (console < 0 || dup2(console, STDOUT_FILENO) < 0 || dup2(console, STDERR_FILENO) < 0) return 1;
+    if (console > STDERR_FILENO) close(console);
+#else
     if (getpid() != 1) {
         fprintf(stderr, "native input init must run as guest PID 1\n");
         return 1;
@@ -20,6 +27,7 @@ int main(void)
         perror("mount devtmpfs");
         return 1;
     }
+#endif
     char path[64];
     int found = 0;
     for (unsigned i = 0; i < 64; ++i) {
@@ -47,8 +55,12 @@ int main(void)
     char *args[] = { (char *)"native-input-exact", path, NULL };
     int result = input_reader_main(2, args);
     if (result != 0) return result;
+#ifdef NEXUS_INPUT_CHILD
+    return 0;
+#else
     /* Engine diagnostic stop marker is emitted only after exact comparison. */
     puts("NEXUS_USERSPACE_READY");
     fflush(stdout);
     for (;;) pause();
+#endif
 }
