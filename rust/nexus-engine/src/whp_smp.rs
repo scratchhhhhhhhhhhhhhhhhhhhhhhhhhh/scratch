@@ -468,6 +468,7 @@ pub fn smp_smoke()->Result<(),String> {
     priority_cycle()?;
     tsc_control_probe()?;
     tsc_rate_probe()?;
+    interrupt_window_probe()?;
     ap_halt_observation_fixture(false)?;
     ap_halt_observation_fixture(true)?;
     let mut halt_waits=0;for _ in 0..16 {halt_waits+=smp_cycle()?;}
@@ -607,6 +608,35 @@ fn tsc_rate_probe()->Result<(),String> {
     let min_hz=(u128::from(cycles)*1_000_000_000).checked_div(high).unwrap_or(0);
     let max_hz=(u128::from(cycles)*1_000_000_000).checked_div(low).unwrap_or(0);
     eprintln!("NATIVE_TSC_RATE_PROBE guest_cycles={cycles} host_elapsed_min_ns={low} host_elapsed_max_ns={high} guest_rate_min_hz={min_hz} guest_rate_max_hz={max_hz} whp_reported_hz={}",partition.1);
+    Ok(())
+}
+// Probe WHP's interrupt-window notification with a real guest. The guest
+// stops at OUT with IF clear, then executes STI/NOP. This checks the exit
+// before considering it as a replacement for periodic interrupt-window polls.
+fn interrupt_window_probe()->Result<(),String> {
+    use crate::cpu;
+    let partition=create_machine(1,true)?;let memory=allocate(&partition,cpu::RAM_BYTES)?;
+    unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"interrupt window probe VP")?;}
+    let _vp=Processor(&partition,0);let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+    let code=[0xfa,0x66,0xba,0xe9,0,0xee,0xfb,0x90,0xfa,0xf4];
+    f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+    unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+    configure_fixture(&partition,&f)?;
+    let (first,expired)=bounded(&partition,5000,||run_once(&partition))?;
+    if expired||first.reason()!=2 {return Err(format!("interrupt window setup exit={:x} timeout={expired}",first.reason()));}
+    let io=crate::io::IoExit::decode(&first.0)?;
+    if io.port!=0xe9||!io.write {return Err("interrupt window probe unexpected I/O".into());}
+    let mode=cpu::CpuMode::from_exit(&first.0)?;
+    set_registers(&partition,&[0x10],&[Register::scalar(mode.next_rip(io.rip,io.instruction_len)?)])?;
+    let name=0x80000004u32;let value=Register::scalar(2);
+    let hr=unsafe {WHvSetVirtualProcessorRegisters(partition.0,0,&name,1,&value)};
+    if hr<0 {eprintln!("NATIVE_INTERRUPT_WINDOW_PROBE available=false set_hr=0x{:08x}",hr as u32);return Ok(());}
+    let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+    let mut flags=Register::scalar(0);let flag_name=0x11u32;
+    unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,0,&flag_name,1,&mut flags),"interrupt window probe flags")?;}
+    let flags=u64::from_le_bytes(flags.0[..8].try_into().unwrap());
+    let available=!expired&&exit.reason()==7&&flags&0x200!=0;
+    eprintln!("NATIVE_INTERRUPT_WINDOW_PROBE available={available} exit=0x{:x} timeout={expired} flags=0x{flags:x}",exit.reason());
     Ok(())
 }
 // A real AP runs a RAM-only loop inside WHvRun. The host observes the ready
