@@ -116,6 +116,13 @@ impl std::ops::DerefMut for ApicState {fn deref_mut(&mut self)->&mut Self::Targe
 type ApicFabric=std::sync::Arc<std::sync::Mutex<ApicState>>;
 #[derive(Clone,Copy)]
 enum StartupEvent {Init,Sipi(u8)}
+// Do not carry a pending notification across AP INIT or an error exit.
+struct ApicWindow {partition:*mut c_void,index:u32,armed:u64,supported:bool}
+impl Drop for ApicWindow {fn drop(&mut self) {if self.armed!=0 {
+    let name=0x80000004u32;let value=Register::scalar(0);
+    let hr=unsafe {WHvSetVirtualProcessorRegisters(self.partition,self.index,&name,1,&value)};
+    if hr<0 {eprintln!("NATIVE_INTERRUPT_WINDOW_CLEANUP_FAILURE cpu={} hr=0x{:08x}",self.index,hr as u32);}
+}}}
 // Dropped inside the thread scope before scope's implicit joins on every exit.
 struct StopApic(ApicFabric);
 impl Drop for StopApic {fn drop(&mut self) {
@@ -281,7 +288,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
     let os=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.os;
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(if os {30} else {5});
-    let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;let mut window_armed=0u64;let mut window_supported=true;
+    let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;let mut window=ApicWindow{partition:ctx.partition,index,armed:0,supported:true};
     for _ in 0..500000 {
         if let Some(rx)=reset {
             match rx.try_recv() {
@@ -356,13 +363,13 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 }
             }
         }
-        if window_supported&&window_armed!=want_window {
+        if window.supported&&window.armed!=want_window {
             let name=0x80000004u32;let value=Register::scalar(want_window);
             let hr=unsafe {WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value)};
             if hr<0 {
-                if window_armed!=0 {return Err(format!("Cannot clear armed interrupt notification HRESULT=0x{:08x}",hr as u32));}
-                eprintln!("NATIVE_INTERRUPT_WINDOW_FALLBACK cpu={index} hr=0x{:08x}",hr as u32);window_supported=false;
-            } else {window_armed=want_window;}
+                if window.armed!=0 {return Err(format!("Cannot clear armed interrupt notification HRESULT=0x{:08x}",hr as u32));}
+                eprintln!("NATIVE_INTERRUPT_WINDOW_FALLBACK cpu={index} hr=0x{:08x}",hr as u32);window.supported=false;
+            } else {window.armed=want_window;}
         }
         }
         if halted {std::thread::sleep(std::time::Duration::from_millis(1));continue;}
@@ -388,7 +395,9 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
         if exit.reason()==7 {
             let name=0x80000004u32;let value=Register::scalar(0);
             unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value),"clear interrupt window notification")?;}
-            window_armed=0;continue;
+            window.armed=0;
+            if index==0 {ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.pit.window_exits+=1;}
+            continue;
         }
         if exit.reason()==0x1000 {
             let word=|at|u32::from_le_bytes(exit.0[at..at+4].try_into().unwrap());
@@ -492,6 +501,7 @@ pub fn smp_smoke()->Result<(),String> {
     tsc_control_probe()?;
     tsc_rate_probe()?;
     interrupt_window_probe()?;
+    cpuid_clock_probe()?;
     ap_halt_observation_fixture(false)?;
     ap_halt_observation_fixture(true)?;
     let mut halt_waits=0;for _ in 0..16 {halt_waits+=smp_cycle()?;}
@@ -651,7 +661,7 @@ fn interrupt_window_probe()->Result<(),String> {
     if io.port!=0xe9||!io.write {return Err("interrupt window probe unexpected I/O".into());}
     let mode=cpu::CpuMode::from_exit(&first.0)?;
     set_registers(&partition,&[0x10],&[Register::scalar(mode.next_rip(io.rip,io.instruction_len)?)])?;
-    let name=0x80000004u32;let value=Register::scalar(2);
+    let name=0x80000004u32;let value=Register::scalar(2|(3<<2));
     let hr=unsafe {WHvSetVirtualProcessorRegisters(partition.0,0,&name,1,&value)};
     if hr<0 {eprintln!("NATIVE_INTERRUPT_WINDOW_PROBE available=false set_hr=0x{:08x}",hr as u32);return Ok(());}
     let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
@@ -660,6 +670,31 @@ fn interrupt_window_probe()->Result<(),String> {
     let flags=u64::from_le_bytes(flags.0[..8].try_into().unwrap());
     let available=!expired&&exit.reason()==7&&flags&0x200!=0;
     eprintln!("NATIVE_INTERRUPT_WINDOW_PROBE available={available} exit=0x{:x} timeout={expired} flags=0x{flags:x}",exit.reason());
+    Ok(())
+}
+// Observe the actual default guest-visible timing and hypervisor CPUID leaves.
+// Recording a bit is not evidence that WHP honors it across scheduling/migration.
+fn cpuid_clock_probe()->Result<(),String> {
+    use crate::cpu;
+    let partition=create_machine(1,true)?;let memory=allocate(&partition,cpu::RAM_BYTES)?;
+    unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"CPUID clock probe VP")?;}
+    let _vp=Processor(&partition,0);let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+    let leaves=[1u32,0x15,0x40000000,0x40000010,0x80000007];let mut code=Vec::new();
+    for (i,leaf) in leaves.iter().enumerate() {
+        code.push(0xb8);code.extend_from_slice(&leaf.to_le_bytes());code.extend_from_slice(&[0x31,0xc9,0x0f,0xa2]);
+        let base=0xa200u32+i as u32*16;
+        code.push(0xa3);code.extend_from_slice(&base.to_le_bytes());
+        for (opcode,offset) in [(0x1d,4),(0x0d,8),(0x15,12)] {code.extend_from_slice(&[0x89,opcode]);code.extend_from_slice(&(base+offset).to_le_bytes());}
+    }
+    code.extend_from_slice(&[0xfa,0xf4]);f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+    unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+    configure_fixture(&partition,&f)?;
+    let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+    if expired||exit.reason()!=8 {return Err(format!("CPUID clock probe exit={:x} timeout={expired}",exit.reason()));}
+    for (i,leaf) in leaves.iter().enumerate() {
+        let address=0xa200+i*16;let read=|offset|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(address+offset).cast::<u32>())};
+        eprintln!("NATIVE_CPUID_PROBE leaf=0x{leaf:08x} eax=0x{:08x} ebx=0x{:08x} ecx=0x{:08x} edx=0x{:08x} whp_hz={}",read(0),read(4),read(8),read(12),partition.1);
+    }
     Ok(())
 }
 // A real AP runs a RAM-only loop inside WHvRun. The host observes the ready
@@ -1039,9 +1074,9 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
                     state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.coalesced_active,state.pit.pulses,state.io.redirection_entry(2).unwrap_or(0));
                 let route=state.io.redirection_entry(2).unwrap_or(0);let vector=route as u8;
                 let (mode,reload,armed)=state.platform.pit0.diagnostic_state();
-                eprintln!("NATIVE_PIT_STATE stage={stage} mode={mode:?} reload={reload} armed={armed} pic_irq0_masked={} ioapic_masked={} active_generated={} blocked_generated={} inactive_generated={} cpu0_irr={} cpu0_isr={} cpu0_highest_isr={:?} cpu0_tpr=0x{:x} cpu0_ppr=0x{:x} cpu0_svr=0x{:x} cpu0_lvt=0x{:x} cpu0_timer_initial={} cpu0_timer_current={} pit_injected={} if_blocked={} if_blocked_after_uart={} if_exit_kinds_uart_io_mmio_cancel_cpuid_other={:?} if_other_io_ports={:?} window_blocked={} max_run_ns={} cancel_exits={}",
+                eprintln!("NATIVE_PIT_STATE stage={stage} mode={mode:?} reload={reload} armed={armed} pic_irq0_masked={} ioapic_masked={} active_generated={} blocked_generated={} inactive_generated={} cpu0_irr={} cpu0_isr={} cpu0_highest_isr={:?} cpu0_tpr=0x{:x} cpu0_ppr=0x{:x} cpu0_svr=0x{:x} cpu0_lvt=0x{:x} cpu0_timer_initial={} cpu0_timer_current={} pit_injected={} if_blocked={} if_blocked_after_uart={} if_exit_kinds_uart_io_mmio_cancel_cpuid_other={:?} if_other_io_ports={:?} window_blocked={} max_run_ns={} cancel_exits={} notification_exits={}",
                     state.platform.pic.irq0_masked(),state.io.pit_masked(),state.pit.generated_active,state.pit.generated_blocked,state.pit.generated_inactive,
-                    state[0].edge_pending(vector),state[0].read(0x100+u32::from(vector/32)*16)?&(1<<u32::from(vector%32))!=0,state[0].service_vector(),state[0].read(0x80)?,state[0].read(0xa0)?,state[0].read(0xf0)?,state[0].read(0x320)?,state[0].read(0x380)?,state[0].read(0x390)?,state.pit.injected,state.pit.window_if_blocked,state.pit.window_if_uart,state.pit.window_if_exits,state.pit.window_if_io_ports,state.pit.window_other_blocked,state.pit.max_run_ns,state.pit.cancel_exits);
+                    state[0].edge_pending(vector),state[0].read(0x100+u32::from(vector/32)*16)?&(1<<u32::from(vector%32))!=0,state[0].service_vector(),state[0].read(0x80)?,state[0].read(0xa0)?,state[0].read(0xf0)?,state[0].read(0x320)?,state[0].read(0x380)?,state[0].read(0x390)?,state.pit.injected,state.pit.window_if_blocked,state.pit.window_if_uart,state.pit.window_if_exits,state.pit.window_if_io_ports,state.pit.window_other_blocked,state.pit.max_run_ns,state.pit.cancel_exits,state.pit.window_exits);
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}

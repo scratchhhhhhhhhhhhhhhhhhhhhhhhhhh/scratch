@@ -5,7 +5,7 @@ use crate::{ata::AtaPio,io::IoExit,i8042::I8042,pit::Pit2,pit0::Pit0,pic::PicPai
 #[derive(Default)]
 pub struct PitRouter {pub cursor:u64,generation:u64,route:Option<u64>,
     pub generated_active:u64,pub generated_blocked:u64,pub generated_inactive:u64,pub coalesced_active:u64,pub pulses:u64,
-    pub window_if_blocked:u64,pub window_if_uart:u64,pub window_if_io_ports:std::collections::BTreeMap<u16,u64>,pub window_if_exits:[u64;6],pub window_other_blocked:u64,pub injected:u64,pub max_run_ns:u64,pub cancel_exits:u64}
+    pub window_if_blocked:u64,pub window_if_uart:u64,pub window_if_io_ports:std::collections::BTreeMap<u16,u64>,pub window_if_exits:[u64;6],pub window_other_blocked:u64,pub injected:u64,pub max_run_ns:u64,pub cancel_exits:u64,pub window_exits:u64}
 #[derive(Default)]
 pub struct EarlyPlatform {pub bridge:Option<crate::bridge::Device>,pub pci:crate::pci::EmptyPci,pub uart:EarlyUart,pub pit:Pit2,pub pit0:Pit0,pub pic:PicPair,pub rtc:Rtc,pub ata:Option<AtaPio>,pub i8042:I8042}
 impl EarlyPlatform {

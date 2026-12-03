@@ -60,8 +60,9 @@ with tempfile.TemporaryDirectory() as folder:
             priority=run('smp-smoke')
             assert 'NATIVE_CR8_TPR_OK masked_irr=1 premature_delivery=0 delivered_after_lower=1 tpr_read=47 cr8_read=5' in priority.stdout,priority.stdout
             for line in priority.stderr.splitlines():
-                if line.startswith(('NATIVE_TSC_CONTROL_PROBE ','NATIVE_TSC_RATE_PROBE ','NATIVE_TSC_BACKEND ','NATIVE_INTERRUPT_WINDOW_PROBE ')):print('::notice::'+line,flush=True)
+                if line.startswith(('NATIVE_TSC_CONTROL_PROBE ','NATIVE_TSC_RATE_PROBE ','NATIVE_TSC_BACKEND ','NATIVE_INTERRUPT_WINDOW_PROBE ','NATIVE_CPUID_PROBE ')):print('::notice::'+line,flush=True)
             assert priority.stderr.count('NATIVE_TSC_CONTROL_PROBE ')==5,priority.stderr
+            assert priority.stderr.count('NATIVE_CPUID_PROBE ')==5,priority.stderr
             assert 'NATIVE_TSC_RATE_PROBE ' in priority.stderr and 'NATIVE_TSC_BACKEND ' in priority.stderr and 'NATIVE_INTERRUPT_WINDOW_PROBE ' in priority.stderr,priority.stderr
             assert 'NATIVE_AP_HALT_FIXTURE stop_before_halt=false observed_reason=8 os_accepts=false' in priority.stderr,priority.stderr
             assert 'NATIVE_AP_HALT_FIXTURE stop_before_halt=true observed_reason=9 os_accepts=true' in priority.stderr,priority.stderr
