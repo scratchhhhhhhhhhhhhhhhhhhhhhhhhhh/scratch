@@ -49,6 +49,7 @@ pub mod sha256;
 
 pub mod tsc;
 pub mod power_msr;
+pub mod smp_halt;
 
 pub mod topology;
 

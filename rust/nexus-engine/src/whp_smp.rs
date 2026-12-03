@@ -322,8 +322,58 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
 }
 pub fn smp_smoke()->Result<(),String> {
     priority_cycle()?;
+    ap_halt_observation_fixture(false)?;
+    ap_halt_observation_fixture(true)?;
     let mut halt_waits=0;for _ in 0..16 {halt_waits+=smp_cycle()?;}
     if halt_waits==0 {return Err("No actual LAPIC halt/wake exercised in startup batch".into());}Ok(())
+}
+// A real AP runs a RAM-only loop inside WHvRun. The host observes the ready
+// store, optionally records VM stop, then releases the guest to CLI;HLT. No
+// timer pump can cancel the VP between the host's stop and its HLT exit.
+fn ap_halt_observation_fixture(stop_before_halt:bool)->Result<(),String> {
+    use crate::cpu;
+    use std::sync::atomic::{AtomicU32,Ordering};
+    let partition=create_machine(2,true)?;
+    let memory=allocate(&partition,cpu::RAM_BYTES)?;
+    let mut processors=Vec::new();
+    for index in 0..2 {
+        unsafe {check(WHvCreateVirtualProcessor(partition.0,index,0),"HLT fixture create VP")?;}
+        processors.push(Processor(&partition,index));
+    }
+    let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+    let code=[0xc7,0x05,0x00,0x80,0x01,0,1,0,0,0, // ready = 1
+              0x83,0x3d,0x04,0x80,0x01,0,0,0x74,0xf7, // wait for release
+              0xfa,0xf4];
+    f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+    unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+    let code=Register::flat_segment(8,u32::MAX,f.code_attributes);
+    let data=Register::flat_segment(16,u32::MAX,0xc093);
+    registers_at(&partition,1,&[0x1c,0x1e,0x1f,0x2001,0x13,0x15,0x12,0x14,0x16,0x17,0x1b,0x1a,0x10,4,0x11,0],&[
+        Register::scalar(f.cr0),Register::scalar(f.cr3),Register::scalar(f.cr4),Register::scalar(f.efer),
+        code,data,data,data,data,data,Register::table(cpu::GDT as u64,23),Register::table(cpu::IDT as u64,f.idt_limit),
+        Register::scalar(cpu::ENTRY as u64),Register::scalar(cpu::STACK),Register::scalar(2),Register::scalar(0)])?;
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
+    let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
+    let ((result,ready),expired)=bounded(&partition,5000,||std::thread::scope(|scope| {
+        let state=fabric.clone();
+        let vp=scope.spawn(move ||run_index(handle,1,ram,bytes,state,None,None));
+        let ready=unsafe {&*((ram+cpu::DATA) as *const AtomicU32)};
+        let release=unsafe {&*((ram+cpu::DATA+4) as *const AtomicU32)};
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(3);
+        while ready.load(Ordering::SeqCst)==0&&std::time::Instant::now()<deadline {std::thread::yield_now();}
+        let seen=ready.load(Ordering::SeqCst)==1;
+        if stop_before_halt {fabric.lock().map_err(|_|"HLT fixture lock poisoned")?.stop=true;}
+        release.store(1,Ordering::SeqCst);
+        let result=vp.join().map_err(|_|"HLT fixture VP panicked")?;
+        Ok((result,seen))
+    }))?;
+    let (reason,_)=result?;
+    if expired||!ready||reason!=if stop_before_halt {9} else {8} {return Err(format!("AP HLT fixture failed stop={stop_before_halt} reason={reason} ready={ready} expired={expired}"));}
+    let decision=crate::smp_halt::ap_halt(1,reason==9,true);
+    if stop_before_halt {if decision!=Ok(true) {return Err("AP stopped HLT misclassified".into());}}
+    else if decision.is_ok() {return Err("AP mid-run HLT was concealed".into());}
+    eprintln!("NATIVE_AP_HALT_FIXTURE stop_before_halt={stop_before_halt} observed_reason={reason} os_accepts={}",decision.is_ok());
+    Ok(())
 }
 fn smp_cycle()->Result<u64,String> {
     use crate::cpu;
@@ -634,7 +684,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     })));
     let state=fabric.lock().map_err(|_|"LAPIC lock poisoned")?;
     observe_serial_tail(&state.platform.uart.output,emitted,serial,trace,start)?;
-    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.pit_edges,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
+    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit_edges,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
     if trace.linux_userspace_ready_ms.is_none()||expired||reason!=0||state.io_accesses==0||state.injections==0||state.timer_injections==0 {return Err(format!("APIC OS checkpoint incomplete reason=0x{reason:x} expired={expired} io_mmio={} injections={}",state.io_accesses,state.injections));}
     if let Some(bridge)=&state.platform.bridge {
         if !bridge.client.complete()||state.io.delivery_count(3)?==0 {return Err("APIC COM2 query/interrupt incomplete".into());}
@@ -644,7 +694,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         if disk.completions==0||disk.accesses==0||state.io.delivery_count(5)?==0 {return Err("APIC disk checkpoint completed without real block work".into());}
         println!("NATIVE_APIC_DISK_OK completions={} mmio_accesses={} ioapic_gsi5_deliveries={} dma_rendezvous={}",disk.completions,disk.accesses,state.io.delivery_count(5)?,state.dma_rendezvous);
     }
-    eprintln!("NATIVE_PIT_DIAG generated={} coalesced_in_poll={} ioapic_deliveries={}",state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2)?);
+    eprintln!("NATIVE_PIT_DIAG generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={}",state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2)?,state.io.edge_collisions(2)?);
     println!("NATIVE_APIC_OS_PID1_OK cpus={} ram_bytes={} io_mmio={} injections={} lapic_timer_irqs={} pit_edges={}; not Android certification",partition.2,memory.bytes,state.io_accesses,state.injections,state.timer_injections,state.platform.pit0.edges);
     Ok(())
 }
@@ -719,9 +769,10 @@ fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Re
                 match reason {
                     0=>return Ok(waits),
                     0x3000=>reset_pending=true,
-                    9=>return Ok(waits), // stop was already set at HLT observation
-                    8 if !state.lock().map_err(|_|"LAPIC lock poisoned")?.os=>{},
-                    8=>return Err(format!("AP CPU{index} unexpected exit 0x8 before VM stop")),
+                    8|9=>{
+                        let os=state.lock().map_err(|_|"LAPIC lock poisoned")?.os;
+                        if crate::smp_halt::ap_halt(index,reason==9,os)? {return Ok(waits);}
+                    },
                     _=>return Err(format!("AP CPU{index} unexpected exit 0x{reason:x}")),
                 }
             }

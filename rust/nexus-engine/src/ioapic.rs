@@ -1,11 +1,14 @@
 //! 24-input IOAPIC: fixed delivery, physical/flat logical destinations.
 //! Remote IRR prevents level redelivery until the destination EOIs.
 use crate::lapic::{LocalApic,send_fixed,send_fixed_logical};
-pub struct IoApic {select:u8,id:u8,entries:[u64;24],lines:[bool;24],edges:[bool;24],owners:[u8;24],vectors:[u8;24],deliveries:[u64;24]}
+pub struct IoApic {select:u8,id:u8,entries:[u64;24],lines:[bool;24],edges:[bool;24],owners:[u8;24],vectors:[u8;24],deliveries:[u64;24],edge_collisions:[u64;24]}
 impl Default for IoApic {fn default()->Self {Self::new()}}
 impl IoApic {
-    pub fn new()->Self {Self{select:0,id:0,entries:[1<<16;24],lines:[false;24],edges:[false;24],owners:[0;24],vectors:[0;24],deliveries:[0;24]}}
+    pub fn new()->Self {Self{select:0,id:0,entries:[1<<16;24],lines:[false;24],edges:[false;24],owners:[0;24],vectors:[0;24],deliveries:[0;24],edge_collisions:[0;24]}}
     pub fn delivery_count(&self,pin:usize)->Result<u64,String> {self.deliveries.get(pin).copied().ok_or_else(||"Invalid IOAPIC input".into())}
+    /// Number of selected destination IRRs already set at edge delivery. This
+    /// is separate from PIT poll coalescing and counts destinations, not IRQs.
+    pub fn edge_collisions(&self,pin:usize)->Result<u64,String> {self.edge_collisions.get(pin).copied().ok_or_else(||"Invalid IOAPIC input".into())}
     pub fn read(&self,offset:u32)->Result<u32,String> {
         match offset {0=>Ok(u32::from(self.select)),0x10=>match self.select {
             0=>Ok(u32::from(self.id)<<24),1=>Ok(0x00170011),2=>Ok(u32::from(self.id)<<24),
@@ -58,6 +61,13 @@ impl IoApic {
                 }}
                 owners=1<<best.ok_or("Lowest-priority route has no destination")?.0;
             } else if e&0x700!=0 {return Err("Unsupported active IOAPIC delivery mode".into());}
+            if !level {
+                for (index,cpu) in cpus.iter().enumerate() {
+                    if owners&(1<<index)!=0 && cpu.edge_pending(e as u8) {
+                        self.edge_collisions[pin]=self.edge_collisions[pin].saturating_add(1);
+                    }
+                }
+            }
             if level||e&0x700==0x100 {
                 for (index,cpu) in cpus.iter_mut().enumerate() {if owners&(1<<index)!=0 {if level {cpu.request_level(e as u8)?;} else {cpu.request_edge(e as u8)?;}}}
             } else if logical {send_fixed_logical(cpus,0,destination,0,e as u8)?;} else {send_fixed(cpus,0,destination,0,e as u8)?;}
@@ -76,6 +86,17 @@ mod tests {
     use super::*;
     fn reg(io:&mut IoApic,r:u8,v:u32) {io.write(0,u32::from(r)).unwrap();io.write(0x10,v).unwrap();}
     fn cpus()->Vec<LocalApic> {(0..2).map(|i|{let mut c=LocalApic::new(i);c.write(0xf0,0x1ff).unwrap();c}).collect()}
+    #[test] fn edge_collision_counts_pending_irr_not_in_service() {
+        let mut io=IoApic::new();let mut c=cpus();reg(&mut io,0x14,0x41);
+        for _ in 0..2 {io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();}
+        assert_eq!(io.delivery_count(2).unwrap(),2);assert_eq!(io.edge_collisions(2).unwrap(),1);
+        c[0].acknowledge(0x41).unwrap(); // ISR alone is not an IRR collision
+        io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();
+        assert_eq!(io.edge_collisions(2).unwrap(),1);
+        io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();
+        assert_eq!(io.edge_collisions(2).unwrap(),2);
+        assert!(io.edge_collisions(24).is_err());
+    }
     #[test] fn level_remote_irr_eoi_reassert_and_mask() {
         let mut io=IoApic::new();let mut c=cpus();reg(&mut io,0x11,1<<24);reg(&mut io,0x10,0x8041);
         io.set_line(0,true).unwrap();io.service(&mut c).unwrap();assert_eq!(c[0].pending(),None);assert_eq!(c[1].pending(),Some(0x41));

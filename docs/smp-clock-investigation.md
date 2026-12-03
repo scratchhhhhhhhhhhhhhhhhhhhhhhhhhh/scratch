@@ -41,3 +41,30 @@ An AP CLI/HLT is accepted only when an explicit VM stop had already been
 observed at the exit. A halt observed earlier remains an error even if the BSP
 stops later. This shutdown race policy still needs a dedicated OS shutdown
 and mid-run-crash test; it does not establish the order of the older panic.
+
+## Run 47088046553: exact watchdog diagnostic
+
+The fourth baseline sample (4 vCPUs) in
+[run 47088046553](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47088046553)
+contains, interleaved with PID1 tick output:
+
+```text
+clocksource: timekeeping watchdog on CPU2: Marking clocksource 'tsc-early' as unstable because the skew is too large:
+clocksource:                       'refined-jiffies' wd_nsec: 512032000 wd_now: fffedc88 wd_last: fffedc08 mask: ffffffff
+clocksource:                       'tsc-early' cs_nsec: 1987554119 cs_now: 21b50768f cs_last: f99c6af1 mask: ffffffffffffffff
+```
+
+The preserved serial ends during the next `clocksource:` line, because the
+checkpoint stopped when PID1 became ready; do not infer the omitted text.
+The preserved sample is accessible via
+[inspection 47088516189](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47088516189).
+This is specifically a watchdog comparison (B), not a `tsc_sync.c` warp
+message (A). The log also reports `tsc: Fast TSC calibration failed` followed
+by `tsc: Detected 2445.425 MHz processor`; the supplied early rate was derived
+from WHP's 2,445,425,222 Hz capability. This does not independently verify
+that WHP's guest TSC actually advanced at that rate, nor prove that the
+reference clock, rather than TSC or calibration, caused the mismatch (C).
+The 4-vCPU sample had 802 generated PIT edges, zero coalesced within polls,
+and 798 IOAPIC deliveries over the entire run. IOAPIC delivery alone does not
+establish guest timer handling: repeated edges can coalesce in LAPIC IRR or
+remain undelivered while the destination is preempted or masks interrupts.

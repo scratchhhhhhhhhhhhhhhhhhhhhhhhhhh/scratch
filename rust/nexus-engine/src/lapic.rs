@@ -39,6 +39,8 @@ impl LocalApic {
     pub fn request_level(&mut self,vector:u8)->Result<(),String> {
         self.request_edge(vector)?;self.irr_level[usize::from(vector/32)]|=1u32<<(vector%32);Ok(())
     }
+    /// IRR is a bit, not a queue: another edge for this vector coalesces.
+    pub fn edge_pending(&self,vector:u8)->bool {self.irr[usize::from(vector/32)]&(1u32<<(vector%32))!=0}
     pub fn in_service_level(&self,vector:u8)->bool {self.isr_level[usize::from(vector/32)]&(1u32<<(vector%32))!=0}
     pub fn pending(&self)->Option<u8> {
         if self.svr&0x100==0 {return None;}
