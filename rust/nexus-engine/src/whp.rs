@@ -88,12 +88,13 @@ mod windows {
     fn check(hr:i32, operation:&str)->Result<(),String> {
         if hr < 0 { Err(format!("{operation}: HRESULT 0x{:08x}",hr as u32)) } else { Ok(()) }
     }
-    struct Partition(*mut c_void,u64,u32,bool);
+    struct Partition(*mut c_void,u64,u32,bool,bool);
     impl Drop for Partition {fn drop(&mut self) {if unsafe {WHvDeletePartition(self.0)}<0 {eprintln!("NATIVE_TEARDOWN_ERROR partition delete");}}}
     fn create()->Result<Partition,String> {create_machine(1,false)}
     fn create_machine(processors:u32,apic:bool)->Result<Partition,String> {
-        if apic {verify_tsc_intercepts()?;}
-        create_machine_with_msr_probe(processors,apic,if apic {2} else {0})
+        let software=if apic {select_tsc_backend()?} else {false};
+        let mut partition=create_machine_with_msr_probe(processors,apic,if software {2} else {0})?;
+        partition.4=software;Ok(partition)
     }
     // Probe-only until host support and architectural clock semantics have
     // been validated; production partitions retain their existing contract.
@@ -105,7 +106,7 @@ mod windows {
         if written!=4 || present==0 { return Err("Windows hypervisor unavailable; this is not an Android boot test".into()); }
         let mut handle=std::ptr::null_mut();
         unsafe { check(WHvCreatePartition(&mut handle),"WHvCreatePartition")?; }
-        let mut partition=Partition(handle,0,processors,apic);
+        let mut partition=Partition(handle,0,processors,apic,probe==2);
         // WHvPartitionPropertyCodeProcessorCount = 0x1fff (Windows SDK).
         unsafe {
             check(WHvSetPartitionProperty(partition.0,0x1fff,(&processors as *const u32).cast(),4),"WHvSetPartitionProperty")?;
