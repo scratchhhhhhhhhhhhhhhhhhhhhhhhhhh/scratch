@@ -1,3 +1,51 @@
+// This preflight runs on a disposable partition once per process. The legacy
+// bitmap does NOT force exits for host-implemented MSRs. Refuse this APIC
+// backend if either TSC_ADJUST direction or IA32_TSC writes bypass us: in
+// that case a software latch would silently diverge from the guest clock.
+fn verify_tsc_intercepts()->Result<(),String> {
+    static RESULT:std::sync::OnceLock<Result<(),String>>=std::sync::OnceLock::new();
+    RESULT.get_or_init(|| ->Result<(),String> {
+        use crate::cpu;
+        let partition=create_machine_with_msr_probe(1,true,2)?;
+        let memory=allocate(&partition,cpu::RAM_BYTES)?;
+        unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"TSC preflight create VP")?;}
+        let _vp=Processor(&partition,0);
+        let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+        let code=[0xb9,0x3b,0,0,0,0x31,0xc0,0x31,0xd2,0x0f,0x30,0x0f,0x32,
+                  0xb9,0x10,0,0,0,0x0f,0x30,0xf4];
+        f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+        unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+        configure_fixture(&partition,&f)?;
+        for (msr,write) in [(0x3bu32,true),(0x3b,false),(0x10,true)] {
+            let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+            let number=u32::from_le_bytes(exit.0[52..56].try_into().unwrap());
+            let is_write=u32::from_le_bytes(exit.0[48..52].try_into().unwrap())&1!=0;
+            if expired||exit.reason()!=0x1000||number!=msr||is_write!=write {
+                return Err(format!("WHP cannot safely intercept clock MSR {msr:x} write={write}: exit={:x} msr={number:x} write={is_write} timeout={expired}",exit.reason()));
+            }
+            let rip=u64::from_le_bytes(exit.0[32..40].try_into().unwrap());
+            let mode=crate::cpu::CpuMode::from_exit(&exit.0)?;
+            set_registers(&partition,&[0x10],&[Register::scalar(mode.next_rip(rip,exit.0[10]&15)?)])?;
+        }
+        let name=0x2000;let mut tsc=Register::scalar(0);
+        unsafe {
+            check(WHvGetVirtualProcessorRegisters(partition.0,0,&name,1,&mut tsc),"TSC preflight read")?;
+            check(WHvSetVirtualProcessorRegisters(partition.0,0,&name,1,&tsc),"TSC preflight write")?;
+        }
+        Ok(())
+    }).clone().map_err(|e|format!("Coherent APIC TSC backend unavailable: {e}"))
+}
+fn verify_initial_tsc(partition:&Partition)->Result<(),String> {
+    let name=0x2000;let mut first=None;
+    for cpu in 0..partition.2 {
+        let mut value=Register::scalar(0);
+        unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,cpu,&name,1,&mut value),"Initial TSC baseline")?;}
+        let value=u64::from_le_bytes(value.0[..8].try_into().unwrap());
+        if let Some(expected)=first {if value!=expected {return Err(format!("Unequal stopped WHP TSC baselines CPU{cpu}: {value} != {expected}; refusing unsafe alignment"));}}
+        else {first=Some(value);}
+    }
+    Ok(())
+}
 // Included inside whp::windows. Experimental two-vCPU startup frontend.
 // Guest INIT/SIPI commands drive architectural AP startup; markers are guest stores.
 // Exercises fixed IPI routing, not the production Linux SMP scheduler or full LAPIC/IOAPIC.
@@ -7,7 +55,7 @@ fn registers_at(partition:&Partition,index:u32,names:&[u32],values:&[Register])-
 }
 struct ApicDisk {device:crate::virtio_mmio::BlockMmio,backend:crate::overlay::Overlay,accesses:u64,completions:u64}
 type RamGate=std::sync::Arc<std::sync::RwLock<()>>;
-struct ApicState {dma_failure:Option<crate::kernel::DmaFailure>,started_aps:Vec<bool>,ram_gate:RamGate,dma_rendezvous:u64,disk:Option<ApicDisk>,os:bool,stop:bool,startup_routes:Vec<Option<std::sync::mpsc::Sender<StartupEvent>>>,injections:u64,timer_injections:u64,io_accesses:u64,platform:crate::platform::EarlyPlatform,pit_edges:u64,epoch:std::time::Instant,cpus:Vec<crate::lapic::LocalApic>,io:crate::ioapic::IoApic}
+struct ApicState {tsc_adjust:Vec<crate::tsc::Adjust>,dma_failure:Option<crate::kernel::DmaFailure>,started_aps:Vec<bool>,ram_gate:RamGate,dma_rendezvous:u64,disk:Option<ApicDisk>,os:bool,stop:bool,startup_routes:Vec<Option<std::sync::mpsc::Sender<StartupEvent>>>,injections:u64,timer_injections:u64,io_accesses:u64,platform:crate::platform::EarlyPlatform,pit_edges:u64,epoch:std::time::Instant,cpus:Vec<crate::lapic::LocalApic>,io:crate::ioapic::IoApic}
 impl std::ops::Deref for ApicState {type Target=[crate::lapic::LocalApic];fn deref(&self)->&Self::Target {&self.cpus}}
 impl std::ops::DerefMut for ApicState {fn deref_mut(&mut self)->&mut Self::Target {&mut self.cpus}}
 type ApicFabric=std::sync::Arc<std::sync::Mutex<ApicState>>;
@@ -254,6 +302,29 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
             let msr=word(52);let write=word(48)&1!=0;
             let invariant_hwcr=msr==0xc0010015&&!write;
             let msr_value=u64::from(word(56))|(u64::from(word(64))<<32);
+            if msr==0x3b||(msr==0x10&&write) {
+                let result={
+                    let mut fabric=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
+                    let adjust=&mut fabric.tsc_adjust[index as usize];
+                    if write {
+                        let name=0x2000;let mut old=Register::scalar(0);
+                        unsafe {check(WHvGetVirtualProcessorRegisters(ctx.partition,index,&name,1,&mut old),"Read TSC for MSR write")?;}
+                        let current=u64::from_le_bytes(old.0[..8].try_into().unwrap());
+                        let apply=|new| {let value=Register::scalar(new);unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value),"Apply guest TSC MSR write")}};
+                        if msr==0x3b {adjust.write_adjust(current,msr_value,apply)?;} else {adjust.write_tsc(current,msr_value,apply)?;}
+                    }
+                    adjust.value()
+                };
+                if !write {
+                    let names=[0,2];let values=[Register::scalar(result&0xffff_ffff),Register::scalar(result>>32)];
+                    unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,names.as_ptr(),2,values.as_ptr()),"TSC_ADJUST MSR read")?;}
+                }
+                let mode=crate::cpu::CpuMode::from_exit(&exit.0)?;
+                let rip=u64::from_le_bytes(exit.0[32..40].try_into().unwrap());let name=0x10;
+                let value=Register::scalar(mode.next_rip(rip,exit.0[10]&15)?);
+                unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value),"TSC MSR advance")?;}
+                continue;
+            }
             let fallback=ctx.power_msr.access(msr,if write {Some(msr_value)} else {None});
             if msr!=0x1b&&!invariant_hwcr&&fallback.is_none() {
                 // Unsupported RDMSR/WRMSR architecturally faults at the current RIP.
@@ -456,7 +527,7 @@ fn ap_halt_observation_fixture(stop_before_halt:bool)->Result<(),String> {
         Register::scalar(f.cr0),Register::scalar(f.cr3),Register::scalar(f.cr4),Register::scalar(f.efer),
         code,data,data,data,data,data,Register::table(cpu::GDT as u64,23),Register::table(cpu::IDT as u64,f.idt_limit),
         Register::scalar(cpu::ENTRY as u64),Register::scalar(cpu::STACK),Register::scalar(2),Register::scalar(0)])?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
     let ((result,ready),expired)=bounded(&partition,5000,||std::thread::scope(|scope| {
         let state=fabric.clone();
@@ -488,6 +559,7 @@ fn smp_cycle()->Result<u64,String> {
         unsafe {check(WHvCreateVirtualProcessor(partition.0,index,0),"WHP create SMP vCPU")?;}
         processors.push(Processor(&partition,index));
     }
+    verify_initial_tsc(&partition)?;
     let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
     let tables=crate::firmware::mp_tables(2)?;
     f.ram[crate::firmware::MP_BASE..crate::firmware::MP_BASE+tables.len()].copy_from_slice(&tables);
@@ -583,6 +655,21 @@ fn smp_cycle()->Result<u64,String> {
         power_probe.extend_from_slice(&[0x89,0x15]);power_probe.extend_from_slice(&(at+12).to_le_bytes());
     }
     power_probe.extend_from_slice(&code);code=power_probe;
+    // Run through the production MSR handler, not a separate probe path.
+    let mut clock_probe=Vec::new();
+    fn store_pair(out:&mut Vec<u8>,address:u32) {
+        out.push(0xa3);out.extend_from_slice(&address.to_le_bytes());
+        out.extend_from_slice(&[0x89,0x15]);out.extend_from_slice(&(address+4).to_le_bytes());
+    }
+    clock_probe.extend_from_slice(&[0x0f,0x31]);store_pair(&mut clock_probe,0xa100);
+    clock_probe.extend_from_slice(&[0xb9,0x3b,0,0,0,0x31,0xc0,0xba,0,1,0,0,0x0f,0x30,0x0f,0x32]);store_pair(&mut clock_probe,0xa108);
+    clock_probe.extend_from_slice(&[0x0f,0x31]);store_pair(&mut clock_probe,0xa110);
+    clock_probe.extend_from_slice(&[0x31,0xc0,0x31,0xd2,0x0f,0x30,0x0f,0x32]);store_pair(&mut clock_probe,0xa120);
+    clock_probe.extend_from_slice(&[0x0f,0x31]);store_pair(&mut clock_probe,0xa118);
+    clock_probe.extend_from_slice(&[0xb9,0x10,0,0,0,0x31,0xc0,0xba,0,0x10,0,0,0x0f,0x30,
+                                   0xb9,0x3b,0,0,0,0x0f,0x32]);store_pair(&mut clock_probe,0xa128);
+    clock_probe.extend_from_slice(&[0x0f,0x31]);store_pair(&mut clock_probe,0xa130);
+    clock_probe.extend_from_slice(&code);code=clock_probe;
     f.ram[cpu::IDT+0x68..cpu::IDT+0x70].copy_from_slice(&[0,0xba,8,0,0,0x8e,0,0]);
     let gp_handler=[0xff,0x05,0xb0,0xa0,0,0,0x50,0x8b,0x44,0x24,4,0xa3,0xb4,0xa0,0,0,0x58,
         0x83,0x44,0x24,4,2,0x83,0xc4,4,0xcf];
@@ -656,7 +743,7 @@ fn smp_cycle()->Result<u64,String> {
         Register::segment(0x9b),Register::segment(0x93),Register::segment(0x93),Register::segment(0x93),
         Register::scalar(0),Register::scalar(2),Register::table(0,0x3ff)])?;
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
-    let lapics=std::sync::Arc::new(std::sync::Mutex::new(ApicState{dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
+    let lapics=std::sync::Arc::new(std::sync::Mutex::new(ApicState{tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
     {let mut state=lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
         state.io.write(0,0)?;state.io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;}
     // Test-only device source: hold IOAPIC input 0 high before guest unmasks it.
@@ -678,6 +765,17 @@ fn smp_cycle()->Result<u64,String> {
     let marker=unsafe {*memory.address.cast::<u8>().add(0xa000)};
     if marker!=0x5a {return Err("AP startup marker missing".into());}
     let word=|at:usize|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(at).cast::<u32>())};
+    let qword=|at:usize|u64::from(word(at))|(u64::from(word(at+4))<<32);
+    let (before,plus,after,latched,absolute,absolute_tsc)=(qword(0xa100),qword(0xa110),qword(0xa118),qword(0xa128),1u64<<44,qword(0xa130));
+    let shift=1u64<<40;let margin=partition.1.saturating_mul(10);
+    let delta=plus.wrapping_sub(before);
+    let expected_adjust=absolute.wrapping_sub(after);
+    if qword(0xa108)!=shift||qword(0xa120)!=0||delta<shift.saturating_sub(margin)||delta>shift.saturating_add(margin)
+        ||after.wrapping_sub(before)>margin||absolute_tsc.wrapping_sub(absolute)>margin
+        ||latched.abs_diff(expected_adjust)>margin {
+        return Err(format!("TSC MSR guest mismatch before={before} shifted={plus} restored={after} adjust={latched} target={absolute} actual={absolute_tsc}"));
+    }
+    println!("NATIVE_TSC_MSR_COHERENCE_OK adjust_read_write=true rdtsc_shift=true tsc_write=true");
     for slot in 0..3 {let at=0xa0d0+slot*16;
         if [word(at),word(at+4),word(at+8),word(at+12)]!=[0,0,0x12345678,0x90abcdef] {
             return Err(format!("Power MSR guest latch mismatch slot={slot}"));
@@ -699,6 +797,7 @@ fn smp_cycle()->Result<u64,String> {
     unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,1,&rsp,1,&mut ap_stack),"AP restored stack")?;}
     if u64::from_le_bytes(ap_stack.0[..8].try_into().unwrap())!=0x7000 {return Err("AP interrupt stack was not restored".into());}
     let mut fabric=lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
+    if fabric.tsc_adjust[0].value()!=latched||fabric.tsc_adjust[1].value()!=0 {return Err("TSC adjust per-vCPU isolation failed".into());}
     if word(0xa050)!=2 {return Err("IOAPIC held-level source did not deliver exactly two guest IRQs".into());}
     fabric.io.write(0,0x10)?;
     if fabric.io.read(0x10)?!=0x18042 {return Err("IOAPIC source not masked or remote IRR not cleared by guest EOI".into());}
@@ -734,7 +833,7 @@ fn trace_tsc_registers(handle:*mut c_void,cpu:u32,epoch:std::time::Instant,phase
 fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:(Option<crate::overlay::Overlay>,bool,Option<crate::kernel::DmaFailure>))->Result<(),String> {
     let (backend,bridge_probe,dma_failure)=devices;
     let mut io=crate::ioapic::IoApic::new();io.write(0,0)?;io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
     let epoch=fabric.lock().map_err(|_|"LAPIC lock poisoned")?.epoch;
     for cpu in 0..partition.2 {trace_tsc_registers(partition.0,cpu,epoch,"created",partition.1);}
     fabric.lock().map_err(|_|"LAPIC lock poisoned")?.dma_failure=dma_failure;
@@ -838,7 +937,7 @@ fn priority_cycle()->Result<(),String> {
     f.ram[crate::cpu::IDT+0x400..crate::cpu::IDT+0x410].copy_from_slice(&gate);
     unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
     configure_fixture(&partition,&f)?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0)],io:crate::ioapic::IoApic::new()}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0)],io:crate::ioapic::IoApic::new()}));
     let ((reason,_),expired)=timer_pump(&partition,||bounded(&partition,5000,||run_index(partition.0 as usize,0,memory.address as usize,memory.bytes,fabric,None,None)))?;
     let mut evidence=[0u32;5];
     unsafe {std::ptr::copy_nonoverlapping(memory.address.cast::<u8>().add(0xa000).cast::<u32>(),evidence.as_mut_ptr(),5);}
@@ -867,6 +966,15 @@ fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Re
                     check(WHvCreateVirtualProcessor(handle as *mut c_void,index,0),"INIT recreate VP")?;
                 }
                 fabric[index as usize]=crate::lapic::LocalApic::new(index as u8);
+                // WHP recreation resets the VP clock to the common partition
+                // baseline. INIT is not a cold reset: preserve guest adjustment.
+                let adjust=fabric.tsc_adjust[index as usize].value();
+                if adjust!=0 {
+                    let name=0x2000;let mut base=Register::scalar(0);
+                    unsafe {check(WHvGetVirtualProcessorRegisters(handle as *mut c_void,index,&name,1,&mut base),"INIT read new TSC")?;}
+                    let value=Register::scalar(u64::from_le_bytes(base.0[..8].try_into().unwrap()).wrapping_add(adjust));
+                    unsafe {check(WHvSetVirtualProcessorRegisters(handle as *mut c_void,index,&name,1,&value),"INIT restore TSC adjustment")?;}
+                }
                 if fabric.os {trace_tsc_registers(handle as *mut c_void,index,fabric.epoch,"after_init",0);}
                 let names=[0x1c,0x1e,0x1f,0x2001,0x20,0x13,0x15,0x12,0x14,0x10,0x11,0x1a];
                 let values=[Register::scalar(0x60000010),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),

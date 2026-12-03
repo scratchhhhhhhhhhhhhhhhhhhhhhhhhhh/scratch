@@ -1,6 +1,6 @@
 //! One socket, one hardware thread per virtual core. Never leak host core/APIC IDs.
 //! Preserve WHP-filtered instruction features, not raw host CPUID feature words.
-pub const EXIT_LEAVES:[u32;9]=[1,4,5,6,0xb,0x1f,0x80000001,0x80000008,0x8000001e];
+pub const EXIT_LEAVES:[u32;10]=[1,4,5,6,7,0xb,0x1f,0x80000001,0x80000008,0x8000001e];
 pub fn result(leaf:u32,subleaf:u32,index:u32,count:u32,apic:bool,mut d:[u32;4])->Result<[u32;4],String> {
     if !(1..=8).contains(&count)||index>=count {return Err("Invalid virtual CPU topology".into());}
     let width=32-(count-1).leading_zeros();
@@ -24,6 +24,9 @@ pub fn result(leaf:u32,subleaf:u32,index:u32,count:u32,apic:bool,mut d:[u32;4])-
         // invent emulated performance or imply that guest writes control host
         // frequency. Unsupported MSRs still receive architectural #GP.
         6=>d=[0;4],
+        // Only the APIC profile has a verified software TSC-adjust backend.
+        7 if subleaf==0 && apic=>d[1]|=1<<1,
+        7=>{},
         0xb|0x1f=>d=match subleaf {0=>[0,1,0x100,index],1=>[width,count,0x201,index],_=>[0,0,subleaf&255,index]},
         0x80000001=>d[2]&=!((1<<2)|(1<<9)), // no nested SVM or OSVW MSR interface
         0x80000008=>d[2]=(d[2]&!0xf0ff)|(count-1)|(width<<12),
