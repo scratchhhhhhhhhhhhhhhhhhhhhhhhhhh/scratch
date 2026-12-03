@@ -4,6 +4,8 @@ Not usable-Home, renderer, input, branding or release certification.
 """
 import hashlib
 import json
+import os
+import importlib.util
 from pathlib import Path
 import subprocess
 import sys
@@ -68,6 +70,14 @@ def main():
         emit('WAYDROID_'+stage.upper()+'_CHECKS',json.dumps(checks));emit('WAYDROID_'+stage.upper()+'_SERIAL',serial)
         emit('WAYDROID_'+stage.upper()+'_ERROR',stderr)
     if sha(base)!=before: raise ValueError('Read-only ZLAG base changed')
+    if os.environ.get('NEXUS_COLLECT_DATA') == '1' and Path('waydroid-handoff.cow').is_file():
+        try:
+            spec=importlib.util.spec_from_file_location('cow_export','guest-os/tools/export_cow_partition.py')
+            module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+            info=module.export_partition(base,Path('waydroid-handoff.cow'),Path('waydroid-data.img.gz'),before)
+            emit('WAYDROID_DATA_SNAPSHOT',json.dumps(info))
+        except Exception as error:
+            emit('WAYDROID_DATA_SNAPSHOT_FAILURE',str(error))
     if not all(results[0]['checks'][k] for k in ('mount_system','mount_vendor','mount_data','mounts_complete')) or results[0]['returncode']!=0:
         raise RuntimeError('Partition mount checkpoint failed')
     if not results[1]['checks']['android_second_stage']:

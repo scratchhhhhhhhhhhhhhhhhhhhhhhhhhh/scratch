@@ -8,6 +8,11 @@ on:
       - 'tests/native_waydroid_vm_checkpoint.py'
   workflow_dispatch:
     inputs:
+      collect_data:
+        description: 'Export disposable data partition to recover crash evidence (not for user disks)'
+        type: boolean
+        required: false
+        default: false
       android_kernel_run:
         description: 'Run containing android-vm-linux-kernel; leave empty to reuse Phase 2 test kernel'
         type: string
@@ -64,6 +69,8 @@ jobs:
           import runpy
           runpy.run_path('tests/build_native_engine.py',run_name='__main__')
       - name: Mount and observe Android on isolated APIC COW disks
+        env:
+          NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
         shell: python
         run: |
           import runpy
@@ -80,3 +87,10 @@ jobs:
             waydroid-*.ppm
           if-no-files-found: warn
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.collect_data
+        with:
+          name: android11-disposable-data-snapshot
+          path: waydroid-data.img.gz
+          if-no-files-found: warn
+          retention-days: 2
