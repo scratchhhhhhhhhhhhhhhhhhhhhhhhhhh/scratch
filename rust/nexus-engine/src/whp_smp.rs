@@ -281,7 +281,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
     let os=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.os;
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(if os {30} else {5});
-    let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;
+    let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;let mut window_armed=0u64;let mut window_supported=true;
     for _ in 0..500000 {
         if let Some(rx)=reset {
             match rx.try_recv() {
@@ -332,6 +332,7 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
         let local=&mut fabric[index as usize];
         let now=std::time::Instant::now();
         local.advance_ns(now.duration_since(ctx.timer_clock).as_nanos().min(u128::from(u64::MAX)) as u64)?;ctx.timer_clock=now;
+        let mut want_window=0u64;
         if let Some(vector)=local.pending() {
             let names=[0x11,0x80000001,0x80000000,0x80000002];let mut values=[Register::scalar(0);4];
             unsafe {check(WHvGetVirtualProcessorRegisters(ctx.partition,index,names.as_ptr(),4,values.as_mut_ptr()),"LAPIC interrupt window")?;}
@@ -342,9 +343,26 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 let timer=local.read(0x320)? as u8==vector&&local.read(0x380)?!=0;
                 local.acknowledge(vector)?;halted=false;fabric.injections+=1;if timer {fabric.timer_injections+=1;}
                 if index==0&&vector==fabric.io.redirection_entry(2).unwrap_or(0) as u8 {fabric.pit.injected+=1;}
-            } else if index==0&&vector==fabric.io.redirection_entry(2).unwrap_or(0) as u8 {
-                if scalar(0)&0x200==0 {fabric.pit.window_if_blocked+=1;if last_exit_kind==0 {fabric.pit.window_if_uart+=1;}fabric.pit.window_if_exits[last_exit_kind]+=1;if last_exit_kind==1 {if let Some(port)=last_io_port {*fabric.pit.window_if_io_ports.entry(port).or_insert(0)+=1;}}} else {fabric.pit.window_other_blocked+=1;}
+            } else {
+                // Ask WHP to exit immediately when IF / interrupt shadow
+                // permits injection, rather than waiting for the 1ms pump.
+                // A previously queued exception or interruption has separate
+                // semantics and must not generate a notification spin loop.
+                if scalar(2)&1==0&&scalar(3)&1==0&&(scalar(0)&0x200==0||scalar(1)&1!=0) {
+                    want_window=2|(u64::from(vector>>4)<<2);
+                }
+                if index==0&&vector==fabric.io.redirection_entry(2).unwrap_or(0) as u8 {
+                    if scalar(0)&0x200==0 {fabric.pit.window_if_blocked+=1;if last_exit_kind==0 {fabric.pit.window_if_uart+=1;}fabric.pit.window_if_exits[last_exit_kind]+=1;if last_exit_kind==1 {if let Some(port)=last_io_port {*fabric.pit.window_if_io_ports.entry(port).or_insert(0)+=1;}}} else {fabric.pit.window_other_blocked+=1;}
+                }
             }
+        }
+        if window_supported&&window_armed!=want_window {
+            let name=0x80000004u32;let value=Register::scalar(want_window);
+            let hr=unsafe {WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value)};
+            if hr<0 {
+                if window_armed!=0 {return Err(format!("Cannot clear armed interrupt notification HRESULT=0x{:08x}",hr as u32));}
+                eprintln!("NATIVE_INTERRUPT_WINDOW_FALLBACK cpu={index} hr=0x{:08x}",hr as u32);window_supported=false;
+            } else {window_armed=want_window;}
         }
         }
         if halted {std::thread::sleep(std::time::Duration::from_millis(1));continue;}
@@ -367,6 +385,11 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
         }
         if handle_cpuid(ctx.partition,index,count,true,&exit)? {continue;}
         if exit.reason()==0x2001 {continue;}
+        if exit.reason()==7 {
+            let name=0x80000004u32;let value=Register::scalar(0);
+            unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value),"clear interrupt window notification")?;}
+            window_armed=0;continue;
+        }
         if exit.reason()==0x1000 {
             let word=|at|u32::from_le_bytes(exit.0[at..at+4].try_into().unwrap());
             let msr=word(52);let write=word(48)&1!=0;
