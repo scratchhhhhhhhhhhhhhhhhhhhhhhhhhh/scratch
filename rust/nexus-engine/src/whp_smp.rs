@@ -333,7 +333,7 @@ pub fn smp_smoke()->Result<(),String> {
 // the virtual offset is demonstrably applied to guest RDTSC.
 fn tsc_control_probe()->Result<(),String> {
     use crate::cpu;
-    match create_machine_with_msr_probe(1,true,true) {
+    match create_machine_with_msr_probe(1,true,1) {
         Err(e)=>eprintln!("NATIVE_TSC_CONTROL_PROBE action_list=unavailable detail={e}"),
         Ok(partition)=>{
             let memory=allocate(&partition,cpu::RAM_BYTES)?;
@@ -359,6 +359,25 @@ fn tsc_control_probe()->Result<(),String> {
             eprintln!("NATIVE_TSC_CONTROL_PROBE action_list=accepted adjust_read_write_exit=true tsc_write_exit=true");
         }
     }
+    match create_machine_with_msr_probe(1,true,2) {
+        Err(e)=>eprintln!("NATIVE_TSC_CONTROL_PROBE tsc_write_bitmap=unavailable detail={e}"),
+        Ok(partition)=>{
+            let memory=allocate(&partition,cpu::RAM_BYTES)?;
+            unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"TSC bitmap probe create VP")?;}
+            let _vp=Processor(&partition,0);
+            let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
+            let code=[0xb9,0x10,0,0,0,0x31,0xc0,0x31,0xd2,0x0f,0x30,0xf4];
+            f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
+            unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
+            configure_fixture(&partition,&f)?;
+            let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
+            let msr=u32::from_le_bytes(exit.0[52..56].try_into().unwrap());
+            let write=u32::from_le_bytes(exit.0[48..52].try_into().unwrap())&1!=0;
+            if expired||exit.reason()!=0x1000||msr!=0x10||!write {return Err(format!("TSC bitmap accepted but failed to trap TSC write: reason={:x} msr={msr:x} timeout={expired}",exit.reason()));}
+            eprintln!("NATIVE_TSC_CONTROL_PROBE tsc_write_bitmap=accepted guest_exit=true");
+        }
+    }
+    for (label,target) in [("virtual_offset",0x2087u32),("tsc",0x2000u32)] {
     let partition=create_machine(1,true)?;
     let memory=allocate(&partition,cpu::RAM_BYTES)?;
     unsafe {check(WHvCreateVirtualProcessor(partition.0,0,0),"TSC offset probe create VP")?;}
@@ -366,9 +385,9 @@ fn tsc_control_probe()->Result<(),String> {
     let name=0x2000u32;let mut initial=Register::scalar(0);
     unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,0,&name,1,&mut initial),"TSC offset probe baseline")?;}
     let before=u64::from_le_bytes(initial.0[..8].try_into().unwrap());
-    let offset_name=0x2087u32;let shift=1u64<<40;let offset=Register::scalar(shift);
-    let hr=unsafe {WHvSetVirtualProcessorRegisters(partition.0,0,&offset_name,1,&offset)};
-    if hr<0 {eprintln!("NATIVE_TSC_CONTROL_PROBE offset_set=unavailable hr=0x{:08x}",hr as u32);return Ok(());}
+    let shift=1u64<<40;let value=Register::scalar(if target==0x2000 {before.wrapping_add(shift)} else {shift});
+    let hr=unsafe {WHvSetVirtualProcessorRegisters(partition.0,0,&target,1,&value)};
+    if hr<0 {eprintln!("NATIVE_TSC_CONTROL_PROBE target={label} set=unavailable hr=0x{:08x}",hr as u32);continue;}
     let mut f=cpu::fixture(cpu::CpuMode::Protected32)?;
     let code=[0x0f,0x31,0xa3,0x00,0x80,0x01,0,0x89,0x15,0x04,0x80,0x01,0,0xfa,0xf4];
     f.ram[cpu::ENTRY..cpu::ENTRY+code.len()].copy_from_slice(&code);
@@ -382,8 +401,9 @@ fn tsc_control_probe()->Result<(),String> {
     // bounded elapsed-time contribution. No assumptions about TSC absolute value.
     let margin=partition.1.saturating_mul(10);
     let applied=delta>=shift.saturating_sub(margin)&&delta<=shift.saturating_add(margin);
-    eprintln!("NATIVE_TSC_CONTROL_PROBE offset_set=accepted guest_rdtsc_shift_applied={applied} delta={delta} shift={shift} margin={margin}");
-    if !applied {return Err("WHP accepted TSC offset but guest RDTSC did not reflect it".into());}
+    eprintln!("NATIVE_TSC_CONTROL_PROBE target={label} set=accepted guest_rdtsc_shift_applied={applied} delta={delta} shift={shift} margin={margin}");
+    if !applied {return Err(format!("WHP accepted {label} register but guest RDTSC did not reflect it"));}
+    }
     Ok(())
 }
 // A real AP runs a RAM-only loop inside WHvRun. The host observes the ready
