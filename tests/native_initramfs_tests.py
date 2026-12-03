@@ -117,7 +117,12 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'/dev/fb0\0',blob)
         self.assertIn(b'\xbe\x00\x46\x00\x00',blob)  # FBIOGET_VSCREENINFO
         self.assertIn(b'\x41\xbd\x58\x02\x00\x00',blob)  # 600 rows
-        self.assertIn(b'\xb9\x20\x0c\x00\x00',blob)  # mov ecx, 0xc20 (3136 bytes = 3200-64, rep movsb after movdqu first line)
+        # Four 16-byte stores plus the rep-movsb count must cover the row.
+        # In particular, 0xc20 is 3104, not 3136; it leaves eight pixels blank.
+        row_copy=b'\xb9'+struct.pack('<I',800*4-64)+b'\xf3\xa4'
+        self.assertIn(row_copy,blob)
+        self.assertEqual(struct.unpack('<I',row_copy[1:5])[0]+4*16,800*4)
+        self.assertNotIn(b'\xb9\x20\x0c\x00\x00\xf3\xa4',blob)
         self.assertIn(b'\xf0\x83\x07\x00',blob)  # lock addl $0,[rdi] (force write-allocate, cannot be dropped)
         self.assertIn(b'\xf3\x0f\x6f\x06',blob)  # movdqu [rsi],xmm0 (load 16 bytes from source)
         self.assertIn(b'\xf3\x0f\x7f\x07',blob)  # movdqu [rdi],xmm0 (store 16 bytes — regular SSE store, goes through cache)

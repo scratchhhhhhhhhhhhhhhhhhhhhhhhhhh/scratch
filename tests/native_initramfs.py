@@ -282,9 +282,8 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\xf3\x0f\x7f\x07')  # movdqu [rdi], xmm0
         emit(b'\x48\x83\xc6\x10')  # add rsi, 16
         emit(b'\x48\x83\xc7\x10')  # add rdi, 16
-        # remaining 3136 bytes (0xc20) via rep movsb NT stores
-        # (cache lines are unallocated — no stale 0 to corrupt)
-        emit(b'\xb9\x20\x0c\x00\x00')  # mov ecx, 0xc20 (3136 bytes = 3200 - 64)
+        # Remaining 3136 bytes after the four 16-byte SSE stores.
+        emit(b'\xb9'+struct.pack('<I',800*4-64))  # mov ecx, 0xc40 (3136)
         emit(b'\xf3\xa4')  # rep movsb
         # Compare the complete row through the guest mapping before tinting
         # the source. A failure identifies a guest-visible copy mismatch.
@@ -323,10 +322,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x0f\xae\xf0')  # mfence: drain vCPU store buffer to cache
         emit(b'\x0f\xae\xe8')  # lfence: on AMD EPYC, drains stores more aggressively than mfence alone
         emit(b'\x0f\xae\xf8')  # sfence: flush store buffer + non-temporal stores (rep movsb writes)
-        # No re-store needed: rep movsb row copy uses non-temporal stores that
-        # bypass the cache, writing data directly to memory. The clflush loop
-        # below invalidates cache lines (no write-back needed for NT stores).
-        emit(b'\x0f\xae\xf0')  # mfence: drain all stores
+        emit(b'\x0f\xae\xf0')  # mfence: order stores before flushing
         # clflush loop: flushes all pixel data to memory
         emit(b'\x4c\x89\xf7')  # mov rdi, r14 (surface base)
         emit(b'\x4c\x89\xf3')  # mov rbx, r14 (loop end pointer)
