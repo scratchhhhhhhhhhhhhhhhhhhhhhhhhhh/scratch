@@ -42,7 +42,7 @@ static int kms_setup(void)
     if (pixels == MAP_FAILED) { perror("KMS mmap"); return -1; }
     for (unsigned y=0; y<600; ++y) for (unsigned x=0; x<800; ++x) {
         size_t at=(size_t)y*dumb.pitch+x*4;
-        pixels[at]=(uint8_t)(x*3);pixels[at+1]=(uint8_t)(x*5+y);pixels[at+2]=(uint8_t)(x*7);pixels[at+3]=255;
+        pixels[at]=(uint8_t)(x*11+y*3);pixels[at+1]=(uint8_t)(x*17+y*7);pixels[at+2]=(uint8_t)(x*23+y*13);pixels[at+3]=0x47;
     }
     size_t last=(size_t)599*dumb.pitch+799*4;
     pixels[last]=0xde;pixels[last+1]=0xad;pixels[last+2]=0xbe;pixels[last+3]=0xef;

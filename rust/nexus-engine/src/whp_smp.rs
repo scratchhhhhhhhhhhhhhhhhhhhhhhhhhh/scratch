@@ -123,7 +123,7 @@ fn registers_at(partition:&Partition,index:u32,names:&[u32],values:&[Register])-
     if index>=partition.2||names.len()!=values.len() {return Err("Invalid indexed register access".into());}
     unsafe {check(WHvSetVirtualProcessorRegisters(partition.0,index,names.as_ptr(),names.len() as u32,values.as_ptr()),"WHP indexed registers")}
 }
-struct ApicDisk {device:crate::virtio_mmio::BlockMmio,backend:crate::overlay::Overlay,accesses:u64,completions:u64}
+struct ApicDisk {device:crate::virtio_mmio::BlockMmio,backend:crate::overlay::Overlay,accesses:u64,completions:u64,masked_pic_targets:[u64;8]}
 // Experimental SMP diagnostic devices. Guest RAM is accessed only while every
 // VP is outside WHP Run under the same exclusive gate as block DMA.
 struct ApicGpu {device:crate::virtio_gpu_mmio::GpuMmio,backend:crate::virtio_gpu::ScanoutBackend,surface:Option<(usize,usize)>,accesses:u64,completions:u64,scanout_commits:u64}
@@ -406,7 +406,18 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
             fabric.io.set_line(7,gpu_irq)?;fabric.io.set_line(9,input_irq)?;
             let ApicState{cpus,io,platform,pit,epoch,disk,..}=&mut *fabric;
             platform.tick(epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64);
+            let before:[u64;8]=std::array::from_fn(|cpu|io.target_delivery_count(5,cpu).unwrap_or(0));
+            let masks=platform.pic.masks();
             platform.route_ioapic(io,cpus,pit,disk.as_ref().is_some_and(|d|d.device.irq_asserted()))?;io.service(cpus)?;
+            if masks==(0xff,0xff) {if let Some(disk)=disk.as_mut() {
+                for (cpu,previous) in before.into_iter().enumerate().take(cpus.len()) {
+                    let delta=io.target_delivery_count(5,cpu).unwrap_or(0).saturating_sub(previous);
+                    if delta!=0 && disk.masked_pic_targets[cpu]==0 {
+                        eprintln!("NATIVE_MASKED_PIC_BLOCK_ROUTE cpu={cpu} gsi=5 route=0x{:x} master=ff slave=ff",io.redirection_entry(5).unwrap_or(0));
+                    }
+                    disk.masked_pic_targets[cpu]=disk.masked_pic_targets[cpu].saturating_add(delta);
+                }
+            }}
         }
         let sample_timer=fabric.timer_window_active&&timer_samples<64;
         let local=&mut fabric[index as usize];
@@ -1185,7 +1196,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     let _cleanup=CleanupEvidence{enabled:dma_failure.is_some(),live:live.clone(),gate:fabric.lock().map_err(|_|"LAPIC lock poisoned")?.ram_gate.clone()};
     if let Some(backend)=backend {
         let device=crate::virtio_mmio::BlockMmio::new(backend.disk_bytes()/512,false)?;
-        fabric.lock().map_err(|_|"LAPIC lock poisoned")?.disk=Some(ApicDisk{device,backend,accesses:0,completions:0});
+        fabric.lock().map_err(|_|"LAPIC lock poisoned")?.disk=Some(ApicDisk{device,backend,accesses:0,completions:0,masked_pic_targets:[0;8]});
     }
     if bridge_probe {fabric.lock().map_err(|_|"LAPIC lock poisoned")?.platform.bridge=Some(crate::bridge::Device::default());}
     {
@@ -1302,6 +1313,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     if let Some(disk)=&state.disk {
         if disk.completions==0||disk.accesses==0||state.io.delivery_count(5)?==0 {return Err("APIC disk checkpoint completed without real block work".into());}
         println!("NATIVE_APIC_DISK_OK completions={} mmio_accesses={} ioapic_gsi5_deliveries={} dma_rendezvous={}",disk.completions,disk.accesses,state.io.delivery_count(5)?,state.dma_rendezvous);
+        println!("NATIVE_APIC_BLOCK_MASKED_PIC_TARGETS counts={}",disk.masked_pic_targets[..partition.2 as usize].iter().map(u64::to_string).collect::<Vec<_>>().join(","));
     }
     for pin in [3usize,5,7,9] {
         let counts=(0..partition.2 as usize).map(|cpu|state.io.target_delivery_count(pin,cpu).unwrap_or(0).to_string()).collect::<Vec<_>>().join(",");

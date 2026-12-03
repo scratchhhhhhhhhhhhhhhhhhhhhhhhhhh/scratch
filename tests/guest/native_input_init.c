@@ -9,6 +9,7 @@
 #include <sys/mount.h>
 #ifdef NEXUS_GPU_KMS_CHILD
 #include "native_gpu_kms.c"
+#include "native_ap_irq.c"
 #endif
 
 int main(void)
@@ -61,6 +62,9 @@ int main(void)
     char *args[] = { (char *)"native-input-exact", path, NULL };
     int result = input_reader_main(2, args);
     if (result != 0) return result;
+#ifdef NEXUS_GPU_KMS_CHILD
+    if (test_ap_block_irqs() != 0) return 1;
+#endif
 #ifdef NEXUS_INPUT_CHILD
     return 0;
 #else

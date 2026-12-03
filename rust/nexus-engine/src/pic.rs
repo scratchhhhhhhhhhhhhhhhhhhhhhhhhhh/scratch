@@ -50,6 +50,7 @@ impl Default for PicPair {
 }
 impl PicPair {
     pub fn irq0_masked(&self)->bool {self.master.mask&1!=0}
+    pub fn masks(&self)->(u8,u8) {(self.master.mask,self.slave.mask)}
     pub fn set_irq3(&mut self,high:bool) {if high&&!self.irq3_high {self.master.irr|=8;}self.irq3_high=high;}
     pub fn set_irq4(&mut self,high:bool) {if high&&!self.irq4_high {self.master.irr|=0x10;}self.irq4_high=high;}
     pub fn raise_irq0(&mut self) {self.master.irr|=1;}

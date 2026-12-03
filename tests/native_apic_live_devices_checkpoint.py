@@ -17,7 +17,6 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_initramfs import initramfs
 from native_apic_clock_checks import checks as clock_checks, interval_checks, timer_observation
-from native_display_checkpoint import display_reference
 from native_live_input_checkpoint import EVENTS
 
 
@@ -66,7 +65,14 @@ def main():
             raise OSError(ctypes.get_last_error(), 'resize player')
         if not user.GetClientRect(hwnd, ctypes.byref(client)) or (client.right, client.bottom)!=(width,height):
             raise AssertionError('unexpected client size')
-    reference, bgrx = display_reference(0, 255)
+    # Intentionally unlike the earlier simplefb pattern: matching this capture
+    # requires the guest KMS resource transfer/flush, not the fb0 write.
+    bgrx=bytearray(component for y in range(600) for x in range(800)
+                   for component in ((x*11+y*3)%256,(x*17+y*7)%256,(x*23+y*13)%256,0x47))
+    bgrx[-4:]=b'\xde\xad\xbe\xef'
+    rgb=bytearray()
+    for i in range(0,len(bgrx),4): rgb.extend((bgrx[i+2],bgrx[i+1],bgrx[i]))
+    reference=b'P6\n800 600\n255\n'+rgb
     report={'verified':False, 'scope':'live Win32 input, software framebuffer, Linux test kernel; not Android or physical input',
             'kernel_sha256':sums['bzImage'], 'helper_sha256':digest, 'samples':[]}
     def save():
@@ -141,6 +147,15 @@ def main():
                      f'NEXUS_SMP_AFFINITY_OK cpus={cpus}',f'NEXUS_SMP_RDTSC_NONDECREASING cpus={cpus}')
             checks={marker: marker in text for marker in markers}
             checks.update(clock_checks(text));checks.update(interval_checks(text,se))
+            checks['legacy_pic_masked']=f'NEXUS_PIC_MASKED master=ff slave=ff cpus={cpus}' in text
+            target_match=re.search(r'NATIVE_APIC_BLOCK_MASKED_PIC_TARGETS counts=([0-9,]+)',so)
+            target_counts=[int(v) for v in target_match.group(1).split(',')] if target_match else []
+            checks['ap_target_queues_masked_pic']=len(target_counts)==cpus and all(target_counts[cpu]>0 for cpu in range(1,cpus))
+            for cpu in range(1,cpus):
+                pattern=rf'NEXUS_AP_BLOCK_IRQ_OK irq=5 cpu={cpu} before=(\d+) after=(\d+) pic=ffff'
+                found=re.findall(pattern,text)
+                checks[f'ap{cpu}_guest_block_irq']=len(found)==1 and int(found[0][1])>=int(found[0][0])+2
+                checks[f'ap{cpu}_ioapic_route_logged']=f'NATIVE_MASKED_PIC_BLOCK_ROUTE cpu={cpu} gsi=5 ' in se
             player_lines=[line.split('=',1)[1] for line in so.splitlines() if line.startswith('NATIVE_PLAYER_JSON=')]
             player=json.loads(player_lines[0]) if len(player_lines)==1 else {}
             checks.update({'exit_success':proc.returncode==0,'exact_events':records==[(i,*e) for i,e in enumerate(EVENTS)],
