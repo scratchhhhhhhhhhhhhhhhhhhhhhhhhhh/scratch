@@ -110,7 +110,7 @@ fn registers_at(partition:&Partition,index:u32,names:&[u32],values:&[Register])-
 }
 struct ApicDisk {device:crate::virtio_mmio::BlockMmio,backend:crate::overlay::Overlay,accesses:u64,completions:u64}
 type RamGate=std::sync::Arc<std::sync::RwLock<()>>;
-struct ApicState {software_tsc:bool,tsc_adjust:Vec<crate::tsc::Adjust>,dma_failure:Option<crate::kernel::DmaFailure>,started_aps:Vec<bool>,ram_gate:RamGate,dma_rendezvous:u64,disk:Option<ApicDisk>,os:bool,stop:bool,startup_routes:Vec<Option<std::sync::mpsc::Sender<StartupEvent>>>,injections:u64,timer_injections:u64,io_accesses:u64,platform:crate::platform::EarlyPlatform,pit_edges:u64,epoch:std::time::Instant,cpus:Vec<crate::lapic::LocalApic>,io:crate::ioapic::IoApic}
+struct ApicState {software_tsc:bool,tsc_adjust:Vec<crate::tsc::Adjust>,dma_failure:Option<crate::kernel::DmaFailure>,started_aps:Vec<bool>,ram_gate:RamGate,dma_rendezvous:u64,disk:Option<ApicDisk>,os:bool,stop:bool,startup_routes:Vec<Option<std::sync::mpsc::Sender<StartupEvent>>>,injections:u64,timer_injections:u64,io_accesses:u64,platform:crate::platform::EarlyPlatform,pit:crate::platform::PitRouter,epoch:std::time::Instant,cpus:Vec<crate::lapic::LocalApic>,io:crate::ioapic::IoApic}
 impl std::ops::Deref for ApicState {type Target=[crate::lapic::LocalApic];fn deref(&self)->&Self::Target {&self.cpus}}
 impl std::ops::DerefMut for ApicState {fn deref_mut(&mut self)->&mut Self::Target {&mut self.cpus}}
 type ApicFabric=std::sync::Arc<std::sync::Mutex<ApicState>>;
@@ -325,9 +325,9 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 }
                 fabric.dma_rendezvous+=1;
             }
-            let ApicState{cpus,io,platform,pit_edges,epoch,disk,..}=&mut *fabric;
+            let ApicState{cpus,io,platform,pit,epoch,disk,..}=&mut *fabric;
             platform.tick(epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64);
-            platform.route_ioapic(io,pit_edges,disk.as_ref().is_some_and(|d|d.device.irq_asserted()))?;io.service(cpus)?;
+            platform.route_ioapic(io,cpus,pit,disk.as_ref().is_some_and(|d|d.device.irq_asserted()))?;io.service(cpus)?;
         }
         let local=&mut fabric[index as usize];
         let now=std::time::Instant::now();
@@ -412,8 +412,8 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 let now=state.epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
                 let response=state.platform.access(io,now)?;
                 let block_irq=state.disk.as_ref().is_some_and(|d|d.device.irq_asserted());
-                let ApicState{platform,io,pit_edges,..}=&mut *state;
-                platform.route_ioapic(io,pit_edges,block_irq)?;
+                let ApicState{platform,io,cpus,pit,..}=&mut *state;
+                platform.route_ioapic(io,cpus,pit,block_irq)?;
                 response
             };
             let rip=Register::scalar(mode.next_rip(io.rip,io.instruction_len)?);
@@ -585,7 +585,7 @@ fn ap_halt_observation_fixture(stop_before_halt:bool)->Result<(),String> {
         Register::scalar(f.cr0),Register::scalar(f.cr3),Register::scalar(f.cr4),Register::scalar(f.efer),
         code,data,data,data,data,data,Register::table(cpu::GDT as u64,23),Register::table(cpu::IDT as u64,f.idt_limit),
         Register::scalar(cpu::ENTRY as u64),Register::scalar(cpu::STACK),Register::scalar(2),Register::scalar(0)])?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
     let ((result,ready),expired)=bounded(&partition,5000,||std::thread::scope(|scope| {
         let state=fabric.clone();
@@ -797,7 +797,7 @@ fn smp_cycle()->Result<u64,String> {
         Register::segment(0x9b),Register::segment(0x93),Register::segment(0x93),Register::segment(0x93),
         Register::scalar(0),Register::scalar(2),Register::table(0,0x3ff)])?;
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
-    let lapics=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
+    let lapics=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0),crate::lapic::LocalApic::new(1)],io:crate::ioapic::IoApic::new()}));
     {let mut state=lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
         state.io.write(0,0)?;state.io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;}
     // Test-only device source: hold IOAPIC input 0 high before guest unmasks it.
@@ -869,7 +869,7 @@ fn smp_cycle()->Result<u64,String> {
     fabric.io.write(0,0x10)?;
     if fabric.io.read(0x10)?!=0x18042 {return Err("IOAPIC source not masked or remote IRR not cleared by guest EOI".into());}
     fabric.io.set_line(0,false)?;
-    if word(0xa060)!=1||fabric.platform.pit0.edges!=1||fabric.pit_edges!=1 {return Err("Real PIT source failed IOAPIC edge delivery".into());}
+    if word(0xa060)!=1||fabric.platform.pit0.edges!=1||fabric.pit.cursor!=1 {return Err("Real PIT source failed IOAPIC edge delivery".into());}
     if word(0xa070)!=2||word(0xa074)!=2||fabric.platform.uart.irq_asserted()||fabric.platform.uart.output!=b"U" {return Err("Real UART source failed IOAPIC level delivery/device ACK".into());}
     fabric.io.write(0,0x18)?;
     if fabric.io.read(0x10)?!=0x8044 {return Err("UART IOAPIC remote IRR remains after device ACK and EOI".into());}
@@ -900,7 +900,7 @@ fn trace_tsc_registers(handle:*mut c_void,cpu:u32,epoch:std::time::Instant,phase
 fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:(Option<crate::overlay::Overlay>,bool,Option<crate::kernel::DmaFailure>))->Result<(),String> {
     let (backend,bridge_probe,dma_failure)=devices;
     let mut io=crate::ioapic::IoApic::new();io.write(0,0)?;io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:true,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
     let epoch=fabric.lock().map_err(|_|"LAPIC lock poisoned")?.epoch;
     for cpu in 0..partition.2 {trace_tsc_registers(partition.0,cpu,epoch,"created",partition.1);}
     fabric.lock().map_err(|_|"LAPIC lock poisoned")?.dma_failure=dma_failure;
@@ -932,9 +932,9 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
              ("ready",b"NEXUS_USERSPACE_READY".as_slice())].iter().enumerate() {
             if !clock_observed[i]&&state.platform.uart.output.windows(marker.len()).any(|window|window==*marker) {
                 clock_observed[i]=true;
-                eprintln!("NATIVE_PIT_SNAPSHOT stage={stage} host_ns={} generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={}",
+                eprintln!("NATIVE_PIT_SNAPSHOT stage={stage} host_ns={} generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} backlog={} replayed={}",
                     state.epoch.elapsed().as_nanos(),state.platform.pit0.edges,state.platform.pit0.coalesced,
-                    state.io.delivery_count(2)?,state.io.edge_collisions(2)?);
+                    state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.pending,state.pit.replayed);
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}
@@ -967,7 +967,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     })));
     let state=fabric.lock().map_err(|_|"LAPIC lock poisoned")?;
     observe_serial_tail(&state.platform.uart.output,emitted,serial,trace,start)?;
-    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit_edges,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
+    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_backlog={} pit_replayed={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.pending,state.pit.replayed,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
     if trace.linux_userspace_ready_ms.is_none()||expired||reason!=0||state.io_accesses==0||state.injections==0||state.timer_injections==0 {return Err(format!("APIC OS checkpoint incomplete reason=0x{reason:x} expired={expired} io_mmio={} injections={}",state.io_accesses,state.injections));}
     if let Some(bridge)=&state.platform.bridge {
         if !bridge.client.complete()||state.io.delivery_count(3)?==0 {return Err("APIC COM2 query/interrupt incomplete".into());}
@@ -977,7 +977,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         if disk.completions==0||disk.accesses==0||state.io.delivery_count(5)?==0 {return Err("APIC disk checkpoint completed without real block work".into());}
         println!("NATIVE_APIC_DISK_OK completions={} mmio_accesses={} ioapic_gsi5_deliveries={} dma_rendezvous={}",disk.completions,disk.accesses,state.io.delivery_count(5)?,state.dma_rendezvous);
     }
-    eprintln!("NATIVE_PIT_DIAG generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={}",state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2)?,state.io.edge_collisions(2)?);
+    eprintln!("NATIVE_PIT_DIAG generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} backlog={} replayed={}",state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.pending,state.pit.replayed);
     println!("NATIVE_APIC_OS_PID1_OK cpus={} ram_bytes={} io_mmio={} injections={} lapic_timer_irqs={} pit_edges={}; not Android certification",partition.2,memory.bytes,state.io_accesses,state.injections,state.timer_injections,state.platform.pit0.edges);
     Ok(())
 }
@@ -1004,7 +1004,7 @@ fn priority_cycle()->Result<(),String> {
     f.ram[crate::cpu::IDT+0x400..crate::cpu::IDT+0x410].copy_from_slice(&gate);
     unsafe {std::ptr::copy_nonoverlapping(f.ram.as_ptr(),memory.address.cast::<u8>(),f.ram.len());}
     configure_fixture(&partition,&f)?;
-    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit_edges:0,epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0)],io:crate::ioapic::IoApic::new()}));
+    let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,os:false,stop:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:vec![crate::lapic::LocalApic::new(0)],io:crate::ioapic::IoApic::new()}));
     let ((reason,_),expired)=timer_pump(&partition,||bounded(&partition,5000,||run_index(partition.0 as usize,0,memory.address as usize,memory.bytes,fabric,None,None)))?;
     let mut evidence=[0u32;5];
     unsafe {std::ptr::copy_nonoverlapping(memory.address.cast::<u8>().add(0xa000).cast::<u32>(),evidence.as_mut_ptr(),5);}

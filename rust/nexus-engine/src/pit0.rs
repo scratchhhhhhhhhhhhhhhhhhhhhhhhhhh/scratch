@@ -4,9 +4,10 @@ const HZ:u128=1_193_182;
 #[derive(Default)]
 pub struct Pit0 {
     mode:Option<u8>,low:Option<u8>,reload:u32,start:Option<u64>,
-    read_high:bool,latch:Option<(u16,bool)>,reported:u64,pub programs:u64,pub edges:u64,pub coalesced:u64,
+    read_high:bool,latch:Option<(u16,bool)>,reported:u64,pub generation:u64,pub programs:u64,pub edges:u64,pub coalesced:u64,
 }
 impl Pit0 {
+    pub fn is_periodic(&self)->bool {self.start.is_some()&&self.mode==Some(2)}
     fn ticks(&self,now:u64)->u64 {self.start.map_or(0,|s|((u128::from(now.saturating_sub(s))*HZ)/1_000_000_000) as u64)}
     fn count(&self,now:u64)->u16 {
         if self.start.is_none() {return 0;}
@@ -25,7 +26,7 @@ impl Pit0 {
                 0=>{if self.latch.is_none() {self.latch=Some((self.count(now),false));}Ok(None)},
                 0x30|0x34|0x38=>{
                     self.mode=Some((value>>1)&7);self.low=None;self.start=None;self.latch=None;self.read_high=false;self.reported=0;
-                    self.programs+=1;Ok(None)
+                    self.programs+=1;self.generation=self.generation.wrapping_add(1);Ok(None)
                 },
                 _=>Err(format!("Unsupported PIT channel0 control 0x{value:02x}")),
             },
@@ -35,6 +36,7 @@ impl Pit0 {
                     let reload=u16::from_le_bytes([low,value]);let reload=if reload==0 {65536} else {u32::from(reload)};
                     if self.mode==Some(2)&&reload<2 {return Err("PIT mode2 count must be at least two".into());}
                     self.reload=reload;self.start=Some(now);self.reported=0;self.read_high=false;
+                    self.generation=self.generation.wrapping_add(1);
                 } else {self.low=Some(value);if self.mode!=Some(4) {self.start=None;}}
                 Ok(None)
             },

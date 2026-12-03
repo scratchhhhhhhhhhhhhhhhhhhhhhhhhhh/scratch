@@ -1,5 +1,11 @@
 //! Early bring-up platform; not a complete PC chipset. Host ports never exposed.
 use crate::{ata::AtaPio,io::IoExit,i8042::I8042,pit::Pit2,pit0::Pit0,pic::PicPair,rtc::Rtc,uart::EarlyUart};
+/// Bounded catch-up of elapsed PIT periods for an active, fixed-edge GSI2
+/// route. This is a virtual timer delivery policy (real IRR bits coalesce),
+/// not a claim about physical 8254 hardware. Masking, reprogramming and route
+/// changes discard debt so stale interrupts are not injected into a new route.
+#[derive(Default)]
+pub struct PitRouter {pub cursor:u64,pub pending:u64,pub replayed:u64,generation:u64,route:Option<u64>}
 #[derive(Default)]
 pub struct EarlyPlatform {pub bridge:Option<crate::bridge::Device>,pub pci:crate::pci::EmptyPci,pub uart:EarlyUart,pub pit:Pit2,pub pit0:Pit0,pub pic:PicPair,pub rtc:Rtc,pub ata:Option<AtaPio>,pub i8042:I8042}
 impl EarlyPlatform {
@@ -12,10 +18,28 @@ impl EarlyPlatform {
     /// Mirror real platform sources into the APIC profile. PIC state may still
     /// observe them for legacy mode, but the runner must inject from ONE profile.
     /// Conventional PC override: ISA IRQ0 -> GSI2; COM2/COM1 -> GSI3/GSI4.
-    pub fn route_ioapic(&self,io:&mut crate::ioapic::IoApic,pit_edges:&mut u64,block_irq:bool)->Result<(),String> {
-        if self.pit0.edges!=*pit_edges {
-            io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;
-            *pit_edges=self.pit0.edges;
+    pub fn route_ioapic(&self,io:&mut crate::ioapic::IoApic,cpus:&[crate::lapic::LocalApic],pit:&mut PitRouter,block_irq:bool)->Result<(),String> {
+        let generated=self.pit0.edges.saturating_sub(pit.cursor);
+        let route=if self.pit0.is_periodic() {io.pit_edge_route(cpus)} else {None};
+        if let Some((key,ready))=route {
+            if pit.generation!=self.pit0.generation||pit.route!=Some(key) {
+                // Prior generation/route counts cannot be attributed here.
+                pit.pending=0;
+            } else {
+                pit.pending=pit.pending.checked_add(generated).ok_or("PIT backlog overflow")?;
+                if pit.pending>10_000 {return Err("PIT backlog exceeds bounded catch-up limit".into());}
+            }
+            pit.generation=self.pit0.generation;pit.route=Some(key);pit.cursor=self.pit0.edges;
+            if ready&&pit.pending!=0 {
+                io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;
+                pit.pending-=1;pit.replayed=pit.replayed.saturating_add(1);
+            }
+        } else {
+            // Preserve the existing one-shot/unsupported-route behavior. Never
+            // carry periodic catch-up across a masked or reconfigured route.
+            pit.pending=0;pit.generation=self.pit0.generation;pit.route=None;
+            if generated!=0 {io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;}
+            pit.cursor=self.pit0.edges;
         }
         io.set_line(1,self.i8042.irq1())?;
         io.set_line(3,self.bridge.as_ref().is_some_and(|bridge|bridge.uart.irq_asserted()))?;
@@ -92,20 +116,56 @@ mod tests {
         io.write(0,0x10+pin*2).unwrap();io.write(0x10,low).unwrap();
     }
     #[test] fn pit_ioapic_edge_is_not_duplicated_by_repeated_routing() {
-        let mut bus=EarlyPlatform::default();let mut ioapic=crate::ioapic::IoApic::new();let mut edges=0;
+        let mut bus=EarlyPlatform::default();let mut ioapic=crate::ioapic::IoApic::new();let mut edges=PitRouter::default();
         let mut cpus=vec![crate::lapic::LocalApic::new(0)];cpus[0].write(0xf0,0x1ff).unwrap();
         route(&mut ioapic,2,0x43);
         bus.access(io(0x43,1,true,0x30),0).unwrap();bus.access(io(0x40,1,true,0xa9),0).unwrap();bus.access(io(0x40,1,true,4),0).unwrap();
-        bus.tick(1_000_000);bus.route_ioapic(&mut ioapic,&mut edges,false).unwrap();ioapic.service(&mut cpus).unwrap();
+        bus.tick(1_000_000);bus.route_ioapic(&mut ioapic,&cpus,&mut edges,false).unwrap();ioapic.service(&mut cpus).unwrap();
         assert_eq!(cpus[0].pending(),Some(0x43));cpus[0].acknowledge(0x43).unwrap();assert!(!cpus[0].in_service_level(0x43));cpus[0].eoi();
-        for _ in 0..100 {bus.tick(2_000_000);bus.route_ioapic(&mut ioapic,&mut edges,false).unwrap();ioapic.service(&mut cpus).unwrap();}
-        assert_eq!(edges,1);assert_eq!(cpus[0].pending(),None);
+        for _ in 0..100 {bus.tick(2_000_000);bus.route_ioapic(&mut ioapic,&cpus,&mut edges,false).unwrap();ioapic.service(&mut cpus).unwrap();}
+        assert_eq!(edges.cursor,1);assert_eq!(cpus[0].pending(),None);
     }
+    #[test] fn periodic_pit_backlog_drains_without_irr_collision_and_drops_on_mask() {
+        let mut bus=EarlyPlatform::default();let mut io=crate::ioapic::IoApic::new();let mut pit=PitRouter::default();
+        let mut cpus=vec![crate::lapic::LocalApic::new(0)];cpus[0].write(0xf0,0x1ff).unwrap();route(&mut io,2,0x43);
+        bus.access(io_exit(0x43,true,0x34),0).unwrap();bus.access(io_exit(0x40,true,0xa9),0).unwrap();bus.access(io_exit(0x40,true,4),0).unwrap();
+        bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();
+        bus.tick(10_000_000);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();
+        assert_eq!(pit.pending,9);assert_eq!(cpus[0].pending(),Some(0x43));
+        for _ in 0..9 {
+            // Do not send a second edge into the same pending IRR bit.
+            bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();
+            assert_eq!(io.edge_collisions(2).unwrap(),0);
+            cpus[0].acknowledge(0x43).unwrap();cpus[0].eoi();
+            bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();
+        }
+        assert_eq!(pit.pending,0);assert_eq!(io.delivery_count(2).unwrap(),10);
+        cpus[0].acknowledge(0x43).unwrap();cpus[0].eoi();
+        bus.tick(20_000_000);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();io.service(&mut cpus).unwrap();assert_eq!(pit.pending,9);
+        route(&mut io,2,0x10043);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();assert_eq!(pit.pending,0);
+        route(&mut io,2,0x43);bus.route_ioapic(&mut io,&cpus,&mut pit,false).unwrap();assert_eq!(pit.pending,0);
+    }
+    #[test] fn reprogramming_cancels_old_periodic_debt() {
+        let mut bus=EarlyPlatform::default();let mut controller=crate::ioapic::IoApic::new();let mut pit=PitRouter::default();
+        let mut cpus=vec![crate::lapic::LocalApic::new(0)];cpus[0].write(0xf0,0x1ff).unwrap();route(&mut controller,2,0x43);
+        for (port,val) in [(0x43,0x34),(0x40,0xa9),(0x40,4)] {bus.access(io_exit(port,true,val),0).unwrap();}
+        bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();
+        bus.tick(10_000_000);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
+        assert_eq!(pit.pending,9);
+        bus.access(io_exit(0x43,true,0x34),10_000_000).unwrap();
+        bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();assert_eq!(pit.pending,0);
+        bus.access(io_exit(0x40,true,0xa9),10_000_000).unwrap();bus.access(io_exit(0x40,true,4),10_000_000).unwrap();
+        bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();
+        cpus[0].acknowledge(0x43).unwrap();cpus[0].eoi();
+        bus.tick(11_000_000);bus.route_ioapic(&mut controller,&cpus,&mut pit,false).unwrap();controller.service(&mut cpus).unwrap();
+        assert_eq!(controller.delivery_count(2).unwrap(),2);assert_eq!(pit.pending,0);
+    }
+    fn io_exit(port:u16,write:bool,value:u64)->IoExit {io(port,1,write,value)}
     #[test] fn block_source_deassert_before_eoi_does_not_retrigger() {
-        let bus=EarlyPlatform::default();let mut ioapic=crate::ioapic::IoApic::new();let mut edges=0;
+        let bus=EarlyPlatform::default();let mut ioapic=crate::ioapic::IoApic::new();let mut edges=PitRouter::default();
         let mut cpus=vec![crate::lapic::LocalApic::new(0)];cpus[0].write(0xf0,0x1ff).unwrap();route(&mut ioapic,5,0x8045);
-        bus.route_ioapic(&mut ioapic,&mut edges,true).unwrap();ioapic.service(&mut cpus).unwrap();cpus[0].acknowledge(0x45).unwrap();
-        assert!(cpus[0].in_service_level(0x45));bus.route_ioapic(&mut ioapic,&mut edges,false).unwrap();
+        bus.route_ioapic(&mut ioapic,&cpus,&mut edges,true).unwrap();ioapic.service(&mut cpus).unwrap();cpus[0].acknowledge(0x45).unwrap();
+        assert!(cpus[0].in_service_level(0x45));bus.route_ioapic(&mut ioapic,&cpus,&mut edges,false).unwrap();
         cpus[0].eoi();ioapic.eoi(0x45);ioapic.service(&mut cpus).unwrap();assert_eq!(cpus[0].pending(),None);
     }
     #[test] fn chipset_reads_preserve_upper_rax_and_do_not_touch_uart() {

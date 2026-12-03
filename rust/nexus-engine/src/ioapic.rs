@@ -9,6 +9,17 @@ impl IoApic {
     /// Number of selected destination IRRs already set at edge delivery. This
     /// is separate from PIT poll coalescing and counts destinations, not IRQs.
     pub fn edge_collisions(&self,pin:usize)->Result<u64,String> {self.edge_collisions.get(pin).copied().ok_or_else(||"Invalid IOAPIC input".into())}
+    /// An unmasked, physical fixed-edge route to exactly one LAPIC. `ready`
+    /// means neither the IOAPIC nor the target's IRR already holds its vector.
+    /// Used only by the elapsed-PIT catch-up policy, not ordinary edge sources.
+    pub fn pit_edge_route(&self,cpus:&[LocalApic])->Option<(u64,bool)> {
+        let e=self.entries[2];
+        if e&((1<<16)|(1<<15)|(1<<13)|(1<<11)|0x700)!=0 || (e as u8)<16 {return None;}
+        let dest=(e>>56) as u8;
+        let mut selected=cpus.iter().filter(|cpu|cpu.read(0x20)==Ok(u32::from(dest)<<24));
+        let cpu=selected.next()?;if selected.next().is_some() {return None;}
+        Some((e,!self.edges[2]&&!cpu.edge_pending(e as u8)))
+    }
     pub fn read(&self,offset:u32)->Result<u32,String> {
         match offset {0=>Ok(u32::from(self.select)),0x10=>match self.select {
             0=>Ok(u32::from(self.id)<<24),1=>Ok(0x00170011),2=>Ok(u32::from(self.id)<<24),
