@@ -63,7 +63,7 @@ int main(void)
     int result = input_reader_main(2, args);
     if (result != 0) return result;
 #ifdef NEXUS_GPU_KMS_CHILD
-    if (test_ap_block_irqs() != 0) return 1;
+    if (test_ap_block_irqs() != 0) {flush_serial();return 1;}
 #endif
 #ifdef NEXUS_INPUT_CHILD
     return 0;

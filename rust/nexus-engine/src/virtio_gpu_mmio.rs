@@ -128,8 +128,14 @@ impl GpuMmio {
             for _ in 0..budget {
                 let Some(chain)=queue.peek(m)? else {break;};
                 let first=chain.descriptors.first().ok_or("Empty GPU chain")?;
-                if first.writable||first.length<4 {return Err("GPU opcode unavailable".into());}
-                let mut opcode=[0u8;4];m.read(first.address,&mut opcode)?;
+                let mut opcode=[0u8;4];let mut copied=0;
+                for desc in &chain.descriptors {
+                    if desc.writable {break;}
+                    let n=(desc.length as usize).min(opcode.len()-copied);
+                    if n!=0 {m.read(desc.address,&mut opcode[copied..copied+n])?;copied+=n;}
+                    if copied==opcode.len() {break;}
+                }
+                if copied!=opcode.len() {return Err("GPU opcode unavailable".into());}
                 let opcode=u32::from_le_bytes(opcode);
                 let completion=if opcode<=virtio_gpu::CMD_SCANOUT2D && first.length==24 {
                     // Legacy synthetic smoke only; Linux uses standard opcodes.
@@ -162,11 +168,14 @@ mod tests {
         let mut ram=vec![0u8;0x8000];
         // Split queue head 0: standard GET_DISPLAY_INFO -> writable response.
         ram[0x100..0x108].copy_from_slice(&0x1000u64.to_le_bytes());
-        ram[0x108..0x10c].copy_from_slice(&24u32.to_le_bytes());
+        ram[0x108..0x10c].copy_from_slice(&2u32.to_le_bytes());
         ram[0x10c..0x110].copy_from_slice(&[1,0,1,0]);
-        ram[0x110..0x118].copy_from_slice(&0x2000u64.to_le_bytes());
-        ram[0x118..0x11c].copy_from_slice(&408u32.to_le_bytes());
-        ram[0x11c..0x120].copy_from_slice(&[2,0,0,0]);
+        ram[0x110..0x118].copy_from_slice(&0x1002u64.to_le_bytes());
+        ram[0x118..0x11c].copy_from_slice(&22u32.to_le_bytes());
+        ram[0x11c..0x120].copy_from_slice(&[1,0,2,0]);
+        ram[0x120..0x128].copy_from_slice(&0x2000u64.to_le_bytes());
+        ram[0x128..0x12c].copy_from_slice(&408u32.to_le_bytes());
+        ram[0x12c..0x130].copy_from_slice(&[2,0,0,0]);
         ram[0x202..0x204].copy_from_slice(&1u16.to_le_bytes());
         ram[0x1000..0x1004].copy_from_slice(&0x100u32.to_le_bytes());
         let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();
