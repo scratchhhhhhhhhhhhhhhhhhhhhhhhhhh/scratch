@@ -66,7 +66,7 @@ jobs:
         run: |
           import base64
           from pathlib import Path
-          names=['live-input-stderr.log','live-input-checkpoint.json','live-input-serial.log','live-input-stdout.log']
+          names=['negative-input-checkpoint.json','negative-input-stderr.log','live-input-checkpoint.json','live-input-stderr.log']
           for name in names:
               files=list(Path('evidence').rglob(name))
               if len(files)!=1:
