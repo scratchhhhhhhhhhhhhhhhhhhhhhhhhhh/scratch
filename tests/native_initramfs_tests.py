@@ -77,6 +77,8 @@ class FixtureTests(unittest.TestCase):
             elf=init_elf(expected_cpus=count)
             self.assertEqual(elf,init_elf(expected_cpus=count))
             self.assertIn(f'NEXUS_SMP_AFFINITY_OK cpus={count}'.encode(),elf)
+            self.assertIn(f'NEXUS_SMP_RDTSC_NONDECREASING cpus={count}'.encode(),elf)
+            self.assertEqual(elf.count(b'\x4c\x39\xe0\x0f\x82'),count+1)
             self.assertEqual(struct.unpack_from('<I',elf,68)[0],7)
             self.assertEqual(unpack_archive(initramfs(expected_cpus=count))['init'][1],elf)
         for count in (0,9,-1):

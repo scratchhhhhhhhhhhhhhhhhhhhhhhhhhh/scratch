@@ -129,11 +129,22 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         clock_begin=b'NEXUS_CLOCK_INTERVAL_BEGIN\n'
         clock_fields=('ns0','ns1','t0lo','t0hi','t1lo','t1hi')
         clock_interval=('NEXUS_CLOCK_INTERVAL '+ ' '.join(name+'='+'0'*16 for name in clock_fields)+'\n').encode()
-        log('clock_begin',clock_begin)
         def clock_store(name):
             address(b'\x48\xbb',name);emit(b'\x48\x89\x03')  # [rbx]=rax
         def clock_tsc():
             emit(b'\x0f\xae\xe8\x0f\x31\x0f\xae\xe8\x48\xc1\xe2\x20\x48\x09\xd0')
+        # An RDTSC before and after each affinity migration catches an
+        # observable backwards cross-vCPU jump. Migration latency can hide
+        # smaller skew, so this is not a simultaneous synchronization proof.
+        for cpu in range(expected_cpus):
+            clock_tsc();emit(b'\x49\x89\xc4')  # r12 = before
+            emit(b'\xb8\xcb\x00\x00\x00\x31\xff\xbe\x08\x00\x00\x00')
+            address(b'\x48\xc7\xc2',f'cpumask{cpu}')
+            emit(b'\x0f\x05\x85\xc0');branch(b'\x0f\x85','fail')
+            clock_tsc();emit(b'\x4c\x39\xe0');branch(b'\x0f\x82','fail')
+        migration_clock=f'NEXUS_SMP_RDTSC_NONDECREASING cpus={expected_cpus}\n'.encode()
+        log('migration_clock',migration_clock)
+        log('clock_begin',clock_begin)
         emit(b'\x48\x83\xec\x10')
         clock_tsc();clock_store('t0lo');clock_sample();clock_store('ns0');clock_tsc();clock_store('t0hi')
         label('interval_sleep')
@@ -768,6 +779,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
                               ('clock_backward_fail_message', b'NEXUS_CLOCK_WENT_BACKWARD\n'),
                               ('clock_resolution_fail_message', b'NEXUS_CLOCK_NO_SUBMS_DELTA\n')]:
             label(name);emit(message)
+        label('migration_clock');emit(migration_clock)
         label('clock_begin');emit(clock_begin)
         label('clock_interval');emit(clock_interval)
         label('clock_wait');emit(struct.pack('<qq',1,200_000_000))

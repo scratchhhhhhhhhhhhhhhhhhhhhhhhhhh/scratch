@@ -368,3 +368,10 @@ any expiration. The strict oracle correctly failed. The same run reported
 successful stopped-VP TSC initialization using the software MSR backend;
 the earlier `ddb266f` run observed it with the native backend on 1 CPU.
 Neither observation proves running-vCPU clock synchronization.
+
+The SMP PID1 fixture also samples serialized RDTSC immediately before and
+after each `sched_setaffinity` migration and refuses a backward result. Both
+baseline and disk checkpoints require the per-CPU marker. Migration and host
+scheduling latency can hide smaller cross-vCPU skew, so this is a regression
+probe, not proof of simultaneous synchronization or a replacement for the
+combined-device gate. This addition requires a fresh real-WHP run.
