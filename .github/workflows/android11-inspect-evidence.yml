@@ -1,0 +1,35 @@
+name: Inspect Android 11 candidate inventory
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-inspect-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: waydroid-android11-inventory
+          run-id: 47162022187
+          path: evidence
+          github-token: ${{ github.token }}
+      - name: Summarize source, partitions and actual Android payload
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for p in Path('evidence').rglob('*.json'):
+            print('FILE',p)
+            data=json.loads(p.read_text())
+            if p.name in ['disk-layout.json','source.json']:
+              print('::notice::PHASE3_'+p.name+'='+json.dumps(data))
+            if '.audit.json' in p.name:
+              found={}
+              for name,v in data['commands'].items():
+                if name.startswith('ls -p') or name.startswith('cat ') or (name.startswith('stat ') and 'Inode:' in v['stdout']): found[name]=v['stdout'][-5000:]
+              print('::notice::PHASE3_AUDIT_'+p.name+'='+json.dumps(found).replace('%','%25').replace('\n','%0A')[:25000])
+          PY
