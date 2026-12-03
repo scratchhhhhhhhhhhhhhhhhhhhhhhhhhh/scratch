@@ -13,6 +13,7 @@ class IrqEvidenceTest(unittest.TestCase):
             # CPU 0 physical destination; CPU 1 flat logical destination.
             route=0x40 if cpu==0 else (2<<56)|0x800|0x41
             log+=f'NATIVE_MASKED_PIC_BLOCK_ROUTE cpu={cpu} gsi=5 route=0x{route:x} lapic_id={cpu} ldr={1<<cpu} svr=0x1ff master=ff slave=ff\n'
+            log+=f'NATIVE_BLOCK_IRQ_WINDOW cpu={cpu} vector=0x40 flags=0x202 shadow=0x0 pending=0x0 exception=0x0 notification=0x0 halted=false\n'
         return serial,'NATIVE_APIC_BLOCK_MASKED_PIC_TARGETS counts=3,4\n',log
 
     def test_valid_physical_and_flat_logical_targets(self):

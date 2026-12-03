@@ -119,6 +119,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_native_apic_irq_checks.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_certify_native_apic.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build strict native engine
         shell: python
         run: |

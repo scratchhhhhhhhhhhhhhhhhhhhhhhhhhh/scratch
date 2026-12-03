@@ -40,6 +40,12 @@ def irq_route_checks(cpus, text, stdout, stderr):
             selected=(destination & ldr)!=0 if route&(1<<11) else destination==lapic_id
             valid |= selected and lapic_id==cpu and svr&0x100!=0 and route&(1<<16)==0 and (route&255)>=16
         checks[f'cpu{cpu}_ioapic_destination']=valid
+        # These snapshots expose IF/shadow/notification state, but do not
+        # assert that an IF-blocked window was observed or prove continuity.
+        checks[f'cpu{cpu}_window_observed']=bool(re.search(
+            rf'NATIVE_BLOCK_IRQ_WINDOW cpu={cpu} vector=0x[0-9a-f]+ flags=0x[0-9a-f]+ '
+            rf'shadow=0x[0-9a-f]+ pending=0x[0-9a-f]+ exception=0x[0-9a-f]+ '
+            rf'notification=0x[0-9a-f]+ halted=(?:true|false)',stderr))
     return checks
 
 
@@ -108,7 +114,7 @@ def main():
     rgb=bytearray()
     for i in range(0,len(bgrx),4): rgb.extend((bgrx[i+2],bgrx[i+1],bgrx[i]))
     reference=b'P6\n800 600\n255\n'+rgb
-    report={'verified':False, 'scope':'live Win32 input, software framebuffer, Linux test kernel; not Android or physical input',
+    report={'verified':False, 'scope':'Linux test kernel, DRM 2D KMS, synthetic Win32 input, masked-PIC block IRQ targeting; not Android, 3D or physical input',
             'kernel_sha256':sums['bzImage'], 'helper_sha256':digest, 'samples':[]}
     def save():
         Path('apic-live-devices-checkpoint.json').write_text(json.dumps(report, indent=2))
@@ -214,8 +220,8 @@ def main():
             raise
         finally:
             if proc is not None and proc.poll() is None: proc.kill();proc.wait()
-    # This test alone does not establish AP-directed device IRQs or 3-run certification.
-    print('::notice::Live device matrix passed; AP-directed IRQ coverage and certification remain separate.',flush=True)
+    # One green matrix cannot establish the required three-run certification.
+    print('::notice::Combined live-device and targeted block IRQ matrix passed; three-run certification remains separate.',flush=True)
 
 
 if __name__=='__main__':
