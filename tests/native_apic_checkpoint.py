@@ -44,6 +44,8 @@ for index,(cpus,ram_mib) in enumerate(matrix):
         'lapic_timer_irqs':'lapic_timer_irqs=' in p.stdout and 'lapic_timer_irqs=0 ' not in p.stdout,
     }
     checks.update(clock_checks(text))
+    sample['checks']=checks
+    Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
     print('::notice::APIC_CHECKS='+json.dumps(checks),flush=True)
     if not all(checks.values()):
         print('::error::APIC_FAILED_CHECKS='+json.dumps([key for key,value in checks.items() if not value]),flush=True)
