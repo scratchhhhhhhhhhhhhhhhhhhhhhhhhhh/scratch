@@ -26,6 +26,7 @@ impl Bridge {
     pub fn home_checking(&self)->bool {self.home_check}
     pub fn complete(&self)->bool {if self.apk.is_some() {self.result} else if self.home_check {self.greeted&&self.result} else {self.greeted&&self.app.is_some()&&self.result}}
     pub fn app(&self)->Option<&str> {self.app.as_deref()}
+    pub fn diagnostic(&self)->(usize,usize,usize,bool,bool) { (self.pending.len(),self.line.len(),self.received,self.greeted,self.result) }
     pub fn next_byte(&mut self)->Option<u8> {self.pending.pop_front()}
     /// Queue a command line (e.g. "NEXUS 1 BACK") for transmission to the guest.
     /// Lines must be ASCII graphic/space text (no control bytes), non-empty and

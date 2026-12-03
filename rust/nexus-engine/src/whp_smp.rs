@@ -1201,6 +1201,17 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     })));
     let state=fabric.lock().map_err(|_|"LAPIC lock poisoned")?;
     observe_serial_tail(&state.platform.uart.output,emitted,serial,trace,start)?;
+    if result.is_err() {
+        // Capture endpoint state after all workers stopped. This can distinguish
+        // pending IRQs from device/service inactivity but is not a timeline.
+        for pin in [3usize,5] {
+            let route=state.io.redirection_entry(pin).unwrap_or(0);let vector=route as u8;
+            let lapics=state.cpus.iter().enumerate().map(|(i,c)|format!("{}:irr={} isr={} pending={:?}",i,c.edge_pending(vector),c.read(0x100+u32::from(vector/32)*16).unwrap_or(0)&(1<<u32::from(vector%32))!=0,c.pending())).collect::<Vec<_>>().join(";");
+            eprintln!("NATIVE_DEVICE_IRQ_SNAPSHOT gsi={pin} route=0x{route:x} line_edge_owners_vector={:?} deliveries={} collisions={} cpus={lapics}",state.io.diagnostic_line(pin),state.io.delivery_count(pin).unwrap_or(0),state.io.edge_collisions(pin).unwrap_or(0));
+        }
+        if let Some(bridge)=&state.platform.bridge {eprintln!("NATIVE_COM2_SNAPSHOT uart={:?} client={:?}",bridge.uart.diagnostic(),bridge.client.diagnostic());}
+        if let Some(disk)=&state.disk {eprintln!("NATIVE_BLOCK_SNAPSHOT accesses={} completions={} pending={} irq={}",disk.accesses,disk.completions,disk.device.work_pending(),disk.device.irq_asserted());}
+    }
     let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_active_coalesced={} pit_pulses={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.coalesced_active,state.pit.pulses,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
     if trace.linux_userspace_ready_ms.is_none()||expired||reason!=0||state.io_accesses==0||state.injections==0||state.timer_injections==0 {return Err(format!("APIC OS checkpoint incomplete reason=0x{reason:x} expired={expired} io_mmio={} injections={}",state.io_accesses,state.injections));}
     if let Some(bridge)=&state.platform.bridge {

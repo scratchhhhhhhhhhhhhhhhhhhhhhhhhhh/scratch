@@ -33,6 +33,10 @@ impl IoApic {
     }
     pub fn pit_masked(&self)->bool {self.entries[2]&(1<<16)!=0}
     pub fn redirection_entry(&self,pin:usize)->Option<u64> {self.entries.get(pin).copied()}
+    /// Electrical/IRR bookkeeping snapshot, not proof of when delivery occurred.
+    pub fn diagnostic_line(&self,pin:usize)->Option<(bool,bool,u8,u8)> {
+        (pin<24).then(||(self.lines[pin],self.edges[pin],self.owners[pin],self.vectors[pin]))
+    }
     pub fn read(&self,offset:u32)->Result<u32,String> {
         match offset {0=>Ok(u32::from(self.select)),0x10=>match self.select {
             0=>Ok(u32::from(self.id)<<24),1=>Ok(0x00170011),2=>Ok(u32::from(self.id)<<24),
@@ -133,6 +137,16 @@ mod tests {
         assert_eq!(c[0].pending(),None);assert_eq!(io.delivery_count(2).unwrap(),0);
         io.set_line(2,true).unwrap();io.set_line(2,false).unwrap();io.service(&mut c).unwrap();
         assert_eq!(c[0].pending(),Some(0x42));assert_eq!(io.delivery_count(2).unwrap(),1);
+    }
+    #[test] fn com2_and_block_edge_irqs_follow_ap_destination_not_bsp() {
+        let mut io=IoApic::new();let mut c=cpus();
+        for (pin,vector) in [(3u8,0x43u8),(5,0x45)] {
+            reg(&mut io,0x11+2*pin,1<<24);reg(&mut io,0x10+2*pin,u32::from(vector));
+            io.set_line(pin as usize,true).unwrap();io.service(&mut c).unwrap();
+            assert_eq!(c[0].pending(),None);assert_eq!(c[1].pending(),Some(vector));
+            assert_eq!(io.delivery_count(pin as usize).unwrap(),1);
+            c[1].acknowledge(vector).unwrap();io.set_line(pin as usize,false).unwrap();c[1].eoi();
+        }
     }
     #[test] fn edge_collision_counts_pending_irr_not_in_service() {
         let mut io=IoApic::new();let mut c=cpus();reg(&mut io,0x14,0x41);
