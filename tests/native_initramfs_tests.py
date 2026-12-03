@@ -47,6 +47,11 @@ class FixtureTests(unittest.TestCase):
                 self.assertEqual(elf.count(b'\xb8\xa5\x00\x00\x00'),2)
                 self.assertEqual(elf.count(b'devtmpfs\0'),1)
                 self.assertEqual(elf.count(b'ERRNOHEX:'),1)
+                # Binder's reopened kmsg fd survives the input fragment, which
+                # reuses and closes r12; READY must use the saved EBP descriptor.
+                self.assertIn(b'\x44\x89\xe5',elf)
+                ready=struct.pack('<I',0x400000+elf.index(b'NEXUS_USERSPACE_READY\n'))
+                self.assertIn(b'\xb8\x01\x00\x00\x00\x89\xef\x48\xc7\xc6'+ready,elf)
                 for marker in (b'NEXUS_EXT4_',b'NEXUS_FB0_PATTERN_WRITTEN',
                                b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK',b'NEXUS_BINDER_ASHMEM_DEVICES_OK',
                                b'NEXUS_VIRTIO_INPUT_OK',b'NEXUS_CLOCK_INTERVAL_BEGIN',

@@ -556,6 +556,9 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
         emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
         address(b'\x48\xc7\xc6', 'probe')
         emit(b'\xba'+struct.pack('<I',len(probe))+b'\x0f\x05')  # mov edx,len; syscall
+        # The input fragment reuses r12 for evdev and closes it. Preserve the
+        # fresh kmsg descriptor in EBP, the shared log() descriptor instead.
+        emit(b'\x44\x89\xe5')  # mov ebp,r12d
     if virtio_input:
         # Open /dev/input/event0 O_RDONLY (blocking) — the evdev node created
         # by the kernel's virtio-input driver. Blocking read() waits for the
@@ -634,18 +637,7 @@ def init_elf(disk_write=None, filesystem=False, clean_unmount=True, display=Fals
     # capture have not been established. READY is not an explicit frame/capture
     # handshake, so the existing checkpoint does not prove that contract.
     emit(b'\x0f\xae\xf0')  # mfence (0F AE F0): drain vCPU store buffer
-    if binder_ashmem:
-        # READY via the fresh fd (r12d): after the binder/ashmem syscalls EBP
-        # no longer produces console output, so write through the /dev/kmsg fd
-        # re-opened above instead of the original EBP fd.
-        emit(b'\xb8\x01\x00\x00\x00')  # mov eax,1 (write)
-        emit(b'\x44\x89\xe7')          # mov rdi,r12d (fresh fd)
-        address(b'\x48\xc7\xc6', 'ready')
-        emit(b'\xba'+struct.pack('<I',len(ready))+b'\x0f\x05')  # mov edx,len; syscall
-        emit(b'\x3d'+struct.pack('<I',len(ready)))  # cmp eax,len
-        branch(b'\x0f\x85','fail')  # jne fail
-    else:
-        log('ready', ready)
+    log('ready', ready)
     label('pause')
     emit(b'\xb8\x22\x00\x00\x00\x0f\x05')
     branch(b'\xe9', 'pause')

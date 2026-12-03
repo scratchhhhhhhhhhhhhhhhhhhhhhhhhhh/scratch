@@ -16,7 +16,11 @@ for option in ('SMP','X86_LOCAL_APIC','X86_IO_APIC','X86_MPPARSE'):
     assert f'CONFIG_{option}=y' in config,option
 expected=Path('apic-kernel-artifact/SHA256SUMS.txt').read_text().split()[0]
 assert hashlib.sha256(kernel.read_bytes()).hexdigest()==expected
-cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr acpi=off pci=off nmi_watchdog=0 panic=-1 apic=verbose'
+# PID1 writes more than Linux's default per-open /dev/kmsg burst of ten.
+# Suppressed writes still report success, hiding READY after COM2 completes.
+# This only disables *userspace kmsg injection* rate limiting; kernel clock
+# warnings remain enabled and are checked over the entire serial log.
+cmd='earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr acpi=off pci=off nmi_watchdog=0 panic=-1 apic=verbose printk.devkmsg=on'
 diagnostic_noaux = os.environ.get('NEXUS_APIC_DIAGNOSTIC_NOAUX') == '1'
 if diagnostic_noaux:
     cmd += ' i8042.noaux'
