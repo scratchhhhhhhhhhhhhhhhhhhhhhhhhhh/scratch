@@ -5,7 +5,9 @@ use crate::{ata::AtaPio,io::IoExit,i8042::I8042,pit::Pit2,pit0::Pit0,pic::PicPai
 /// not a claim about physical 8254 hardware. Masking, reprogramming and route
 /// changes discard debt so stale interrupts are not injected into a new route.
 #[derive(Default)]
-pub struct PitRouter {pub cursor:u64,pub pending:u64,pub replayed:u64,generation:u64,route:Option<u64>}
+pub struct PitRouter {pub cursor:u64,pub pending:u64,pub replayed:u64,generation:u64,route:Option<u64>,
+    pub generated_active:u64,pub generated_blocked:u64,pub generated_inactive:u64,
+    pub window_if_blocked:u64,pub window_other_blocked:u64,pub injected:u64}
 #[derive(Default)]
 pub struct EarlyPlatform {pub bridge:Option<crate::bridge::Device>,pub pci:crate::pci::EmptyPci,pub uart:EarlyUart,pub pit:Pit2,pub pit0:Pit0,pub pic:PicPair,pub rtc:Rtc,pub ata:Option<AtaPio>,pub i8042:I8042}
 impl EarlyPlatform {
@@ -22,6 +24,8 @@ impl EarlyPlatform {
         let generated=self.pit0.edges.saturating_sub(pit.cursor);
         let route=if self.pit0.is_periodic() {io.pit_edge_route(cpus)} else {None};
         if let Some((key,ready))=route {
+            pit.generated_active=pit.generated_active.saturating_add(generated);
+            if !ready {pit.generated_blocked=pit.generated_blocked.saturating_add(generated);}
             if pit.generation!=self.pit0.generation||pit.route!=Some(key) {
                 // Prior generation/route counts cannot be attributed here.
                 pit.pending=0;
@@ -37,6 +41,7 @@ impl EarlyPlatform {
         } else {
             // Preserve the existing one-shot/unsupported-route behavior. Never
             // carry periodic catch-up across a masked or reconfigured route.
+            pit.generated_inactive=pit.generated_inactive.saturating_add(generated);
             pit.pending=0;pit.generation=self.pit0.generation;pit.route=None;
             if generated!=0&&(!self.pit0.is_periodic()||!io.pit_masked()) {
                 io.set_line(2,false)?;io.set_line(2,true)?;io.set_line(2,false)?;

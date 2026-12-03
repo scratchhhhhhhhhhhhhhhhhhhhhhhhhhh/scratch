@@ -341,6 +341,9 @@ fn run_index(handle:usize,index:u32,ram:usize,bytes:usize,lapics:ApicFabric,mut 
                 unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value),"LAPIC fixed interrupt injection")?;}
                 let timer=local.read(0x320)? as u8==vector&&local.read(0x380)?!=0;
                 local.acknowledge(vector)?;halted=false;fabric.injections+=1;if timer {fabric.timer_injections+=1;}
+                if index==0&&vector==fabric.io.redirection_entry(2).unwrap_or(0) as u8 {fabric.pit.injected+=1;}
+            } else if index==0&&vector==fabric.io.redirection_entry(2).unwrap_or(0) as u8 {
+                if scalar(0)&0x200==0 {fabric.pit.window_if_blocked+=1;} else {fabric.pit.window_other_blocked+=1;}
             }
         }
         }
@@ -969,6 +972,11 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
                 eprintln!("NATIVE_PIT_SNAPSHOT stage={stage} host_ns={} generated={} coalesced_in_poll={} ioapic_deliveries={} irr_collisions={} backlog={} replayed={} route=0x{:x}",
                     state.epoch.elapsed().as_nanos(),state.platform.pit0.edges,state.platform.pit0.coalesced,
                     state.io.delivery_count(2)?,state.io.edge_collisions(2)?,state.pit.pending,state.pit.replayed,state.io.redirection_entry(2).unwrap_or(0));
+                let route=state.io.redirection_entry(2).unwrap_or(0);let vector=route as u8;
+                let (mode,reload,armed)=state.platform.pit0.diagnostic_state();
+                eprintln!("NATIVE_PIT_STATE stage={stage} mode={mode:?} reload={reload} armed={armed} pic_irq0_masked={} ioapic_masked={} active_generated={} blocked_generated={} inactive_generated={} cpu0_irr={} cpu0_isr={} cpu0_highest_isr={:?} cpu0_tpr=0x{:x} cpu0_ppr=0x{:x} cpu0_svr=0x{:x} cpu0_lvt=0x{:x} cpu0_timer_initial={} cpu0_timer_current={} pit_injected={} if_blocked={} window_blocked={}",
+                    state.platform.pic.irq0_masked(),state.io.pit_masked(),state.pit.generated_active,state.pit.generated_blocked,state.pit.generated_inactive,
+                    state[0].edge_pending(vector),state[0].read(0x100+u32::from(vector/32)*16)?&(1<<u32::from(vector%32))!=0,state[0].service_vector(),state[0].read(0x80)?,state[0].read(0xa0)?,state[0].read(0xf0)?,state[0].read(0x320)?,state[0].read(0x380)?,state[0].read(0x390)?,state.pit.injected,state.pit.window_if_blocked,state.pit.window_other_blocked);
             }
         }
         if let Some(bridge)=&mut state.platform.bridge {bridge.tick()?;}

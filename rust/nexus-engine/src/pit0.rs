@@ -8,6 +8,7 @@ pub struct Pit0 {
 }
 impl Pit0 {
     pub fn is_periodic(&self)->bool {self.start.is_some()&&self.mode==Some(2)}
+    pub fn diagnostic_state(&self)->(Option<u8>,u32,bool) {(self.mode,self.reload,self.start.is_some())}
     fn ticks(&self,now:u64)->u64 {self.start.map_or(0,|s|((u128::from(now.saturating_sub(s))*HZ)/1_000_000_000) as u64)}
     fn count(&self,now:u64)->u16 {
         if self.start.is_none() {return 0;}
