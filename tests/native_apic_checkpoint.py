@@ -6,7 +6,7 @@ import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from native_initramfs import initramfs
-from native_apic_clock_checks import checks as clock_checks
+from native_apic_clock_checks import checks as clock_checks, frequencies
 
 exe=str(Path('rust/nexus-engine/target/release/nexus-engine.exe').resolve())
 kernel=Path('apic-kernel-artifact/bzImage').resolve()
@@ -24,6 +24,7 @@ for index,(cpus,ram_mib) in enumerate(matrix):
     p=subprocess.run([exe,'boot-kernel',str(kernel),str(log),cmd+f' maxcpus={cpus}',str(rd),'--apic-probe',f'--cpus={cpus}',f'--ram-mib={ram_mib}'],capture_output=True,text=True,timeout=45)
     text=log.read_text(errors='replace') if log.exists() else ''
     sample={'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'returncode':p.returncode,'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-18000:]}
+    sample['frequency_observation']=frequencies(text,p.stderr)
     samples.append(sample);Path('apic-checkpoint.json').write_text(json.dumps({'verified':False,'samples':samples},indent=2))
     for name,value in sample.items():
         if name!='sample':
@@ -89,7 +90,7 @@ def disk_sequence(prefix,raw,filesystem=False,unclean=False):
         checks.update(clock_checks(text))
         checks['no_unchecked_msr']='unchecked MSR access error' not in text
         if unclean and index==1:checks['journal_replayed']='recovery complete' in text
-        results.append({'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'prefix':prefix,'marker':marker,'checks':checks,'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-8000:]})
+        results.append({'sample':index+1,'cpus':cpus,'ram_mib':ram_mib,'prefix':prefix,'marker':marker,'checks':checks,'frequency_observation':frequencies(text,p.stderr),'stdout':p.stdout,'stderr':p.stderr,'serial_tail':text[-8000:]})
         Path(prefix+'-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))
         print('::notice::APIC_DISK_CHECKS='+json.dumps({'prefix':prefix,'sample':index+1,**checks}),flush=True)
         if not all(checks.values()):

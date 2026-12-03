@@ -1,8 +1,18 @@
 import unittest
-from native_apic_clock_checks import checks
+from native_apic_clock_checks import checks, frequencies
 
 
 class ClockOracleTests(unittest.TestCase):
+    def test_frequency_observations_do_not_claim_host_invariance(self):
+        result = frequencies('tsc: Detected 2445.425 MHz processor\n'
+                             'tsc: Refined TSC clocksource calibration: 2445.426 MHz\n',
+                             'NATIVE_TSC_OBSERVE phase=created cpu=0 register=tsc hr=0x0 hz=2445425222\n')
+        self.assertEqual(result['whp_reported_hz'], 2445425222)
+        self.assertEqual(result['guest_detected_mhz'], 2445.425)
+        self.assertEqual(result['guest_refined_mhz'], 2445.426)
+        self.assertLess(abs(result['detected_minus_whp_ppm']), 1)
+        self.assertIsNone(frequencies('', '')['detected_minus_whp_ppm'])
+
     def test_final_clock_and_all_markers_are_required(self):
         success = ('clocksource: Switched to clocksource tsc-early\n'
                    'NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\n')

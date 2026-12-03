@@ -724,6 +724,15 @@ fn smp_cycle()->Result<u64,String> {
         0xa1,0xf0,0,0xe0,0xfe,0x35,0xff,0,0,0,0x09,0x05,0xc8,0xa0,0,0,
         0xff,0x05,0xc0,0xa0,0,0];
     ap_protected.splice(20..20,probe);
+    // Before each INIT generation increments the start count, verify the
+    // previous adjustment survives. First startup must read zero; later
+    // startups must read 2^40. Rewriting that same value must be a no-op.
+    let mut ap_clock=vec![0xb9,0x3b,0,0,0,0x0f,0x32,
+        0x83,0x3d,0xc0,0xa0,0,0,0,0x74,6,0x81,0xf2,0,1,0,0,
+        0x09,0x05,0x38,0xa1,0,0,0x09,0x15,0x38,0xa1,0,0,
+        0x31,0xc0,0xba,0,1,0,0,0x0f,0x30,0x0f,0x31];
+    store_pair(&mut ap_clock,0xa140);
+    ap_protected.splice(20..20,ap_clock);
     // Dirty the LAPIC before each final halt; INIT must discard this TPR.
     ap_protected.truncate(ap_protected.len()-2);
     ap_protected.extend_from_slice(&[0x83,0x3d,0xc0,0xa0,0,0,4,0x74,28,
@@ -797,7 +806,12 @@ fn smp_cycle()->Result<u64,String> {
     unsafe {check(WHvGetVirtualProcessorRegisters(partition.0,1,&rsp,1,&mut ap_stack),"AP restored stack")?;}
     if u64::from_le_bytes(ap_stack.0[..8].try_into().unwrap())!=0x7000 {return Err("AP interrupt stack was not restored".into());}
     let mut fabric=lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
-    if fabric.tsc_adjust[0].value()!=latched||fabric.tsc_adjust[1].value()!=0 {return Err("TSC adjust per-vCPU isolation failed".into());}
+    let ap_delta=qword(0xa140).wrapping_sub(before);
+    if fabric.tsc_adjust[0].value()!=latched||fabric.tsc_adjust[1].value()!=shift||word(0xa138)!=0
+        ||ap_delta<shift.saturating_sub(margin)||ap_delta>shift.saturating_add(margin) {
+        return Err(format!("TSC adjust per-vCPU INIT preservation failed ap_delta={ap_delta} errors={}",word(0xa138)));
+    }
+    println!("NATIVE_TSC_AP_INIT_OK adjustment_preserved=true rdtsc_shift=true independent=true");
     if word(0xa050)!=2 {return Err("IOAPIC held-level source did not deliver exactly two guest IRQs".into());}
     fabric.io.write(0,0x10)?;
     if fabric.io.read(0x10)?!=0x18042 {return Err("IOAPIC source not masked or remote IRR not cleared by guest EOI".into());}

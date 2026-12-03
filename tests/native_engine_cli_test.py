@@ -64,6 +64,7 @@ with tempfile.TemporaryDirectory() as folder:
             assert priority.stderr.count('NATIVE_TSC_CONTROL_PROBE ')==5,priority.stderr
             assert 'NATIVE_AP_HALT_FIXTURE stop_before_halt=false observed_reason=8 os_accepts=false' in priority.stderr,priority.stderr
             assert 'NATIVE_AP_HALT_FIXTURE stop_before_halt=true observed_reason=9 os_accepts=true' in priority.stderr,priority.stderr
+            assert priority.stdout.count('NATIVE_TSC_AP_INIT_OK adjustment_preserved=true rdtsc_shift=true independent=true')==16,priority.stdout
             assert priority.stdout.count('NATIVE_TSC_MSR_COHERENCE_OK adjust_read_write=true rdtsc_shift=true tsc_write=true')==16,priority.stdout
             assert priority.stdout.count('NATIVE_POWER_MSR_LATCH_OK msrs=198,199,1ad host_frequency_control=false')==16,priority.stdout
             assert priority.stdout.count('NATIVE_AP_RESET_OK restarts=3 starts=4 stops=4 stale_lapic=0 duplicate_sipi_ignored=true active_reset=true')==16,priority.stdout
