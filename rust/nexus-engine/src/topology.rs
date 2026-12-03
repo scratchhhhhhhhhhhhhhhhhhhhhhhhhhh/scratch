@@ -9,7 +9,7 @@ pub fn result(leaf:u32,subleaf:u32,index:u32,count:u32,apic:bool,mut d:[u32;4])-
             d[1]=(d[1]&0xffff)|(count<<16)|(index<<24);
             d[2]&=!((1<<3)|(1<<5)|(1<<21)|(1<<24)); // no MONITOR/VMX/x2APIC/TSC-deadline contract
             d[3]&=!((1<<9)|(1<<28));
-            if apic {d[3]|=1<<9;}
+            if apic {d[2]|=1<<31;d[3]|=1<<9;} // custom, frequency-only hypervisor ABI
             if count>1 {d[3]|=1<<28;}
         }
         4=>{
@@ -42,7 +42,7 @@ mod tests {
         for count in 1..=8 {for index in 0..count {
             let one=result(1,0,index,count,true,[u32::MAX;4]).unwrap();
             assert_eq!((one[1]>>16)&255,count);assert_eq!(one[1]>>24,index);
-            assert_eq!(one[2]&((1<<3)|(1<<5)|(1<<21)|(1<<24)),0);
+            assert_eq!(one[2]&((1<<3)|(1<<5)|(1<<21)|(1<<24)),0);assert_ne!(one[2]&(1<<31),0);
             assert_eq!(one[3]&(1<<28)!=0,count>1);
             let package=result(0xb,1,index,count,true,[u32::MAX;4]).unwrap();
             assert_eq!((package[1],package[2],package[3]),(count,0x201,index));

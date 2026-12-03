@@ -692,12 +692,17 @@ fn cpuid_clock_probe()->Result<(),String> {
     configure_fixture(&partition,&f)?;
     let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
     if expired||exit.reason()!=8 {return Err(format!("CPUID clock probe exit={:x} timeout={expired}",exit.reason()));}
-    let mut results=Vec::new();
+    let mut results=Vec::new();let mut observed=Vec::new();
     for (i,leaf) in leaves.iter().enumerate() {
         let address=0xa200+i*16;let read=|offset|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(address+offset).cast::<u32>())};
-        results.push(format!("{leaf:08x}:{:08x},{:08x},{:08x},{:08x}",read(0),read(4),read(8),read(12)));
+        let d=[read(0),read(4),read(8),read(12)];observed.push(d);
+        results.push(format!("{leaf:08x}:{:08x},{:08x},{:08x},{:08x}",d[0],d[1],d[2],d[3]));
     }
     eprintln!("NATIVE_CPUID_PROBE whp_hz={} leaves={}",partition.1,results.join(";"));
+    let expected=crate::tsc::hypervisor_frequency_leaves(partition.1)?;let a=&expected[0];let b=&expected[16];
+    if observed[0][2]&(1<<31)==0||observed[2]!=[a.eax,a.ebx,a.ecx,a.edx]||observed[3]!=[b.eax,b.ebx,b.ecx,b.edx] {
+        return Err("WHP guest-visible hypervisor timing CPUID mismatch".into());
+    }
     Ok(())
 }
 // Disposable partition only: find out whether WHP actually allows and
@@ -721,7 +726,7 @@ fn hypervisor_leaf_probe()->Result<(),String> {
     let (exit,expired)=bounded(&partition,5000,||run_once(&partition))?;
     if expired||exit.reason()!=8 {return Err(format!("hypervisor leaf probe exit={:x} timeout={expired}",exit.reason()));}
     let read=|offset:usize|unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(0xa200+offset).cast::<u32>())};
-    let expected=crate::tsc::hypervisor_frequency_probe_leaves(partition.1)?;
+    let expected=crate::tsc::hypervisor_frequency_leaves(partition.1)?;
     let actual=[read(0),read(4),read(8),read(12),read(16),read(20),read(24),read(28)];
     let a=&expected[0];let b=&expected[16];let matches=actual==[a.eax,a.ebx,a.ecx,a.edx,b.eax,b.ebx,b.ecx,b.edx];
     eprintln!("NATIVE_HV_LEAF_PROBE available={matches} whp_hz={} cpuid={actual:08x?}",partition.1);
