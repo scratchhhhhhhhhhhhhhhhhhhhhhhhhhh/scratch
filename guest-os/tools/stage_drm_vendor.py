@@ -134,7 +134,7 @@ while [ $i -lt 90 ]; do
             # account of the boot exists somewhere readable; the diary's file
             # only holds stdout and cannot see a message the process never
             # printed. Reading it costs one drain at a moment that matters.
-            timeout 25 logcat -d -v brief > /data/nexus-sysserver.log 2>&1
+            timeout 25 logcat -d -v brief 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log
             total=$(wc -l < /data/nexus-sysserver.log)
             echo "NEXUS_SYSSERVER lines=$total" > /dev/kmsg
             grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote' \
@@ -148,7 +148,7 @@ while [ $i -lt 90 ]; do
     if [ ! -e /data/nexus-sysserver2.done ] && [ -e /data/nexus-sysserver.done ] \
             && [ $i -ge 40 ]; then
         touch /data/nexus-sysserver2.done
-        timeout 25 logcat -d -v brief > /data/nexus-sysserver2.log 2>&1
+        timeout 25 logcat -d -v brief 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log
         echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
         grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote|ActivityManager' \
             /data/nexus-sysserver2.log | cut -c1-150 | tail -30 \
@@ -159,7 +159,7 @@ while [ $i -lt 90 ]; do
     # spending the vCPUs on. One drain per 300 s is affordable; a loop is not.
     if [ ! -e /data/nexus-sysserver3.done ] && [ $i -ge 70 ]; then
         touch /data/nexus-sysserver3.done
-        timeout 25 logcat -d -v brief > /data/nexus-sysserver3.log 2>&1
+        timeout 25 logcat -d -v brief 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
 retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         awk '{print $3}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \

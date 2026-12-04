@@ -164,7 +164,8 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 'launcher': 'Launcher',
             }
             reached = {}
-            settle_deadline = time.monotonic() + settle
+            settle_start = time.monotonic()
+            settle_deadline = settle_start + settle
             while time.monotonic() < settle_deadline and process.poll() is None:
                 try:
                     text = Path(serial_path).read_text(errors='replace')
@@ -172,7 +173,9 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                     text = ''
                 for name, token in advance.items():
                     if name not in reached and token in text:
-                        reached[name] = round(settle_deadline - time.monotonic(), 1)
+                        # Time since the window opened: the remaining-settle
+                        # figure read like a boot duration and was misread once.
+                        reached[name] = round(time.monotonic() - settle_start, 1)
                 if 'launcher' in reached:
                     break
                 time.sleep(2.0)
