@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/sysmacros.h>
+#include <grp.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -39,6 +40,30 @@ static int has_handoff(void) {
     for(char *s=strtok(data," \n");s;s=strtok(NULL," \n")) if(!strcmp(s,"nexus.handoff=1")) return 1;
     return 0;
 }
+/* Report the exact option that a tmpfs mount rejects instead of only the
+ * aggregate EINVAL that init prints later. */
+static void probe_tmpfs(const char *base) {
+    char target[160];
+    const char *options[] = {NULL,"size=1m","mode=0755","mode=0755,uid=0,gid=0","mode=0755,uid=0,gid=1000"};
+    for (unsigned i=0;i<sizeof(options)/sizeof(*options);i++) {
+        snprintf(target,sizeof(target),"%s/tmpfs%u",base,i);
+        if (mkdir(target,0755) && errno!=EEXIST) {fprintf(stderr,"NEXUS_TMPFS_PROBE opt=%s mkdir_failed errno=%d\n",options[i]?options[i]:"(none)",errno);continue;}
+        int mounted=!mount("tmpfs",target,"tmpfs",MS_NOSUID|MS_NODEV|MS_NOEXEC,options[i]);
+        printf("NEXUS_TMPFS_PROBE opt=%s ok=%d errno=%d %s\n",options[i]?options[i]:"(none)",mounted,mounted?0:errno,mounted?"":strerror(errno));
+        if (mounted) umount(target);
+        fflush(stdout);
+    }
+}
+/* setgroups()/getgroups() are what Android's first stage calls before it
+ * mounts tmpfs; report them next to the mount result. */
+static void probe_multiuser(void) {
+    gid_t list[8];
+    errno=0; long count=getgroups(sizeof(list)/sizeof(*list),list);
+    printf("NEXUS_MULTIUSER_PROBE getgroups=%ld errno=%d\n",count,count<0?errno:0);
+    errno=0; int result=setgroups(1,list);
+    printf("NEXUS_MULTIUSER_PROBE setgroups=%d errno=%d\n",result,result?errno:0);
+    fflush(stdout);
+}
 static void require_dir(const char *p) {
     struct stat st;if(lstat(p,&st)||!S_ISDIR(st.st_mode)) {errno=ENOTDIR;fail(p);}
 }
@@ -65,6 +90,8 @@ int main(void) {
     target[link]='\0';
     if(strcmp(target,"/system/bin/init")&&strcmp(target,"system/bin/init")) {errno=EINVAL;fail("unexpected /init symlink");}
     if(access("/newroot/system/bin/init",X_OK)) fail("/newroot/system/bin/init");
+    probe_multiuser();
+    probe_tmpfs("/newroot/tmp");
     puts("NEXUS_VM_MOUNTS_COMPLETE system=ro vendor=ro data=rw");
     if(!has_handoff()) {
         puts("NEXUS_USERSPACE_READY"); /* Linux mount diagnostic only */
