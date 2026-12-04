@@ -85,6 +85,22 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/native_waydroid_vm_checkpoint.py',run_name='__main__')
+      - name: Report boot milestones from the serial log
+        if: always()
+        shell: python
+        run: |
+          import pathlib
+          def escape(t): return t.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          for log in sorted(pathlib.Path('.').glob('waydroid-*.log')):
+            lines = log.read_text(errors='replace').splitlines()
+            print(f'::notice::TRACE_{log.stem.upper()}_LINES={len(lines)}', flush=True)
+            marks = [l for l in lines if any(k in l for k in (
+              'NEXUS_VM_', 'init:', 'reboot', 'panic', 'Kernel', 'ueventd', 'vold',
+              'servicemanager', 'hwservicemanager', 'surfaceflinger', 'EGL', 'gralloc',
+              'composer', 'drm', 'GBM', 'gbm', 'FATAL', 'signal', 'zygote', 'Zygote',
+              'SystemServer', 'Launcher', 'bootanim', 'SELinux', 'avc:', 'Unable to',
+              'Failed', 'failed', 'error'))]
+            print('::notice::TRACE_' + log.stem.upper() + '_MILESTONES=' + escape('\n'.join(marks[-400:])[:60000]), flush=True)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
