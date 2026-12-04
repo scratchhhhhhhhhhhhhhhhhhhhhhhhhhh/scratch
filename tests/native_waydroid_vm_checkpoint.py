@@ -186,6 +186,16 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                     process.kill()
             facts['closed'] = process.returncode is not None
             facts['returncode'] = process.returncode
+            # The engine's own bound is the authority on why the guest stopped;
+            # without it a truncated boot looks like a guest fault.
+            for path in (stderr_path, stdout_path):
+                try:
+                    tail = Path(path).read_text(errors='replace')[-4000:]
+                except OSError:
+                    continue
+                for line in tail.splitlines():
+                    if 'deadline' in line.lower() or 'budget' in line.lower():
+                        facts.setdefault('engine_notes', []).append(line.strip()[:300])
         finally:
             if process.poll() is None:
                 process.kill()
