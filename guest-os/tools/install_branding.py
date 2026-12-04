@@ -35,7 +35,9 @@ INSTALL = {
     ),
 }
 # Directories this installer may create, always labelled from an existing parent.
-ALLOWED_DIRS = {'/system/media', '/media'}
+ALLOWED_DIRS = {'/system', '/system/media', '/media'}
+# A branded file may live directly under these existing platform directories.
+ALLOWED_PARENTS = {'/', '/system', '/vendor'} | ALLOWED_DIRS
 REQUIRED_PROPERTY = 'ro.build.display.id'
 
 
@@ -92,7 +94,7 @@ def choose_target(exists, targets, required):
             return target
     for target in targets:
         parent = str(Path(target).parent)
-        if parent in ('/', '.') or exists(parent):
+        if exists(parent):
             return target
         ancestor = str(Path(parent).parent)
         if parent in ALLOWED_DIRS and (ancestor in ('/', '.') or exists(ancestor)):
@@ -123,11 +125,10 @@ def install(source, output, overlay, manifest_path, partition, expected_property
     # Static path safety before creating any output: a target must live directly
     # under a directory the platform is allowed to have, and only directories in
     # ALLOWED_DIRS may be created when absent.
-    allowed_parents = {'/', '.', '/system', '/vendor'} | set(ALLOWED_DIRS)
     for _, targets, _, _ in files:
         for target in targets:
             parent = str(Path(target).parent)
-            if parent not in allowed_parents:
+            if parent not in ALLOWED_PARENTS:
                 raise ValueError('refusing to write outside the allow list: ' + target)
     # Validate the branded properties before creating any output.
     for relative, targets, _, _ in files:
@@ -250,6 +251,8 @@ def install(source, output, overlay, manifest_path, partition, expected_property
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    # --brand-manifest is the input overlay report; --manifest is the new record
+    # written for this install.
     for flag in ('source', 'output', 'overlay', 'brand-manifest', 'manifest'):
         parser.add_argument('--' + flag, required=True)
     parser.add_argument('--partition', required=True, choices=sorted(INSTALL))
@@ -262,7 +265,12 @@ def main():
     except Exception as error:  # annotated so CI failures are diagnosable from checks
         print(f'::error::BRANDING_INSTALL_FAILURE={type(error).__name__}: {error}')
         raise
-    print(json.dumps(result, indent=2))
+    text = json.dumps(result, indent=2) + '\n'
+    target = Path(args.manifest)
+    if target.exists():
+        raise FileExistsError(target)
+    target.write_text(text)
+    print(text)
 
 
 if __name__ == '__main__':
