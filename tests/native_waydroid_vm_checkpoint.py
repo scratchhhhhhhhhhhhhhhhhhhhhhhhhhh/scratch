@@ -282,8 +282,12 @@ def main():
         }.items()}
         timings=timing_json(Path(str(log.resolve())+'.timing.json'))
         frame=ppm_facts(Path(prefix+'.ppm')) if stage=='handoff' else {'exists':False}
+        # The engine's serial timeline is the only clock shared with the stage
+        # timings, so it is carried into the report instead of being inferred.
+        timeline=timings.get('serial_mb_timeline_ms') if isinstance(timings,dict) else None
         sample={'stage':stage,'returncode':code,'checks':checks,'wall_ms':elapsed_ms,
                 'host_timings':timings,'framebuffer':frame,'live_window':window,
+                'serial_mb_timeline_ms':timeline,
                 'serial_tail':serial[-12000:],'stderr_tail':stderr[-12000:]}
         results.append(sample)
         Path('waydroid-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))

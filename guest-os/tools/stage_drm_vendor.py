@@ -138,6 +138,9 @@ while [ $i -lt 90 ]; do
         fi
         continue
     fi
+    # The tick is the position of this sample in the boot, which is the only
+    # way to tell a guest that is working from one that has gone quiet.
+    echo "NEXUS_TICK $i" > /dev/kmsg
     # Post-boot the diary can afford the expensive part: the framework's own
     # timeline is the answer to "how far did it get", so it is captured whole.
     for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl \
