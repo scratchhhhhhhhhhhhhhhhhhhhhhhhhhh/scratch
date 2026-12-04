@@ -98,8 +98,15 @@ while [ $i -lt 90 ]; do
         # unlike the crash buffer it is proof the boot got that far.
         if [ -S /dev/socket/zygote ]; then
             touch /data/nexus-sysserver.done
-            timeout 20 logcat -d -v brief -s SystemServer:* ActivityManager:* PackageManager:* \
-                Zygote:* installd:* 2>&1 | grep -vE '^-----' | cut -c1-160 | tail -35 \
+            echo NEXUS_SYSSERVER began > /dev/kmsg
+            grep -E '^(MemTotal|MemFree|MemAvailable|CmaFree)' /proc/meminfo \
+                | sed 's/^/NEXUS_MEMORY /' > /dev/kmsg
+            timeout 25 logcat -d -v brief -s SystemServer:* ActivityManager:* PackageManager:* \
+                Zygote:* installd:* dex2oat:* 2>&1 > /data/nexus-sysserver.log
+            # The count distinguishes "the capture ran and the buffers are
+            # empty" from "the capture never ran", which otherwise look alike.
+            echo "NEXUS_SYSSERVER lines=$(wc -l < /data/nexus-sysserver.log)" > /dev/kmsg
+            grep -vE '^-----' /data/nexus-sysserver.log | cut -c1-150 | head -25 \
                 | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
         fi
     fi
