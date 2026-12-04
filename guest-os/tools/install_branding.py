@@ -251,8 +251,13 @@ def main():
     parser.add_argument('--require-property', default=None,
                         help=f'expected value of {REQUIRED_PROPERTY} in the branded build.prop')
     args = parser.parse_args()
-    print(json.dumps(install(args.source, args.output, args.overlay, args.brand_manifest,
-                             args.partition, args.require_property), indent=2))
+    try:
+        result = install(args.source, args.output, args.overlay, args.brand_manifest,
+                         args.partition, args.require_property)
+    except Exception as error:  # annotated so CI failures are diagnosable from checks
+        print(f'::error::BRANDING_INSTALL_FAILURE={type(error).__name__}: {error}')
+        raise
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == '__main__':

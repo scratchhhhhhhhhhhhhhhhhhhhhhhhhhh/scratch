@@ -88,6 +88,65 @@ class StageTests(unittest.TestCase):
         out=m.properties(b'ro.hardware.hwcomposer=waydroid\n').decode()
         self.assertIn('ro.sf.lcd_density=160\n',out)
 
+    def test_symlinked_build_prop_is_followed_not_replaced(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf'): (tree/path).mkdir(parents=True)
+            (tree/'system-build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest>'+''.join(
+                f'<hal><name>vendor.waydroid.{n}</name></hal>' for n in ('display','task','window','clipboard'))+'</manifest>\n')
+            (tree/'etc/init/init.waydroid.rc').write_text(
+                'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
+                ' --desktop_file_hint=Waydroid.desktop\n    user host\n    group system graphics drmrpc\n'
+                '    capabilities SYS_NICE\n')
+            source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            subprocess.run([debugfs,'-w','-R','symlink /build.prop /system-build.prop',str(source)],check=True,capture_output=True)
+            for guest in ('/system-build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            subprocess.run([debugfs,'-w','-R','ea_set /build.prop security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                result=m.stage(source,binary,root/'derived.img',root/'manifest.json',m.sha(source),m.sha(binary))
+                self.assertEqual(result['skipped'][0]['path'],'/build.prop')
+                targets=[f['target'] for f in result['files']]
+                self.assertIn('/system-build.prop',targets)
+                self.assertNotIn('/build.prop',targets)
+                self.assertEqual(m.kind(root/'derived.img','/build.prop'),'symlink:/system-build.prop')
+                dump=root/'prop.out'
+                subprocess.run([debugfs,'-R',f'dump /system-build.prop {dump}',str(root/'derived.img')],check=True,capture_output=True)
+                self.assertIn(b'ro.hardware.hwcomposer=drm',dump.read_bytes())
+            finally: os.environ['PATH']=old
+
+    def test_guest_path_probe_follows_one_in_image_symlink(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        if not debugfs or not mkfs: self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            (tree/'etc').mkdir(parents=True)
+            (tree/'etc/prop.default').write_text('ro.secure=1\n')
+            image=root/'v.img';image.write_bytes(bytes(8*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(image)],check=True,capture_output=True)
+            subprocess.run([debugfs,'-w','-R','symlink /default.prop /etc/prop.default',str(image)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                self.assertEqual(m.resolve(image,'/default.prop'),('/etc/prop.default','/default.prop'))
+                self.assertEqual(m.resolve(image,'/etc/prop.default'),('/etc/prop.default',None))
+                self.assertIsNone(m.resolve(image,'/missing'))
+            finally: os.environ['PATH']=old
+
     def test_requested_device_rules(self):
         self.assertIn(b'/dev/dri/card0 0660 system graphics',m.UEVENTD)
         self.assertIn(b'/dev/binder 0666 root root',m.UEVENTD)

@@ -33,6 +33,44 @@ DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nser
 DIAG_SH = b'''#!/system/bin/sh\n# Keep logcat off the kernel console to avoid byte-level interleaving.\nexec >/data/nexus-graphics-diag.log 2>&1\necho NEXUS_GRAPHICS_DIAG_BEGIN\nfor i in 1 2 3 4 5 6; do\n    sleep 10\n    echo NEXUS_GRAPHICS_DIAG_SAMPLE\n    for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl; do\n        echo NEXUS_PROPERTY $p=$(getprop $p)\n    done\n    ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem\n    /system/bin/timeout 10 logcat -b all -d -t 500 -v threadtime\ndone\necho NEXUS_GRAPHICS_DIAG_END\n'''
 
 
+DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
+TYPE = re.compile(r'Type:\s*(\w+)')
+LINK = re.compile(r'Fast link dest:\s*"([^"]+)"')
+
+
+def kind(image, guest):
+    proc = subprocess.run([DEBUGFS, '-R', 'stat ' + guest, str(image)],
+                          capture_output=True, text=True, timeout=60, check=True)
+    if 'Inode:' not in proc.stdout:
+        return 'absent'
+    match = TYPE.search(proc.stdout)
+    if not match:
+        return 'other'
+    if match.group(1) == 'symlink':
+        link = LINK.search(proc.stdout)
+        return 'symlink:' + (link.group(1) if link else '')
+    return match.group(1)
+
+
+def resolve(image, guest, mapping=None):
+    """Map a guest path onto where the image actually stores it.
+
+    Returns (path, via_symlink) for a regular file, or None. Optional mappings
+    are tried in order; one in-image symlink hop is followed, never guessed.
+    """
+    for candidate in (mapping or (guest,)):
+        found = kind(image, candidate)
+        if found == 'regular':
+            return (candidate, None)
+        if found.startswith('symlink:') and found[len('symlink:'):]:
+            dest = found[len('symlink:'):]
+            if not dest.startswith('/'):
+                dest = str(Path(candidate).parent / dest)
+            if kind(image, dest) == 'regular':
+                return (dest, candidate)
+    return None
+
+
 def sha(path):
     h=hashlib.sha256()
     with path.open('rb') as f:
@@ -101,15 +139,14 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
         raise ValueError('composer must be a 64-bit little-endian x86-64 ELF')
     with source.open('rb') as src, output.open('xb') as dst: shutil.copyfileobj(src,dst,1024*1024)
     def debug(cmd,write=False):
-        p=subprocess.run(['debugfs',*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=45,check=True)
+        p=subprocess.run([DEBUGFS,*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=45,check=True)
         if any(x in p.stderr.lower() for x in ('file not found','no such file','error','filesystem full','not enough space')):
             raise ValueError('debugfs failed: '+p.stderr.strip())
         return p.stdout
     with tempfile.TemporaryDirectory(prefix='nexus-drm-') as td:
         tmp=Path(td)
         def exists(path):
-            proc=subprocess.run(['debugfs','-R','stat '+path,str(output)],capture_output=True,text=True,timeout=45,check=True)
-            return 'Inode:' in proc.stdout
+            return kind(output,path)!='absent'
         def get_label(path,name):
             dest=tmp/name
             p=subprocess.run(['debugfs','-R',f'ea_get -f {dest} {path} security.selinux',str(output)],capture_output=True,text=True,timeout=45,check=True)
@@ -129,24 +166,32 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
             info=debug('stat '+target)
             if not re.search(r'Mode:\s*0?'+format(mode,'o')+r'\b',info): raise ValueError('mode mismatch: '+target)
             files.append({'target':target,'sha256':hashlib.sha256(payload).hexdigest(),'mode':oct(mode)})
-        files=[]
+        files=[];skipped=[]
         label_hal=get_label('/lib64/hw/hwcomposer.waydroid.so','hal-label')
-        label_prop=get_label('/build.prop','prop-label')
         label_rc=get_label('/etc/init/android.hardware.graphics.composer@2.1-service.rc','rc-label')
         label_script=get_label('/bin/sh','script-label')
         label_vintf=get_label('/etc/vintf/manifest.xml','vintf-label')
         label_waydroid_rc=get_label('/etc/init/init.waydroid.rc','waydroid-rc-label')
-        for replaced in ('/build.prop','/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
+        # The graphics properties belong in the image's own property file. When
+        # /build.prop is an Android compatibility symlink (e.g. -> /system/build.prop)
+        # it is followed, not replaced, so the image keeps its original layout.
+        prop=resolve(output,'/build.prop',('/build.prop','/system/build.prop','/vendor/build.prop'))
+        if prop is None: raise ValueError('no property file at /build.prop, /system/build.prop or /vendor/build.prop')
+        prop_path,prop_via=prop
+        label_prop=get_label(prop_path,'prop-label')
+        for replaced in (prop_path,'/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
             original=tmp/('original'+replaced.replace('/','_'));debug(f'dump {replaced} {original}')
             if not original.is_file() or not original.read_bytes():
                 raise ValueError('cannot read guest file for in-place update: '+replaced)
-            if replaced=='/build.prop': updated=properties(original.read_bytes())
+            if replaced==prop_path: updated=properties(original.read_bytes())
             elif replaced=='/etc/vintf/manifest.xml': updated=strip_waydroid_hals(original.read_bytes())
             else: updated=rewrite_composer_service(original.read_bytes())
             debug('rm '+replaced,True)
-            install(updated,replaced,0o600 if replaced=='/build.prop' else 0o644,
-                    {'/build.prop':label_prop,'/etc/vintf/manifest.xml':label_vintf,
+            install(updated,replaced,0o600 if replaced==prop_path else 0o644,
+                    {prop_path:label_prop,'/etc/vintf/manifest.xml':label_vintf,
                      '/etc/init/init.waydroid.rc':label_waydroid_rc}[replaced])
+        if prop_via and prop_via!=prop_path:
+            skipped.append({'path':prop_via,'reason':'symlink kept; properties written to '+prop_path})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
@@ -154,7 +199,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
     if sha(source)!=source_hash or sha(composer)!=composer_hash:
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
-            'derived_vendor_sha256':sha(output),'files':files,'properties':PROPERTIES,
+            'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
     return result
@@ -164,7 +209,12 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for flag in ('source','composer','output','manifest','source-sha256','composer-sha256'): p.add_argument('--'+flag,required=True)
     a=p.parse_args()
-    print(json.dumps(stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256),indent=2),flush=True)
+    try:
+        result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256)
+    except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
+        print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
+        raise
+    print(json.dumps(result,indent=2),flush=True)
 
 
 if __name__=='__main__': main()
