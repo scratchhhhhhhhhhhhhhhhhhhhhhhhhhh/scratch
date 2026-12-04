@@ -66,15 +66,24 @@ while [ $i -lt 90 ]; do
     # stream, and repeated lines eat the harness's small report budget.
     comm -13 /data/nexus-fatal.sorted /data/nexus-fatal.new > /data/nexus-fresh
     sed 's/^/NEXUS_FATAL /' /data/nexus-fresh > /dev/kmsg
-    # The faulting frame is what makes a crash actionable, and it only exists in
-    # the tombstone that debuggerd writes under /data. The first crash of the
-    # boot carries a trimmed copy to the console; later ones stay on disk.
+    # The faulting frame is what makes a crash actionable. debuggerd sends the
+    # same dump to the tombstone file and to the crash buffer; the file is
+    # preferred, and the buffer is the fallback because on this image the
+    # tombstone directory is often empty. Only the first crash is mirrored.
     if [ -s /data/nexus-fresh ] && [ ! -e /data/nexus-trace.done ]; then
         t=$(ls -t /data/tombstones/tombstone_* 2>/dev/null | head -1)
         if [ -n "$t" ]; then
             touch /data/nexus-trace.done
-            echo "NEXUS_TRACE file=$t" > /dev/kmsg
+            echo "NEXUS_TRACE source=file" > /dev/kmsg
             grep -E '^(Cmdline|pid:|signal |Abort message|backtrace| *cause:| *#[0-9])' "$t" \
+                | cut -c1-170 | head -45 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
+        elif grep -q 'F DEBUG' /data/nexus-crash.buf; then
+            touch /data/nexus-trace.done
+            echo "NEXUS_TRACE source=crash-buffer" > /dev/kmsg
+            # `logcat -v brief` prefixes each line with level and tag, so the
+            # frames are matched anywhere in the line rather than at its start.
+            sed 's/^F DEBUG   : //' /data/nexus-crash.buf \
+                | grep -E '^(Cmdline|pid:|signal |Abort message|backtrace| *cause:| *#[0-9])' \
                 | cut -c1-170 | head -45 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
         fi
     fi
