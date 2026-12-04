@@ -94,7 +94,9 @@ while [ $i -lt 90 ]; do
     # taken exactly once, after zygote has started, which is late enough not to
     # starve early init and early enough to catch the framework's first death.
     if [ ! -e /data/nexus-sysserver.done ]; then
-        if grep -q "starting service 'zygote'" /data/nexus-crash.buf 2>/dev/null; then
+        # init creates this socket in the same action that starts zygote, and
+        # unlike the crash buffer it is proof the boot got that far.
+        if [ -S /dev/socket/zygote ]; then
             touch /data/nexus-sysserver.done
             timeout 20 logcat -d -v brief -s SystemServer:* ActivityManager:* PackageManager:* \
                 Zygote:* installd:* 2>&1 | grep -vE '^-----' | cut -c1-160 | tail -35 \
