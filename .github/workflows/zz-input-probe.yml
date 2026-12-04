@@ -1,0 +1,26 @@
+name: Input plumbing probe
+on:
+  workflow_dispatch:
+    inputs:
+      disk_run:
+        description: 'probe'
+        type: string
+        required: false
+      window:
+        description: 'probe window'
+        type: boolean
+        required: false
+        default: false
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Report dispatch inputs
+        shell: bash
+        run: |
+          echo "::notice::PROBE_EVENT=${{ github.event_name }}"
+          echo "::notice::PROBE_EVENT_INPUTS=${{ toJSON(github.event.inputs) }}"
+          echo "::notice::PROBE_CONTEXT_INPUTS=${{ toJSON(inputs) }}"
+          echo "::notice::PROBE_REF=${{ github.ref }}"
