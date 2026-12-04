@@ -85,6 +85,14 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/native_waydroid_vm_checkpoint.py',run_name='__main__')
+      - name: Report exactly which kernel image was booted
+        if: always()
+        shell: bash
+        run: |
+          echo "::notice::KERNEL_PROVENANCE_SHA256=$(sha256sum apic-kernel/bzImage 2>/dev/null | cut -d' ' -f1)"
+          echo "::notice::KERNEL_PROVENANCE_SUMS=$(tr '\n' ' ' < apic-kernel/SHA256SUMS.txt 2>/dev/null)"
+          echo "::notice::KERNEL_PROVENANCE_SOURCE=$(tr '\n' ' ' < apic-kernel/SOURCE.txt 2>/dev/null | cut -c1-200)"
+          ls -l apic-kernel | head -5
       - name: Report relevant kernel configuration
         if: always()
         shell: python
