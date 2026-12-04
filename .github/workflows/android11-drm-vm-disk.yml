@@ -50,6 +50,10 @@ jobs:
           unsquashfs -d bliss-root bliss-source/system.sfs
           debugfs -R 'dump /system/vendor/lib64/hw/hwcomposer.drm.so hwcomposer.drm.so' bliss-root/system.img
           echo '515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17  hwcomposer.drm.so' | sha256sum -c -
+          # The same build's gralloc is the handle ABI its composer imports; the
+          # Waydroid gralloc pairing segfaults inside the HAL.
+          debugfs -R 'dump /system/vendor/lib64/hw/gralloc.gbm.so gralloc.gbm.so' bliss-root/system.img
+          echo 'ea2d08e2c1d10ec5eb21b4d5be9cdc0e28ecd32b7d4e2fb0d2e2d90d0e7e56642  gralloc.gbm.so' | sha256sum -c -
           mkdir candidate
           python3 - <<'PY'
           import importlib.util
@@ -67,7 +71,7 @@ jobs:
           mkdir evidence
           python3 guest-os/tools/extract_branding_source.py --root branding-source \
             --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
-          python3 guest-os/tools/stage_drm_vendor.py --source "$vendor" --composer hwcomposer.drm.so --output candidate/vendor-derived.img --manifest evidence/derived-vendor.json --source-sha256 8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339 --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17
+          python3 guest-os/tools/stage_drm_vendor.py --source "$vendor" --composer hwcomposer.drm.so --output candidate/vendor-derived.img --manifest evidence/derived-vendor.json --source-sha256 8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339 --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2c1d10ec5eb21b4d5be9cdc0e28ecd32b7d4e2fb0d2e2d90d0e7e56642
           e2fsck -fn candidate/vendor-derived.img
           python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json
           # `/media` and `/default.prop` may be absent in a given candidate; the
@@ -88,6 +92,7 @@ jobs:
             --output candidate/vendor-runtime.img --overlay branding-overlay \
             --brand-manifest branding-overlay/branding-manifest.json --partition vendor \
             --manifest evidence/vendor-runtime.json \
+            --set-property ro.zygote=zygote64 \
             --set-property ro.product.cpu.abilist=x86_64 \
             --set-property ro.product.cpu.abilist32= \
             --set-property ro.product.cpu.abilist64=x86_64

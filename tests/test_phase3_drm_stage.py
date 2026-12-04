@@ -10,6 +10,42 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_gralloc_is_staged_with_the_foreign_composer(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf'): (tree/path).mkdir(parents=True)
+            (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'lib64/hw/gralloc.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>vendor.waydroid.display</name></hal></manifest>\n')
+            source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/lib64/hw/gralloc.waydroid.so',
+                          '/bin/sh','/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/vintf/manifest.xml'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            composer=root/'hwcomposer.drm.so'; composer.write_bytes(binary.read_bytes())
+            gralloc=root/'gralloc.gbm.so'; gralloc.write_bytes(b'/bin/false' and binary.read_bytes())
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                result=m.stage(source,composer,root/'derived.img',root/'manifest.json',
+                               m.sha(source),m.sha(composer),gralloc,m.sha(gralloc))
+                targets=[f['target'] for f in result['files']]
+                self.assertIn('/lib64/hw/hwcomposer.drm.so',targets)
+                self.assertIn('/lib64/hw/gralloc.gbm.so',targets)
+                self.assertEqual(result['foreign_gralloc_sha256'],m.sha(gralloc))
+                with self.assertRaises(ValueError):
+                    m.stage(source,composer,root/'other.img',root/'other.json',
+                            m.sha(source),m.sha(composer),gralloc,'0'*64)
+            finally: os.environ['PATH']=old
+
     def test_property_update_preserves_other_lines_and_prevents_duplicates(self):
         out=m.properties(b'# original\nro.hardware.hwcomposer=waydroid\nother=1\n').decode()
         self.assertIn('# original\n',out)

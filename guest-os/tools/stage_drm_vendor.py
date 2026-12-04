@@ -178,17 +178,29 @@ def rewrite_composer_service(data):
     return result
 
 
-def stage(source, composer, output, manifest, source_hash, composer_hash):
+def check_hal(path):
+    """A replacement HAL must be a 64-bit little-endian x86-64 shared object."""
+    with Path(path).open('rb') as f: head=f.read(20)
+    if len(head)<20 or head[:5]!=b'\x7fELF\x02' or head[5]!=1 or head[18:20]!=b'\x3e\0':
+        raise ValueError(f'{Path(path).name} must be a 64-bit little-endian x86-64 ELF')
+
+
+def stage(source, composer, output, manifest, source_hash, composer_hash,
+          gralloc=None, gralloc_hash=None):
     source,composer,output,manifest=map(Path,(source,composer,output,manifest))
-    if any(p.is_symlink() or not p.is_file() for p in (source,composer)):
-        raise ValueError('source and composer must be regular files, not symlinks')
-    if len({source.resolve(),composer.resolve(),output.resolve(),manifest.resolve()})!=4:
+    inputs=[source,composer]+([gralloc] if gralloc else [])
+    if any(p.is_symlink() or not p.is_file() for p in inputs):
+        raise ValueError('source, composer and gralloc must be regular files, not symlinks')
+    if len({p.resolve() for p in inputs}|{output.resolve(),manifest.resolve()})!=len(inputs)+2:
         raise ValueError('inputs and outputs must be distinct')
     if sha(source)!=source_hash or sha(composer)!=composer_hash:
         raise ValueError('input fingerprint mismatch')
-    with composer.open('rb') as f: head=f.read(20)
-    if len(head)<20 or head[:5]!=b'\x7fELF\x02' or head[5]!=1 or head[18:20]!=b'\x3e\0':
-        raise ValueError('composer must be a 64-bit little-endian x86-64 ELF')
+    if gralloc is not None:
+        gralloc=Path(gralloc)
+        if not gralloc_hash or sha(gralloc)!=gralloc_hash:
+            raise ValueError('gralloc fingerprint mismatch')
+    check_hal(composer)
+    if gralloc is not None: check_hal(gralloc)
     with source.open('rb') as src, output.open('xb') as dst: shutil.copyfileobj(src,dst,1024*1024)
     def debug(cmd,write=False):
         p=subprocess.run([DEBUGFS,*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
@@ -268,12 +280,20 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
         if prop_via and prop_via!=prop_path:
             skipped.append({'path':prop_via,'reason':'symlink kept; properties written to '+prop_path})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
+        # The foreign composer imports client handles through the gralloc module
+        # the *same* build ships: pairing it with Waydroid's gralloc.gbm segfaults
+        # at 0x0 inside the HAL, so the collaborator is staged with it.
+        if gralloc is not None:
+            label_gralloc=get_label('/lib64/hw/gralloc.waydroid.so','gralloc-label')
+            install(gralloc.read_bytes(),'/lib64/hw/gralloc.gbm.so',0o644,label_gralloc)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
-    if sha(source)!=source_hash or sha(composer)!=composer_hash:
+    if sha(source)!=source_hash or sha(composer)!=composer_hash or (
+            gralloc is not None and sha(gralloc)!=gralloc_hash):
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
+            'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
@@ -283,9 +303,14 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for flag in ('source','composer','output','manifest','source-sha256','composer-sha256'): p.add_argument('--'+flag,required=True)
+    p.add_argument('--gralloc',help='optional matching gralloc HAL to stage with the composer')
+    p.add_argument('--gralloc-sha256')
     a=p.parse_args()
+    if bool(a.gralloc)!=bool(a.gralloc_sha256):
+        p.error('--gralloc and --gralloc-sha256 must be given together')
     try:
-        result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256)
+        result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
+                     a.gralloc,a.gralloc_sha256)
     except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
         print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
         raise
