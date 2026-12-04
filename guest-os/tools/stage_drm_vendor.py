@@ -188,7 +188,9 @@ def check_hal(path):
 def stage(source, composer, output, manifest, source_hash, composer_hash,
           gralloc=None, gralloc_hash=None):
     source,composer,output,manifest=map(Path,(source,composer,output,manifest))
-    inputs=[source,composer]+([gralloc] if gralloc else [])
+    # Paths arrive from argparse as strings.
+    gralloc=Path(gralloc) if gralloc is not None else None
+    inputs=[source,composer]+([gralloc] if gralloc is not None else [])
     if any(p.is_symlink() or not p.is_file() for p in inputs):
         raise ValueError('source, composer and gralloc must be regular files, not symlinks')
     if len({p.resolve() for p in inputs}|{output.resolve(),manifest.resolve()})!=len(inputs)+2:
@@ -196,7 +198,6 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
     if sha(source)!=source_hash or sha(composer)!=composer_hash:
         raise ValueError('input fingerprint mismatch')
     if gralloc is not None:
-        gralloc=Path(gralloc)
         if not gralloc_hash or sha(gralloc)!=gralloc_hash:
             raise ValueError('gralloc fingerprint mismatch')
     check_hal(composer)

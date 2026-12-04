@@ -36,7 +36,7 @@ class StageTests(unittest.TestCase):
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
             try:
                 result=m.stage(source,composer,root/'derived.img',root/'manifest.json',
-                               m.sha(source),m.sha(composer),gralloc,m.sha(gralloc))
+                               m.sha(source),m.sha(composer),str(gralloc),m.sha(gralloc))
                 targets=[f['target'] for f in result['files']]
                 self.assertIn('/lib64/hw/hwcomposer.drm.so',targets)
                 self.assertIn('/lib64/hw/gralloc.gbm.so',targets)
