@@ -5,6 +5,7 @@ NEXUS_LIVE_WINDOW=1 the live player is opened and synthesiser-confirmed
 virtio-input keys are sent through real Win32 messages; that still proves only
 host-to-device delivery, not guest input handling or a usable launcher.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -77,8 +78,14 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None):
     user.IsWindow.argtypes = [wintypes.HWND]
     user.IsWindow.restype = wintypes.BOOL
     facts = {'opened': False, 'keys_sent': 0, 'closed': False}
-    with open(serial_path, 'ab', buffering=0), \
-            open(stdout_path, 'wb') as stdout, open(stderr_path, 'wb') as stderr:
+    # The engine opens the serial log with create_new, so this must never
+    # pre-create it; only append when a previous stage already left one.
+    serial = open(serial_path, 'ab', buffering=0) if Path(serial_path).exists() else None
+    with contextlib.ExitStack() as stack:
+        if serial is not None:
+            stack.enter_context(serial)
+        stdout = stack.enter_context(open(stdout_path, 'wb'))
+        stderr = stack.enter_context(open(stderr_path, 'wb'))
         process = subprocess.Popen(command, stdout=stdout, stderr=stderr)
         try:
             hwnd = None
