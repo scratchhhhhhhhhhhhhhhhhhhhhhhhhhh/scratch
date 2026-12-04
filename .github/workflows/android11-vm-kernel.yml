@@ -34,6 +34,14 @@ jobs:
           # Dependency order matters: policy routing needs IP_ADVANCED_ROUTER,
           # xtables need NETFILTER, and Android needs those built in (y), not m.
           scripts/config -e ADVISE_SYSCALLS -e BINFMT_SCRIPT -e FILE_LOCKING -e MEMFD_CREATE -e ANON_VMA_NAME -e MEMBARRIER -e AIO -e CROSS_MEMORY_ATTACH -e KCMP -e UID16 -e RSEQ -e COREDUMP -e ELF_CORE -e HIGH_RES_TIMERS -e PROC_PID_CPUSET -e PSI -e TASKSTATS -e TASK_XACCT -e TASK_IO_ACCOUNTING -e QUOTA -e QUOTACTL -e QFMT_V2
+          # ART's finalizer threads died with SEGV_ACCERR inside a mapped region
+          # (fault addresses just under 4 GiB) while the boot continued, which is
+          # the signature of a missing execute/permission bit rather than a bad
+          # pointer: enable the page-table and FPU features ART and Android's JIT
+          # assume, rather than tuning ART itself.
+          scripts/config -e X86_PAT -e FPU -e TRANSPARENT_HUGEPAGE -e SHUFFLE_PAGE_ALLOCATOR
+          scripts/config -e X86_INTEL_MEMORY_PROTECTION_KEYS -e ARCH_HAS_PTE_SPECIAL -e MMU -e MEMBARRIER
+          scripts/config -e USER_NS -e MEMFD_CREATE -e ANON_VMA_NAME -e SECCOMP -e SECCOMP_FILTER
           scripts/config -e EXT4_FS_SECURITY -e EXT4_FS_POSIX_ACL -e FS_POSIX_ACL -e TMPFS_POSIX_ACL -e TMPFS_XATTR -e SYNC_FILE -e DMABUF_HEAPS -e DMABUF_HEAPS_SYSTEM -e MD -e BLK_DEV_DM -e DM_VERITY -e DM_SNAPSHOT -e RTC_CLASS -e RTC_DRV_CMOS -e HID -e HID_GENERIC -e UHID
           scripts/config -e NETDEVICES -e DUMMY -e TUN -e VETH -e NET_SCHED -e NETFILTER -e NETFILTER_ADVANCED -e NETFILTER_XTABLES
           # netd exits 1 and its onrestart kills zygote unless these exist: it opens
