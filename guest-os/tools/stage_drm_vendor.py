@@ -30,7 +30,35 @@ COMPOSER_SERVICE = (
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/dri/card0 0660 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
 DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
-DIAG_SH = b'''#!/system/bin/sh\n# Keep logcat off the kernel console to avoid byte-level interleaving.\nexec >/data/nexus-graphics-diag.log 2>&1\necho NEXUS_GRAPHICS_DIAG_BEGIN\nfor i in 1 2 3 4 5 6; do\n    sleep 10\n    echo NEXUS_GRAPHICS_DIAG_SAMPLE\n    for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl; do\n        echo NEXUS_PROPERTY $p=$(getprop $p)\n    done\n    ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem\n    /system/bin/timeout 10 logcat -b all -d -t 500 -v threadtime\ndone\necho NEXUS_GRAPHICS_DIAG_END\n'''
+DIAG_SH = b'''#!/system/bin/sh
+# Keep the file copy for later inspection, but mirror the interesting records to
+# the kernel console: that is the only channel the VM harness can read, and the
+# zygote/system_server crash reasons never reach dmesg on their own.
+LOG=/data/nexus-graphics-diag.log
+emit() {
+    echo "$@" >>$LOG
+    echo "NEXUS_LOG $@" >/dev/kmsg
+}
+exec >/data/nexus-graphics-diag.log 2>&1
+echo NEXUS_GRAPHICS_DIAG_BEGIN
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    sleep 10
+    echo NEXUS_GRAPHICS_DIAG_SAMPLE
+    for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl; do
+        echo NEXUS_PROPERTY $p=$(getprop $p)
+    done
+    ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
+    # Errors, crashes and the graphics/zygote lifecycle, newest last.
+    timeout 10 logcat -b all -d -v brief \
+        '*:S' 'DEBUG:*' 'libc:*' 'Zygote:*' 'zygote:*' 'SystemServer:*' \
+        'SurfaceFlinger:*' 'Composer:*' 'gralloc:*' 'EGL:*' 'libEGL:*' \
+        'art:*' 'AndroidRuntime:*' 'init:*' 'ServiceManager:*' >/data/nexus-logcat.tail 2>&1
+    while IFS= read -r line; do
+        echo "NEXUS_LOGCAT $line" >/dev/kmsg
+    done </data/nexus-logcat.tail
+done
+echo NEXUS_GRAPHICS_DIAG_END
+'''
 
 
 DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
