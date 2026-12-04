@@ -103,18 +103,42 @@ jobs:
         if: always()
         shell: python
         run: |
-          import pathlib
+          import json, pathlib
           def escape(t): return t.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          STAGES = {
+            'vm_init_begin': 'NEXUS_VM_INIT_BEGIN',
+            'mounts_complete': 'NEXUS_VM_MOUNTS_COMPLETE',
+            'init_exec': 'NEXUS_VM_ANDROID_INIT_EXEC',
+            'linkerconfig': 'linkerconfig',
+            'ueventd': "starting service 'ueventd'",
+            'apexd_bootstrap': 'apexd-bootstrap',
+            'selinux_load': 'SELinux:',
+            'vold': "starting service 'vold'",
+            'servicemanager': "starting service 'servicemanager'",
+            'hwservicemanager': 'hwservicemanager',
+            'surfaceflinger': 'surfaceflinger',
+            'bootanim': 'bootanim',
+            'zygote': 'zygote',
+            'system_server': 'system_server',
+            'launcher': 'Launcher',
+            'second_stage': 'init second stage started',
+          }
+          FAILURES = ('FATAL', 'Fatal', 'panic', 'signal 6', 'signal 11', 'reboot:',
+                      'aborting', 'Refusing', 'not found', 'No such file', 'failed',
+                      'Failed', 'error', 'Error', 'cannot', 'unable', 'Unable')
           for log in sorted(pathlib.Path('.').glob('waydroid-*.log')):
-            lines = log.read_text(errors='replace').splitlines()
-            print(f'::notice::TRACE_{log.stem.upper()}_LINES={len(lines)}', flush=True)
-            marks = [l for l in lines if any(k in l for k in (
-              'NEXUS_VM_', 'init:', 'reboot', 'panic', 'Kernel', 'ueventd', 'vold',
-              'servicemanager', 'hwservicemanager', 'surfaceflinger', 'EGL', 'gralloc',
-              'composer', 'drm', 'GBM', 'gbm', 'FATAL', 'signal', 'zygote', 'Zygote',
-              'SystemServer', 'Launcher', 'bootanim', 'SELinux', 'avc:', 'Unable to',
-              'Failed', 'failed', 'error'))]
-            print('::notice::TRACE_' + log.stem.upper() + '_MILESTONES=' + escape('\n'.join(marks[-400:])[:60000]), flush=True)
+            text = log.read_text(errors='replace')
+            lines = text.splitlines()
+            name = log.stem.upper()
+            print(f'::notice::TRACE_{name}_LINES={len(lines)}', flush=True)
+            found = {k: (v in text) for k, v in STAGES.items()}
+            print(f'::notice::TRACE_{name}_STAGES=' + escape(json.dumps(found)), flush=True)
+            errors = [l for l in lines if any(f in l for f in FAILURES)]
+            print(f'::notice::TRACE_{name}_ERRORS={len(errors)}', flush=True)
+            print('::notice::TRACE_' + name + '_FIRST_ERRORS=' + escape('\n'.join(errors[:25])), flush=True)
+            print('::notice::TRACE_' + name + '_TAIL=' + escape('\n'.join(lines[-45:])), flush=True)
+            for index, start in enumerate(range(0, min(len(text), 24000), 3000)):
+              print(f'::notice::TRACE_{name}_CHUNK{index}=' + escape(text[start:start + 3000]), flush=True)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
