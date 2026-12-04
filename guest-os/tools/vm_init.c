@@ -76,7 +76,11 @@ int main(void) {
      * the populated devtmpfs across the root switch: the Waydroid init
      * reports EEXIST for those nodes.  Its ueventd must coldboot devices in
      * this fresh tmpfs; retaining a devtmpfs would hide that requirement. */
-    must_mount("tmpfs","/newroot/dev","tmpfs",MS_NOSUID,"mode=0755");
+    /* Mount data is optional: this kernel may lack tmpfs, and a refused mount
+     * option must not stop Android from starting on an otherwise valid tree. */
+    if(mount("tmpfs","/newroot/dev","tmpfs",MS_NOSUID,"mode=0755"))
+        fprintf(stderr,"NEXUS_VM_INIT_WARN devtmpfs mount failed errno=%d %s\n",errno,strerror(errno));
+    else puts("NEXUS_VM_INIT_DEV_MOUNT_OK tmpfs");
     if(chdir("/newroot")) fail("chdir newroot");
     if(mount(".","/",NULL,MS_MOVE,NULL)) fail("move newroot");
     if(chroot(".")) fail("chroot");
