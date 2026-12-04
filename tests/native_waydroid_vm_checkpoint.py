@@ -59,8 +59,10 @@ def ppm_facts(path):
                 len({pixels[o:o + 3] for o in range(0, min(len(pixels) - 2, 300000), 3)})}
 
 
-BOOT_EVIDENCE = ('NEXUS_VM_MOUNTS_COMPLETE', 'NEXUS_VM_ANDROID_INIT_EXEC',
-                 'init: init second stage started!', 'starting service \'surfaceflinger\'')
+# The player window exists from process start, so readiness must mean real
+# Android progress. NEXUS_VM_ANDROID_INIT_EXEC only proves the exec handoff.
+BOOT_EVIDENCE = ('init: init second stage started!', "starting service 'zygote'",
+                 'Executing service zygote', 'system_server')
 
 
 def boot_evidence(serial_path, timing_path):
@@ -79,7 +81,7 @@ def boot_evidence(serial_path, timing_path):
 
 
 def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
-                ready=None, ready_timeout=150):
+                ready=None, ready_timeout=150, settle=25.0):
     """Open the player, wait for boot evidence, drive keys, and close it cleanly.
 
     The player window exists from process start, long before the vCPU runs, so
@@ -143,6 +145,11 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 user.SendMessageW(hwnd, 0x101, code, 0xC00F0001)
                 facts['keys_sent'] += 1
                 time.sleep(0.4)
+            # Keep the VM running after the keys so system_server and the
+            # launcher have time to start; closing now would stop the guest.
+            settle_deadline = time.monotonic() + settle
+            while time.monotonic() < settle_deadline and process.poll() is None:
+                time.sleep(1.0)
             facts['still_running'] = process.poll() is None
             if user.IsWindow(hwnd):
                 user.PostMessageW(hwnd, 0x10, 0, 0)
