@@ -59,7 +59,8 @@ def inspect(source, output):
         summary = '\n'.join(line for line in text.splitlines() if re.search(r'^(?:Cmdline:|pid:|signal |Abort message:)',line))[:2000]
         escaped_summary = summary.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
         print(f'::notice::TOMBSTONE_SUMMARY_{name}={escaped_summary}', flush=True)
-        if re.search(r'(?i)surfaceflinger|android\.hardware\.graphics\.composer|hwcomposer', text):
+        header = text.split('backtrace:', 1)[0]
+        if re.search(r'(?i)>>>\s*(?:/system/bin/surfaceflinger|/vendor/bin/hw/android\.hardware\.graphics\.composer[^ ]*)\s*<<<', header):
             lines = text.splitlines()
             headline = '\n'.join(lines[:100])[-9000:]
             escaped = headline.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
