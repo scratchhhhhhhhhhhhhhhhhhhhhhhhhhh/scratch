@@ -11,10 +11,6 @@ runtime file, removes the `zygote_secondary` service and its socket, and
 installs the remainder as `init.zygote64.rc` with the same owner, mode and
 SELinux label the platform uses for init scripts. Every fact in the written file
 therefore comes from the image. It still proves nothing about runtime behaviour.
-
-The file may be written into `--publish-image`, a second image whose copy of
-the script is used only to hand the init script to the diagnostic collector
-(`grep ^service`); init itself still reads the script on `--source`.
 """
 import argparse
 import hashlib
@@ -71,22 +67,12 @@ def split_zygote64_rc(data):
     return body
 
 
-def stage(source, output, manifest, source_hash, publish_image=None):
-    """Add the derived init.zygote64.rc to a copy of the system image.
-
-    `publish_image`, when given, is an already-built vendor image that receives
-    the same script. It exists only so the guest's diagnostic collector can read
-    the init script off the partition it has mounted; init still starts zygote
-    from the script on `source`.
-    """
+def stage(source, output, manifest, source_hash):
+    """Add the derived init.zygote64.rc to a copy of the system image."""
     source, output, manifest = Path(source), Path(output), Path(manifest)
-    publish = Path(publish_image) if publish_image is not None else None
     if source.is_symlink() or not source.is_file():
         raise ValueError('source must be a regular image file, not a symlink')
-    distinct = {source.resolve(), output.resolve(), manifest.resolve()}
-    if publish is not None:
-        distinct.add(publish.resolve())
-    if len(distinct) != (4 if publish is not None else 3):
+    if len({source.resolve(), output.resolve(), manifest.resolve()}) != 3:
         raise ValueError('inputs and outputs must be distinct')
     if sha(source) != source_hash:
         raise ValueError('source fingerprint mismatch')
@@ -140,8 +126,8 @@ def stage(source, output, manifest, source_hash, publish_image=None):
         payload_file = tmp / 'zygote64.rc'
         payload_file.write_bytes(payload)
 
-        def install(image, guest):
-            write, stat_kind = on(image)
+        def install(guest):
+            write, stat_kind = on(output)
             if stat_kind(guest) != 'absent':
                 raise ValueError('refusing to overwrite: ' + guest)
             write(f'write {payload_file} {guest}', True)
@@ -158,16 +144,11 @@ def stage(source, output, manifest, source_hash, publish_image=None):
             if not re.search(r'Mode:\s*0?644\b', write('stat ' + guest)):
                 raise ValueError('mode mismatch: ' + guest)
 
-        install(output, target)
-        published = None
-        if publish is not None:
-            published = target
-            install(publish, target)
+        install(target)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
               'source_rc': source_rc, 'created': target,
               'created_sha256': hashlib.sha256(payload).hexdigest(),
               'mode': '0o644',
-              'published_to': str(publish) if published else None,
               'scope': 'offline filesystem edit; runtime zygote/SystemServer behaviour '
                        'is not established by this file'}
     with manifest.open('x') as f:
@@ -180,12 +161,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ('source', 'output', 'manifest', 'source-sha256'):
         parser.add_argument('--' + flag, required=True)
-    parser.add_argument('--publish-image',
-                        help='second image that also receives the script for diagnostics')
     args = parser.parse_args()
     try:
-        result = stage(args.source, args.output, args.manifest, args.source_sha256,
-                       args.publish_image)
+        result = stage(args.source, args.output, args.manifest, args.source_sha256)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise
