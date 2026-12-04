@@ -22,9 +22,11 @@ impl BootTrace {
         // A log alone cannot separate "the guest was slow" from "the guest was
         // silent". One sample per megabyte of console output gives a timeline
         // keyed to the same clock as the stage timings.
-        while self.serial_bytes/1048576 > before/1048576 {
-            self.serial_timeline_ms.push(elapsed_ms);
+        // The whole Android boot writes only a few hundred kilobytes, so the
+        // bucket has to be small for the timeline to have any samples in it.
+        while self.serial_bytes/16384 > before/16384 {
             if self.serial_timeline_ms.len()>=64 {break;}
+            self.serial_timeline_ms.push(elapsed_ms);
         }
         const MARKER:&[u8]=b"Linux version ";
         const ANDROID_INIT:&[u8]=b"init: init second stage started!";

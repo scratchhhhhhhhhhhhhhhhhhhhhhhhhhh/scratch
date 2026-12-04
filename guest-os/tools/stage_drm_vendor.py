@@ -130,6 +130,18 @@ while [ $i -lt 90 ]; do
                 | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
         fi
     fi
+    # system_server starts after the first drain, so a second one, well after
+    # zygote, is what carries its own account of the boot. Two drains per boot
+    # are affordable; the loop is not.
+    if [ ! -e /data/nexus-sysserver2.done ] && [ -e /data/nexus-sysserver.done ] \
+            && [ $i -ge 40 ]; then
+        touch /data/nexus-sysserver2.done
+        timeout 25 logcat -d -v brief > /data/nexus-sysserver2.log 2>&1
+        echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
+        grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote|ActivityManager' \
+            /data/nexus-sysserver2.log | cut -c1-150 | tail -30 \
+            | sed 's/^/NEXUS_SYSSERVER2 /' > /dev/kmsg
+    fi
     if [ $booted -eq 0 ]; then
         if [ "$(getprop sys.boot_completed)" = "1" ]; then
             booted=1
