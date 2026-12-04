@@ -31,8 +31,11 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # compiler is genuinely slow on emulated cores.
               'dalvik.vm.dex2oat-flags': '--no-watch-dog',
               'dalvik.vm.image-dex2oat-flags': '--no-watch-dog',
-              'dalvik.vm.dex2oat-threads': '4',
-              'dalvik.vm.boot-dex2oat-threads': '4',
+              # 32-bit dex2oat faults just below 4 GiB, and every compiler
+              # thread costs a stack out of that same space while competing with
+              # the package scan for vCPUs, so two is the ceiling here.
+              'dalvik.vm.dex2oat-threads': '2',
+              'dalvik.vm.boot-dex2oat-threads': '2',
               # Heap sizes are per-process limits in the guest's own RAM, which
               # has well over a gigabyte free; the ART defaults are tuned for
               # much smaller devices than this one.

@@ -51,7 +51,7 @@ jobs:
   boot:
     needs: initramfs
     runs-on: windows-2022
-    timeout-minutes: 50
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -86,10 +86,10 @@ jobs:
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
-          # The engine's observe bound is 1800 s. The player is held open long
+          # The engine's observe bound is 2700 s. The player is held open long
           # enough for the package scan and system_server on emulated cores, and
           # the harness stops as soon as the guest reaches the launcher.
-          NEXUS_LIVE_SETTLE: '1500'
+          NEXUS_LIVE_SETTLE: '2400'
           NEXUS_CPUS: ${{ inputs.cpus || '4' }}
         shell: python
         run: |
