@@ -282,13 +282,17 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 if not line.endswith('/'):
                     continue
                 fields=line.split('/')
-                mode=next((f for f in fields if len(f)==6 and f[0] in '01234567'), None)
+                mode=next((f for f in fields if 5<=len(f)<=7 and f[0] in '01234567'
+                           and set(f)<=set('01234567')), None)
                 name=next((f for f in fields if f.endswith('.rc')), None)
                 # Only regular files are rewritten; symlinks are followed by the
                 # caller so the target keeps its own label.
-                if mode is None or name is None or mode[0:2] not in ('10','12'):
+                if mode is None or name is None:
                     continue
-                names.append((name, 'regular' if mode[0:2]=='10' else 'symlink'))
+                kind_of={'10':'regular','12':'symlink'}.get(mode.zfill(6)[0:2])
+                if kind_of is None:
+                    continue
+                names.append((name, kind_of))
             base=directory.rstrip('/')
             return [(base+'/'+name, found) for name, found in names]
 
@@ -366,9 +370,11 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         # has its own file under /system/etc/init, so every init directory is
         # scanned and each script that still starts a waydroid service has that
         # service marked `disabled`. Definitions stay; only the start is stopped.
+        scanned_scripts=[]
         for directory in ('/system/etc/init','/vendor/etc/init','/vendor/etc/init/hw'):
             if kind(output,directory)!='directory':
                 continue
+            scanned_scripts.extend(script for script,_ in list_scripts(directory))
             for script, entry in list_scripts(directory):
                 if script==waydroid_rc_path:
                     continue
@@ -414,7 +420,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
-            'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'properties':PROPERTIES,
+            'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
     return result
