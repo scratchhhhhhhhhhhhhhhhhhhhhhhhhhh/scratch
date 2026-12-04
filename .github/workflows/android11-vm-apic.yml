@@ -134,7 +134,7 @@ jobs:
             'launcher': 'Launcher',
             'second_stage': 'init second stage started',
             'home_ready': 'android_home_ready',
-            'diag_sampled': 'NEXUS_GRAPHICS_DIAG_SAMPLE',
+            'diag_sampled': 'NEXUS_SAMPLE',
             'logcat_mirrored': 'NEXUS_LOGCAT',
             'zygote_crash': 'crash_dump',
             'system_server': 'NEXUS_LOGCAT SystemServer',
