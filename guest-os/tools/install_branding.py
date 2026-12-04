@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import tempfile
 
+DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
+
 # overlay path -> (candidate guest targets in priority order, mode, label sources)
 # A label source is an existing guest path whose SELinux label is copied when the
 # target does not exist yet; '' means the filesystem root inode.
@@ -138,8 +140,11 @@ def install(source, output, overlay, manifest_path, partition, expected_property
         shutil.copyfileobj(src, dst, 1024 * 1024)
 
     def run(args, write=False):
-        proc = subprocess.run(['debugfs', *(['-w'] if write else []), '-R', ' '.join(args),
-                               str(output)], capture_output=True, text=True, timeout=60, check=True)
+        # Multi-hundred-megabyte Android images make debugfs slow to open, and a
+        # closed stdin is required so it can never wait for terminal input.
+        proc = subprocess.run([DEBUGFS, *(['-w'] if write else []), '-R', ' '.join(args),
+                               str(output)], capture_output=True, text=True, timeout=300,
+                              stdin=subprocess.DEVNULL, check=True)
         return proc
 
     def debug(command, write=False):

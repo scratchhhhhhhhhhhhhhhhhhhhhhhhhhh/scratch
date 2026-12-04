@@ -29,9 +29,54 @@ VENDOR_FILES = {
 }
 
 
-def debug(image, command, timeout=60):
-    return subprocess.run([DEBUGFS, '-R', command, str(image)],
-                          capture_output=True, text=True, timeout=timeout)
+def debug(image, command, timeout=300):
+    # stdin is closed: a large image can make debugfs slow, and it must never
+    # block waiting for a terminal answer.
+    return subprocess.run([DEBUGFS, '-R', command, str(image)], capture_output=True,
+                          text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+
+
+def probe(image, guests, timeout=600):
+    """Stat many guest paths in one debugfs open, returning {path: kind}.
+
+    Batch mode prefixes each command with `debugfs: stat <path>`, which is how
+    blocks are delimited; a missing path only reaches stderr.
+    """
+    script = ''.join(f'stat {guest}\n' for guest in guests)
+    proc = subprocess.run([DEBUGFS, '-f', '-', str(image)], input=script, capture_output=True,
+                          text=True, timeout=timeout)
+    kinds, current = {}, None
+    for line in proc.stdout.splitlines():
+        if line.startswith('debugfs: stat '):
+            current = line[len('debugfs: stat '):].strip()
+            kinds[current] = 'absent'
+            continue
+        if current is None or kinds[current] != 'absent':
+            continue
+        match = TYPE.search(line)
+        if not match:
+            continue
+        found = match.group(1)
+        if found == 'symlink':
+            kinds[current] = 'symlink:' + ''  # destination follows on its own line
+        else:
+            kinds[current] = found
+    for guest, found in list(kinds.items()):
+        if found.startswith('symlink:'):
+            kinds[guest] = 'symlink:'
+    # Collect `Fast link dest:` lines in order; symlink blocks appear in the same
+    # order as their `debugfs: stat` headers.
+    destinations = LINK.findall(proc.stdout)
+    symlinks = [guest for guest, found in kinds.items() if found == 'symlink:']
+    if len(destinations) != len(symlinks):
+        for guest in symlinks:
+            kinds[guest] = 'other'
+    else:
+        for guest, dest in zip(symlinks, destinations):
+            kinds[guest] = 'symlink:' + dest
+    for guest in guests:
+        kinds.setdefault(guest, 'absent')
+    return kinds, proc.stderr
 
 
 TYPE = re.compile(r'Type:\s*(\w+)')
@@ -79,10 +124,14 @@ def extract(root, system, vendor, extra=None):
     # layout produces a report, not a half-populated tree.
     resolved, missing = [], []
     for name, image, mapping in plan:
+        # One stat batch per image: a multi-hundred-megabyte image can be slow to
+        # open, so probing every candidate path separately is wasteful and fragile.
+        candidates_all = [guest for candidates, _ in mapping.values() for guest in candidates]
+        observed, _ = probe(image, candidates_all)
         for relative, (candidates, required) in mapping.items():
             chosen = None
             for guest in candidates:
-                found = kind(image, guest)
+                found = observed.get(guest, 'absent')
                 if found == 'regular':
                     chosen = (guest, None)
                     break
@@ -91,7 +140,9 @@ def extract(root, system, vendor, extra=None):
                     dest = found[len('symlink:'):]
                     if not dest.startswith('/'):
                         dest = str(Path(guest).parent / dest)
-                    if kind(image, dest) == 'regular':
+                    if observed.get(dest) is None:
+                        observed.update(probe(image, [dest])[0])
+                    if observed.get(dest) == 'regular':
                         chosen = (dest, guest)
                         break
             if chosen is None:

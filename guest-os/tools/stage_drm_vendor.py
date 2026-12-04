@@ -39,8 +39,8 @@ LINK = re.compile(r'Fast link dest:\s*"([^"]+)"')
 
 
 def kind(image, guest):
-    proc = subprocess.run([DEBUGFS, '-R', 'stat ' + guest, str(image)],
-                          capture_output=True, text=True, timeout=60, check=True)
+    proc = subprocess.run([DEBUGFS, '-R', 'stat ' + guest, str(image)], capture_output=True,
+                          text=True, timeout=300, stdin=subprocess.DEVNULL, check=True)
     if 'Inode:' not in proc.stdout:
         return 'absent'
     match = TYPE.search(proc.stdout)
@@ -139,7 +139,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
         raise ValueError('composer must be a 64-bit little-endian x86-64 ELF')
     with source.open('rb') as src, output.open('xb') as dst: shutil.copyfileobj(src,dst,1024*1024)
     def debug(cmd,write=False):
-        p=subprocess.run([DEBUGFS,*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=45,check=True)
+        p=subprocess.run([DEBUGFS,*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
         if any(x in p.stderr.lower() for x in ('file not found','no such file','error','filesystem full','not enough space')):
             raise ValueError('debugfs failed: '+p.stderr.strip())
         return p.stdout
