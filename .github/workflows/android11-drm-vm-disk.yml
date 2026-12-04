@@ -71,8 +71,6 @@ jobs:
           mkdir evidence
           python3 guest-os/tools/extract_branding_source.py --root branding-source \
             --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
-          python3 guest-os/tools/stage_drm_vendor.py --source "$vendor" --composer hwcomposer.drm.so --output candidate/vendor-derived.img --manifest evidence/derived-vendor.json --source-sha256 8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339 --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642
-          e2fsck -fn candidate/vendor-derived.img
           python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json
           # `/media` and `/default.prop` may be absent in a given candidate; the
           # installer creates them only from an allow list or from the overlay,
@@ -87,9 +85,13 @@ jobs:
             --set-property ro.product.cpu.abilist32= \
             --set-property ro.product.cpu.abilist64=x86_64
           # vendor/build.prop is loaded after system/build.prop, so a 32-bit ABI
-          # named there would win and init would derive zygote64_32 again.
-          python3 guest-os/tools/install_branding.py --source candidate/vendor-derived.img \
-            --output candidate/vendor-runtime.img --overlay branding-overlay \
+          # named there would win and init would derive zygote64_32 again. The
+          # branding overlay carries the *original* vendor properties, so this
+          # pass has to run before the HAL staging or it would reset
+          # ro.hardware.hwcomposer/gralloc and the composer service would start
+          # with no module to load.
+          python3 guest-os/tools/install_branding.py --source "$vendor" \
+            --output candidate/vendor-branded.img --overlay branding-overlay \
             --brand-manifest branding-overlay/branding-manifest.json --partition vendor \
             --manifest evidence/vendor-runtime.json \
             --set-property ro.zygote=zygote64 \
@@ -97,6 +99,35 @@ jobs:
             --set-property ro.product.cpu.abilist32= \
             --set-property ro.product.cpu.abilist64=x86_64
           e2fsck -fn candidate/system-branded.img
+          e2fsck -fn candidate/vendor-branded.img
+          # Re-verify the branded input so the HAL staging is still pinned to a
+          # digest we computed here rather than to an assumed one.
+          branded=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
+          echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
+          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642
+          e2fsck -fn candidate/vendor-runtime.img
+          # Which zygote runtime the image can actually start decides whether
+          # ro.zygote=zygote64 is honest or has to be reverted.
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          image = Path('candidate/system-branded.img')
+          probes = ['/system/etc/init/hw/init.zygote64.rc', '/system/etc/init/hw/init.zygote64_32.rc',
+                    '/etc/init/hw/init.zygote64.rc', '/system/bin/app_process64', '/system/bin/app_process',
+                    '/system/bin/app_process32']
+          found = {}
+          for guest in probes:
+              proc = subprocess.run(['debugfs', '-R', 'stat ' + guest, str(image)],
+                                    capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+              size = ''
+              for line in proc.stdout.splitlines():
+                  if line.startswith('Size:'):
+                      size = line.split()[-1]
+              found[guest] = ('inode' if 'Inode:' in proc.stdout else 'absent') + (':' + size if size else '')
+              if 'Fast link dest' in proc.stdout:
+                  found[guest] += ' -> ' + proc.stdout.split('"')[1]
+          print('::notice::DISK_ZYGOTE_PROBE=' + str(found), flush=True)
+          PY
           truncate -s 1G candidate/data.img
           mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
           python3 guest-os/tools/assemble_disk.py --system candidate/system-branded.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
