@@ -154,6 +154,19 @@ while [ $i -lt 90 ]; do
             /data/nexus-sysserver2.log | cut -c1-150 | tail -30 \
             | sed 's/^/NEXUS_SYSSERVER2 /' > /dev/kmsg
     fi
+    # A third drain late in the boot, counted rather than read: by then the
+    # package scan is the whole boot, and the tag histogram says what it is
+    # spending the vCPUs on. One drain per 300 s is affordable; a loop is not.
+    if [ ! -e /data/nexus-sysserver3.done ] && [ $i -ge 70 ]; then
+        touch /data/nexus-sysserver3.done
+        timeout 25 logcat -d -v brief > /data/nexus-sysserver3.log 2>&1
+        echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
+retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
+        awk '{print $3}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
+            | head -8 | sed 's/^/NEXUS_BUSY /' > /dev/kmsg
+        grep -E 'SystemServerTiming|PackageManager' /data/nexus-sysserver3.log \
+            | cut -c1-140 | tail -14 | sed 's/^/NEXUS_SYSSERVER3 /' > /dev/kmsg
+    fi
     if [ $booted -eq 0 ]; then
         if [ "$(getprop sys.boot_completed)" = "1" ]; then
             booted=1

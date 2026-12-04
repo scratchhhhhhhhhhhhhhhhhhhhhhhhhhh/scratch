@@ -156,6 +156,11 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 'zygote': "starting service 'zygote'",
                 'system_server': 'com.android.server.SystemServer',
                 'system_server_enter': 'SystemServer: Enter',
+                # The scan is the longest phase of this boot, so the report has
+                # to say whether the framework reached it and passed it.
+                'package_manager': 'StartPackageManagerService',
+                'boot_phase_500': 'OnBootPhase_500',
+                'boot_phase_1000': 'OnBootPhase_1000',
                 'launcher': 'Launcher',
             }
             reached = {}
