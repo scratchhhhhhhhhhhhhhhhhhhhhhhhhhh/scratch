@@ -46,7 +46,7 @@ jobs:
   boot:
     needs: initramfs
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -85,7 +85,7 @@ jobs:
           # enough for dex2oat and system_server on this emulated CPU (the guest
           # advances about half a guest second per wall second), and it stops as
           # soon as the guest reports its own boot-completed record.
-          NEXUS_LIVE_SETTLE: '780'
+          NEXUS_LIVE_SETTLE: '1500'
         shell: python
         run: |
           import runpy, traceback

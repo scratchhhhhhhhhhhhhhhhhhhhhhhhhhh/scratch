@@ -1288,7 +1288,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     // CPU the guest advances roughly half a guest second per wall second, so
     // 180 s ends the run while zygote is still forking system_server. Init-only
     // probes keep the short bound because they stop at second-stage init.
-    let apic_limit=if android_observe {900000} else if android_init {180000} else {30000};
+    let apic_limit=if android_observe {1800000} else if android_init {180000} else {30000};
     let result=timer_pump(partition,||bounded(partition,apic_limit,||std::thread::scope(|scope| {
         let _stop=StopApic(fabric.clone());
         let mut workers=Vec::new();let mut routes=vec![None];

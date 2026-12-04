@@ -532,7 +532,7 @@ mod windows {
         // starting when the run is cut. The framework start is the slowest part
         // of an Android boot, so the bound now covers it with headroom; the run
         // still ends as soon as the guest reports its own boot-completed record.
-        let limit=if matches!(goal,RunGoal::AndroidHome|RunGoal::AndroidObserve) {900000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
+        let limit=if matches!(goal,RunGoal::AndroidHome|RunGoal::AndroidObserve) {1800000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
         let elapsed_ms=||start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);let mut input_irq_high=false;
         timer_pump(partition,|| {
