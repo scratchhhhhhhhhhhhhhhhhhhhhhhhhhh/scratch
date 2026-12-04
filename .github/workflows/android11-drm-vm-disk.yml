@@ -78,7 +78,10 @@ jobs:
           python3 guest-os/tools/install_branding.py --source "$system" --output candidate/system-branded.img \
             --overlay branding-overlay --brand-manifest branding-overlay/branding-manifest.json \
             --partition system --manifest evidence/branded-system.json --require-property 'EMU_BRAND OS 1.0' \
-            --set-property ro.zygote=zygote64
+            --set-property ro.zygote=zygote64 \
+            --set-property ro.product.cpu.abilist=x86_64 \
+            --set-property ro.product.cpu.abilist32= \
+            --set-property ro.product.cpu.abilist64=x86_64
           e2fsck -fn candidate/system-branded.img
           truncate -s 1G candidate/data.img
           mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img

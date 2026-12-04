@@ -106,7 +106,13 @@ def choose_target(exists, targets, required):
 
 # Properties this experiment may set on top of the staged overlay. Every change
 # is recorded in the install manifest so it is explicit, never implicit.
-SETTABLE = {'ro.zygote'}
+# init re-derives ro.zygote from ro.product.cpu.abilist32/64 at every boot, so a
+# 64-bit-only runtime has to be expressed as the ABI list, exactly as a real
+# 32-bit-free device build does.
+SETTABLE = {'ro.zygote', 'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
+            'ro.product.cpu.abilist64'}
+# Only the 32-bit ABI list may be emptied; the others must name an ABI.
+EMPTY_ALLOWED = {'ro.product.cpu.abilist32'}
 
 
 def parse_overrides(pairs):
@@ -117,7 +123,7 @@ def parse_overrides(pairs):
         key, value = pair.split('=', 1)
         if key not in SETTABLE:
             raise ValueError('property is not settable by this experiment: ' + key)
-        if not value or any(ch in value for ch in '\0\r\n'):
+        if (not value and key not in EMPTY_ALLOWED) or any(ch in value for ch in '\0\r\n'):
             raise ValueError('invalid value for ' + key)
         if key in overrides:
             raise ValueError('duplicate --set-property for ' + key)

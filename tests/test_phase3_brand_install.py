@@ -39,8 +39,13 @@ class PlanTests(unittest.TestCase):
 
     def test_set_property_overrides_are_allow_listed_and_applied(self):
         self.assertEqual(m.parse_overrides(['ro.zygote=zygote64']), {'ro.zygote': 'zygote64'})
+        # A 32-bit-free ABI list is the supported way to ask for one runtime, and
+        # only that key may be emptied.
+        self.assertEqual(m.parse_overrides(['ro.product.cpu.abilist32=',
+                                            'ro.product.cpu.abilist=x86_64']),
+                         {'ro.product.cpu.abilist32': '', 'ro.product.cpu.abilist': 'x86_64'})
         for bad in (['ro.dalvik.vm.native.bridge=1'], ['ro.zygote'], ['ro.zygote='],
-                    ['ro.zygote=a', 'ro.zygote=b']):
+                    ['ro.product.cpu.abilist='], ['ro.zygote=a', 'ro.zygote=b']):
             with self.assertRaises(ValueError):
                 m.parse_overrides(bad)
         # An existing line is replaced in place; a new one is appended.
