@@ -37,6 +37,18 @@ class PlanTests(unittest.TestCase):
         path.write_bytes(data)
         self.brand['files'][relative] = {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
 
+    def test_set_property_overrides_are_allow_listed_and_applied(self):
+        self.assertEqual(m.parse_overrides(['ro.zygote=zygote64']), {'ro.zygote': 'zygote64'})
+        for bad in (['ro.dalvik.vm.native.bridge=1'], ['ro.zygote'], ['ro.zygote='],
+                    ['ro.zygote=a', 'ro.zygote=b']):
+            with self.assertRaises(ValueError):
+                m.parse_overrides(bad)
+        # An existing line is replaced in place; a new one is appended.
+        self.assertEqual(m.apply_overrides(b'a=1\nro.zygote=zygote64_32\n', {'ro.zygote': 'zygote64'}),
+                         b'a=1\nro.zygote=zygote64\n')
+        self.assertEqual(m.apply_overrides(b'a=1\n', {'ro.zygote': 'zygote64'}),
+                         b'a=1\nro.zygote=zygote64\n')
+
     def test_selects_declared_system_files_only(self):
         self.add('system/build.prop', b'ro.build.display.id=EMU_BRAND OS 1.0\n')
         self.add('system/build.prop.orig', b'ignored\n')

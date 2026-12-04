@@ -54,8 +54,9 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     timeout 15 logcat -d -v brief '*:F' '*:E' 'art:*' 'Zygote:*' 'zygote:*' \
         'SystemServer:*' 'AndroidRuntime:*' 'SurfaceFlinger:*' 'Composer:*' \
         'libEGL:*' 'gralloc:*' 'DEBUG:*' 2>&1 | tail -150
-    # Mirror only fatal and abort records, deduplicated, to the console.
-    timeout 10 logcat -b crash -d -v brief 2>&1 | grep -E 'Fatal signal|Abort message' | sort -u | while IFS= read -r line; do
+    # Mirror libc's fatal signal line and ART's own abort reason, deduplicated:
+    # ART reports the actual invariant it tripped, libc only the signal.
+    timeout 10 logcat -d -v brief 2>&1 | grep -E 'Fatal signal|Abort message|ART *\(|Runtime aborting|CheckJNI' | sort -u | while IFS= read -r line; do
         echo "NEXUS_FATAL $line" >/dev/kmsg
     done
 done

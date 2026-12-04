@@ -104,7 +104,42 @@ def choose_target(exists, targets, required):
     return None
 
 
-def install(source, output, overlay, manifest_path, partition, expected_property=None):
+# Properties this experiment may set on top of the staged overlay. Every change
+# is recorded in the install manifest so it is explicit, never implicit.
+SETTABLE = {'ro.zygote'}
+
+
+def parse_overrides(pairs):
+    overrides = {}
+    for pair in pairs:
+        if '=' not in pair:
+            raise ValueError('--set-property expects KEY=VALUE: ' + pair)
+        key, value = pair.split('=', 1)
+        if key not in SETTABLE:
+            raise ValueError('property is not settable by this experiment: ' + key)
+        if not value or any(ch in value for ch in '\0\r\n'):
+            raise ValueError('invalid value for ' + key)
+        if key in overrides:
+            raise ValueError('duplicate --set-property for ' + key)
+        overrides[key] = value
+    return overrides
+
+
+def apply_overrides(data, overrides):
+    """Replace or append the given properties, keeping every other line."""
+    lines = data.decode('utf-8').splitlines()
+    remaining = dict(overrides)
+    for index, line in enumerate(lines):
+        key = line.split('=', 1)[0] if '=' in line else None
+        if key in remaining:
+            lines[index] = key + '=' + remaining.pop(key)
+    lines.extend(key + '=' + value for key, value in remaining.items())
+    return ('\n'.join(lines) + '\n').encode('utf-8')
+
+
+def install(source, output, overlay, manifest_path, partition, expected_property=None,
+            overrides=None):
+    overrides = dict(overrides or {})
     source, output, overlay, manifest_path = (Path(source), Path(output), Path(overlay),
                                              Path(manifest_path))
     if source.is_symlink() or not source.is_file():
@@ -116,6 +151,9 @@ def install(source, output, overlay, manifest_path, partition, expected_property
         raise ValueError('inputs and outputs must be distinct')
     if output.resolve(strict=False) == source.resolve():
         raise ValueError('output must not be the source image')
+    for key in overrides:
+        if key not in SETTABLE:
+            raise ValueError('property is not settable by this experiment: ' + key)
     brand = json.loads(manifest_path.read_text())
     if brand.get('installed') is not False or brand.get('boot_verified') is not False:
         raise ValueError('branding manifest claims an install/boot it cannot prove')
@@ -203,6 +241,8 @@ def install(source, output, overlay, manifest_path, partition, expected_property
                                   'reason': 'no existing parent directory; left untouched'})
                 continue
             payload = (overlay / relative).read_bytes()
+            if 'build.prop' in relative and overrides:
+                payload = apply_overrides(payload, overrides)
             owner = None
             if exists(target):
                 owner = (stat_field(target, 'User'), stat_field(target, 'Group'))
@@ -241,6 +281,7 @@ def install(source, output, overlay, manifest_path, partition, expected_property
                               'sha256': hashlib.sha256(payload).hexdigest(), 'mode': oct(mode)})
 
     result = {'schema': 1, 'partition': partition, 'source_sha256': sha(source),
+              'set_properties': overrides,
               'derived_sha256': sha(output), 'files': installed,
               'created_directories': created, 'brand_manifest_sha256': sha(manifest_path),
               'properties_verified_offline_only': True, 'boot_verified': False,
@@ -258,10 +299,13 @@ def main():
     parser.add_argument('--partition', required=True, choices=sorted(INSTALL))
     parser.add_argument('--require-property', default=None,
                         help=f'expected value of {REQUIRED_PROPERTY} in the branded build.prop')
+    parser.add_argument('--set-property', action='append', default=[], metavar='KEY=VALUE',
+                        help='explicit experiment-only property change; recorded in the manifest')
     args = parser.parse_args()
     try:
+        overrides = parse_overrides(args.set_property)
         result = install(args.source, args.output, args.overlay, args.brand_manifest,
-                         args.partition, args.require_property)
+                         args.partition, args.require_property, overrides)
     except Exception as error:  # annotated so CI failures are diagnosable from checks
         print(f'::error::BRANDING_INSTALL_FAILURE={type(error).__name__}: {error}')
         raise
