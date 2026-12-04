@@ -81,6 +81,9 @@ jobs:
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
+          # The engine caps an Android-observe run at 180 s; keep the player open
+          # just under that so a slow boot is not cut short by the harness.
+          NEXUS_LIVE_SETTLE: '165'
         shell: python
         run: |
           import runpy
