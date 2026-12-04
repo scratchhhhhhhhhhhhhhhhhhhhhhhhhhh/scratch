@@ -148,10 +148,13 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
             # Keep the VM running after the keys so system_server and the
             # launcher have time to start; closing now would stop the guest.
             # Progress is sampled so the evidence says what was reached.
+            # 'system_server' alone matched the zygote service line, so the
+            # probe reported the framework started when only zygote had.
             advance = {
                 'surfaceflinger': "starting service 'surfaceflinger'",
                 'zygote': "starting service 'zygote'",
-                'system_server': 'system_server',
+                'system_server': 'com.android.server.SystemServer',
+                'system_server_enter': 'SystemServer: Enter',
                 'launcher': 'Launcher',
             }
             reached = {}
@@ -164,7 +167,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 for name, token in advance.items():
                     if name not in reached and token in text:
                         reached[name] = round(settle_deadline - time.monotonic(), 1)
-                if 'system_server' in reached and 'launcher' in reached:
+                if 'launcher' in reached:
                     break
                 time.sleep(2.0)
             facts['reached'] = reached

@@ -133,14 +133,18 @@ jobs:
             'surfaceflinger': 'surfaceflinger',
             'bootanim': 'bootanim',
             'zygote': 'zygote',
-            'system_server': 'system_server',
+            # SystemServer announces itself from its own process, which is the
+            # only milestone that distinguishes "zygote forked it" from "init
+            # started the zygote service": the second had been read as the first.
+            'system_server': 'com.android.server.SystemServer',
+            'system_server_enter': 'SystemServer: Enter',
             'launcher': 'Launcher',
+            'launcher3_start': 'Launcher3',
             'second_stage': 'init second stage started',
             'home_ready': 'android_home_ready',
             'diag_sampled': 'NEXUS_SAMPLE',
             'logcat_mirrored': 'NEXUS_FATAL',
             'zygote_crash': 'Fatal signal',
-            'system_server': 'NEXUS_LOGCAT SystemServer',
           }
           FAILURES = ('FATAL', 'Fatal', 'panic', 'signal 6', 'signal 11', 'reboot:',
                       'aborting', 'Refusing', 'No such file', 'failed', 'Failed',
