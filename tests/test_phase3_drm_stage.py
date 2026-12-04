@@ -48,32 +48,6 @@ class StageTests(unittest.TestCase):
                             m.sha(source),m.sha(composer),gralloc,'0'*64)
             finally: os.environ['PATH']=old
 
-    def test_zygote64_rc_is_derived_from_the_dual_runtime_file(self):
-        source = (b'service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote'
-                  b' --start-system-server\\\n    --socket-name=zygote\n    class main\n'
-                  b'    socket zygote stream 660 root system\n'
-                  b'    writepid /dev/cpuset/foreground/tasks\n'
-                  b'\n'
-                  b'service zygote_secondary /system/bin/app_process32 -Xzygote /system/bin'
-                  b' --zygote --socket-name=zygote_secondary\n    class main\n'
-                  b'    socket zygote_secondary stream 660 root system\n'
-                  b'    writepid /dev/cpuset/foreground/tasks\n')
-        out = m.split_zygote64_rc(source)
-        self.assertIn(b'app_process64', out)
-        self.assertIn(b'socket zygote stream 660 root system', out)
-        self.assertIn(b'--socket-name=zygote', out)
-        self.assertNotIn(b'app_process32', out)
-        self.assertNotIn(b'zygote_secondary', out)
-        self.assertIn(b'writepid /dev/cpuset/foreground/tasks', out)
-        # A dropped continuation would silently change the service's argv.
-        with self.assertRaises(ValueError):
-            m.split_zygote64_rc(source.replace(b'--start-system-server\\\n',
-                                               b'--start-system-server\n'))
-        # A file that already defines `zygote` is not a dual-runtime file.
-        with self.assertRaises(ValueError):
-            m.split_zygote64_rc(source.replace(b'app_process64 ', b'app_process64 ', 1)
-                                + b'service zygote64 /system/bin/app_process64\n')
-
     def test_property_update_preserves_other_lines_and_prevents_duplicates(self):
         out=m.properties(b'# original\nro.hardware.hwcomposer=waydroid\nother=1\n').decode()
         self.assertIn('# original\n',out)

@@ -5,11 +5,13 @@ on:
       - '.github/workflows/android11-drm-vm-disk.yml'
       - 'guest-os/tools/stage_drm_vendor.py'
       - 'guest-os/tools/install_branding.py'
+      - 'guest-os/tools/stage_zygote64.py'
       - 'guest-os/branding/stage.py'
       - 'guest-tools/brand_profile.py'
       - 'guest-tools/brand-profile.example.json'
       - 'guest-tools/make_boot_animation.py'
       - 'tests/test_phase3_drm_stage.py'
+      - 'tests/test_phase3_zygote_stage.py'
       - 'tests/test_phase3_branding.py'
       - 'tests/test_phase3_brand_install.py'
       - 'guest-os/tools/extract_branding_source.py'
@@ -39,6 +41,7 @@ jobs:
           trap 'code=$?; echo "::error::disk assembly failed: exit ${code} at: ${BASH_COMMAND}"' ERR
           sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core
           python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
+          python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
           python3 -m unittest discover -s tests -p test_phase3_branding.py
           python3 -m unittest discover -s tests -p test_phase3_brand_install.py
           python3 -m unittest discover -s tests -p test_phase3_branding_source.py
@@ -99,6 +102,14 @@ jobs:
             --set-property ro.product.cpu.abilist32= \
             --set-property ro.product.cpu.abilist64=x86_64
           e2fsck -fn candidate/system-branded.img
+          # The image ships only init.zygote64_32.rc, so with a 64-bit-only ABI
+          # list init imports init.zygote64.rc and finds no zygote service to
+          # start: the 64-bit half of the image's own script is installed.
+          branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
+          python3 guest-os/tools/stage_zygote64.py --source candidate/system-branded.img \
+            --output candidate/system-runtime.img --manifest evidence/zygote64.json \
+            --source-sha256 "$branded_system"
+          e2fsck -fn candidate/system-runtime.img
           e2fsck -fn candidate/vendor-branded.img
           # Re-verify the branded input so the HAL staging is still pinned to a
           # digest we computed here rather than to an assumed one.
@@ -130,7 +141,7 @@ jobs:
           PY
           truncate -s 1G candidate/data.img
           mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
-          python3 guest-os/tools/assemble_disk.py --system candidate/system-branded.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
+          python3 guest-os/tools/assemble_disk.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
           cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
           rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
           rust/nexus-engine/target/release/nexus-engine verify phase3-guest.zlag
@@ -154,6 +165,7 @@ jobs:
           show('DISK_BRANDING_SOURCE', 'evidence/branding-source.json', 2000)
           show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
           show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
+          show('DISK_ZYGOTE64', 'evidence/zygote64.json', 1200)
           show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
           zlag = pathlib.Path('evidence/zlag-sha256.txt')
           if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
