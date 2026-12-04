@@ -177,10 +177,9 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
                             ('/etc/init/init.waydroid.rc','/vendor/etc/init/hw/init.waydroid.rc',
                              '/system/etc/init/hw/init.waydroid.rc'))
         waydroid_rc_path=waydroid_rc[0] if waydroid_rc else None
+        label_waydroid_rc=None
         if waydroid_rc_path:
             label_waydroid_rc=get_label(waydroid_rc_path,'waydroid-rc-label')
-            if waydroid_rc[1] and waydroid_rc[1]!=waydroid_rc_path:
-                skipped.append({'path':waydroid_rc[1],'reason':'symlink kept; rewritten at '+waydroid_rc_path})
         # The graphics properties belong in the image's own property file. When
         # /build.prop is an Android compatibility symlink (e.g. -> /system/build.prop)
         # it is followed, not replaced, so the image keeps its original layout.
@@ -190,7 +189,6 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
         label_prop=get_label(prop_path,'prop-label')
         for replaced in (prop_path,'/etc/vintf/manifest.xml',waydroid_rc_path):
             if replaced is None:
-                skipped.append({'path':'/etc/init/init.waydroid.rc','reason':'absent in this image'})
                 continue
             found=kind(output,replaced)
             if found=='absent':
@@ -210,6 +208,10 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
             install(updated,replaced,0o600 if replaced==prop_path else 0o644,
                     {prop_path:label_prop,'/etc/vintf/manifest.xml':label_vintf,
                      waydroid_rc_path:label_waydroid_rc}[replaced])
+        if waydroid_rc_path is None:
+            skipped.append({'path':'/etc/init/init.waydroid.rc','reason':'absent in this image'})
+        elif waydroid_rc[1] and waydroid_rc[1]!=waydroid_rc_path:
+            skipped.append({'path':waydroid_rc[1],'reason':'symlink kept; rewritten at '+waydroid_rc_path})
         if prop_via and prop_via!=prop_path:
             skipped.append({'path':prop_via,'reason':'symlink kept; properties written to '+prop_path})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
