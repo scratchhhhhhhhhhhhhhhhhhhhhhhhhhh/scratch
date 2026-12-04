@@ -150,6 +150,11 @@ jobs:
             print('::notice::TRACE_' + name + '_TAIL=' + escape('\n'.join(lines[-45:])), flush=True)
             for index, start in enumerate(range(0, min(len(text), 24000), 3000)):
               print(f'::notice::TRACE_{name}_CHUNK{index}=' + escape(text[start:start + 3000]), flush=True)
+            # The failure is at the end of a long log, so also carry the tail in
+            # 3 KB pieces rather than one truncated annotation.
+            tail = text[-9000:]
+            for index, start in enumerate(range(0, len(tail), 3000)):
+              print(f'::notice::TRACE_{name}_TAIL{index}=' + escape(tail[start:start + 3000]), flush=True)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
