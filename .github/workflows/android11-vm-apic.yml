@@ -135,8 +135,8 @@ jobs:
             'second_stage': 'init second stage started',
             'home_ready': 'android_home_ready',
             'diag_sampled': 'NEXUS_SAMPLE',
-            'logcat_mirrored': 'NEXUS_LOGCAT',
-            'zygote_crash': 'crash_dump',
+            'logcat_mirrored': 'NEXUS_FATAL',
+            'zygote_crash': 'Fatal signal',
             'system_server': 'NEXUS_LOGCAT SystemServer',
           }
           FAILURES = ('FATAL', 'Fatal', 'panic', 'signal 6', 'signal 11', 'reboot:',
