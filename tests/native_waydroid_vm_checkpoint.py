@@ -44,7 +44,7 @@ def main():
         prefix='waydroid-'+stage
         log=Path(prefix+'.log');out=Path(prefix+'.stdout');err=Path(prefix+'.stderr')
         command=[str(exe),'boot-kernel-disk-create' if stage=='mount' else 'probe-android-observe-create',
-                 str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7' if stage=='handoff' else ''),
+                 str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9' if stage=='handoff' else ''),
                  str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe','--cpus=2','--ram-mib=2048']
         if stage=='handoff':command+=['--gpu-probe','--input-probe',f'--framebuffer={prefix}.ppm']
         try:
