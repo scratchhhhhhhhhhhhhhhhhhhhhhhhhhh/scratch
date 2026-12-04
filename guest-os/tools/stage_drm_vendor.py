@@ -134,7 +134,7 @@ while [ $i -lt 90 ]; do
             # account of the boot exists somewhere readable; the diary's file
             # only holds stdout and cannot see a message the process never
             # printed. Reading it costs one drain at a moment that matters.
-            timeout 25 logcat -d -v brief 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log
+            timeout 25 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log
             total=$(wc -l < /data/nexus-sysserver.log)
             echo "NEXUS_SYSSERVER lines=$total" > /dev/kmsg
             grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote' \
@@ -148,11 +148,15 @@ while [ $i -lt 90 ]; do
     if [ ! -e /data/nexus-sysserver2.done ] && [ -e /data/nexus-sysserver.done ] \
             && [ $i -ge 40 ]; then
         touch /data/nexus-sysserver2.done
-        timeout 25 logcat -d -v brief 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log
+        timeout 25 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log
         echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
+        # The last records before the guest went quiet are the ones that matter,
+        # and their epoch stamps say whether it went quiet at all.
         grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote|ActivityManager' \
-            /data/nexus-sysserver2.log | cut -c1-150 | tail -30 \
+            /data/nexus-sysserver2.log | cut -c1-150 | tail -22 \
             | sed 's/^/NEXUS_SYSSERVER2 /' > /dev/kmsg
+        echo "NEXUS_LOGSPAN first=$(head -1 /data/nexus-sysserver2.log | cut -c1-19) \
+last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
     fi
     # A third drain late in the boot, counted rather than read: by then the
     # package scan is the whole boot, and the tag histogram says what it is
