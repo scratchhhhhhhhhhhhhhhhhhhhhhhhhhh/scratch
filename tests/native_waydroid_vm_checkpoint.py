@@ -59,8 +59,32 @@ def ppm_facts(path):
                 len({pixels[o:o + 3] for o in range(0, min(len(pixels) - 2, 300000), 3)})}
 
 
-def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None):
-    """Open the player, drive keys through Win32, and close it cleanly.
+BOOT_EVIDENCE = ('NEXUS_VM_MOUNTS_COMPLETE', 'NEXUS_VM_ANDROID_INIT_EXEC',
+                 'init: init second stage started!', 'starting service \'surfaceflinger\'')
+
+
+def boot_evidence(serial_path, timing_path):
+    """True once the guest has printed real boot progress, or the trace says so."""
+    try:
+        text = Path(serial_path).read_text(errors='replace')
+    except OSError:
+        text = ''
+    if any(token in text for token in BOOT_EVIDENCE):
+        return True
+    try:
+        trace = json.loads(Path(timing_path).read_text())
+    except (OSError, ValueError):
+        return False
+    return trace.get('android_init_second_stage_ms') is not None
+
+
+def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
+                ready=None, ready_timeout=150):
+    """Open the player, wait for boot evidence, drive keys, and close it cleanly.
+
+    The player window exists from process start, long before the vCPU runs, so
+    keys are only sent once the guest has actually booted; closing earlier would
+    stop the VM before any of its output exists.
 
     Returns the observed window facts. Never asserts guest input handling.
     """
@@ -99,6 +123,15 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None):
                 facts['reason'] = 'player window never appeared'
                 return facts
             facts['opened'] = True
+            ready_deadline = time.monotonic() + ready_timeout
+            facts['boot_evidence'] = False
+            while time.monotonic() < ready_deadline and process.poll() is None:
+                if ready is None or ready():
+                    facts['boot_evidence'] = True
+                    break
+                time.sleep(0.5)
+            if not facts['boot_evidence']:
+                facts['reason'] = 'no boot evidence before key injection'
             time.sleep(1.0)
             for code in LIVE_KEYS:
                 if not user.IsWindow(hwnd):
@@ -179,7 +212,8 @@ def main():
         started=time.monotonic()
         if stage=='handoff' and live:
             command.append('--window')
-            window=live_window(exe,command,log,out,err)
+            window=live_window(exe,command,log,out,err,
+                               ready=lambda: boot_evidence(log,Path(str(log)+'.timing.json')))
             code=window.get('returncode')
         else:
             try:
