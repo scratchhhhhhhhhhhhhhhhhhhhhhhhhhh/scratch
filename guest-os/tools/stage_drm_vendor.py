@@ -93,18 +93,26 @@ def properties(data):
     return ('\n'.join(result)+'\n').encode()
 
 
-def strip_waydroid_hals(data):
-    """Remove vendor.waydroid.* <hal> entries from a VINTF device manifest."""
-    if b'vendor.waydroid.' not in data: raise ValueError('manifest declares no vendor.waydroid HAL')
-    removed=[]
+def strip_waydroid_hals(data, removed=None):
+    """Remove every vendor.waydroid.* <hal> entry from a VINTF device manifest.
+
+    The exact set differs between builds (this candidate declares three of the
+    four), so the count is reported rather than assumed.
+    """
+    if b'vendor.waydroid.' not in data:
+        raise ValueError('manifest declares no vendor.waydroid HAL')
+    found=[]
     def drop(match):
         block=match.group(0)
-        if not HAL_NAME.search(block): return block
-        removed.append(HAL_NAME.search(block).group(0))
+        name=HAL_NAME.search(block)
+        if not name: return block
+        found.append(name.group(0).decode('utf-8','replace'))
         return b''
     result=WAYDROID_HAL.sub(drop,data)
-    if len(removed)!=4: raise ValueError(f'expected 4 vendor.waydroid HALs, matched {len(removed)}')
-    if b'vendor.waydroid.' in result: raise ValueError('vendor.waydroid HAL declaration survived stripping')
+    if not found: raise ValueError('no vendor.waydroid <hal> block matched')
+    if b'vendor.waydroid.' in result:
+        raise ValueError('vendor.waydroid HAL declaration survived stripping')
+    if removed is not None: removed.extend(found)
     return result
 
 
@@ -166,7 +174,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
             info=debug('stat '+target)
             if not re.search(r'Mode:\s*0?'+format(mode,'o')+r'\b',info): raise ValueError('mode mismatch: '+target)
             files.append({'target':target,'sha256':hashlib.sha256(payload).hexdigest(),'mode':oct(mode)})
-        files=[];skipped=[]
+        files=[];skipped=[];removed_hals=[]
         label_hal=get_label('/lib64/hw/hwcomposer.waydroid.so','hal-label')
         label_rc=get_label('/etc/init/android.hardware.graphics.composer@2.1-service.rc','rc-label')
         label_script=get_label('/bin/sh','script-label')
@@ -202,7 +210,8 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
             if not original.is_file() or not original.read_bytes():
                 raise ValueError('cannot read guest file for in-place update: '+replaced)
             if replaced==prop_path: updated=properties(original.read_bytes())
-            elif replaced=='/etc/vintf/manifest.xml': updated=strip_waydroid_hals(original.read_bytes())
+            elif replaced=='/etc/vintf/manifest.xml':
+                updated=strip_waydroid_hals(original.read_bytes(),removed_hals)
             else: updated=rewrite_composer_service(original.read_bytes())
             debug('rm '+replaced,True)
             install(updated,replaced,0o600 if replaced==prop_path else 0o644,
@@ -221,7 +230,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
     if sha(source)!=source_hash or sha(composer)!=composer_hash:
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
-            'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'properties':PROPERTIES,
+            'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
     return result

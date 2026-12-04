@@ -66,7 +66,13 @@ class StageTests(unittest.TestCase):
         self.assertNotIn(b'vendor.waydroid.',out)
         self.assertIn(b'<name>android.hardware.audio</name>',out)
         self.assertTrue(out.startswith(b'<manifest version="1.0">'))
-        with self.assertRaises(ValueError): m.strip_waydroid_hals(b'<manifest><hal><name>vendor.waydroid.x</name></hal></manifest>')
+        # Any count is accepted and reported; a manifest with none is an error.
+        removed=[]
+        partial=m.strip_waydroid_hals(b'<manifest>'+block(b'display')+b'<hal><name>android.hardware.audio</name></hal></manifest>',removed)
+        self.assertNotIn(b'vendor.waydroid.',partial)
+        self.assertEqual(removed,['<name>vendor.waydroid.display</name>'])
+        three=b'<manifest>'+b''.join(block(n) for n in (b'display',b'task',b'window'))+b'</manifest>'
+        self.assertEqual(m.strip_waydroid_hals(three).count(b'<hal'),0)
         with self.assertRaises(ValueError): m.strip_waydroid_hals(b'<manifest><hal><name>android.hardware.audio</name></hal></manifest>')
     def test_composer_service_drops_waydroid_desktop_hint_and_host_user(self):
         rc=(b'on post-fs-data\n    mkdir /data/x\n\n'
