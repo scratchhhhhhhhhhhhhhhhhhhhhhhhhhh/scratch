@@ -81,9 +81,10 @@ jobs:
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
-          # The engine caps an Android-observe run at 180 s; keep the player open
-          # just under that so a slow boot is not cut short by the harness.
-          NEXUS_LIVE_SETTLE: '165'
+          # The engine's Android bound is 420 s; the player is held open long
+          # enough for dex2oat and system_server on this emulated CPU, and stops
+          # as soon as the guest reports its own boot-completed record.
+          NEXUS_LIVE_SETTLE: '330'
         shell: python
         run: |
           import runpy
