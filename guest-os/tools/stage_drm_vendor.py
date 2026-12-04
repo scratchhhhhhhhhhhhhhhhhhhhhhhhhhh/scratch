@@ -32,6 +32,43 @@ COMPOSER_SERVICE = (
     b'    writepid /dev/cpuset/system-background/tasks\n')
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/dri/card0 0660 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
+# Some x86_64 VM images ship only init.zygote64_32, which defines no plain
+# `zygote` service. A 64-bit-only ABI list then leaves init with nothing to
+# start, so the same file is reduced to its 64-bit half instead of inventing a
+# service definition: the source file is the authority for socket names, paths
+# and properties.
+ZYGOTE32_ONLY = re.compile(rb'^\s*service\s+zygote_secondary\b[^\n]*\n(?:[ \t]+[^\n]*\n)*', re.M)
+ZYGOTE32_SOCKET = re.compile(rb'^[ \t]*socket\s+zygote_secondary\b[^\n]*\n', re.M)
+
+
+def split_zygote64_rc(data):
+    """Return the 64-bit-only form of an init.zygote64_32.rc.
+
+    Only the `zygote_secondary` service block and its matching socket line are
+    removed, plus the `socket` line's surrounding indentation is preserved for
+    everything else. The result must still define `zygote` on app_process64.
+    """
+    if b'service zygote64 ' in data or b'service zygote\n' in data:
+        raise ValueError('source already defines a zygote service')
+    body = ZYGOTE32_ONLY.sub(b'', data)
+    body = ZYGOTE32_SOCKET.sub(b'', body)
+    if b'app_process64' not in body or re.search(rb'app_process32', body):
+        raise ValueError('64-bit-only rewrite still references app_process32')
+    if re.search(rb'^\s*service\s+zygote\b', body, re.M) is None:
+        raise ValueError('64-bit-only rewrite lost the zygote service')
+    # A missing line continuation silently turns the command and its first
+    # argument into the service's argv, so the rewrite is refused instead.
+    previous = b''
+    for line in body.splitlines():
+        if line.strip().startswith(b'-') and not previous.rstrip().endswith(b'\\'):
+            raise ValueError('zygote service argument without a line continuation: ' +
+                             line.decode('utf-8', 'replace'))
+        previous = line
+    if b'zygote_secondary' in body:
+        raise ValueError('64-bit-only rewrite still references zygote_secondary')
+    return body
+
+
 DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
 DIAG_SH = b'''#!/system/bin/sh
 # The full capture goes to /data, which the tombstone workflow exports and reads.
@@ -294,6 +331,23 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             # one the composer's gralloc module is expected under.
             label_gralloc=get_label('/lib64/hw/gralloc.gbm.so','gralloc-label')
             install(gralloc.read_bytes(),'/lib64/hw/gralloc.gbm.so',0o644,label_gralloc,replace=True)
+        # Keep init's import list consistent with the runtime init is told to
+        # use. Both forms are advertised; only one can exist, so the one that
+        # does exist for the effective ro.zygote is ensured here.
+        for absent_import, wanted_source in (
+                ('/system/etc/init/hw/init.zygote64.rc', '/system/etc/init/hw/init.zygote64_32.rc'),
+                ('/etc/init/hw/init.zygote64.rc', '/system/etc/init/hw/init.zygote64_32.rc')):
+            if kind(output, absent_import) != 'absent':
+                continue
+            if kind(output, wanted_source) != 'regular':
+                continue
+            original = tmp / 'zygote64-32.rc'
+            debug(f'dump {wanted_source} {original}')
+            install(split_zygote64_rc(original.read_bytes()), absent_import, 0o644, label_rc)
+            zygote_fixup = {'created': absent_import, 'from': wanted_source}
+            break
+        else:
+            zygote_fixup = {'created': None, 'from': None}
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
@@ -303,6 +357,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'properties':PROPERTIES,
+            'zygote64_rc':zygote_fixup,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
     return result
