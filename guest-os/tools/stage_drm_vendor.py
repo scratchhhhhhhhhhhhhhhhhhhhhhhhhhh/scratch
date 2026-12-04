@@ -40,42 +40,41 @@ DIAG_SH = b'''#!/system/bin/sh
 LOG=/data/nexus-graphics-diag.log
 exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
-# The guest runs roughly half a guest second per wall second here, so a sampler
-# that waits on sleep between full logcat dumps starves the very boot it is
-# watching: dex2oat and system_server then never get to run. Each tick therefore
-# costs one short dump, and the expensive full dump happens rarely.
+# This collector competes with the boot it is watching. A full `logcat -d` dump
+# every ten seconds starves two emulated vCPUs badly enough that zygote starts
+# and system_server never arrives, so during the boot the diary only mirrors
+# fatal records, from the small crash buffer, and keeps quiet otherwise.
 i=0
-while [ $i -lt 60 ]; do
+booted=0
+while [ $i -lt 90 ]; do
     i=$((i+1))
     sleep 10
+    timeout 10 logcat -b crash -d -v brief 2>&1 | grep -E 'Fatal signal|Abort message|Runtime aborting' \
+        | sort -u > /data/nexus-fatal.new
+    sort -u /data/nexus-fatal.old > /data/nexus-fatal.sorted 2>/dev/null
+    comm -13 /data/nexus-fatal.sorted /data/nexus-fatal.new | while IFS= read -r line; do
+        echo "NEXUS_FATAL $line" >/dev/kmsg
+    done
+    mv /data/nexus-fatal.new /data/nexus-fatal.old
+    if [ $booted -eq 0 ]; then
+        if [ "$(getprop sys.boot_completed)" = "1" ]; then
+            booted=1
+            echo NEXUS_HOME_READY
+            echo NEXUS_HOME_READY >/dev/kmsg
+        fi
+        continue
+    fi
+    # Post-boot the diary can afford the expensive part: the framework's own
+    # timeline is the answer to "how far did it get", so it is captured whole.
     for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl \
              ro.build.display.id ro.product.brand ro.custom.version ro.product.cpu.abilist; do
         echo "NEXUS_PROPERTY $p=$(getprop $p)" >/dev/kmsg
     done
     ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
     echo "NEXUS_SAMPLE $i" >/dev/kmsg
-    # The engine's boot trace keys "Home ready" off this exact token on the
-    # console, so readiness is signalled from the guest's own record rather than
-    # assumed from a timer or from the presence of a launcher process.
-    if timeout 10 logcat -d -s boot_progress_enable_screen 2>&1 | grep -q 'EnableScreen'; then
-        echo NEXUS_HOME_READY
-        echo NEXUS_HOME_READY >/dev/kmsg
-    fi
-    # Mirror libc's fatal signal line and ART's own abort reason, deduplicated:
-    # ART reports the actual invariant it tripped, libc only the signal.
-    timeout 10 logcat -d -v brief 2>&1 | grep -E 'Fatal signal|Abort message|ART *\(|Runtime aborting' | sort -u > /data/nexus-fatal.new
-    sort -u /data/nexus-fatal.old > /data/nexus-fatal.sorted 2>/dev/null
-    comm -13 /data/nexus-fatal.sorted /data/nexus-fatal.new | while IFS= read -r line; do
-        echo "NEXUS_FATAL $line" >/dev/kmsg
-    done
-    mv /data/nexus-fatal.new /data/nexus-fatal.old
-    # Full context is written locally every other minute; only this file holds
-    # the framework's own timeline, so it is kept small on purpose.
-    if [ $((i % 6)) -eq 0 ]; then
-        timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' \
-            'ActivityTaskManager:*' 'WindowManager:*' 'PackageManager:*' 'Launcher3:*' \
-            'Zygote:*' 'SurfaceFlinger:*' 'Composer:*' '*:F' '*:E' 2>&1 | tail -400
-    fi
+    timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' \
+        'ActivityTaskManager:*' 'WindowManager:*' 'PackageManager:*' 'Launcher3:*' \
+        'Zygote:*' 'SurfaceFlinger:*' 'Composer:*' '*:F' '*:E' 2>&1 | tail -400
 done
 echo NEXUS_GRAPHICS_DIAG_END
 '''

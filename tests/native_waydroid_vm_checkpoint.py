@@ -271,7 +271,9 @@ def main():
             'handoff_exec':'NEXUS_VM_ANDROID_INIT_EXEC',
             'android_second_stage':'init: init second stage started!',
             'surfaceflinger_started':"starting service 'surfaceflinger'",
-            'gralloc_ready':'initialized EGL, version 1.4',
+            # SurfaceFlinger on this image reports its render engine through
+            # RenderEngine's EGL information line, not libEGL's older banner.
+            'gralloc_ready':'EGL information',
         }.items()}
         timings=timing_json(Path(str(log.resolve())+'.timing.json'))
         frame=ppm_facts(Path(prefix+'.ppm')) if stage=='handoff' else {'exists':False}
