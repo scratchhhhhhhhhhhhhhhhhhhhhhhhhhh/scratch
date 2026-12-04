@@ -18,6 +18,9 @@ sys.path.insert(0,str(ROOT/'guest-tools'))
 from brand_profile import load
 
 FILES=('system/build.prop','vendor/build.prop','default.prop')
+# Android 10+ VM images frequently have no root /default.prop; it may be absent
+# but is never ignored when present (symlinks and unreadable files still fail).
+OPTIONAL={'default.prop'}
 NOTICE='system/etc/NOTICE.html.gz'
 KEY=re.compile(r'^([A-Za-z0-9_.-]+)=(.*)$')
 
@@ -85,10 +88,17 @@ def stage(source, output, profile_path, animation):
             'ro.product.model':f'{brand} Player','ro.build.version.release':'11',
             'ro.build.version.sdk':'30','ro.custom.version':f'{label} 1.0 · Based on Android 11 (API 30) · Open-source licenses'}
     if any(len(v.encode('utf-8'))>91 for v in values.values()): raise ValueError('Android property value exceeds 91 bytes')
-    contents={name:safe_input(source,name).read_bytes() for name in FILES}
+    contents={}
+    for name in FILES:
+        try:
+            contents[name]=safe_input(source,name).read_bytes()
+        except ValueError as error:
+            if name not in OPTIONAL or 'Missing regular input' not in str(error):
+                raise
     original=props(contents[FILES[0]])
     if original.get('ro.build.version.release')!='11' or original.get('ro.build.version.sdk')!='30':
         raise ValueError('Source system is not explicitly Android 11 / API 30')
+    if 'system/build.prop' not in contents: raise ValueError('Missing regular input: system/build.prop')
     transformed={name:rewrite(data,values) for name,data in contents.items()}
     notice=safe_input(source,NOTICE).read_bytes()
     with gzip.GzipFile(fileobj=__import__('io').BytesIO(notice)) as f:

@@ -31,18 +31,62 @@ class StageTests(unittest.TestCase):
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf').mkdir()
+            (tree/'etc/vintf/manifest.xml').write_text(
+                '<manifest version="1.0">' + ''.join(
+                    f'<hal format="hidl"><name>vendor.waydroid.{name}</name>'
+                    f'<version>1.0</version><interface><name>I</name>'
+                    f'<instance>default</instance></interface></hal>'
+                    for name in ('display','task','window','clipboard'))
+                + '<hal><name>android.hardware.audio</name></hal></manifest>\n')
+            (tree/'etc/init/init.waydroid.rc').write_text(
+                'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
+                ' --desktop_file_hint=Waydroid.desktop\n    override\n    class hal animation\n'
+                '    user host\n    group system graphics drmrpc\n    capabilities SYS_NICE\n'
+                '    onrestart restart surfaceflinger\n')
             source=root/'source.img'; source.write_bytes(bytes(16*1024*1024))
             subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
-            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh','/etc/init/android.hardware.graphics.composer@2.1-service.rc'):
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh','/etc/init/android.hardware.graphics.composer@2.1-service.rc','/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             original=m.sha(source); old=os.environ.get('PATH','')
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
             try:
                 result=m.stage(source,binary,root/'derived.img',root/'manifest.json',original,m.sha(binary))
-                self.assertEqual(len(result['files']),5)
+                self.assertEqual(len(result['files']),7)
                 self.assertEqual(m.sha(source),original)
                 with self.assertRaises(FileExistsError): m.stage(source,binary,root/'derived.img',root/'manifest2.json',original,m.sha(binary))
             finally: os.environ['PATH']=old
+
+    def test_vintf_waydroid_hals_are_stripped_without_touching_others(self):
+        block=lambda name:(b'<hal format="hidl"><name>vendor.waydroid.'+name+
+                            b'</name><version>1.0</version></hal>')
+        data=(b'<manifest version="1.0">'+b''.join(block(n) for n in (b'display',b'task',b'window',b'clipboard'))+
+              b'<hal><name>android.hardware.audio</name></hal></manifest>')
+        out=m.strip_waydroid_hals(data)
+        self.assertNotIn(b'vendor.waydroid.',out)
+        self.assertIn(b'<name>android.hardware.audio</name>',out)
+        self.assertTrue(out.startswith(b'<manifest version="1.0">'))
+        with self.assertRaises(ValueError): m.strip_waydroid_hals(b'<manifest><hal><name>vendor.waydroid.x</name></hal></manifest>')
+        with self.assertRaises(ValueError): m.strip_waydroid_hals(b'<manifest><hal><name>android.hardware.audio</name></hal></manifest>')
+    def test_composer_service_drops_waydroid_desktop_hint_and_host_user(self):
+        rc=(b'on post-fs-data\n    mkdir /data/x\n\n'
+            b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
+            b' --desktop_file_hint=Waydroid.desktop\n    override\n    class hal animation\n'
+            b'    user host\n    group system graphics drmrpc\n    capabilities SYS_NICE\n'
+            b'    onrestart restart surfaceflinger\n\nservice other /bin/true\n    user host\n')
+        out=m.rewrite_composer_service(rc)
+        self.assertNotIn(b'--desktop_file_hint',out)
+        self.assertIn(b'    user system\n',out)
+        self.assertIn(b'    capabilities SYS_NICE\n',out)
+        self.assertIn(b'on post-fs-data\n    mkdir /data/x\n',out)
+        self.assertIn(b'service other /bin/true\n    user host\n',out)
+        self.assertEqual(out.count(b'service vendor.hwcomposer-2-1'),1)
+        with self.assertRaises(ValueError): m.rewrite_composer_service(b'service vendor.hwcomposer-2-1 /bin/x\n    user host\n')
+        with self.assertRaises(ValueError): m.rewrite_composer_service(
+            b'service vendor.hwcomposer-2-1 /bin/x\n    user system\n')
+    def test_lcd_density_is_pinned_for_framework_boot(self):
+        out=m.properties(b'ro.hardware.hwcomposer=waydroid\n').decode()
+        self.assertIn('ro.sf.lcd_density=160\n',out)
 
     def test_requested_device_rules(self):
         self.assertIn(b'/dev/dri/card0 0660 system graphics',m.UEVENTD)

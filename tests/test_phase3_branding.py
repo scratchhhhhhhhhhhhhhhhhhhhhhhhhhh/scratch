@@ -49,6 +49,15 @@ class BrandingTest(unittest.TestCase):
             with self.assertRaises(ValueError):m.stage(source,root/'out',PROFILE,animation)
             with self.assertRaises(ValueError):m.stage(source,source/'overlay',PROFILE,animation)
 
+    def test_missing_optional_default_prop_is_skipped_not_invented(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source,animation=fixtures(root)
+            (source/'default.prop').unlink()
+            result=m.stage(source,root/'overlay',PROFILE,animation)
+            self.assertNotIn('default.prop',result['files'])
+            self.assertIn('system/build.prop',result['files'])
+            self.assertFalse((root/'overlay'/'default.prop').exists())
+
     def test_refuses_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);source,animation=fixtures(root)

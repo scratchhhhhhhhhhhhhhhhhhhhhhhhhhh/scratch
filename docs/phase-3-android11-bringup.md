@@ -72,12 +72,52 @@ those are not a real Android disk test.
   different source/engine commit, **not a boot log for Waydroid or the current
   certified Phase 2 engine**, and it does not identify the cause of all hangs.
 
+## Latest DRM-HWC observation (run 47234503343)
+
+The experimental Bliss `hwcomposer.drm.so` staging replaced Waydroid's Wayland
+composer and removed the earlier composer SIGSEGV/SIGABRT loop: serial shows
+`IComposer/default` registering and `SurfaceFlinger` initialising SwiftShader
+`EGLSurface: 8-8-8-8`. Two further defects were then identified from the
+replayed ext4 snapshot:
+
+- Waydroid patches `SurfaceFlinger`'s `Composer::registerCallback()` to resolve
+  `V1_0::IWaydroidDisplay::getService()`. With `vendor.waydroid.*` still declared
+  in `/vendor/etc/vintf/manifest.xml`, that HIDL lookup blocks forever for a HAL
+  this experiment replaced, so the framework never reaches `startBootAnim()`.
+  `guest-os/tools/stage_drm_vendor.py` now strips exactly those four `<hal>`
+  blocks and re-verifies the file, label and mode by readback. Waydroid's Java
+  callers already null-guard `getService()`.
+- `/vendor/etc/init/init.waydroid.rc` overrides the composer service with
+  `--desktop_file_hint=Waydroid.desktop` and `user host`. The same tool rewrites
+  that block to AOSP semantics (`user system`, `group graphics drmrpc`,
+  `capabilities SYS_NICE`) while leaving every other service untouched.
+- `ro.sf.lcd_density=160` is now set with the other graphics properties because
+  SurfaceFlinger logged `ro.sf.lcd_density must be defined as a build property`.
+
+`gralloc.gbm.so` from the same Waydroid build is **not** interchangeable with the
+Bliss composer: Bliss `platformdrmgeneric.cpp` casts the `buffer_handle_t` to
+`android_gralloc_t` from `android/gralloc_handle.h` and reads
+`prime_fd/width/height/format/usage/stride`, while Waydroid's `gralloc_gbm.so`
+backs handles with `cros_gralloc_handle` and imports via
+`GBM_BO_IMPORT_FD_MODIFIER`. The pairing must stay internally consistent
+(Bliss composer + Bliss `gralloc.gbm.so`, or Waydroid composer + Waydroid
+gralloc); mixing them is an unproven ABI experiment. The kernel side also now
+enables `CONFIG_ADVISE_SYSCALLS` so `zygote64` stops aborting on
+`madvise(MADV_RANDOM)` in `IcuRegistration`, plus the `android-base.config`
+netfilter/routing, SELinux-xattr, `memfd`, `sync_file`, `PSI`, `TASKSTATS`,
+`DMABUF_HEAPS` and RTC options needed by `netd` and `SystemServer`.
+
 ## Branding staging and remaining gate
 
 `guest-os/branding/stage.py` and its README create a separate overlay with the
 requested Android 11 identity properties and opt-in animation. It checks the
 source-reported API level, validates property limits and preserves the upstream
-source tree. It **has not been applied to a candidate**. Original notices are
+source tree; a missing root `/default.prop` is skipped rather than invented.
+`guest-os/tools/install_branding.py` then installs that overlay into a **copy** of
+the system image with `debugfs`, preserving and read-back-verifying mode,
+`uid`/`gid` and the `security.selinux` xattr, and only creates `/media` from an
+explicit allow list. Its manifest states `properties_verified_offline_only` and
+`boot_verified: false`. Original notices are
 not replaced, but the tool does not establish a complete combined AOSP,
 LineageOS, Linux, Mesa and third-party notice. Wallpaper and launcher resources,
 image insertion, SELinux xattrs and effective properties require candidate-specific

@@ -21,6 +21,11 @@ on:
         description: 'Run containing android-vm-linux-kernel; leave empty to reuse Phase 2 test kernel'
         type: string
         required: false
+      window:
+        description: 'Open the live Win32 player and drive synthesiser-confirmed virtio-input keys'
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   actions: read
@@ -75,6 +80,7 @@ jobs:
       - name: Mount and observe Android on isolated APIC COW disks
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
+          NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
         shell: python
         run: |
           import runpy

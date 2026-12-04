@@ -14,7 +14,20 @@ import subprocess
 import tempfile
 
 PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
-              'ro.hardware.egl': 'swiftshader'}
+              'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160'}
+# Waydroid's surfaceflinger patch resolves V1_0::IWaydroidDisplay during
+# Composer::registerCallback(). Leaving vendor.waydroid.* declared in the vendor
+# VINTF manifest makes that blocking getService() wait forever for a HAL that
+# this experiment replaced, so the framework never reaches the boot animation.
+WAYDROID_HAL = re.compile(rb'<hal\b[^>]*>.*?</hal>', re.S)
+HAL_NAME = re.compile(rb'<name>\s*vendor\.waydroid\.[A-Za-z0-9_.]*\s*</name>')
+# AOSP composer service identity: no Waydroid desktop hint, no host user.
+COMPOSER_SERVICE = (
+    b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service\n'
+    b'    override\n    class hal animation\n    user system\n    group graphics drmrpc\n'
+    b'    capabilities SYS_NICE\n    onrestart restart surfaceflinger\n'
+    b'    writepid /dev/cpuset/system-background/tasks\n')
+SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/dri/card0 0660 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
 DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
 DIAG_SH = b'''#!/system/bin/sh\n# Keep logcat off the kernel console to avoid byte-level interleaving.\nexec >/data/nexus-graphics-diag.log 2>&1\necho NEXUS_GRAPHICS_DIAG_BEGIN\nfor i in 1 2 3 4 5 6; do\n    sleep 10\n    echo NEXUS_GRAPHICS_DIAG_SAMPLE\n    for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl; do\n        echo NEXUS_PROPERTY $p=$(getprop $p)\n    done\n    ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem\n    /system/bin/timeout 10 logcat -b all -d -t 500 -v threadtime\ndone\necho NEXUS_GRAPHICS_DIAG_END\n'''
@@ -40,6 +53,39 @@ def properties(data):
     for key,value in PROPERTIES.items():
         if key not in found: result.append(key+'='+value)
     return ('\n'.join(result)+'\n').encode()
+
+
+def strip_waydroid_hals(data):
+    """Remove vendor.waydroid.* <hal> entries from a VINTF device manifest."""
+    if b'vendor.waydroid.' not in data: raise ValueError('manifest declares no vendor.waydroid HAL')
+    removed=[]
+    def drop(match):
+        block=match.group(0)
+        if not HAL_NAME.search(block): return block
+        removed.append(HAL_NAME.search(block).group(0))
+        return b''
+    result=WAYDROID_HAL.sub(drop,data)
+    if len(removed)!=4: raise ValueError(f'expected 4 vendor.waydroid HALs, matched {len(removed)}')
+    if b'vendor.waydroid.' in result: raise ValueError('vendor.waydroid HAL declaration survived stripping')
+    return result
+
+
+def rewrite_composer_service(data):
+    """Normalise the Waydroid composer service block for an AOSP composer HAL."""
+    if b'--desktop_file_hint' not in data: raise ValueError('init.waydroid.rc already normalised or unexpected')
+    if b'user host' not in data: raise ValueError('init.waydroid.rc does not use the Waydroid host user')
+    lines=data.split(b'\n'); start=None
+    for index,line in enumerate(lines):
+        if SERVICE.fullmatch(line):
+            start=index; break
+    if start is None: raise ValueError('missing vendor.hwcomposer-2-1 service in init.waydroid.rc')
+    end=start+1
+    while end<len(lines) and lines[end][:1] in (b' ',b'\t') and lines[end].strip():
+        end+=1
+    result=b'\n'.join(lines[:start]+COMPOSER_SERVICE.rstrip(b'\n').split(b'\n')+lines[end:])
+    if b'--desktop_file_hint' in result or b'user host\n    group system graphics' in result:
+        raise ValueError('composer service rewrite incomplete')
+    return result
 
 
 def stage(source, composer, output, manifest, source_hash, composer_hash):
@@ -88,10 +134,19 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
         label_prop=get_label('/build.prop','prop-label')
         label_rc=get_label('/etc/init/android.hardware.graphics.composer@2.1-service.rc','rc-label')
         label_script=get_label('/bin/sh','script-label')
-        original=tmp/'original.prop';debug(f'dump /build.prop {original}')
-        updated=properties(original.read_bytes())
-        debug('rm /build.prop',True)
-        install(updated,'/build.prop',0o600,label_prop)
+        label_vintf=get_label('/etc/vintf/manifest.xml','vintf-label')
+        label_waydroid_rc=get_label('/etc/init/init.waydroid.rc','waydroid-rc-label')
+        for replaced in ('/build.prop','/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
+            original=tmp/('original'+replaced.replace('/','_'));debug(f'dump {replaced} {original}')
+            if not original.is_file() or not original.read_bytes():
+                raise ValueError('cannot read guest file for in-place update: '+replaced)
+            if replaced=='/build.prop': updated=properties(original.read_bytes())
+            elif replaced=='/etc/vintf/manifest.xml': updated=strip_waydroid_hals(original.read_bytes())
+            else: updated=rewrite_composer_service(original.read_bytes())
+            debug('rm '+replaced,True)
+            install(updated,replaced,0o600 if replaced=='/build.prop' else 0o644,
+                    {'/build.prop':label_prop,'/etc/vintf/manifest.xml':label_vintf,
+                     '/etc/init/init.waydroid.rc':label_waydroid_rc}[replaced])
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)

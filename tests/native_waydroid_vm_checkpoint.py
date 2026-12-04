@@ -1,6 +1,9 @@
 """WHP Android candidate diagnostics. Fail unless Android second stage is observed.
 
-Not usable-Home, renderer, input, branding or release certification.
+Not usable-Home, renderer, input, branding or release certification. With
+NEXUS_LIVE_WINDOW=1 the live player is opened and synthesiser-confirmed
+virtio-input keys are sent through real Win32 messages; that still proves only
+host-to-device delivery, not guest input handling or a usable launcher.
 """
 import hashlib
 import json
@@ -9,6 +12,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 
 def sha(path):
@@ -20,6 +24,118 @@ def sha(path):
 
 def emit(label,text):
     print('::notice::'+label+'='+text[-3000:].replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
+
+
+WINDOW_TITLE = 'Nexus'
+# VK codes the synth checkpoint already proves reach the guest through the real
+# player message loop: DPAD_DOWN arrow, Enter and Escape.
+LIVE_KEYS = (0x28, 0x0D, 0x1B)
+
+
+def ppm_facts(path):
+    """Parse a binary P6 PPM and report black/black-free pixel counts."""
+    if not path.is_file():
+        return {'exists': False}
+    data = path.read_bytes()
+    tokens, index = [], 0
+    while len(tokens) < 4 and index < len(data):
+        while index < len(data) and data[index:index + 1] in (b' ', b'\t', b'\r', b'\n'):
+            index += 1
+        if index < len(data) and data[index:index + 1] == b'#':
+            while index < len(data) and data[index:index + 1] != b'\n':
+                index += 1
+            continue
+        start = index
+        while index < len(data) and data[index:index + 1] not in (b' ', b'\t', b'\r', b'\n'):
+            index += 1
+        if index > start:
+            tokens.append(data[start:index].decode('ascii', 'replace'))
+    pixels = data[index + 1:]
+    non_black = sum(1 for offset in range(0, len(pixels) - 2, 3)
+                    if pixels[offset] or pixels[offset + 1] or pixels[offset + 2])
+    return {'exists': True, 'header': tokens, 'bytes': len(data),
+            'non_black_pixels': non_black, 'sampled_distinct_rgb':
+                len({pixels[o:o + 3] for o in range(0, min(len(pixels) - 2, 300000), 3)})}
+
+
+def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None):
+    """Open the player, drive keys through Win32, and close it cleanly.
+
+    Returns the observed window facts. Never asserts guest input handling.
+    """
+    if sys.platform != 'win32':
+        return {'opened': False, 'reason': 'not Windows'}
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user.FindWindowW.restype = wintypes.HWND
+    user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.SendMessageW.restype = ctypes.c_ssize_t
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.PostMessageW.restype = wintypes.BOOL
+    user.IsWindow.argtypes = [wintypes.HWND]
+    user.IsWindow.restype = wintypes.BOOL
+    facts = {'opened': False, 'keys_sent': 0, 'closed': False}
+    with open(serial_path, 'ab', buffering=0), \
+            open(stdout_path, 'wb') as stdout, open(stderr_path, 'wb') as stderr:
+        process = subprocess.Popen(command, stdout=stdout, stderr=stderr)
+        try:
+            hwnd = None
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline and process.poll() is None:
+                hwnd = user.FindWindowW('NexusNativeScanout', None)
+                if hwnd:
+                    break
+                time.sleep(0.25)
+            if not hwnd:
+                facts['reason'] = 'player window never appeared'
+                return facts
+            facts['opened'] = True
+            time.sleep(1.0)
+            for code in LIVE_KEYS:
+                if not user.IsWindow(hwnd):
+                    break
+                # WM_KEYDOWN 0x100 / WM_KEYUP 0x101 with the hardware-ish lParam
+                # the synth checkpoint already uses.
+                user.SendMessageW(hwnd, 0x100, code, 0x000F0001)
+                time.sleep(0.05)
+                user.SendMessageW(hwnd, 0x101, code, 0xC00F0001)
+                facts['keys_sent'] += 1
+                time.sleep(0.4)
+            facts['still_running'] = process.poll() is None
+            if user.IsWindow(hwnd):
+                user.PostMessageW(hwnd, 0x10, 0, 0)
+                try:
+                    process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    facts['reason'] = 'player did not close after WM_CLOSE'
+            else:
+                try:
+                    process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+            facts['closed'] = process.returncode is not None
+            facts['returncode'] = process.returncode
+        finally:
+            if process.poll() is None:
+                process.kill()
+    return facts
+
+
+def timing_json(path):
+    """Read the engine's host-monotonic boot trace; never invent values."""
+    if not path.is_file():
+        return {'available': False}
+    try:
+        trace = json.loads(path.read_text())
+    except ValueError as error:
+        return {'available': False, 'reason': 'unparseable: ' + str(error)}
+    keys = ('header_validated_ms', 'vm_ready_ms', 'vcpu_run_requested_ms', 'linux_banner_ms',
+            'linux_userspace_ready_ms', 'android_init_second_stage_ms', 'android_home_ready_ms',
+            'stopped_ms', 'target_met', 'android_home_target_ms', 'total_boot_verified')
+    return {'available': True, 'clock': trace.get('clock'), **{k: trace.get(k) for k in keys}}
 
 
 def main():
@@ -40,19 +156,32 @@ def main():
          'virtio_mmio.device=4K@0xd0000000:5 '
          'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init')
     results=[]
+    live=os.environ.get('NEXUS_LIVE_WINDOW') == '1'
     for stage in ('mount','handoff'):
         prefix='waydroid-'+stage
         log=Path(prefix+'.log');out=Path(prefix+'.stdout');err=Path(prefix+'.stderr')
         command=[str(exe),'boot-kernel-disk-create' if stage=='mount' else 'probe-android-observe-create',
                  str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9' if stage=='handoff' else ''),
                  str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe','--cpus=2','--ram-mib=2048']
-        if stage=='handoff':command+=['--gpu-probe','--input-probe',f'--framebuffer={prefix}.ppm']
-        try:
-            with out.open('wb') as o,err.open('wb') as e:
-                p=subprocess.run(command,stdout=o,stderr=e,timeout=230)
-            code=p.returncode
-        except subprocess.TimeoutExpired:
-            code=None
+        if stage=='handoff':
+            command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
+            # A live player already installs its own virtio-input device; the
+            # scripted probe backend cannot be combined with it.
+            if not live:command.append('--input-probe')
+        window=None
+        started=time.monotonic()
+        if stage=='handoff' and live:
+            command.append('--window')
+            window=live_window(exe,command,log,out,err)
+            code=window.get('returncode')
+        else:
+            try:
+                with out.open('wb') as o,err.open('wb') as e:
+                    p=subprocess.run(command,stdout=o,stderr=e,timeout=230)
+                code=p.returncode
+            except subprocess.TimeoutExpired:
+                code=None
+        elapsed_ms=int((time.monotonic()-started)*1000)
         serial=log.read_text(errors='replace') if log.exists() else ''
         stderr=err.read_text(errors='replace') if err.exists() else ''
         checks={name:token in serial for name,token in {
@@ -63,12 +192,19 @@ def main():
             'handoff_exec':'NEXUS_VM_ANDROID_INIT_EXEC',
             'android_second_stage':'init: init second stage started!',
             'surfaceflinger_started':"starting service 'surfaceflinger'",
+            'gralloc_ready':'initialized EGL, version 1.4',
         }.items()}
-        sample={'stage':stage,'returncode':code,'checks':checks,'serial_tail':serial[-12000:],'stderr_tail':stderr[-12000:]}
+        timings=timing_json(Path(str(log.resolve())+'.timing.json'))
+        frame=ppm_facts(Path(prefix+'.ppm')) if stage=='handoff' else {'exists':False}
+        sample={'stage':stage,'returncode':code,'checks':checks,'wall_ms':elapsed_ms,
+                'host_timings':timings,'framebuffer':frame,'live_window':window,
+                'serial_tail':serial[-12000:],'stderr_tail':stderr[-12000:]}
         results.append(sample)
         Path('waydroid-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))
         emit('WAYDROID_'+stage.upper()+'_CHECKS',json.dumps(checks));emit('WAYDROID_'+stage.upper()+'_SERIAL',serial)
         emit('WAYDROID_'+stage.upper()+'_ERROR',stderr)
+        emit('WAYDROID_'+stage.upper()+'_TIMING',json.dumps({'wall_ms':elapsed_ms,'host':timings}))
+        if stage=='handoff':emit('WAYDROID_HANDOFF_FRAMEBUFFER',json.dumps(frame))
     if sha(base)!=before: raise ValueError('Read-only ZLAG base changed')
     if os.environ.get('NEXUS_COLLECT_DATA') == '1' and Path('waydroid-handoff.cow').is_file():
         try:
@@ -82,7 +218,24 @@ def main():
         raise RuntimeError('Partition mount checkpoint failed')
     if not results[1]['checks']['android_second_stage']:
         raise RuntimeError('Android second-stage init not observed; not a boot success')
-    raise RuntimeError('Android second-stage marker observed only; experimental observe is not a successful boot or Home certification')
+    handoff=results[1]
+    frame=handoff['framebuffer']
+    target_met=bool(handoff['host_timings'].get('target_met'))
+    summary={'android_second_stage':True,
+             'surfaceflinger_started':handoff['checks']['surfaceflinger_started'],
+             'gralloc_ready':handoff['checks']['gralloc_ready'],
+             'non_black_pixels':frame.get('non_black_pixels',0),
+             'home_ready_ms':handoff['host_timings'].get('android_home_ready_ms'),
+             'target_met':target_met,
+             'live_window':handoff['live_window'],
+             'branding_verified':False}
+    emit('WAYDROID_HANDOFF_SUMMARY',json.dumps(summary))
+    if not handoff['checks']['surfaceflinger_started']:
+        raise RuntimeError('SurfaceFlinger never started; no graphics evidence beyond second stage')
+    if not frame.get('non_black_pixels'):
+        raise RuntimeError('virtio-gpu scanout is black; framework never presented a frame')
+    raise RuntimeError('Experimental observe reached a non-black scanout only; Home, launcher input and '
+                       'branding remain unverified and this is not a release certification')
 
 
 if __name__=='__main__':
