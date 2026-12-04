@@ -76,11 +76,18 @@ int main(void) {
      * the populated devtmpfs across the root switch: the Waydroid init
      * reports EEXIST for those nodes.  Its ueventd must coldboot devices in
      * this fresh tmpfs; retaining a devtmpfs would hide that requirement. */
-    /* Mount data is optional: this kernel may lack tmpfs, and a refused mount
-     * option must not stop Android from starting on an otherwise valid tree. */
-    if(mount("tmpfs","/newroot/dev","tmpfs",MS_NOSUID,"mode=0755"))
-        fprintf(stderr,"NEXUS_VM_INIT_WARN devtmpfs mount failed errno=%d %s\n",errno,strerror(errno));
-    else puts("NEXUS_VM_INIT_DEV_MOUNT_OK tmpfs");
+    /* Android first-stage creates its own basic device nodes, so an empty
+     * writable /dev is enough. Options are tried in order because a minimal
+     * kernel may reject tmpfs mount data outright ("Unknown parameter");
+     * moving the existing devtmpfs across root is the last resort. */
+    if(!mount("tmpfs","/newroot/dev","tmpfs",MS_NOSUID,NULL))
+        puts("NEXUS_VM_INIT_DEV_MOUNT_OK tmpfs");
+    else if(!mount("tmpfs","/newroot/dev","tmpfs",MS_NOSUID,"mode=0755"))
+        puts("NEXUS_VM_INIT_DEV_MOUNT_OK tmpfs-mode");
+    else if(!mount("/dev","/newroot/dev",NULL,MS_MOVE,NULL))
+        puts("NEXUS_VM_INIT_DEV_MOUNT_OK devtmpfs-move");
+    else
+        fprintf(stderr,"NEXUS_VM_INIT_WARN dev mount failed errno=%d %s\n",errno,strerror(errno));
     if(chdir("/newroot")) fail("chdir newroot");
     if(mount(".","/",NULL,MS_MOVE,NULL)) fail("move newroot");
     if(chroot(".")) fail("chroot");
