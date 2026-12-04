@@ -114,7 +114,7 @@ jobs:
         if: always()
         shell: python
         run: |
-          import json, pathlib
+          import base64, gzip, json, pathlib
           def escape(t): return t.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
           STAGES = {
             'vm_init_begin': 'NEXUS_VM_INIT_BEGIN',
@@ -133,28 +133,26 @@ jobs:
             'system_server': 'system_server',
             'launcher': 'Launcher',
             'second_stage': 'init second stage started',
+            'home_ready': 'android_home_ready',
           }
           FAILURES = ('FATAL', 'Fatal', 'panic', 'signal 6', 'signal 11', 'reboot:',
-                      'aborting', 'Refusing', 'not found', 'No such file', 'failed',
-                      'Failed', 'error', 'Error', 'cannot', 'unable', 'Unable')
+                      'aborting', 'Refusing', 'No such file', 'failed', 'Failed',
+                      'error', 'Error', 'Unable', 'cannot')
+          # One compressed annotation per log: the job allows only a handful of
+          # notice annotations, so the whole trace is carried in a single token.
           for log in sorted(pathlib.Path('.').glob('waydroid-*.log')):
-            text = log.read_text(errors='replace')
-            lines = text.splitlines()
+            text = log.read_text(errors='replace'); lines = text.splitlines()
             name = log.stem.upper()
-            print(f'::notice::TRACE_{name}_LINES={len(lines)}', flush=True)
             found = {k: (v in text) for k, v in STAGES.items()}
-            print(f'::notice::TRACE_{name}_STAGES=' + escape(json.dumps(found)), flush=True)
             errors = [l for l in lines if any(f in l for f in FAILURES)]
+            print(f'::notice::TRACE_{name}_STAGES=' + escape(json.dumps(found)), flush=True)
             print(f'::notice::TRACE_{name}_ERRORS={len(errors)}', flush=True)
-            print('::notice::TRACE_' + name + '_FIRST_ERRORS=' + escape('\n'.join(errors[:25])), flush=True)
-            print('::notice::TRACE_' + name + '_TAIL=' + escape('\n'.join(lines[-45:])), flush=True)
-            for index, start in enumerate(range(0, min(len(text), 24000), 3000)):
-              print(f'::notice::TRACE_{name}_CHUNK{index}=' + escape(text[start:start + 3000]), flush=True)
-            # The failure is at the end of a long log, so also carry the tail in
-            # 3 KB pieces rather than one truncated annotation.
-            tail = text[-9000:]
-            for index, start in enumerate(range(0, len(tail), 3000)):
-              print(f'::notice::TRACE_{name}_TAIL{index}=' + escape(tail[start:start + 3000]), flush=True)
+            print('::notice::TRACE_' + name + '_FIRST_ERRORS=' + escape('\n'.join(errors[:18])), flush=True)
+            print('::notice::TRACE_' + name + '_TAIL=' + escape('\n'.join(lines[-30:])), flush=True)
+            packed = base64.b64encode(gzip.compress(text.encode('utf-8', 'replace'), 9)).decode()
+            print(f'::notice::TRACE_{name}_LINES={len(lines)}', flush=True)
+            for index in range(0, len(packed), 20000):
+              print(f'::notice::TRACE_{name}_GZ{index // 20000}=' + packed[index:index + 20000], flush=True)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
