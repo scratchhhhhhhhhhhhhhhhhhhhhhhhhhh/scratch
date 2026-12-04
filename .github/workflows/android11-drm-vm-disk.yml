@@ -66,7 +66,7 @@ jobs:
           echo "8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339  $vendor" | sha256sum -c -
           mkdir evidence
           python3 guest-os/tools/extract_branding_source.py --root branding-source \
-            --system "$system" --vendor "$vendor" > evidence/branding-source.json
+            --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
           python3 guest-os/tools/stage_drm_vendor.py --source "$vendor" --composer hwcomposer.drm.so --output candidate/vendor-derived.img --manifest evidence/derived-vendor.json --source-sha256 8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339 --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17
           e2fsck -fn candidate/vendor-derived.img
           python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json

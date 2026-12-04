@@ -94,7 +94,11 @@ def main():
     parser.add_argument('--system', required=True)
     parser.add_argument('--vendor', required=True)
     args = parser.parse_args()
-    report = extract(args.root, args.system, args.vendor)
+    try:
+        report = extract(args.root, args.system, args.vendor)
+    except Exception as error:  # surfaced as a check annotation; job logs are not always available
+        print(f'::error::BRANDING_SOURCE_FAILURE={type(error).__name__}: {error}')
+        raise
     for item in report['absent']:
         print(f'::notice::BRANDING_SOURCE_ABSENT={item}')
     print(json.dumps(report, indent=2))
