@@ -39,7 +39,16 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'dalvik.vm.heapgrowthlimit': '256m', 'dalvik.vm.heapsize': '512m',
               'dalvik.vm.heapstartsize': '16m',
               'dalvik.vm.heaptargetutilization': '0.75',
-              'dalvik.vm.heapminfree': '512k', 'dalvik.vm.heapmaxfree': '8m'}
+              'dalvik.vm.heapminfree': '512k', 'dalvik.vm.heapmaxfree': '8m',
+              # system_server's Watchdog aborts the boot when a handler misses
+              # its 60 s deadline, and on emulated cores it always does: run
+              # 47407569948 died in startOtherServices with
+              # `system_server_watchdog`, which killed system_server and made
+              # zygote exit, so init restarted the whole framework forever.
+              # Android scales this timeout for slow devices through this
+              # property (Build.HW_TIMEOUT_MULTIPLIER), which is the intended
+              # knob rather than a patched timeout.
+              'ro.hw_timeout_multiplier': '10'}
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
                   'ro.product.cpu.abilist64', 'ro.zygote'}
