@@ -87,6 +87,27 @@ jobs:
           rust/nexus-engine/target/release/nexus-engine verify phase3-guest.zlag
           sha256sum phase3-guest.zlag > evidence/zlag-sha256.txt
           printf '%s\n' 'Experimental cross-vendor HAL compatibility test only. No ABI, graphics, SELinux, licensing, Android boot or Home certification.' > evidence/NOT-A-RELEASE.txt
+      - name: Publish build evidence as check annotations
+        if: always()
+        shell: python
+        run: |
+          import json, pathlib
+          def escape(text): return text.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          def show(label, path, limit=1500):
+            file = pathlib.Path(path)
+            if not file.is_file():
+              print(f'::notice::{label}=unavailable', flush=True); return
+            try:
+              data = json.loads(file.read_text())
+            except ValueError:
+              print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
+            print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
+          show('DISK_BRANDING_SOURCE', 'evidence/branding-source.json', 2000)
+          show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
+          show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
+          show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
+          zlag = pathlib.Path('evidence/zlag-sha256.txt')
+          if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
       - uses: actions/upload-artifact@v4
         if: success()
         with:
