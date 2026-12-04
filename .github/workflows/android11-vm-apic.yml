@@ -89,6 +89,9 @@ jobs:
         if: always()
         shell: bash
         run: |
+          echo "::notice::APIC_INPUTS=disk_run=[${{ inputs.disk_run }}] kernel_run=[${{ inputs.android_kernel_run }}] window=[${{ inputs.window }}] collect=[${{ inputs.collect_data }}]"
+          echo "::notice::APIC_ZLAG_SHA256=$(sha256sum android-disk/phase3-guest.zlag | cut -d' ' -f1)"
+          echo "::notice::APIC_INVENTORY=$(find inventory -maxdepth 1 -mindepth 1 | tr '\n' ' ' | cut -c1-300)"
           echo "::notice::KERNEL_PROVENANCE_SHA256=$(sha256sum apic-kernel/bzImage 2>/dev/null | cut -d' ' -f1)"
           echo "::notice::KERNEL_PROVENANCE_SUMS=$(tr '\n' ' ' < apic-kernel/SHA256SUMS.txt 2>/dev/null)"
           echo "::notice::KERNEL_PROVENANCE_SOURCE=$(tr '\n' ' ' < apic-kernel/SOURCE.txt 2>/dev/null | cut -c1-200)"
