@@ -12,6 +12,8 @@ on:
       - 'tests/test_phase3_drm_stage.py'
       - 'tests/test_phase3_branding.py'
       - 'tests/test_phase3_brand_install.py'
+      - 'guest-os/tools/extract_branding_source.py'
+      - 'tests/test_phase3_branding_source.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,6 +41,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
           python3 -m unittest discover -s tests -p test_phase3_branding.py
           python3 -m unittest discover -s tests -p test_phase3_brand_install.py
+          python3 -m unittest discover -s tests -p test_phase3_branding_source.py
           python3 -m unittest discover -s tests -p test_brand_profile.py
           echo '44e4144a3d31f8233a5826b6a5079c4514589286a2f9b59bdf8d303d10e8f577  android11.iso' | sha256sum -c -
           echo '6877cf870ecd7c1552015c2b88a1efc9fab55e570cb0695dd8f1a5a7f6d2110e  phase3-source/system.zip' | sha256sum -c -
@@ -62,32 +65,14 @@ jobs:
           echo "de4e6fec225f9ab3a4e346fd55adfb616df2e8ce070bb56f9fc1c6233239c957  $system" | sha256sum -c -
           echo "8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339  $vendor" | sha256sum -c -
           mkdir evidence
-          python3 - "$system" "$vendor" <<'PY'
-          import pathlib, subprocess, sys
-          system, vendor = sys.argv[1], sys.argv[2]
-          root = pathlib.Path('branding-source')
-          def dump(image, guest, relative, required):
-              target = root / relative
-              target.parent.mkdir(parents=True, exist_ok=True)
-              proc = subprocess.run(['debugfs', '-R', f'dump {guest} {target}', image],
-                                    capture_output=True, text=True)
-              if not target.is_file() or not target.read_bytes():
-                  if target.exists():
-                      target.unlink()
-                  if required:
-                      sys.exit(f'missing required guest file {guest} in {image}: {proc.stderr}')
-                  print(f'optional guest file absent: {guest}')
-          dump(system, '/build.prop', 'system/build.prop', True)
-          dump(system, '/etc/NOTICE.html.gz', 'system/etc/NOTICE.html.gz', True)
-          dump(system, '/default.prop', 'default.prop', False)
-          dump(vendor, '/build.prop', 'vendor/build.prop', True)
-          PY
+          python3 guest-os/tools/extract_branding_source.py --root branding-source \
+            --system "$system" --vendor "$vendor" > evidence/branding-source.json
           python3 guest-os/tools/stage_drm_vendor.py --source "$vendor" --composer hwcomposer.drm.so --output candidate/vendor-derived.img --manifest evidence/derived-vendor.json --source-sha256 8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339 --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17
           e2fsck -fn candidate/vendor-derived.img
           python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json
-          # `/media` may be absent in a given candidate image; the installer
-          # creates it only from an allow list and records that in its manifest.
-          debugfs -R 'stat /etc/NOTICE.html.gz' "$system"
+          # `/media` and `/default.prop` may be absent in a given candidate; the
+          # installer creates them only from an allow list or from the overlay,
+          # and records the result in evidence/branded-system.json.
           python3 guest-os/branding/stage.py --source branding-source --output branding-overlay \
             --profile guest-tools/brand-profile.example.json --boot-animation evidence/bootanimation.zip
           python3 guest-os/tools/install_branding.py --source "$system" --output candidate/system-branded.img \
