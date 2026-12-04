@@ -195,6 +195,47 @@ def rewrite_composer_service(data):
     return result
 
 
+# Waydroid's own HAL processes drive the Waydroid container: they talk to a
+# host service this experiment does not provide, so the task HAL exits 1 and is
+# restarted immediately, thousands of times, on two emulated vCPUs. That churn
+# is what starves zygote and system_server. The services are left defined but
+# marked `disabled`, which keeps the image's own definitions intact and stops
+# init from starting them; the HAL-declaring vendor.waydroid.* entries are
+# already removed from the VINTF manifest.
+WAYDROID_SERVICES = re.compile(
+    rb'^service\s+(?!vendor\.hwcomposer-2-1\b)([A-Za-z0-9_.@-]+)\s+\S*waydroid[^\n]*\n'
+    rb'(?:[ \t]+[^\n]*\n)*', re.M)
+
+
+def disable_waydroid_services(data):
+    """Mark the container's own HAL services `disabled`; return (data, names).
+
+    A service that is already disabled is left alone, so the rewrite is
+    idempotent and reports exactly which services it changed.
+    """
+    names = []
+
+    def mark(match):
+        block = match.group(0)
+        if re.search(rb'^[ \t]+disabled[ \t]*$', block, re.M):
+            return block
+        names.append(match.group(1).decode())
+        lines = block.split(b'\n')
+        # `disabled` belongs with the other service options: the indented lines
+        # that follow the `service` line, before the first section keyword.
+        head = lines[0]
+        body = lines[1:]
+        for index, line in enumerate(body):
+            if line.startswith(b'on ') or not line.strip():
+                body = body[:index] + [b'    disabled'] + body[index:]
+                break
+        else:
+            body = [line for line in body if line.strip()] + [b'    disabled', b'']
+        return b'\n'.join([head] + body)
+
+    return WAYDROID_SERVICES.sub(mark, data), names
+
+
 def check_hal(path):
     """A replacement HAL must be a 64-bit little-endian x86-64 shared object."""
     with Path(path).open('rb') as f: head=f.read(20)
@@ -253,7 +294,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             info=debug('stat '+target)
             if not re.search(r'Mode:\s*0?'+format(mode,'o')+r'\b',info): raise ValueError('mode mismatch: '+target)
             files.append({'target':target,'sha256':hashlib.sha256(payload).hexdigest(),'mode':oct(mode)})
-        files=[];skipped=[];removed_hals=[]
+        files=[];skipped=[];removed_hals=[];disabled_services=[]
         label_hal=get_label('/lib64/hw/hwcomposer.waydroid.so','hal-label')
         label_rc=get_label('/etc/init/android.hardware.graphics.composer@2.1-service.rc','rc-label')
         label_script=get_label('/bin/sh','script-label')
@@ -291,7 +332,10 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             if replaced==prop_path: updated=properties(original.read_bytes())
             elif replaced=='/etc/vintf/manifest.xml':
                 updated=strip_waydroid_hals(original.read_bytes(),removed_hals)
-            else: updated=rewrite_composer_service(original.read_bytes())
+            else:
+                updated=rewrite_composer_service(original.read_bytes())
+                updated,disabled=disable_waydroid_services(updated)
+                disabled_services.extend(disabled)
             debug('rm '+replaced,True)
             install(updated,replaced,0o600 if replaced==prop_path else 0o644,
                     {prop_path:label_prop,'/etc/vintf/manifest.xml':label_vintf,
@@ -319,7 +363,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
-            'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'properties':PROPERTIES,
+            'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
     return result

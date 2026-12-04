@@ -283,6 +283,9 @@ def main():
         results.append(sample)
         Path('waydroid-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))
         emit('WAYDROID_'+stage.upper()+'_CHECKS',json.dumps(checks));emit('WAYDROID_'+stage.upper()+'_SERIAL',serial)
+        # A stage that never reached its own milestone must say so, otherwise a
+        # truncated run looks like a failing subsystem.
+        emit('WAYDROID_'+stage.upper()+'_MISSING',json.dumps([k for k,v in checks.items() if not v]))
         emit('WAYDROID_'+stage.upper()+'_ERROR',stderr)
         emit('WAYDROID_'+stage.upper()+'_TIMING',json.dumps({'wall_ms':elapsed_ms,'host':timings}))
         if stage=='handoff':emit('WAYDROID_HANDOFF_FRAMEBUFFER',json.dumps(frame))

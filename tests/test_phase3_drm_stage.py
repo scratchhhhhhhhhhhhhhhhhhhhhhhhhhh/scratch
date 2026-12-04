@@ -48,6 +48,26 @@ class StageTests(unittest.TestCase):
                             m.sha(source),m.sha(composer),gralloc,'0'*64)
             finally: os.environ['PATH']=old
 
+    def test_container_hal_services_are_disabled_not_removed(self):
+        sample = (b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics'
+                  b'.composer@2.1-service\n    override\n    class hal animation\n\n'
+                  b'service vendor.waydroid.task@1.0-service /vendor/bin/hw/'
+                  b'vendor.waydroid.task@1.0-service\n    class hal\n    user system\n\n'
+                  b'on post-fs-data\n    start vendor.waydroid.task@1.0-service\n')
+        out, names = m.disable_waydroid_services(sample)
+        self.assertEqual(names, ['vendor.waydroid.task@1.0-service'])
+        # The definition stays, so the image keeps its own service block; only
+        # the start is suppressed, which is what stops the restart storm.
+        self.assertIn(b'service vendor.waydroid.task@1.0-service', out)
+        self.assertIn(b'    disabled\n', out)
+        self.assertIn(b'    user system\n', out)
+        self.assertIn(b'on post-fs-data', out)
+        # The composer this experiment installs is never disabled.
+        self.assertNotIn(b'    override\n    class hal animation\n    disabled', out)
+        again, names_again = m.disable_waydroid_services(out)
+        self.assertEqual(names_again, [])
+        self.assertEqual(again, out)
+
     def test_property_update_preserves_other_lines_and_prevents_duplicates(self):
         out=m.properties(b'# original\nro.hardware.hwcomposer=waydroid\nother=1\n').decode()
         self.assertIn('# original\n',out)
