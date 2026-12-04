@@ -8,6 +8,7 @@
 #include <sys/types.h>
 #include <sys/sysmacros.h>
 #include <grp.h>
+#include <sys/syscall.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -54,14 +55,32 @@ static void probe_tmpfs(const char *base) {
         fflush(stdout);
     }
 }
-/* setgroups()/getgroups() are what Android's first stage calls before it
- * mounts tmpfs; report them next to the mount result. */
+/* Android's first stage calls setgroups() and capget() before it mounts
+ * tmpfs, so report the raw syscall results next to the mount probes. */
 static void probe_multiuser(void) {
-    gid_t list[8];
-    errno=0; long count=getgroups(sizeof(list)/sizeof(*list),list);
-    printf("NEXUS_MULTIUSER_PROBE getgroups=%ld errno=%d\n",count,count<0?errno:0);
-    errno=0; int result=setgroups(1,list);
-    printf("NEXUS_MULTIUSER_PROBE setgroups=%d errno=%d\n",result,result?errno:0);
+    gid_t list[8]={0};
+    struct { unsigned int version; int pid; } header={0x20080522,0};
+    struct { unsigned int effective,permitted,inheritable; } data={0,0,0};
+    long results[5];
+    results[0]=syscall(39);                       /* getpid */
+    results[1]=syscall(102);                      /* getuid */
+    results[2]=syscall(115,(long)(sizeof(list)/sizeof(*list)),list);  /* getgroups */
+    results[3]=syscall(116,(long)1,list);         /* setgroups */
+    results[4]=syscall(125,&header,&data);        /* capget */
+    printf("NEXUS_MULTIUSER_PROBE getpid=%ld getuid=%ld getgroups=%ld setgroups=%ld capget=%ld errno=%d %s\n",
+           results[0],results[1],results[2],results[3],results[4],errno,strerror(errno));
+    fflush(stdout);
+}
+/* The running kernel's own report, so a config that did not take effect is
+ * visible in the boot log rather than inferred from the build directory. */
+static void probe_version(void) {
+    char buffer[256];int fd=open("/proc/version",O_RDONLY);
+    if(fd<0) {printf("NEXUS_VERSION_PROBE unavailable errno=%d\n",errno);return;}
+    ssize_t count=read(fd,buffer,sizeof(buffer)-1);close(fd);
+    if(count<=0) {printf("NEXUS_VERSION_PROBE empty\n");return;}
+    buffer[count]='\0';
+    for(char *p=buffer;*p;p++) if(*p=='\n') *p=' ';
+    printf("NEXUS_VERSION_PROBE %s\n",buffer);
     fflush(stdout);
 }
 static void require_dir(const char *p) {
@@ -91,7 +110,11 @@ int main(void) {
     if(strcmp(target,"/system/bin/init")&&strcmp(target,"system/bin/init")) {errno=EINVAL;fail("unexpected /init symlink");}
     if(access("/newroot/system/bin/init",X_OK)) fail("/newroot/system/bin/init");
     probe_multiuser();
-    probe_tmpfs("/newroot/tmp");
+    probe_version();
+    /* /newroot is the read-only system image; probe where the data partition
+     * is actually writable, and in the initramfs rootfs as a fallback. */
+    probe_tmpfs("/newroot/data");
+    probe_tmpfs("/");
     puts("NEXUS_VM_MOUNTS_COMPLETE system=ro vendor=ro data=rw");
     if(!has_handoff()) {
         puts("NEXUS_USERSPACE_READY"); /* Linux mount diagnostic only */
