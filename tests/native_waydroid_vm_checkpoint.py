@@ -213,7 +213,10 @@ def timing_json(path):
         return {'available': False, 'reason': 'unparseable: ' + str(error)}
     keys = ('header_validated_ms', 'vm_ready_ms', 'vcpu_run_requested_ms', 'linux_banner_ms',
             'linux_userspace_ready_ms', 'android_init_second_stage_ms', 'android_home_ready_ms',
-            'stopped_ms', 'target_met', 'android_home_target_ms', 'total_boot_verified')
+            'stopped_ms', 'target_met', 'android_home_target_ms', 'total_boot_verified',
+            # When console output crossed each megabyte, on the same clock as
+            # the stage timings above.
+            'serial_mb_timeline_ms')
     return {'available': True, 'clock': trace.get('clock'), **{k: trace.get(k) for k in keys}}
 
 
@@ -284,10 +287,8 @@ def main():
         frame=ppm_facts(Path(prefix+'.ppm')) if stage=='handoff' else {'exists':False}
         # The engine's serial timeline is the only clock shared with the stage
         # timings, so it is carried into the report instead of being inferred.
-        timeline=timings.get('serial_mb_timeline_ms') if isinstance(timings,dict) else None
         sample={'stage':stage,'returncode':code,'checks':checks,'wall_ms':elapsed_ms,
                 'host_timings':timings,'framebuffer':frame,'live_window':window,
-                'serial_mb_timeline_ms':timeline,
                 'serial_tail':serial[-12000:],'stderr_tail':stderr[-12000:]}
         results.append(sample)
         Path('waydroid-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))
