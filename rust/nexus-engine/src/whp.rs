@@ -526,13 +526,13 @@ mod windows {
         // they still terminate via this global deadline and the bridge's completion exit.
         //
         // The observe budget was 180 s, which is shorter than the phase it exists
-        // to observe: on this emulated CPU the guest reaches zygote at ~100 s,
-        // then dex2oat verifies the boot class path before system_server even
-        // prints its first line, so the run always ended exactly when the
-        // framework became observable. The budget covers the measured boot
-        // (framework start observed past 180 s) with headroom, and the guest
-        // still stops early on its own boot-completed record.
-        let limit=if goal==RunGoal::AndroidHome {460000} else if matches!(goal,RunGoal::NativeApk|RunGoal::AndroidObserve) {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
+        // to observe. Measured on this emulated CPU the guest prints about half
+        // as much console time per wall second as the guest's own clock: boot
+        // animation starts at guest uptime ~100 s and zygote is only just
+        // starting when the run is cut. The framework start is the slowest part
+        // of an Android boot, so the bound now covers it with headroom; the run
+        // still ends as soon as the guest reports its own boot-completed record.
+        let limit=if matches!(goal,RunGoal::AndroidHome|RunGoal::AndroidObserve) {900000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
         let elapsed_ms=||start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);let mut input_irq_high=false;
         timer_pump(partition,|| {

@@ -46,7 +46,7 @@ jobs:
   boot:
     needs: initramfs
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -81,10 +81,11 @@ jobs:
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
-          # The engine's Android bound is 420 s; the player is held open long
-          # enough for dex2oat and system_server on this emulated CPU, and stops
-          # as soon as the guest reports its own boot-completed record.
-          NEXUS_LIVE_SETTLE: '330'
+          # The engine's observe bound is 900 s; the player is held open long
+          # enough for dex2oat and system_server on this emulated CPU (the guest
+          # advances about half a guest second per wall second), and it stops as
+          # soon as the guest reports its own boot-completed record.
+          NEXUS_LIVE_SETTLE: '780'
         shell: python
         run: |
           import runpy, traceback
