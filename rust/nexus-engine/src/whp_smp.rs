@@ -332,7 +332,12 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(crate::timing::apic_run_deadline_seconds(os,android));
     let mut halted=false;let mut halt_waits=0;let mut last_exit_kind=5usize;let mut last_io_port=None;let mut timer_samples=0u32;let mut block_window_samples=0u32;let mut window=ApicWindow{partition:ctx.partition,index,armed:0,supported:true};
-    for _ in 0..500000 {
+    // A guest that raises interrupts at a high rate can burn half a million
+    // exits long before its wall-clock budget expires, which ended an Android
+    // run at 430 s of a 900 s allowance. The exit count is therefore a guard
+    // against an emulator loop, not a boot budget: the deadline above decides
+    // when a run ends, and this only catches a storm that produces no time.
+    for _ in 0..50_000_000 {
         if let Some(rx)=reset {
             match rx.try_recv() {
                 Ok(StartupEvent::Init)=>return Ok((0x3000,halt_waits)),
