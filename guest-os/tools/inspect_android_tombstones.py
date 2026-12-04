@@ -1,13 +1,15 @@
 """Inspect tombstones from an exported disposable ext4 data partition, offline.
 
-No mounting, filesystem repair, or guest code execution. An unclean filesystem
-may hide journaled files. Run only on the intentionally disposable CI image:
-tombstones can contain sensitive process data on real devices.
+No mounting or guest code execution. Optional userspace ext4 journal replay runs
+only against the temporary decompressed copy when --replay-journal is passed.
+Run only on the intentionally disposable CI image: tombstones can contain
+sensitive process data on real devices.
 """
 import argparse
 import gzip
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 MAX_IMAGE = 2 * 1024**3
@@ -29,67 +31,105 @@ def parse_listing(text):
     return sorted(set(files))[:MAX_TOMBSTONES]
 
 
+def tool_path(name):
+    found = shutil.which(name)
+    if found:
+        return found
+    for prefix in ('/usr/sbin', '/sbin'):
+        candidate = Path(prefix) / name
+        if candidate.is_file():
+            return str(candidate)
+    return name
+
+
 def command(image, statement):
-    return subprocess.run(['debugfs', '-R', statement, str(image)], capture_output=True, text=True, timeout=60, check=True)
+    return subprocess.run(
+        [tool_path('debugfs'), '-R', statement, str(image)],
+        capture_output=True, text=True, timeout=60, check=True,
+    )
 
 
-def inspect(source, output):
+def replay_journal(image):
+    proc = subprocess.run(
+        [tool_path('e2fsck'), '-p', '-E', 'journal_only', str(image)],
+        capture_output=True, text=True, timeout=60,
+    )
+    if proc.returncode not in (0, 1, 2):
+        raise ValueError(f'journal_only replay failed rc={proc.returncode}: {proc.stderr.strip()}')
+    return (proc.stdout + '\n' + proc.stderr).strip()
+
+
+def emit_notice(label, text):
+    escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+    print(f'::notice::{label}={escaped}', flush=True)
+
+
+def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
-    image = output/'data.raw'
+    image = output / 'data.raw'
     size = 0
     with gzip.open(source, 'rb') as src, image.open('xb') as dst:
-        while chunk := src.read(1024*1024):
+        while chunk := src.read(1024 * 1024):
             size += len(chunk)
-            if size > MAX_IMAGE: raise ValueError('decompressed partition exceeds bound')
+            if size > MAX_IMAGE:
+                raise ValueError('decompressed partition exceeds bound')
             dst.write(chunk)
     with image.open('rb') as f:
         f.seek(1080)
-        if f.read(2) != b'\x53\xef': raise ValueError('snapshot is not ext filesystem')
+        if f.read(2) != b'\x53\xef':
+            raise ValueError('snapshot is not ext filesystem')
+    replayed_note = 'no journal replay'
+    if allow_journal_replay:
+        info = replay_journal(image)
+        replayed_note = f'userspace journal_only replay ({info[:240]})'
+    root_listing = command(image, 'ls -p /')
     listing = command(image, 'ls -p /tombstones')
     names = parse_listing(listing.stdout)
-    print('::notice::TOMBSTONE_LISTING=' + listing.stdout[-3000:].replace('%','%25').replace('\n','%0A'), flush=True)
-    if listing.stderr: print('debugfs:', listing.stderr[-2000:], flush=True)
-    reports = output/'tombstones'; reports.mkdir()
-    for name in names:
-        dest = reports/name
-        proc = command(image, f'dump /tombstones/{name} {dest}')
+    emit_notice('DATA_ROOT_AND_TOMBSTONES', (
+        f'mode={replayed_note}\nroot:\n{root_listing.stdout[-1200:]}\ntombstones:\n{listing.stdout[-1500:]}'
+    ))
+    reports = output / 'tombstones'
+    reports.mkdir()
+    for index, name in enumerate(names):
+        dest = reports / name
+        command(image, f'dump /tombstones/{name} {dest}')
         if not dest.is_file() or dest.stat().st_size > MAX_FILE:
             raise ValueError('debugfs did not produce expected bounded tombstone')
         text = dest.read_text(encoding='utf-8', errors='replace')
-        summary = '\n'.join(line for line in text.splitlines() if re.search(r'^(?:Cmdline:|pid:|signal |Abort message:)',line))[:2000]
-        escaped_summary = summary.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
-        print(f'::notice::TOMBSTONE_SUMMARY_{name}={escaped_summary}', flush=True)
-        header = text.split('backtrace:', 1)[0]
-        if re.search(r'(?i)>>>\s*(?:/system/bin/surfaceflinger|/vendor/bin/hw/android\.hardware\.graphics\.composer[^ ]*)\s*<<<', header):
-            lines = text.splitlines()
-            headline = '\n'.join(lines[:100])[-9000:]
-            escaped = headline.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
-            print(f'::notice::COMPOSER_TOMBSTONE_{name}={escaped}', flush=True)
-        if proc.stderr: print('debugfs:', proc.stderr[-2000:], flush=True)
-    print(f'::notice::TOMBSTONE_FILES={len(names)}; fs was read without journal replay', flush=True)
-    diag = output/'graphics-diag.log'
+        if index < 4:
+            headline = '\n'.join(text.splitlines()[:95])[-8000:]
+            emit_notice(f'TOMBSTONE_DETAIL_{name}', headline)
+    emit_notice('TOMBSTONE_FILES', f'{len(names)}; {replayed_note}')
+    diag = output / 'graphics-diag.log'
     command(image, f'dump /nexus-graphics-diag.log {diag}')
-    if diag.is_file():
-        if diag.stat().st_size > 4*1024**2: raise ValueError('oversized diagnostic log')
-        lines=diag.read_text(encoding='utf-8', errors='replace').splitlines()
+    if diag.is_file() and diag.stat().st_size > 0:
+        if diag.stat().st_size > MAX_FILE:
+            raise ValueError('oversized diagnostic log')
+        lines = diag.read_text(encoding='utf-8', errors='replace').splitlines()
         for tag, pattern in {
-            'properties':r'NEXUS_PROPERTY|/dev/dri:|card0|renderD128|/dev/input|/dev/binder|/dev/ashmem',
-            'composer':r'(?i)hwcomposer|surfaceflinger|drmhwc|gralloc|composer|EGL|swiftshader',
-            'zygote':r'(?i)zygote|fatal exception|icu.*(?:error|fail)|abort message|fatal signal',
+            'properties': r'NEXUS_GRAPHICS_DIAG|NEXUS_PROPERTY|/dev/dri|card0|renderD128|/dev/input|event[0-9]|/dev/binder|/dev/ashmem',
+            'composer': r'(?i)hwcomposer|surfaceflinger|drm|gralloc|composer|EGL|swiftshader|minigbm|virtio_gpu|linker',
+            'input_and_boot': r'(?i)EventHub|InputReader|bootanim|SystemServer|ActivityManager|WindowManager|PackageManager|Launcher',
+            'zygote_and_apex': r'(?i)zygote|icu|apex|tzdata|i18n|abort|fatal|avc:\s*denied',
         }.items():
-            matches=[line for line in lines if re.search(pattern,line)]
-            text='\n'.join(matches[:35])[:8000]
-            print(f'::notice::GUEST_DIAG_{tag.upper()}='+text.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
+            matches = [line for line in lines if re.search(pattern, line)]
+            emit_notice(f'GUEST_DIAG_{tag.upper()}', '\n'.join(matches[:45])[:8000])
     else:
-        print('::notice::GUEST_DIAG_UNAVAILABLE (not recorded or journal not replayed)',flush=True)
+        if diag.exists():
+            diag.unlink()
+        emit_notice('GUEST_DIAG_UNAVAILABLE', f'missing or empty ({replayed_note})')
     image.unlink()
     return names
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('snapshot', type=Path); p.add_argument('output', type=Path)
-    args = p.parse_args(); inspect(args.snapshot, args.output)
+    p.add_argument('snapshot', type=Path)
+    p.add_argument('output', type=Path)
+    p.add_argument('--replay-journal', action='store_true')
+    args = p.parse_args()
+    inspect(args.snapshot, args.output, allow_journal_replay=args.replay_journal)
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    main()

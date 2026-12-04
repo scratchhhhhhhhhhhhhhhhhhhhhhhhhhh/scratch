@@ -1,9 +1,17 @@
+import gzip
 import importlib.util
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location('tombs', Path(__file__).resolve().parents[1] / 'guest-os/tools/inspect_android_tombstones.py')
-mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+spec = importlib.util.spec_from_file_location(
+    'tombs',
+    Path(__file__).resolve().parents[1] / 'guest-os/tools/inspect_android_tombstones.py',
+)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
 
 
 class ListingTests(unittest.TestCase):
@@ -15,7 +23,30 @@ class ListingTests(unittest.TestCase):
 /14/100600/1000/1000/tombstone_03.txt/200/
 /15/100600/1000/1000/tombstone_04.pb/200/
 '''
-        self.assertEqual(mod.parse_listing(listing), ['tombstone_00','tombstone_03.txt'])
+        self.assertEqual(mod.parse_listing(listing), ['tombstone_00', 'tombstone_03.txt'])
+
+    def test_inspects_synthetic_gzipped_ext4_with_and_without_journal_replay(self):
+        mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        if not mkfs:
+            self.skipTest('mkfs.ext4 unavailable')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tree = root / 'tree'
+            (tree / 'tombstones').mkdir(parents=True)
+            (tree / 'tombstones/tombstone_00').write_text('pid: 100\nAbort message: synthetic\nbacktrace:\n#00 pc 00\n')
+            (tree / 'nexus-graphics-diag.log').write_text('NEXUS_PROPERTY ro.hardware.hwcomposer=drm\n')
+            raw = root / 'data.ext4'
+            raw.write_bytes(b'\0' * (16 * 1024 * 1024))
+            subprocess.run([mkfs, '-q', '-F', '-d', str(tree), str(raw)], check=True, capture_output=True)
+            gz = root / 'data.img.gz'
+            with raw.open('rb') as src, gzip.open(gz, 'wb') as dst:
+                shutil.copyfileobj(src, dst)
+            names_raw = mod.inspect(gz, root / 'out-raw', allow_journal_replay=False)
+            names_replayed = mod.inspect(gz, root / 'out-replayed', allow_journal_replay=True)
+            self.assertEqual(names_raw, ['tombstone_00'])
+            self.assertEqual(names_replayed, ['tombstone_00'])
+            self.assertTrue((root / 'out-replayed/graphics-diag.log').is_file())
 
 
-if __name__ == '__main__': unittest.main()
+if __name__ == '__main__':
+    unittest.main()

@@ -28,7 +28,10 @@ jobs:
       - name: Inspect ext4 tombstones without mounting or journal replay
         run: |
           python3 -m unittest discover -s tests -p test_phase3_tombstone_inspection.py
-          python3 guest-os/tools/inspect_android_tombstones.py snapshot/waydroid-data.img.gz crash-report
+          python3 guest-os/tools/inspect_android_tombstones.py snapshot/waydroid-data.img.gz crash-raw
+      - name: Inspect disposable copy after userspace ext4 journal_only replay
+        run: |
+          python3 guest-os/tools/inspect_android_tombstones.py --replay-journal snapshot/waydroid-data.img.gz crash-report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
