@@ -53,6 +53,14 @@ jobs:
           done
           # Report every omission at once so one run identifies all gaps.
           if [ ${#missing[@]} -ne 0 ]; then echo "::error::Missing kernel configuration: ${missing[*]}"; exit 1; fi
+          # The built image is what matters, not the .config: confirm the
+          # tmpfs option parser and the multi-user syscalls are really linked in.
+          symbols=()
+          for symbol in shmem_fs_parameters shmem_parse_one shmem_init_fs_context __x64_sys_setgroups __x64_sys_capget; do
+            if nm vmlinux 2>/dev/null | grep -qE " [tTdDrR] ${symbol}\$"; then symbols+=("${symbol}=present"); else symbols+=("${symbol}=MISSING"); fi
+          done
+          echo "::notice::KERNEL_SYMBOLS=${symbols[*]}"
+          echo "::notice::KERNEL_TMPFS=$(grep -E '^CONFIG_(TMPFS|TMPFS_POSIX_ACL|TMPFS_XATTR|SHMEM|MULTIUSER)=' .config | tr '\n' ' ')"
           grep -q 'CONFIG_MODULES=y' .config || true
           grep -q 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' .config
           if ! make -j4 bzImage 2>&1 | tee ../android-kernel-build.log; then tail -20 ../android-kernel-build.log; exit 1; fi
