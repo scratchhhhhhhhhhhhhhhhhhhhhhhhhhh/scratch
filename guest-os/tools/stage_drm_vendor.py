@@ -89,6 +89,18 @@ while [ $i -lt 90 ]; do
     fi
     cat /data/nexus-fatal.new >> /data/nexus-fatal.old
     rm -f /data/nexus-fatal.new /data/nexus-fatal.sorted /data/nexus-fresh
+    # system_server appears and then disappears before any boot-complete
+    # property is set. Its own log is the only place that says why, so it is
+    # taken exactly once, after zygote has started, which is late enough not to
+    # starve early init and early enough to catch the framework's first death.
+    if [ ! -e /data/nexus-sysserver.done ]; then
+        if grep -q "starting service 'zygote'" /data/nexus-crash.buf 2>/dev/null; then
+            touch /data/nexus-sysserver.done
+            timeout 20 logcat -d -v brief -s SystemServer:* ActivityManager:* PackageManager:* \
+                Zygote:* installd:* 2>&1 | grep -vE '^-----' | cut -c1-160 | tail -35 \
+                | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
+        fi
+    fi
     if [ $booted -eq 0 ]; then
         if [ "$(getprop sys.boot_completed)" = "1" ]; then
             booted=1
