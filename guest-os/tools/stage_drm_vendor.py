@@ -285,7 +285,15 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         # the *same* build ships: pairing it with Waydroid's gralloc.gbm segfaults
         # at 0x0 inside the HAL, so the collaborator is staged with it.
         if gralloc is not None:
-            label_gralloc=get_label('/lib64/hw/gralloc.waydroid.so','gralloc-label')
+            # Take the label from whatever gralloc/composer HAL this image has,
+            # so the pairing works on both candidate layouts.
+            label_source=next((p for p in ('/lib64/hw/gralloc.waydroid.so',
+                                           '/lib64/hw/gralloc.gbm.so',
+                                           '/lib64/hw/gralloc.default.so')
+                               if kind(output,p)=='regular'),None)
+            if label_source is None:
+                raise ValueError('no existing gralloc HAL to copy a SELinux label from')
+            label_gralloc=get_label(label_source,'gralloc-label')
             install(gralloc.read_bytes(),'/lib64/hw/gralloc.gbm.so',0o644,label_gralloc)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
