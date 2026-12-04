@@ -9,6 +9,7 @@
 #include <sys/sysmacros.h>
 #include <grp.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -142,6 +143,22 @@ int main(void) {
     if(mount(".","/",NULL,MS_MOVE,NULL)) fail("move newroot");
     if(chroot(".")) fail("chroot");
     if(chdir("/")) fail("chdir root");
+    /* Repeat the probes inside the switched root: Android's first stage runs
+     * here, so a syscall that only fails in this context is visible before it
+     * aborts and reboots. */
+    {pid_t pid=fork();
+     if(pid==0){
+        probe_multiuser();
+        probe_tmpfs("/data");
+        probe_tmpfs("/tmp");
+        printf("NEXUS_POSTSWITCH_PROBE uid=%d euid=%d pid=%d\n",(int)getuid(),(int)geteuid(),(int)getpid());
+        fflush(stdout);
+        _exit(0);
+     } else if(pid>0){
+        int status=0;waitpid(pid,&status,0);
+        printf("NEXUS_POSTSWITCH_PROBE finished status=%d\n",status);
+        fflush(stdout);
+     }}
     puts("NEXUS_VM_ANDROID_INIT_EXEC /init");
     char *const args[]={"/init",NULL};
     char *const env[]={"PATH=/system/bin:/system/xbin:/vendor/bin",NULL};
