@@ -1278,7 +1278,13 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         Ok(if android_init { !android_observe && trace.android_init_second_stage_ms.is_some() } else { trace.linux_userspace_ready_ms.is_some()&&state.platform.bridge.as_ref().is_none_or(|b|b.client.complete()) })
     };
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
-    let result=timer_pump(partition,||bounded(partition,if android_init {180000} else {30000},||std::thread::scope(|scope| {
+    // The APIC Android path has its own bound, separate from run_platform's.
+    // An observe run exists to watch the framework start, and on this emulated
+    // CPU the guest advances roughly half a guest second per wall second, so
+    // 180 s ends the run while zygote is still forking system_server. Init-only
+    // probes keep the short bound because they stop at second-stage init.
+    let apic_limit=if android_observe {900000} else if android_init {180000} else {30000};
+    let result=timer_pump(partition,||bounded(partition,apic_limit,||std::thread::scope(|scope| {
         let _stop=StopApic(fabric.clone());
         let mut workers=Vec::new();let mut routes=vec![None];
         for index in 1..partition.2 {

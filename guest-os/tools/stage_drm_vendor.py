@@ -51,11 +51,15 @@ while [ $i -lt 90 ]; do
     sleep 10
     timeout 10 logcat -b crash -d -v brief 2>&1 | grep -E 'Fatal signal|Abort message|Runtime aborting' \
         | sort -u > /data/nexus-fatal.new
-    sort -u /data/nexus-fatal.old > /data/nexus-fatal.sorted 2>/dev/null
+    touch /data/nexus-fatal.old
+    sort -u /data/nexus-fatal.old > /data/nexus-fatal.sorted
+    # Each fatal line reaches the console once: the mirror is a signal, not a
+    # stream, and repeated lines eat the harness's small report budget.
     comm -13 /data/nexus-fatal.sorted /data/nexus-fatal.new | while IFS= read -r line; do
         echo "NEXUS_FATAL $line" >/dev/kmsg
     done
-    mv /data/nexus-fatal.new /data/nexus-fatal.old
+    cat /data/nexus-fatal.new >> /data/nexus-fatal.old
+    rm -f /data/nexus-fatal.new /data/nexus-fatal.sorted
     if [ $booted -eq 0 ]; then
         if [ "$(getprop sys.boot_completed)" = "1" ]; then
             booted=1
