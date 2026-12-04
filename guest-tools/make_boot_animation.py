@@ -7,6 +7,19 @@ import zipfile
 from PIL import Image, ImageDraw, ImageFont
 from brand_profile import DEFAULT, load, validate
 
+# Resolve the font by absolute path so a host without fontconfig metadata still
+# renders the label instead of failing at image time.
+FONT_CANDIDATES = ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+                   '/usr/share/fonts/dejavu/DejaVuSans.ttf',
+                   '/usr/share/fonts/TTF/DejaVuSans.ttf')
+
+
+def font(size):
+    for candidate in FONT_CANDIDATES:
+        if Path(candidate).is_file():
+            return ImageFont.truetype(candidate, size)
+    raise FileNotFoundError('DejaVu Sans is required to render the boot label')
+
 
 def build(output, profile=None):
     profile = validate(profile if profile is not None else DEFAULT)
@@ -14,7 +27,7 @@ def build(output, profile=None):
     output = Path(output)
     if output.exists():
         raise FileExistsError(output)
-    font = ImageFont.truetype('DejaVuSans.ttf', 40)
+    label_font = font(40)
     with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_STORED) as archive:
         archive.writestr('desc.txt', '960 540 12\np 0 0 part0\n')
         for frame in range(24):
@@ -24,8 +37,8 @@ def build(output, profile=None):
             if profile is DEFAULT:
                 draw.line([(459, 225), (459, 175), (501, 225), (501, 175)], fill=boot['foreground'], width=8)
             else:
-                draw.text((480, 200), boot['badge_letter'], font=font, fill=boot['foreground'], anchor='mm')
-            draw.text((480, 295), profile['os_label'], font=font, fill=boot['foreground'], anchor='mm')
+                draw.text((480, 200), boot['badge_letter'], font=label_font, fill=boot['foreground'], anchor='mm')
+            draw.text((480, 295), profile['os_label'], font=label_font, fill=boot['foreground'], anchor='mm')
             for dot in range(3):
                 strength = int(100 + 130 * (1 + math.sin(frame * math.pi / 12 - dot)) / 2)
                 x = 456 + dot * 24

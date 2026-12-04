@@ -32,6 +32,9 @@ jobs:
       - name: Assemble isolated cross-vendor DRM compatibility experiment
         run: |
           set -euo pipefail
+          # Surface the failing command as a check annotation: job logs are not
+          # retrievable from this sandbox, annotations are.
+          trap 'code=$?; echo "::error::disk assembly failed: exit ${code} at: ${BASH_COMMAND}"' ERR
           sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core
           python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
           python3 -m unittest discover -s tests -p test_phase3_branding.py
