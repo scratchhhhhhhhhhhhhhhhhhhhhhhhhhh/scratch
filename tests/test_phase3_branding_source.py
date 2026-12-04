@@ -87,6 +87,19 @@ class ExtractTests(unittest.TestCase):
         chosen = {f['overlay']: f['guest'] for f in report['files']}
         self.assertEqual(chosen['system/build.prop'], '/system/build.prop')
 
+    def test_follows_a_single_in_image_symlink_for_an_optional_file(self):
+        system = self.image('system', {
+            '/system/build.prop': b'ro.build.version.sdk=30\n',
+            '/system/etc/prop.default': b'ro.secure=1\n',
+        })
+        subprocess.run([self.debugfs, '-w', '-R', 'symlink /system/default.prop /system/etc/prop.default',
+                        str(system)], check=True, capture_output=True)
+        vendor = self.image('vendor', {'/vendor/build.prop': b'v=1\n'})
+        report = m.extract(self.root / 'out', system, vendor)
+        chosen = {f['overlay']: (f['guest'], f['via_symlink']) for f in report['files']}
+        self.assertEqual(chosen['system/default.prop'], ('/system/etc/prop.default', '/system/default.prop'))
+        self.assertEqual((self.root / 'out/system/default.prop').read_bytes(), b'ro.secure=1\n')
+
     def test_refuses_a_system_image_without_build_prop_and_writes_no_tree(self):
         system = self.image('system', {'/etc/NOTICE.html.gz': b'x'})
         vendor = self.image('vendor', {'/build.prop': b'a=b\n'})

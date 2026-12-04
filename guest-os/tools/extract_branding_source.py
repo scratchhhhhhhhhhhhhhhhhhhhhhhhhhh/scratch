@@ -10,6 +10,7 @@ files are reported, never invented.
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -33,8 +34,32 @@ def debug(image, command, timeout=60):
                           capture_output=True, text=True, timeout=timeout)
 
 
+TYPE = re.compile(r'Type:\s*(\w+)')
+LINK = re.compile(r'Fast link dest:\s*"([^"]+)"')
+
+
+def kind(image, guest):
+    """Return ('absent'|'regular'|'directory'|'symlink:<dest>'|'other') for a path.
+
+    Android images often make `/default.prop` a symlink to
+    `/system/etc/prop.default`; treating that as a regular file makes `dump`
+    fail, so the kind is inspected before anything is read.
+    """
+    out = debug(image, 'stat ' + guest).stdout
+    if 'Inode:' not in out:
+        return 'absent'
+    match = TYPE.search(out)
+    if not match:
+        return 'other'
+    found = match.group(1)
+    if found == 'symlink':
+        link = LINK.search(out)
+        return 'symlink:' + (link.group(1) if link else '')
+    return found
+
+
 def exists(image, guest):
-    return 'Inode:' in debug(image, 'stat ' + guest).stdout
+    return kind(image, guest) != 'absent'
 
 
 def extract(root, system, vendor, extra=None):
@@ -55,19 +80,32 @@ def extract(root, system, vendor, extra=None):
     resolved, missing = [], []
     for name, image, mapping in plan:
         for relative, (candidates, required) in mapping.items():
-            chosen = next((guest for guest in candidates if exists(image, guest)), None)
+            chosen = None
+            for guest in candidates:
+                found = kind(image, guest)
+                if found == 'regular':
+                    chosen = (guest, None)
+                    break
+                if found.startswith('symlink:') and found[len('symlink:'):]:
+                    # Follow one in-image symlink; do not guess further hops.
+                    dest = found[len('symlink:'):]
+                    if not dest.startswith('/'):
+                        dest = str(Path(guest).parent / dest)
+                    if kind(image, dest) == 'regular':
+                        chosen = (dest, guest)
+                        break
             if chosen is None:
                 missing.append({'image': name, 'overlay': relative,
                                 'candidates': list(candidates), 'required': required})
                 continue
-            resolved.append((name, image, relative, chosen))
+            resolved.append((name, image, relative, chosen[0], chosen[1]))
     required_missing = [item for item in missing if item['required']]
     if required_missing:
         detail = ', '.join(f"{item['image']}:{item['overlay']}" for item in required_missing)
         raise ValueError('required guest files absent: ' + detail)
     root.mkdir(parents=False)
     written = []
-    for name, image, relative, guest in resolved:
+    for name, image, relative, guest, via in resolved:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         result = debug(image, f'dump {guest} {target}')
@@ -76,7 +114,7 @@ def extract(root, system, vendor, extra=None):
                 target.unlink()
             raise ValueError(f'debugfs could not dump {guest} from {image}: {result.stderr.strip()}')
         written.append({'overlay': relative, 'guest': guest, 'image': name,
-                        'bytes': target.stat().st_size})
+                        'via_symlink': via, 'bytes': target.stat().st_size})
     report = {'schema': 1, 'overlay_root': str(root), 'files': written,
               'absent': [f"{item['image']}:{item['overlay']}" for item in missing],
               'absent_candidates': missing, 'required_absent': [],
