@@ -151,8 +151,21 @@ jobs:
             print('::notice::TRACE_' + name + '_TAIL=' + escape('\n'.join(lines[-30:])), flush=True)
             packed = base64.b64encode(gzip.compress(text.encode('utf-8', 'replace'), 9)).decode()
             print(f'::notice::TRACE_{name}_LINES={len(lines)}', flush=True)
-            for index in range(0, len(packed), 20000):
-              print(f'::notice::TRACE_{name}_GZ{index // 20000}=' + packed[index:index + 20000], flush=True)
+            print(f'::notice::TRACE_{name}_PACKED={len(packed)}', flush=True)
+      - name: Carry compressed serial logs
+        if: always()
+        shell: python
+        run: |
+          import base64, gzip, pathlib
+          # A notice annotation is cut at 4096 characters including its label,
+          # so the trace travels as base64 chunks well under that limit.
+          for log in sorted(pathlib.Path('.').glob('waydroid-*.log')):
+            text = log.read_text(errors='replace')
+            name = log.stem.upper().replace('WAYDROID-', '')
+            packed = base64.b64encode(gzip.compress(text.encode('utf-8', 'replace'), 9)).decode()
+            print(f'::notice::GZ_{name}_LEN={len(packed)}', flush=True)
+            for index, start in enumerate(range(0, len(packed), 3800)):
+              print(f'::notice::GZ_{name}_{index}=' + packed[start:start + 3800], flush=True)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
