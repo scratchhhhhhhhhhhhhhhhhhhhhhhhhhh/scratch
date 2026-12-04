@@ -14,6 +14,7 @@ therefore comes from the image. It still proves nothing about runtime behaviour.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -22,6 +23,13 @@ import subprocess
 import tempfile
 
 DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
+# The service rewriter is shared with the vendor staging step so both images
+# follow one rule about which container services may not start.
+_SIBLING = Path(__file__).resolve().parent / 'stage_drm_vendor.py'
+_spec = importlib.util.spec_from_file_location('stage_drm_vendor_shared', _SIBLING)
+_shared = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_shared)
+disable_waydroid_services = _shared.disable_waydroid_services
 
 # The source file init imports when ro.zygote is zygote64_32, in probe order.
 SOURCES = ('/system/etc/init/hw/init.zygote64_32.rc', '/etc/init/hw/init.zygote64_32.rc')
@@ -144,11 +152,80 @@ def stage(source, output, manifest, source_hash):
             if not re.search(r'Mode:\s*0?644\b', write('stat ' + guest)):
                 raise ValueError('mode mismatch: ' + guest)
 
+        disabled = []
         install(target)
+
+        # Waydroid's container HALs are not all in init.waydroid.rc: the task HAL
+        # has its own script under /system/etc/init and exits 1 immediately on
+        # this image, so init restarts it without end and zygote/system_server
+        # never get the vCPUs. Every init directory on this image is scanned and
+        # each script that starts such a service has it marked `disabled`: the
+        # definition is kept, only the start is suppressed.
+        def list_scripts(directory):
+            names = []
+            for line in run('ls -p ' + directory).splitlines():
+                if not line.endswith('/'):
+                    continue
+                fields = line.split('/')
+                mode = next((f for f in fields if 5 <= len(f) <= 7
+                             and set(f) <= set('01234567')), None)
+                name = next((f for f in fields if f.endswith('.rc')), None)
+                if mode is None or name is None:
+                    continue
+                found = {'10': 'regular', '12': 'symlink'}.get(mode.zfill(6)[:2])
+                if found is None:
+                    continue
+                names.append((directory.rstrip('/') + '/' + name, found))
+            return names
+
+        def rewrite(script, rewritten):
+            label_file = tmp / 'scan-label'
+            if label_file.exists():
+                label_file.unlink()
+            run(f'ea_get -f {label_file} {script} security.selinux')
+            if not label_file.is_file() or not label_file.read_bytes():
+                raise ValueError('missing SELinux label on ' + script)
+            payload = tmp / 'scan-payload'
+            payload.write_bytes(rewritten)
+            for command in (f'rm {script}', f'write {payload} {script}',
+                            f'set_inode_field {script} mode 0100644',
+                            f'ea_set -f {label_file} {script} security.selinux'):
+                run(command, True)
+            check = tmp / 'scan-check'
+            if check.exists():
+                check.unlink()
+            run(f'dump {script} {check}')
+            if check.read_bytes() != rewritten:
+                raise ValueError('readback differs: ' + script)
+
+        scanned = []
+        for directory in ('/system/etc/init', '/vendor/etc/init', '/vendor/etc/init/hw'):
+            if kind(directory) != 'directory':
+                continue
+            for listing_path, entry in list_scripts(directory):
+                scanned.append(listing_path)
+                script = listing_path
+                if entry == 'symlink':
+                    match = re.search(r'Fast link dest:\s*"([^"]+)"', run('stat ' + script))
+                    if not match or kind(match.group(1)) != 'regular':
+                        continue
+                    script = match.group(1)
+                staged_rc = tmp / 'scan.rc'
+                if staged_rc.exists():
+                    staged_rc.unlink()
+                run(f'dump {script} {staged_rc}')
+                if not staged_rc.is_file():
+                    continue
+                rewritten, names = disable_waydroid_services(staged_rc.read_bytes())
+                if not names:
+                    continue
+                rewrite(script, rewritten)
+                disabled.extend(names)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
               'source_rc': source_rc, 'created': target,
               'created_sha256': hashlib.sha256(payload).hexdigest(),
-              'mode': '0o644',
+              'mode': '0o644', 'disabled_services': disabled,
+              'scanned_init_scripts': scanned,
               'scope': 'offline filesystem edit; runtime zygote/SystemServer behaviour '
                        'is not established by this file'}
     with manifest.open('x') as f:

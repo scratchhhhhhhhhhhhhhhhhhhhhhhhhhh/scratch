@@ -59,14 +59,19 @@ class StageTests(unittest.TestCase):
             tree = root / 'tree'
             (tree / 'system/etc/init/hw').mkdir(parents=True)
             (tree / 'system/etc/init/hw/init.zygote64_32.rc').write_bytes(DUAL)
+            (tree / 'system/etc/init').mkdir(parents=True, exist_ok=True)
+            (tree / 'system/etc/init/vendor.waydroid.task@1.0-service.rc').write_bytes(
+                b'service task-hal-1-0 /vendor/bin/hw/vendor.waydroid.task@1.0-service\n'
+                b'    class hal\n    user system\n')
             source = root / 'source.img'
             source.write_bytes(bytes(16 * 1024 * 1024))
             subprocess.run([mkfs, '-q', '-F', '-d', str(tree), str(source)],
                            check=True, capture_output=True)
-            subprocess.run([debugfs, '-w', '-R',
-                            'ea_set /system/etc/init/hw/init.zygote64_32.rc security.selinux '
-                            'u:object_r:system_file:s0', str(source)],
-                           check=True, capture_output=True)
+            for guest in ('/system/etc/init/hw/init.zygote64_32.rc',
+                          '/system/etc/init/vendor.waydroid.task@1.0-service.rc'):
+                subprocess.run([debugfs, '-w', '-R', f'ea_set {guest} security.selinux '
+                                'u:object_r:system_file:s0', str(source)],
+                               check=True, capture_output=True)
             self.addCleanup(lambda: None)
             path = str(Path(debugfs).parent)
             import os
@@ -78,6 +83,16 @@ class StageTests(unittest.TestCase):
             finally:
                 os.environ['PATH'] = old
             self.assertEqual(result['created'], '/system/etc/init/hw/init.zygote64.rc')
+            # A Waydroid HAL living on the system image is disabled here too.
+            self.assertIn('/system/etc/init/vendor.waydroid.task@1.0-service.rc',
+                          result['scanned_init_scripts'])
+            self.assertIn('task-hal-1-0', result['disabled_services'])
+            dumped_task = root / 'task.rc'
+            subprocess.run([debugfs, '-R', 'dump /system/etc/init/'
+                            'vendor.waydroid.task@1.0-service.rc ' + str(dumped_task),
+                            str(root / 'derived.img')], check=True, capture_output=True)
+            self.assertIn(b'    disabled\n', dumped_task.read_bytes())
+            self.assertIn(b'vendor.waydroid.task@1.0-service\n', dumped_task.read_bytes())
             self.assertEqual(result['mode'], '0o644')
             # The installed file is exactly the 64-bit half, with the source's label.
             dumped = root / 'installed.rc'
