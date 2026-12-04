@@ -166,6 +166,10 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
             | head -8 | sed 's/^/NEXUS_BUSY /' > /dev/kmsg
         grep -E 'SystemServerTiming|PackageManager' /data/nexus-sysserver3.log \
             | cut -c1-140 | tail -14 | sed 's/^/NEXUS_SYSSERVER3 /' > /dev/kmsg
+        # A `verify` filter never creates a compiler thread, so the crash means
+        # some caller passes its own filter. installd logs the real command line.
+        grep -oE -- '--compiler-filter=[a-z-]+' /data/nexus-sysserver3.log | sort -u \
+            | sed 's/^/NEXUS_DEXOPT_FILTER /' > /dev/kmsg
     fi
     if [ $booted -eq 0 ]; then
         if [ "$(getprop sys.boot_completed)" = "1" ]; then
