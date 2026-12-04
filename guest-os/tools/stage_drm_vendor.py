@@ -53,8 +53,12 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     # The crash buffer holds fatal records only; errors and the lifecycle tags
     # explain what stopped before a crash could be written.
     timeout 15 logcat -b crash -d -v brief 2>&1 | mirror crash
-    timeout 15 logcat -d -v brief '*:E' 'Zygote:*' 'zygote:*' 'SystemServer:*' \
-        'AndroidRuntime:*' 'SurfaceFlinger:*' 'Composer:*' 'libEGL:*' 'gralloc:*' 2>&1 | tail -120 | mirror log
+    timeout 15 logcat -d -v brief '*:F' '*:E' 'art:*' 'Zygote:*' 'zygote:*' \
+        'SystemServer:*' 'AndroidRuntime:*' 'SurfaceFlinger:*' 'Composer:*' \
+        'libEGL:*' 'gralloc:*' 'DEBUG:*' 2>&1 | tail -150 | mirror log
+    for probe in ro.zygote ro.product.cpu.abilist; do
+        echo "NEXUS_PROPERTY $probe=$(getprop $probe)" >/dev/kmsg
+    done
 done
 echo NEXUS_GRAPHICS_DIAG_END
 '''
