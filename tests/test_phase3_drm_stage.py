@@ -24,11 +24,18 @@ class StageTests(unittest.TestCase):
             (tree/'lib64/hw/gralloc.gbm.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            # A Waydroid HAL defined in its own script, not in init.waydroid.rc:
+            # this is the shape that kept restarting on the real image.
+            (tree/'system/etc/init').mkdir(parents=True)
+            (tree/'system/etc/init/vendor.waydroid.task@1.0-service.rc').write_text(
+                'service task-hal-1-0 /vendor/bin/hw/vendor.waydroid.task@1.0-service\n'
+                '    class hal\n    user system\n    group system graphics\n')
             (tree/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>vendor.waydroid.display</name></hal></manifest>\n')
             source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
             subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
             for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/lib64/hw/gralloc.waydroid.so',
                           '/lib64/hw/gralloc.gbm.so','/bin/sh',
+                          '/system/etc/init/vendor.waydroid.task@1.0-service.rc',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
                           '/etc/vintf/manifest.xml'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
@@ -43,6 +50,10 @@ class StageTests(unittest.TestCase):
                 self.assertIn('/lib64/hw/hwcomposer.drm.so',targets)
                 self.assertIn('/lib64/hw/gralloc.gbm.so',targets)
                 self.assertEqual(result['foreign_gralloc_sha256'],m.sha(gralloc))
+                self.assertIn('task-hal-1-0',result['disabled_services'])
+                dumped=root/'task.rc'
+                subprocess.run([debugfs,'-R',f'dump /system/etc/init/vendor.waydroid.task@1.0-service.rc {dumped}',str(root/'derived.img')],check=True,capture_output=True)
+                self.assertIn(b'    disabled\n',dumped.read_bytes())
                 with self.assertRaises(ValueError):
                     m.stage(source,composer,root/'other.img',root/'other.json',
                             m.sha(source),m.sha(composer),gralloc,'0'*64)

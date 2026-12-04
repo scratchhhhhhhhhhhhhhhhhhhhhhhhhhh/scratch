@@ -270,6 +270,28 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         tmp=Path(td)
         def exists(path):
             return kind(output,path)!='absent'
+        def list_scripts(directory):
+            """Guest paths of the init scripts directly inside a directory.
+
+            `debugfs -R "ls -p <dir>"` prints one `/inode/mode/uid/gid/name/size/`
+            record per entry, so the fields are read by shape rather than by
+            position: the six-digit octal mode identifies the type.
+            """
+            names=[]
+            for line in debug('ls -p '+directory).splitlines():
+                if not line.endswith('/'):
+                    continue
+                fields=line.split('/')
+                mode=next((f for f in fields if len(f)==6 and f[0] in '01234567'), None)
+                name=next((f for f in fields if f.endswith('.rc')), None)
+                # Only regular files are rewritten; symlinks are followed by the
+                # caller so the target keeps its own label.
+                if mode is None or name is None or mode[0:2] not in ('10','12'):
+                    continue
+                names.append((name, 'regular' if mode[0:2]=='10' else 'symlink'))
+            base=directory.rstrip('/')
+            return [(base+'/'+name, found) for name, found in names]
+
         def get_label(path,name):
             dest=tmp/name
             p=subprocess.run([DEBUGFS,'-R',f'ea_get -f {dest} {path} security.selinux',str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
@@ -340,6 +362,35 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             install(updated,replaced,0o600 if replaced==prop_path else 0o644,
                     {prop_path:label_prop,'/etc/vintf/manifest.xml':label_vintf,
                      waydroid_rc_path:label_waydroid_rc}[replaced])
+        # Waydroid's HAL services are not all in init.waydroid.rc: the task HAL
+        # has its own file under /system/etc/init, so every init directory is
+        # scanned and each script that still starts a waydroid service has that
+        # service marked `disabled`. Definitions stay; only the start is stopped.
+        for directory in ('/system/etc/init','/vendor/etc/init','/vendor/etc/init/hw'):
+            if kind(output,directory)!='directory':
+                continue
+            for script, entry in list_scripts(directory):
+                if script==waydroid_rc_path:
+                    continue
+                found=entry
+                if found=='symlink':
+                    resolved=resolve(output,script,(script,))
+                    script=resolved[0] if resolved else script
+                    if kind(output,script)!='regular':
+                        continue
+                elif found!='regular':
+                    continue
+                original=tmp/('scan'+script.replace('/','_'))
+                debug(f'dump {script} {original}')
+                if not original.is_file():
+                    continue
+                rewritten,names=disable_waydroid_services(original.read_bytes())
+                if not names:
+                    continue
+                label_scan=get_label(script,'scan-label-'+str(len(files)))
+                debug('rm '+script,True)
+                install(rewritten,script,0o644,label_scan)
+                disabled_services.extend(names)
         if waydroid_rc_path is None:
             skipped.append({'path':'/etc/init/init.waydroid.rc','reason':'absent in this image'})
         elif waydroid_rc[1] and waydroid_rc[1]!=waydroid_rc_path:
