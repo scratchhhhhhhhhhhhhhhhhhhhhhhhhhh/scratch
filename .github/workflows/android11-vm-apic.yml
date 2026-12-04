@@ -87,8 +87,23 @@ jobs:
           NEXUS_LIVE_SETTLE: '330'
         shell: python
         run: |
-          import runpy
-          runpy.run_path('tests/native_waydroid_vm_checkpoint.py',run_name='__main__')
+          import runpy, traceback
+          try:
+              runpy.run_path('tests/native_waydroid_vm_checkpoint.py',run_name='__main__')
+          except BaseException as error:
+              # The harness raises its summary as an exception; the type and
+              # message are the only record of why the run stopped.
+              import pathlib
+              text=f'{type(error).__name__}: {error}'
+              print('::notice::APIC_STOP='+text.replace('%','%25').replace('\n','%0A'),flush=True)
+              for name in ('waydroid-handoff.stderr','waydroid-handoff.stdout'):
+                  path=pathlib.Path(name)
+                  if path.is_file():
+                      tail=path.read_text(errors='replace')[-1500:]
+                      if tail.strip():
+                          print('::notice::APIC_'+name.split('.')[-1].upper()+'='+
+                                tail.replace('%','%25').replace('\n','%0A'),flush=True)
+              raise
       - name: Report exactly which kernel image was booted
         if: always()
         shell: bash
