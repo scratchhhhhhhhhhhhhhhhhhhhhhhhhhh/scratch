@@ -81,7 +81,7 @@ def boot_evidence(serial_path, timing_path):
 
 
 def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
-                ready=None, ready_timeout=150, settle=25.0):
+                ready=None, ready_timeout=150, settle=float(os.environ.get('NEXUS_LIVE_SETTLE', '110'))):
     """Open the player, wait for boot evidence, drive keys, and close it cleanly.
 
     The player window exists from process start, long before the vCPU runs, so
@@ -147,9 +147,27 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 time.sleep(0.4)
             # Keep the VM running after the keys so system_server and the
             # launcher have time to start; closing now would stop the guest.
+            # Progress is sampled so the evidence says what was reached.
+            advance = {
+                'surfaceflinger': "starting service 'surfaceflinger'",
+                'zygote': "starting service 'zygote'",
+                'system_server': 'system_server',
+                'launcher': 'Launcher',
+            }
+            reached = {}
             settle_deadline = time.monotonic() + settle
             while time.monotonic() < settle_deadline and process.poll() is None:
-                time.sleep(1.0)
+                try:
+                    text = Path(serial_path).read_text(errors='replace')
+                except OSError:
+                    text = ''
+                for name, token in advance.items():
+                    if name not in reached and token in text:
+                        reached[name] = round(settle_deadline - time.monotonic(), 1)
+                if 'system_server' in reached and 'launcher' in reached:
+                    break
+                time.sleep(2.0)
+            facts['reached'] = reached
             facts['still_running'] = process.poll() is None
             if user.IsWindow(hwnd):
                 user.PostMessageW(hwnd, 0x10, 0, 0)
