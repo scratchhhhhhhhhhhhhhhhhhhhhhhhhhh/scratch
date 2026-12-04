@@ -41,7 +41,8 @@ class PlanTests(unittest.TestCase):
         self.add('system/build.prop', b'ro.build.display.id=EMU_BRAND OS 1.0\n')
         self.add('system/build.prop.orig', b'ignored\n')
         selected = m.plan_files('system', self.overlay, self.brand)
-        self.assertEqual([target for _, target, _, _ in selected], ['/build.prop'])
+        self.assertEqual([targets for _, targets, _, _ in selected],
+                         [('/system/build.prop', '/build.prop')])
         self.assertEqual(selected[0][2], 0o600)
 
     def test_refuses_undeclared_missing_or_tampered_overlay(self):
@@ -111,6 +112,8 @@ class InstallTests(unittest.TestCase):
         try:
             result = m.install(source, self.root / 'derived.img', overlay, manifest, 'system',
                                'EMU_BRAND OS 1.0')
+            self.assertTrue(all(f['target'] == '/build.prop' or f['target'] == '/media/bootanimation.zip'
+                                for f in result['files']))
             self.assertEqual(m.sha(source), before)
             self.assertEqual(result['source_sha256'], before)
             self.assertNotEqual(result['derived_sha256'], before)
@@ -174,12 +177,54 @@ class InstallTests(unittest.TestCase):
             saved = dict(m.INSTALL)
             try:
                 m.INSTALL['system'] = tuple(saved['system']) + (
-                    ('system/build.prop', '/etc/evil.conf', 0o644, ('',)),)
+                    ('system/build.prop', ('/etc/evil.conf',), 0o644, ('',)),)
                 with self.assertRaises(ValueError):
                     m.install(source, self.root / 'second.img', overlay, manifest, 'system')
                 self.assertFalse((self.root / 'second.img').exists())
             finally:
                 m.INSTALL.clear(); m.INSTALL.update(saved)
+        finally:
+            os.environ['PATH'] = old_path
+
+    def test_android_rooted_system_keeps_system_prefixed_paths(self):
+        tree = self.root / 'tree'
+        (tree / 'system/etc').mkdir(parents=True)
+        (tree / 'system/media').mkdir()
+        (tree / 'system/build.prop').write_text('ro.build.display.id=upstream\n')
+        (tree / 'system/media/bootanimation.zip').write_bytes(b'PK\x03\x04old')
+        source = self.root / 'system.img'
+        source.write_bytes(bytes(16 * 1024 * 1024))
+        subprocess.run([self.mkfs, '-q', '-F', '-d', str(tree), str(source)], check=True, capture_output=True)
+        for guest in ('/', '/system', '/system/build.prop', '/system/media', '/system/media/bootanimation.zip'):
+            subprocess.run([self.debugfs, '-w', '-R', f'ea_set {guest} security.selinux u:object_r:system_file:s0',
+                            str(source)], check=True, capture_output=True)
+        overlay = self.root / 'overlay'
+        (overlay / 'system/media').mkdir(parents=True)
+        prop = b'ro.build.display.id=EMU_BRAND OS 1.0\n'
+        (overlay / 'system/build.prop').write_bytes(prop)
+        (overlay / 'system/media/bootanimation.zip').write_bytes(b'PK\x03\x04branded')
+        brand = {'installed': False, 'boot_verified': False, 'files': {
+            'system/build.prop': {'sha256': hashlib.sha256(prop).hexdigest(), 'bytes': len(prop)},
+            'system/media/bootanimation.zip': {'sha256': hashlib.sha256(b'PK\x03\x04branded').hexdigest(),
+                                               'bytes': 13}}}
+        manifest = self.root / 'brand.json'
+        manifest.write_text(json.dumps(brand))
+        old_path = os.environ.get('PATH', '')
+        os.environ['PATH'] = str(Path(self.debugfs).parent) + os.pathsep + str(Path(self.mkfs).parent) + os.pathsep + old_path
+        try:
+            result = m.install(source, self.root / 'derived.img', overlay, manifest, 'system',
+                               'EMU_BRAND OS 1.0')
+            targets = {f['overlay']: f['target'] for f in result['files']}
+            self.assertEqual(targets['system/build.prop'], '/system/build.prop')
+            self.assertEqual(targets['system/media/bootanimation.zip'], '/system/media/bootanimation.zip')
+            self.assertEqual(result['created_directories'], [])
+            dump = self.root / 'prop.out'
+            subprocess.run([self.debugfs, '-R', f'dump /system/build.prop {dump}',
+                            str(self.root / 'derived.img')], check=True, capture_output=True)
+            self.assertEqual(dump.read_bytes(), prop)
+            stat = subprocess.run([self.debugfs, '-R', 'stat /system/build.prop',
+                                   str(self.root / 'derived.img')], check=True, capture_output=True, text=True).stdout
+            self.assertIn('Mode:  0600', stat)
         finally:
             os.environ['PATH'] = old_path
 

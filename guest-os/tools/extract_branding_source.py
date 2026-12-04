@@ -1,10 +1,11 @@
 """Extract the branding source tree from Waydroid-style ext4 images.
 
-Waydroid's system image is what Android mounts at `/system`, so its top-level
-`build.prop`, `etc/` and `media/` are already the `/system` contents. The vendor
-image is likewise rooted at `/vendor`. This tool maps those guest paths onto the
-layout `guest-os/branding/stage.py` expects and reports, never invents, what an
-image does not contain.
+The candidate images come in two layouts and this tool probes for both instead
+of assuming one: a `system.img` may already be the `/system` contents, or it may
+be Android's root that carries a `/system` directory (the layout this candidate
+uses). The vendor image is likewise either `/vendor` or a root with `/vendor`.
+Candidates are tried in order and the chosen layout is recorded; absent optional
+files are reported, never invented.
 """
 import argparse
 import json
@@ -16,14 +17,14 @@ import subprocess
 # non-login PATH; resolve once rather than assuming the bare name.
 DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
 
-# overlay path -> (guest path, required)
+# overlay path -> (candidate guest paths in priority order, required)
 SYSTEM_FILES = {
-    'system/build.prop': ('/build.prop', True),
-    'system/default.prop': ('/default.prop', False),
-    'system/etc/NOTICE.html.gz': ('/etc/NOTICE.html.gz', False),
+    'system/build.prop': (('/system/build.prop', '/build.prop'), True),
+    'system/default.prop': (('/system/default.prop', '/default.prop'), False),
+    'system/etc/NOTICE.html.gz': (('/system/etc/NOTICE.html.gz', '/etc/NOTICE.html.gz'), False),
 }
 VENDOR_FILES = {
-    'vendor/build.prop': ('/build.prop', True),
+    'vendor/build.prop': (('/vendor/build.prop', '/build.prop'), True),
 }
 
 
@@ -51,38 +52,36 @@ def extract(root, system, vendor, extra=None):
     plan = [('system', system, SYSTEM_FILES), ('vendor', vendor, VENDOR_FILES)]
     # Probe everything before writing anything so a candidate with an unexpected
     # layout produces a report, not a half-populated tree.
-    probes = {}
+    resolved, missing = [], []
     for name, image, mapping in plan:
-        for guest, _ in mapping.values():
-            probes[f'{name}:{guest}'] = exists(image, guest)
-    required = {}
-    for name, _, mapping in plan:
-        for guest, needed in mapping.values():
-            required[f'{name}:{guest}'] = needed
-    required_missing = sorted(key for key, present in probes.items()
-                              if not present and required[key])
-    missing = sorted(key for key, present in probes.items() if not present)
+        for relative, (candidates, required) in mapping.items():
+            chosen = next((guest for guest in candidates if exists(image, guest)), None)
+            if chosen is None:
+                missing.append({'image': name, 'overlay': relative,
+                                'candidates': list(candidates), 'required': required})
+                continue
+            resolved.append((name, image, relative, chosen))
+    required_missing = [item for item in missing if item['required']]
     if required_missing:
-        raise ValueError('required guest files absent: ' + ', '.join(required_missing))
+        detail = ', '.join(f"{item['image']}:{item['overlay']}" for item in required_missing)
+        raise ValueError('required guest files absent: ' + detail)
     root.mkdir(parents=False)
     written = []
-    for name, image, mapping in plan:
-        for relative, (guest, _) in mapping.items():
-            if not probes[f'{name}:{guest}']:
-                continue
-            target = root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            result = debug(image, f'dump {guest} {target}')
-            if not target.is_file() or not target.read_bytes():
-                if target.exists():
-                    target.unlink()
-                raise ValueError(f'debugfs could not dump {guest} from {image}: {result.stderr.strip()}')
-            written.append({'overlay': relative, 'guest': guest, 'image': name,
-                            'bytes': target.stat().st_size})
+    for name, image, relative, guest in resolved:
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        result = debug(image, f'dump {guest} {target}')
+        if not target.is_file() or not target.read_bytes():
+            if target.exists():
+                target.unlink()
+            raise ValueError(f'debugfs could not dump {guest} from {image}: {result.stderr.strip()}')
+        written.append({'overlay': relative, 'guest': guest, 'image': name,
+                        'bytes': target.stat().st_size})
     report = {'schema': 1, 'overlay_root': str(root), 'files': written,
-              'absent': missing, 'required_absent': required_missing,
-              'layout': 'guest paths mapped from a /system-rooted and /vendor-rooted image',
-              'notice_present': probes.get('system:/etc/NOTICE.html.gz', False),
+              'absent': [f"{item['image']}:{item['overlay']}" for item in missing],
+              'absent_candidates': missing, 'required_absent': [],
+              'layout': 'probed: image-rooted or Android-rooted (/system, /vendor) images',
+              'notice_present': any(f['overlay'] == 'system/etc/NOTICE.html.gz' for f in written),
               'scope': 'source extraction only; no licence, identity or boot verification'}
     (root / 'branding-source.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
