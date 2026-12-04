@@ -53,6 +53,10 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
     echo NEXUS_SAMPLE $i
     echo "NEXUS_SAMPLE $i" >/dev/kmsg
+    # SystemServer's own timeline is the answer to "how far did the framework
+    # get", and it is verbose, so it is captured whole rather than tailed.
+    timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' 'ActivityTaskManager:*' \
+        'WindowManager:*' 'PackageManager:*' 'Launcher3:*' 'ActivityTaskManager:*' 2>&1 | tail -400
     timeout 15 logcat -b crash -d -v brief 2>&1 | tail -40
     timeout 15 logcat -d -v brief '*:F' '*:E' 'art:*' 'Zygote:*' 'zygote:*' \
         'SystemServer:*' 'AndroidRuntime:*' 'SurfaceFlinger:*' 'Composer:*' \

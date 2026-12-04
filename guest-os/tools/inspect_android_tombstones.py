@@ -118,6 +118,9 @@ def inspect(source, output, allow_journal_replay=False):
             'all_errors': r'\s[EF]\s+[^:]+:',
             'input_and_boot': r'(?i)EventHub|InputReader|bootanim|SystemServer|ActivityManager|WindowManager|PackageManager|Launcher',
             'zygote_and_apex': r'(?i)zygote|icu|apex|tzdata|i18n|abort|fatal|avc:\s*denied',
+            # The framework's own startup timeline, in order, without filters.
+            'system_server': r'SystemServer|ActivityManager|ActivityTaskManager|WindowManager|Launcher3|dex2oat|PerformDexOpt|SystemServerInit',
+            'composer_errors': r'(?i)CompositionEngine|setLayerBuffer|setLayerName|Unsupported|allocate|GraphicBuffer|gbm_|drm_|virtio_gpu',
         }.items():
             matches = [line for line in lines if re.search(pattern, line)]
             emit_notice(f'GUEST_DIAG_{tag.upper()}', '\n'.join(matches[:110])[:8500])
