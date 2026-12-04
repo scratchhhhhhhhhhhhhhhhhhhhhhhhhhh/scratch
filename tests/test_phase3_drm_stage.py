@@ -21,13 +21,15 @@ class StageTests(unittest.TestCase):
             (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'lib64/hw/gralloc.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'lib64/hw/gralloc.gbm.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
             (tree/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>vendor.waydroid.display</name></hal></manifest>\n')
             source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
             subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
             for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/lib64/hw/gralloc.waydroid.so',
-                          '/bin/sh','/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/lib64/hw/gralloc.gbm.so','/bin/sh',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
                           '/etc/vintf/manifest.xml'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             composer=root/'hwcomposer.drm.so'; composer.write_bytes(binary.read_bytes())

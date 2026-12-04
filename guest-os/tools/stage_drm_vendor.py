@@ -217,8 +217,13 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             p=subprocess.run([DEBUGFS,'-R',f'ea_get -f {dest} {path} security.selinux',str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
             if not dest.is_file() or not dest.read_bytes(): raise ValueError('missing source SELinux label for '+path+': '+p.stderr)
             return dest
-        def install(payload,target,mode,label):
-            if exists(target): raise ValueError('refusing existing path: '+target)
+        def install(payload,target,mode,label,replace=False):
+            # A replaced HAL keeps the label taken from the image, which is what
+            # makes the pairing verifiable: same module name, same policy.
+            if exists(target) and not replace:
+                raise ValueError('refusing existing path: '+target)
+            if exists(target):
+                debug('rm '+target,True)
             input_file=tmp/('payload'+str(len(files)));input_file.write_bytes(payload)
             debug(f'write {input_file} {target}',True)
             debug(f'set_inode_field {target} mode 0{0o100000|mode:o}',True)
@@ -285,16 +290,10 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         # the *same* build ships: pairing it with Waydroid's gralloc.gbm segfaults
         # at 0x0 inside the HAL, so the collaborator is staged with it.
         if gralloc is not None:
-            # Take the label from whatever gralloc/composer HAL this image has,
-            # so the pairing works on both candidate layouts.
-            label_source=next((p for p in ('/lib64/hw/gralloc.waydroid.so',
-                                           '/lib64/hw/gralloc.gbm.so',
-                                           '/lib64/hw/gralloc.default.so')
-                               if kind(output,p)=='regular'),None)
-            if label_source is None:
-                raise ValueError('no existing gralloc HAL to copy a SELinux label from')
-            label_gralloc=get_label(label_source,'gralloc-label')
-            install(gralloc.read_bytes(),'/lib64/hw/gralloc.gbm.so',0o644,label_gralloc)
+            # The pairing replaces the image's own gralloc.gbm; its label is the
+            # one the composer's gralloc module is expected under.
+            label_gralloc=get_label('/lib64/hw/gralloc.gbm.so','gralloc-label')
+            install(gralloc.read_bytes(),'/lib64/hw/gralloc.gbm.so',0o644,label_gralloc,replace=True)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
