@@ -110,8 +110,15 @@ mod tests {
 }
 
 /// Per-vCPU APIC execution bound. The outer VM deadline remains authoritative.
+///
+/// Android's framework start is the slowest phase of the boot: dex2oat verifies
+/// the boot class path and system_server then brings up dozens of services, so
+/// a bound that cuts in at three minutes truncates the guest just as it becomes
+/// observable. The bound still exists to stop a wedged guest; it is sized to the
+/// measured window (framework startup began at ~100 s and was still going at
+/// 180 s) rather than to the previous arbitrary limit.
 pub fn apic_run_deadline_seconds(os:bool,android:bool)->u64 {
-    if !os {5} else if android {180} else {30}
+    if !os {5} else if android {420} else {30}
 }
 #[cfg(test)]
 mod apic_deadline_tests {
@@ -119,6 +126,6 @@ mod apic_deadline_tests {
         assert_eq!(super::apic_run_deadline_seconds(false,false),5);
         assert_eq!(super::apic_run_deadline_seconds(false,true),5);
         assert_eq!(super::apic_run_deadline_seconds(true,false),30);
-        assert_eq!(super::apic_run_deadline_seconds(true,true),180);
+        assert_eq!(super::apic_run_deadline_seconds(true,true),420);
     }
 }

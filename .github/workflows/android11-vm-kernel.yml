@@ -82,10 +82,13 @@ jobs:
           # The built image is what matters, not the .config: confirm the tmpfs
           # option parser and the multi-user syscalls are really linked in.
           symbols=()
-          for symbol in shmem_fs_parameters shmem_parse_one shmem_init_fs_context __x64_sys_setgroups; do
+          for symbol in shmem_fs_parameters shmem_parse_one shmem_init_fs_context __x64_sys_setgroups futex_lock_pi futex_unlock_pi; do
             if nm vmlinux | grep -qE " [TtDdRr] ${symbol}\$"; then symbols+=("${symbol}=present"); else symbols+=("${symbol}=MISSING"); fi
           done
           echo "::notice::KERNEL_SYMBOLS=${symbols[*]}"
+          # The config alone is not evidence; the object file is what Android
+          # links against at run time.
+          grep -q '^CONFIG_FUTEX_PI=y' .config && echo '::notice::KERNEL_FUTEX_PI=config' || echo '::notice::KERNEL_FUTEX_PI=absent'
           mkdir ../android-vm-kernel
           cp arch/x86/boot/bzImage ../android-vm-kernel/
           cp .config ../android-vm-kernel/kernel.config
@@ -93,6 +96,7 @@ jobs:
           echo 'Experimental Linux v6.6 ffc253263a1375a65fa6c9f62a893e9767fbebfa tinyconfig with Android options and ashmem backport. Not Android-certified.' > ../android-vm-kernel/SOURCE.txt
           cd ../android-vm-kernel
           sha256sum bzImage > SHA256SUMS.txt
+          echo "::notice::KERNEL_BZIMAGE_SHA256=$(cut -d' ' -f1 SHA256SUMS.txt)"
       - uses: actions/upload-artifact@v4
         if: success()
         with:
