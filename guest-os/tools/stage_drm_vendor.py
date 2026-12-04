@@ -46,7 +46,8 @@ exec >/data/nexus-graphics-diag.log 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     sleep 10
-    for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl; do
+    for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl \
+             ro.build.display.id ro.product.brand ro.custom.version ro.product.cpu.abilist; do
         echo NEXUS_PROPERTY $p=$(getprop $p)
         echo "NEXUS_PROPERTY $p=$(getprop $p)" >/dev/kmsg
     done
