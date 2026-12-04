@@ -60,7 +60,20 @@ jobs:
                       elf=subprocess.run(['readelf','-h','-d',str(target)],capture_output=True,text=True,timeout=30,check=True)
                       pathlib.Path(str(target)+'.readelf.txt').write_text(elf.stdout)
                       if name in ('hwcomposer.drm.so','hwcomposer.waydroid.so','gralloc.gbm.so'):
+                          needed=[re.search(r'\[(.*?)\]',s).group(1) for s in elf.stdout.splitlines() if '(NEEDED)' in s]
                           print('::notice::HAL_BINARY='+json.dumps({'file':str(target),'sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'needed':[s for s in elf.stdout.splitlines() if '(NEEDED)' in s]}),flush=True)
+                          # A HAL whose DT_NEEDED names a library the image does
+                          # not ship cannot start, and a composer that dlopens
+                          # its gralloc module gets NULL instead of a failure.
+                          missing=[]
+                          for soname in needed:
+                              found=False
+                              for d in ('/lib64','/lib64/hw','/system/lib64','/system/lib64/hw','/vendor/lib64','/vendor/lib64/hw'):
+                                  r=subprocess.run(['debugfs','-R','stat '+d+'/'+soname,image],capture_output=True,text=True,timeout=30)
+                                  if 'Inode:' in r.stdout:
+                                      found=True; break
+                              if not found: missing.append(soname)
+                          print('::notice::HAL_MISSING_LIBS_'+tag.upper()+'_'+name+'='+json.dumps(missing),flush=True)
               print('::notice::HAL_INVENTORY_'+tag.upper()+'='+json.dumps(results),flush=True)
           PY
           echo 'Binary presence and DT_NEEDED do not establish Android ABI, gralloc-handle, EGL, SELinux, or DRM compatibility. Not a boot test.' > report/README.txt
