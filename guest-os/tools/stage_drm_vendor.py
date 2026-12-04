@@ -15,6 +15,9 @@ import tempfile
 
 PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160'}
+# Reported, never rewritten here: they are set explicitly by the installer.
+ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
+                  'ro.product.cpu.abilist64', 'ro.zygote'}
 # Waydroid's surfaceflinger patch resolves V1_0::IWaydroidDisplay during
 # Composer::registerCallback(). Leaving vendor.waydroid.* declared in the vendor
 # VINTF manifest makes that blocking getService() wait forever for a HAL that
@@ -121,6 +124,16 @@ def properties(data):
         else: result.append(line)
     for key,value in PROPERTIES.items():
         if key not in found: result.append(key+'='+value)
+    # The runtime ABI properties decide which zygote init starts; if the vendor
+    # file names a 32-bit ABI it is loaded after system and wins, so report the
+    # effective values instead of assuming the framework file decides.
+    abi={}
+    for line in result:
+        key=line.split('=',1)[0].strip()
+        if key in ABI_PROPERTIES: abi[key]=line.split('=',1)[1] if '=' in line else ''
+    # The ABI report goes to the build log: comment lines in a property file are
+    # read as comments, so the file itself stays exactly as Android expects.
+    for key,value in abi.items(): print(f'NEXUS_VENDOR_ABI {key}={value}')
     return ('\n'.join(result)+'\n').encode()
 
 

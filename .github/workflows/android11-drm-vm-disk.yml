@@ -82,10 +82,19 @@ jobs:
             --set-property ro.product.cpu.abilist=x86_64 \
             --set-property ro.product.cpu.abilist32= \
             --set-property ro.product.cpu.abilist64=x86_64
+          # vendor/build.prop is loaded after system/build.prop, so a 32-bit ABI
+          # named there would win and init would derive zygote64_32 again.
+          python3 guest-os/tools/install_branding.py --source candidate/vendor-derived.img \
+            --output candidate/vendor-runtime.img --overlay branding-overlay \
+            --brand-manifest branding-overlay/branding-manifest.json --partition vendor \
+            --manifest evidence/vendor-runtime.json \
+            --set-property ro.product.cpu.abilist=x86_64 \
+            --set-property ro.product.cpu.abilist32= \
+            --set-property ro.product.cpu.abilist64=x86_64
           e2fsck -fn candidate/system-branded.img
           truncate -s 1G candidate/data.img
           mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
-          python3 guest-os/tools/assemble_disk.py --system candidate/system-branded.img --vendor candidate/vendor-derived.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
+          python3 guest-os/tools/assemble_disk.py --system candidate/system-branded.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
           cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
           rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
           rust/nexus-engine/target/release/nexus-engine verify phase3-guest.zlag
