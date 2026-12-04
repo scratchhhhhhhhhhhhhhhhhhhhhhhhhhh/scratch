@@ -117,8 +117,15 @@ mod tests {
 /// observable. The bound still exists to stop a wedged guest; it is sized to the
 /// measured window (framework startup began at ~100 s and was still going at
 /// 180 s) rather than to the previous arbitrary limit.
+/// Per-vCPU watchdog for the LAPIC path.
+///
+/// This is not a boot budget: it only exists to catch a vCPU that has wedged, so
+/// it must outlast the whole Android start. A measured Android framework start
+/// reaches zygote at roughly 760 s of guest time, and the observe run's own
+/// budget is 900 s, so an Android vCPU gets the same 900 s. At 420 s the
+/// watchdog fired first and ended otherwise-healthy runs.
 pub fn apic_run_deadline_seconds(os:bool,android:bool)->u64 {
-    if !os {5} else if android {420} else {30}
+    if !os {5} else if android {900} else {30}
 }
 #[cfg(test)]
 mod apic_deadline_tests {
@@ -126,6 +133,6 @@ mod apic_deadline_tests {
         assert_eq!(super::apic_run_deadline_seconds(false,false),5);
         assert_eq!(super::apic_run_deadline_seconds(false,true),5);
         assert_eq!(super::apic_run_deadline_seconds(true,false),30);
-        assert_eq!(super::apic_run_deadline_seconds(true,true),420);
+        assert_eq!(super::apic_run_deadline_seconds(true,true),900);
     }
 }

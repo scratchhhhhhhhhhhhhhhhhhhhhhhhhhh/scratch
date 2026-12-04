@@ -63,8 +63,10 @@ while [ $i -lt 90 ]; do
     # budget is small and the tombstone is in /data anyway.
     if [ ! -e /data/nexus-trace.mirrored ] && [ -s /data/nexus-fresh ]; then
         touch /data/nexus-trace.mirrored
-        grep -E '^ *(#0[0-9]|backtrace:|signal |Abort message|pid: |cause: |Abort)' \
-            /data/nexus-crash.buf | head -30 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
+        # `logcat -v brief` prefixes every tombstone line with level and tag, so
+        # the frames are matched after the prefix rather than at line start.
+        grep -E '(#0[0-9] |backtrace:|Abort message|pid: [0-9]+, tid: [0-9]+, name: )' \
+            /data/nexus-crash.buf | cut -c1-200 | head -30 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
     fi
     cat /data/nexus-fatal.new >> /data/nexus-fatal.old
     rm -f /data/nexus-fatal.new /data/nexus-fatal.sorted /data/nexus-fresh
