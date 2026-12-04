@@ -101,13 +101,13 @@ while [ $i -lt 90 ]; do
             echo NEXUS_SYSSERVER began > /dev/kmsg
             grep -E '^(MemTotal|MemFree|MemAvailable|CmaFree)' /proc/meminfo \
                 | sed 's/^/NEXUS_MEMORY /' > /dev/kmsg
-            timeout 25 logcat -d -v brief -s SystemServer:* ActivityManager:* PackageManager:* \
-                Zygote:* installd:* dex2oat:* 2>&1 > /data/nexus-sysserver.log
-            # The count distinguishes "the capture ran and the buffers are
-            # empty" from "the capture never ran", which otherwise look alike.
-            echo "NEXUS_SYSSERVER lines=$(wc -l < /data/nexus-sysserver.log)" > /dev/kmsg
-            grep -vE '^-----' /data/nexus-sysserver.log | cut -c1-150 | head -25 \
-                | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
+            # logcat itself is drained by this service into $LOG, so the
+            # interesting part of the framework's story is already on disk.
+            # Reading that file once is far cheaper than another logcat.
+            total=$(grep -ciE 'system_server|SystemServer|dex2oat|FATAL' $LOG)
+            echo "NEXUS_SYSSERVER lines=$total" > /dev/kmsg
+            grep -iE 'system_server|SystemServer|dex2oat' $LOG | cut -c1-150 \
+                | head -30 | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
         fi
     fi
     if [ $booted -eq 0 ]; then
