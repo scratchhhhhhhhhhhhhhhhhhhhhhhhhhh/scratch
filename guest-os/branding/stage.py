@@ -100,9 +100,18 @@ def stage(source, output, profile_path, animation):
         raise ValueError('Source system is not explicitly Android 11 / API 30')
     if 'system/build.prop' not in contents: raise ValueError('Missing regular input: system/build.prop')
     transformed={name:rewrite(data,values) for name,data in contents.items()}
-    notice=safe_input(source,NOTICE).read_bytes()
-    with gzip.GzipFile(fileobj=__import__('io').BytesIO(notice)) as f:
-        if not f.read(1024): raise ValueError('Empty notice')
+    notice=None
+    try:
+        notice=safe_input(source,NOTICE).read_bytes()
+    except ValueError as error:
+        # A candidate without an upstream NOTICE is reported, never fabricated;
+        # this tool does not write or replace notices in any case.
+        if 'Missing regular input' not in str(error): raise
+    if notice is None:
+        pass
+    else:
+        with gzip.GzipFile(fileobj=__import__('io').BytesIO(notice)) as f:
+            if not f.read(1024): raise ValueError('Empty notice')
     animation=Path(animation)
     if animation.is_symlink() or not animation.is_file() or animation.stat().st_size>128*1024*1024: raise ValueError('Invalid animation')
     check_animation(animation)
@@ -115,8 +124,10 @@ def stage(source, output, profile_path, animation):
     for name,data in transformed.items():
         dest=output/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(data)
         files[name]={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data)}
-    report={'schema':1,'files':files,'values':values,'original_notice_sha256':hashlib.sha256(notice).hexdigest(),
-            'notice_preserved_in_source':True,'notice_completeness_verified':False,
+    report={'schema':1,'files':files,'values':values,
+            'original_notice_sha256':hashlib.sha256(notice).hexdigest() if notice else None,
+            'notice_present_in_source':notice is not None,
+            'notice_preserved_in_source':notice is not None,'notice_completeness_verified':False,
             'wallpaper_configured':False,'launcher_configured':False,'installed':False,'boot_verified':False,
             'warning':'Overlay only; candidate-specific installer must preserve SELinux labels, validate effective properties and retain complete upstream notices.'}
     (output/'branding-manifest.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')

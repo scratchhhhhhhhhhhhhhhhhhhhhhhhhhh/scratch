@@ -128,6 +128,48 @@ class StageTests(unittest.TestCase):
                 self.assertIn(b'ro.hardware.hwcomposer=drm',dump.read_bytes())
             finally: os.environ['PATH']=old
 
+    def test_symlinked_waydroid_init_rc_is_rewritten_at_its_target(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init/hw'): (tree/path).mkdir(parents=True)
+            (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest>'+''.join(
+                f'<hal><name>vendor.waydroid.{n}</name></hal>' for n in ('display','task','window','clipboard'))+'</manifest>\n')
+            (tree/'vendor/etc/init/hw/init.waydroid.rc').write_text(
+                'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
+                ' --desktop_file_hint=Waydroid.desktop\n    user host\n    group system graphics drmrpc\n'
+                '    capabilities SYS_NICE\n')
+            source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            subprocess.run([debugfs,'-w','-R','symlink /etc/init/init.waydroid.rc /vendor/etc/init/hw/init.waydroid.rc',
+                            str(source)],check=True,capture_output=True)
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc','/etc/vintf/manifest.xml',
+                          '/vendor/etc/init/hw/init.waydroid.rc','/etc/init/init.waydroid.rc'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                result=m.stage(source,binary,root/'derived.img',root/'manifest.json',m.sha(source),m.sha(binary))
+                self.assertEqual(m.kind(root/'derived.img','/etc/init/init.waydroid.rc'),
+                                 'symlink:/vendor/etc/init/hw/init.waydroid.rc')
+                self.assertIn('/vendor/etc/init/hw/init.waydroid.rc',[f['target'] for f in result['files']])
+                dump=root/'rc.out'
+                subprocess.run([debugfs,'-R',f'dump /vendor/etc/init/hw/init.waydroid.rc {dump}',
+                                str(root/'derived.img')],check=True,capture_output=True)
+                text=dump.read_text()
+                self.assertNotIn('--desktop_file_hint',text)
+                self.assertIn('user system',text)
+                self.assertIn('capabilities SYS_NICE',text)
+            finally: os.environ['PATH']=old
+
     def test_guest_path_probe_follows_one_in_image_symlink(self):
         debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
         mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)

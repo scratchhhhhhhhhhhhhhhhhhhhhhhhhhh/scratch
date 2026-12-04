@@ -58,6 +58,16 @@ class BrandingTest(unittest.TestCase):
             self.assertIn('system/build.prop',result['files'])
             self.assertFalse((root/'overlay'/'default.prop').exists())
 
+    def test_missing_upstream_notice_is_reported_not_invented(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source,animation=fixtures(root)
+            (source/'system/etc/NOTICE.html.gz').unlink()
+            result=m.stage(source,root/'overlay',PROFILE,animation)
+            self.assertFalse(result['notice_present_in_source'])
+            self.assertIsNone(result['original_notice_sha256'])
+            self.assertFalse((root/'overlay'/m.NOTICE).exists())
+            self.assertFalse(result['notice_completeness_verified'])
+
     def test_refuses_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);source,animation=fixtures(root)

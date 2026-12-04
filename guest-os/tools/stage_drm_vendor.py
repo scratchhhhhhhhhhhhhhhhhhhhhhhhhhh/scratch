@@ -149,7 +149,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
             return kind(output,path)!='absent'
         def get_label(path,name):
             dest=tmp/name
-            p=subprocess.run(['debugfs','-R',f'ea_get -f {dest} {path} security.selinux',str(output)],capture_output=True,text=True,timeout=45,check=True)
+            p=subprocess.run([DEBUGFS,'-R',f'ea_get -f {dest} {path} security.selinux',str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
             if not dest.is_file() or not dest.read_bytes(): raise ValueError('missing source SELinux label for '+path+': '+p.stderr)
             return dest
         def install(payload,target,mode,label):
@@ -171,7 +171,16 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
         label_rc=get_label('/etc/init/android.hardware.graphics.composer@2.1-service.rc','rc-label')
         label_script=get_label('/bin/sh','script-label')
         label_vintf=get_label('/etc/vintf/manifest.xml','vintf-label')
-        label_waydroid_rc=get_label('/etc/init/init.waydroid.rc','waydroid-rc-label')
+        # init.waydroid.rc is often a symlink into /vendor/etc/init/hw; the
+        # override has to be rewritten at its target or it silently survives.
+        waydroid_rc=resolve(output,'/etc/init/init.waydroid.rc',
+                            ('/etc/init/init.waydroid.rc','/vendor/etc/init/hw/init.waydroid.rc',
+                             '/system/etc/init/hw/init.waydroid.rc'))
+        waydroid_rc_path=waydroid_rc[0] if waydroid_rc else None
+        if waydroid_rc_path:
+            label_waydroid_rc=get_label(waydroid_rc_path,'waydroid-rc-label')
+            if waydroid_rc[1] and waydroid_rc[1]!=waydroid_rc_path:
+                skipped.append({'path':waydroid_rc[1],'reason':'symlink kept; rewritten at '+waydroid_rc_path})
         # The graphics properties belong in the image's own property file. When
         # /build.prop is an Android compatibility symlink (e.g. -> /system/build.prop)
         # it is followed, not replaced, so the image keeps its original layout.
@@ -179,7 +188,18 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
         if prop is None: raise ValueError('no property file at /build.prop, /system/build.prop or /vendor/build.prop')
         prop_path,prop_via=prop
         label_prop=get_label(prop_path,'prop-label')
-        for replaced in (prop_path,'/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
+        for replaced in (prop_path,'/etc/vintf/manifest.xml',waydroid_rc_path):
+            if replaced is None:
+                skipped.append({'path':'/etc/init/init.waydroid.rc','reason':'absent in this image'})
+                continue
+            found=kind(output,replaced)
+            if found=='absent':
+                if replaced=='/etc/vintf/manifest.xml':
+                    raise ValueError('vendor VINTF manifest is required to remove the Waydroid HAL declarations')
+                skipped.append({'path':replaced,'reason':'absent in this image'})
+                continue
+            if found!='regular':
+                raise ValueError('unexpected file type for '+replaced+': '+found)
             original=tmp/('original'+replaced.replace('/','_'));debug(f'dump {replaced} {original}')
             if not original.is_file() or not original.read_bytes():
                 raise ValueError('cannot read guest file for in-place update: '+replaced)
@@ -189,7 +209,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash):
             debug('rm '+replaced,True)
             install(updated,replaced,0o600 if replaced==prop_path else 0o644,
                     {prop_path:label_prop,'/etc/vintf/manifest.xml':label_vintf,
-                     '/etc/init/init.waydroid.rc':label_waydroid_rc}[replaced])
+                     waydroid_rc_path:label_waydroid_rc}[replaced])
         if prop_via and prop_via!=prop_path:
             skipped.append({'path':prop_via,'reason':'symlink kept; properties written to '+prop_path})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)

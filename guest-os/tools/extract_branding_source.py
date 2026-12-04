@@ -22,7 +22,8 @@ DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
 SYSTEM_FILES = {
     'system/build.prop': (('/system/build.prop', '/build.prop'), True),
     'system/default.prop': (('/system/default.prop', '/default.prop'), False),
-    'system/etc/NOTICE.html.gz': (('/system/etc/NOTICE.html.gz', '/etc/NOTICE.html.gz'), False),
+    'system/etc/NOTICE.html.gz': (('/system/etc/NOTICE.html.gz', '/etc/NOTICE.html.gz',
+                                   '/system/etc/NOTICE.xml.gz', '/etc/NOTICE.xml.gz'), False),
 }
 VENDOR_FILES = {
     'vendor/build.prop': (('/vendor/build.prop', '/build.prop'), True),
