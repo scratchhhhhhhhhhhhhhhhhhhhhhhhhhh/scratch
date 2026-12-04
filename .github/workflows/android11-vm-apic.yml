@@ -104,6 +104,30 @@ jobs:
                           print('::notice::APIC_'+name.split('.')[-1].upper()+'='+
                                 tail.replace('%','%25').replace('\n','%0A'),flush=True)
               raise
+      - name: Report why the observe run ended
+        if: always()
+        shell: bash
+        run: |
+          # The harness's exit status alone does not say where the guest stopped.
+          for name in waydroid-handoff.stderr waydroid-handoff.stdout; do
+            if [ -s "$name" ]; then
+              echo "::notice::APIC_${name##*.}=$(tail -c 1200 "$name" | tr '%\r\n' '~~|' | tr -s '|')"
+            fi
+          done
+          python3 - <<'PY'
+          import json, pathlib
+          path = pathlib.Path('waydroid-checkpoint.json')
+          if path.is_file():
+              data = json.loads(path.read_text())
+              handoff = data.get('samples', [{}, {}])[-1]
+              facts = {'live_window': handoff.get('live_window'),
+                       'checks': handoff.get('checks'),
+                       'framebuffer': handoff.get('framebuffer'),
+                       'host_timings': handoff.get('host_timings')}
+              text = json.dumps(facts)[:3000]
+              print('::notice::APIC_HANDOFF_FACTS=' +
+                    text.replace('%', '%25').replace('\n', '%0A'), flush=True)
+          PY
       - name: Report exactly which kernel image was booted
         if: always()
         shell: bash
