@@ -96,7 +96,7 @@ def inspect(source, output, allow_journal_replay=False):
         if not dest.is_file() or dest.stat().st_size > MAX_FILE:
             raise ValueError('debugfs did not produce expected bounded tombstone')
         text = dest.read_text(encoding='utf-8', errors='replace')
-        if index < 4:
+        if index < 2:
             headline = '\n'.join(text.splitlines()[:95])[-8000:]
             emit_notice(f'TOMBSTONE_DETAIL_{name}', headline)
     emit_notice('TOMBSTONE_FILES', f'{len(names)}; {replayed_note}')
@@ -105,15 +105,22 @@ def inspect(source, output, allow_journal_replay=False):
     if diag.is_file() and diag.stat().st_size > 0:
         if diag.stat().st_size > MAX_FILE:
             raise ValueError('oversized diagnostic log')
-        lines = diag.read_text(encoding='utf-8', errors='replace').splitlines()
+        raw_lines = diag.read_text(encoding='utf-8', errors='replace').splitlines()
+        seen = set()
+        lines = []
+        for line in raw_lines:
+            if line not in seen:
+                seen.add(line)
+                lines.append(line)
         for tag, pattern in {
             'properties': r'NEXUS_GRAPHICS_DIAG|NEXUS_PROPERTY|/dev/dri|card0|renderD128|/dev/input|event[0-9]|/dev/binder|/dev/ashmem',
-            'composer': r'(?i)hwcomposer|surfaceflinger|drm|gralloc|composer|EGL|swiftshader|minigbm|virtio_gpu|linker',
+            'composer': r'(?i)hwcomposer|surfaceflinger|drm|gralloc|composer|EGL|swiftshader|minigbm|virtio_gpu|linker|RenderEngine',
+            'all_errors': r'\s[EF]\s+[^:]+:',
             'input_and_boot': r'(?i)EventHub|InputReader|bootanim|SystemServer|ActivityManager|WindowManager|PackageManager|Launcher',
             'zygote_and_apex': r'(?i)zygote|icu|apex|tzdata|i18n|abort|fatal|avc:\s*denied',
         }.items():
             matches = [line for line in lines if re.search(pattern, line)]
-            emit_notice(f'GUEST_DIAG_{tag.upper()}', '\n'.join(matches[:45])[:8000])
+            emit_notice(f'GUEST_DIAG_{tag.upper()}', '\n'.join(matches[:110])[:8500])
     else:
         if diag.exists():
             diag.unlink()
