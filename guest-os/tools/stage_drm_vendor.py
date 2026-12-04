@@ -54,6 +54,13 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
     echo NEXUS_SAMPLE $i
     echo "NEXUS_SAMPLE $i" >/dev/kmsg
+    # The engine's boot trace keys "Home ready" off this exact token on the
+    # console, so readiness is signalled from the guest's own logcat rather than
+    # assumed from a timer or from the presence of a launcher process.
+    if timeout 10 logcat -d -s boot_progress_enable_screen 2>&1 | grep -q 'EnableScreen'; then
+        echo NEXUS_HOME_READY
+        echo NEXUS_HOME_READY >/dev/kmsg
+    fi
     # SystemServer's own timeline is the answer to "how far did the framework
     # get", and it is verbose, so it is captured whole rather than tailed.
     timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' 'ActivityTaskManager:*' \
