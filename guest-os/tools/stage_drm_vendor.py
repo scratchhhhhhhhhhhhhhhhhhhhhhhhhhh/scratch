@@ -14,7 +14,15 @@ import subprocess
 import tempfile
 
 PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
-              'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160'}
+              'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160',
+              # ART's optimizing compiler dereferences a bad address at
+              # 0xed8ffffc..0xee64bffc every time it runs here, in the 32-bit
+              # space, so every dexopt aborts and the framework restarts the
+              # compiler forever. `verify` still produces usable vdex, and it is
+              # the only filter this experiment can prove works.
+              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
+              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
+              'dalvik.vm.dex2oat-filter': 'verify'}
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
                   'ro.product.cpu.abilist64', 'ro.zygote'}
