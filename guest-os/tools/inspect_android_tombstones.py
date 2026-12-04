@@ -67,6 +67,21 @@ def inspect(source, output):
             print(f'::notice::COMPOSER_TOMBSTONE_{name}={escaped}', flush=True)
         if proc.stderr: print('debugfs:', proc.stderr[-2000:], flush=True)
     print(f'::notice::TOMBSTONE_FILES={len(names)}; fs was read without journal replay', flush=True)
+    diag = output/'graphics-diag.log'
+    command(image, f'dump /nexus-graphics-diag.log {diag}')
+    if diag.is_file():
+        if diag.stat().st_size > 4*1024**2: raise ValueError('oversized diagnostic log')
+        lines=diag.read_text(encoding='utf-8', errors='replace').splitlines()
+        for tag, pattern in {
+            'properties':r'NEXUS_PROPERTY|/dev/dri:|card0|renderD128|/dev/input|/dev/binder|/dev/ashmem',
+            'composer':r'(?i)hwcomposer|surfaceflinger|drmhwc|gralloc|composer|EGL|swiftshader',
+            'zygote':r'(?i)zygote|fatal exception|icu.*(?:error|fail)|abort message|fatal signal',
+        }.items():
+            matches=[line for line in lines if re.search(pattern,line)]
+            text='\n'.join(matches[:35])[:8000]
+            print(f'::notice::GUEST_DIAG_{tag.upper()}='+text.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
+    else:
+        print('::notice::GUEST_DIAG_UNAVAILABLE (not recorded or journal not replayed)',flush=True)
     image.unlink()
     return names
 
