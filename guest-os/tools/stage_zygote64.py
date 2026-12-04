@@ -11,6 +11,10 @@ runtime file, removes the `zygote_secondary` service and its socket, and
 installs the remainder as `init.zygote64.rc` with the same owner, mode and
 SELinux label the platform uses for init scripts. Every fact in the written file
 therefore comes from the image. It still proves nothing about runtime behaviour.
+
+The file may be written into `--publish-image`, a second image whose copy of
+the script is used only to hand the init script to the diagnostic collector
+(`grep ^service`); init itself still reads the script on `--source`.
 """
 import argparse
 import hashlib
@@ -67,80 +71,103 @@ def split_zygote64_rc(data):
     return body
 
 
-def stage(source, output, manifest, source_hash):
-    """Add the derived init.zygote64.rc to a copy of the system image."""
+def stage(source, output, manifest, source_hash, publish_image=None):
+    """Add the derived init.zygote64.rc to a copy of the system image.
+
+    `publish_image`, when given, is an already-built vendor image that receives
+    the same script. It exists only so the guest's diagnostic collector can read
+    the init script off the partition it has mounted; init still starts zygote
+    from the script on `source`.
+    """
     source, output, manifest = Path(source), Path(output), Path(manifest)
+    publish = Path(publish_image) if publish_image is not None else None
     if source.is_symlink() or not source.is_file():
         raise ValueError('source must be a regular image file, not a symlink')
-    if len({source.resolve(), output.resolve(), manifest.resolve()}) != 3:
+    distinct = {source.resolve(), output.resolve(), manifest.resolve()}
+    if publish is not None:
+        distinct.add(publish.resolve())
+    if len(distinct) != (4 if publish is not None else 3):
         raise ValueError('inputs and outputs must be distinct')
     if sha(source) != source_hash:
         raise ValueError('source fingerprint mismatch')
 
-    def run(command, write=False):
-        # A missing path is an expected negative for a probe and must not fail,
-        # so only write commands are treated as fallible here.
-        proc = subprocess.run([DEBUGFS, *(['-w'] if write else []), '-R', command, str(output)],
-                              capture_output=True, text=True, timeout=300,
-                              stdin=subprocess.DEVNULL)
-        if write and proc.returncode != 0:
-            raise ValueError(f'debugfs failed for {command!r}: ' + (proc.stdout + proc.stderr).strip())
-        return proc.stdout
+    def on(image):
+        """Return debug/kind helpers bound to one image."""
+        def run(command, write=False):
+            proc = subprocess.run([DEBUGFS, *(['-w'] if write else []), '-R', command,
+                                   str(image)], capture_output=True, text=True,
+                                  timeout=300, stdin=subprocess.DEVNULL)
+            if write and proc.returncode != 0:
+                raise ValueError(f'debugfs failed for {command!r}: ' +
+                                 (proc.stdout + proc.stderr).strip())
+            text = proc.stdout
+            if any(token in text.lower() for token in
+                   ('filesystem full', 'not enough space', 'allocation failed')):
+                raise ValueError(f'debugfs failed for {command!r}: ' + text.strip())
+            return text
 
-    def debug(command, write=False):
-        text = run(command, write)
-        if any(token in text.lower() for token in
-               ('filesystem full', 'not enough space', 'allocation failed')):
-            raise ValueError(f'debugfs failed for {command!r}: ' + text.strip())
-        return text
+        def kind(path):
+            text = run('stat ' + path)
+            if 'Inode:' not in text:
+                return 'absent'
+            match = re.search(r'Type:\s*(\w+)', text)
+            return match.group(1) if match else 'other'
 
-    def kind(path):
-        text = debug('stat ' + path)
-        if 'Inode:' not in text:
-            return 'absent'
-        match = re.search(r'Type:\s*(\w+)', text)
-        return match.group(1) if match else 'other'
+        return run, kind
 
     with source.open('rb') as src, output.open('xb') as dst:
         shutil.copyfileobj(src, dst, 1 << 20)
     with tempfile.TemporaryDirectory(prefix='nexus-zygote-') as directory:
         tmp = Path(directory)
+        run, kind = on(output)
         source_rc = next((path for path in SOURCES if kind(path) == 'regular'), None)
         if source_rc is None:
             raise ValueError('image has no init.zygote64_32.rc to derive from')
         target = TARGETS[source_rc]
         if kind(target) != 'absent':
             raise ValueError('init.zygote64.rc already exists; nothing to derive')
-        dump = tmp / 'source.rc'
-        debug(f'dump {source_rc} {dump}')
-        if not dump.is_file() or not dump.read_bytes().strip():
+        staged = tmp / 'source.rc'
+        run(f'dump {source_rc} {staged}')
+        if not staged.is_file() or not staged.read_bytes().strip():
             raise ValueError('cannot read ' + source_rc)
-        payload = split_zygote64_rc(dump.read_bytes())
-        # The label comes from the source script's own sibling, so the new file
-        # lands under the policy init already expects for this directory.
+        payload = split_zygote64_rc(staged.read_bytes())
+        # The label comes from the source script itself, so the new file lands
+        # under the policy init already expects for that directory.
         label = tmp / 'label'
-        debug(f'ea_get -f {label} {source_rc} security.selinux')
+        run(f'ea_get -f {label} {source_rc} security.selinux')
         if not label.is_file() or not label.read_bytes():
             raise ValueError('missing SELinux label on ' + source_rc)
         payload_file = tmp / 'zygote64.rc'
         payload_file.write_bytes(payload)
-        debug(f'write {payload_file} {target}', True)
-        debug(f'set_inode_field {target} mode 0100644', True)
-        debug(f'ea_set -f {label} {target} security.selinux', True)
-        check = tmp / 'check'
-        debug(f'dump {target} {check}')
-        if check.read_bytes() != payload:
-            raise ValueError('readback differs: ' + target)
-        got = tmp / 'got-label'
-        debug(f'ea_get -f {got} {target} security.selinux')
-        if got.read_bytes() != label.read_bytes():
-            raise ValueError('SELinux label readback differs: ' + target)
-        if not re.search(r'Mode:\s*0?644\b', debug('stat ' + target)):
-            raise ValueError('mode mismatch: ' + target)
+
+        def install(image, guest):
+            write, stat_kind = on(image)
+            if stat_kind(guest) != 'absent':
+                raise ValueError('refusing to overwrite: ' + guest)
+            write(f'write {payload_file} {guest}', True)
+            write(f'set_inode_field {guest} mode 0100644', True)
+            write(f'ea_set -f {label} {guest} security.selinux', True)
+            check = tmp / 'check'
+            write(f'dump {guest} {check}')
+            if check.read_bytes() != payload:
+                raise ValueError('readback differs: ' + guest)
+            got = tmp / 'got-label'
+            write(f'ea_get -f {got} {guest} security.selinux')
+            if got.read_bytes() != label.read_bytes():
+                raise ValueError('SELinux label readback differs: ' + guest)
+            if not re.search(r'Mode:\s*0?644\b', write('stat ' + guest)):
+                raise ValueError('mode mismatch: ' + guest)
+
+        install(output, target)
+        published = None
+        if publish is not None:
+            published = target
+            install(publish, target)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
               'source_rc': source_rc, 'created': target,
               'created_sha256': hashlib.sha256(payload).hexdigest(),
               'mode': '0o644',
+              'published_to': str(publish) if published else None,
               'scope': 'offline filesystem edit; runtime zygote/SystemServer behaviour '
                        'is not established by this file'}
     with manifest.open('x') as f:
@@ -153,9 +180,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ('source', 'output', 'manifest', 'source-sha256'):
         parser.add_argument('--' + flag, required=True)
+    parser.add_argument('--publish-image',
+                        help='second image that also receives the script for diagnostics')
     args = parser.parse_args()
     try:
-        result = stage(args.source, args.output, args.manifest, args.source_sha256)
+        result = stage(args.source, args.output, args.manifest, args.source_sha256,
+                       args.publish_image)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

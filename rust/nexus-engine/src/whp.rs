@@ -524,7 +524,15 @@ mod windows {
         let fixture=goal==RunGoal::TimerFixture;
         // Diagnostic wall budgets. Android/APK runs need room for CI scheduling variance;
         // they still terminate via this global deadline and the bridge's completion exit.
-        let limit=if goal==RunGoal::AndroidHome {460000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::AndroidObserve|RunGoal::NativeBridge) {180000} else {30000};
+        //
+        // The observe budget was 180 s, which is shorter than the phase it exists
+        // to observe: on this emulated CPU the guest reaches zygote at ~100 s,
+        // then dex2oat verifies the boot class path before system_server even
+        // prints its first line, so the run always ended exactly when the
+        // framework became observable. The budget covers the measured boot
+        // (framework start observed past 180 s) with headroom, and the guest
+        // still stops early on its own boot-completed record.
+        let limit=if goal==RunGoal::AndroidHome {460000} else if goal==RunGoal::NativeApk {420000} else if goal==RunGoal::AndroidObserve {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
         let elapsed_ms=||start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);let mut input_irq_high=false;
         timer_pump(partition,|| {

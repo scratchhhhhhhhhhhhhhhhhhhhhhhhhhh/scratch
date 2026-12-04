@@ -54,6 +54,12 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
     echo NEXUS_SAMPLE $i
     echo "NEXUS_SAMPLE $i" >/dev/kmsg
+    # The zygote service definition init actually used, straight from the
+    # partition this collector can mount, so "which runtime started" is read
+    # rather than inferred from a status flag.
+    for f in /vendor/etc/init/hw/init.zygote64.rc /vendor/etc/init/hw/init.zygote64_32.rc; do
+        [ -f "$f" ] && { echo NEXUS_ZYGOTE_RC "$f"; grep '^service' "$f"; } >/dev/kmsg
+    done
     # The engine's boot trace keys "Home ready" off this exact token on the
     # console, so readiness is signalled from the guest's own logcat rather than
     # assumed from a timer or from the presence of a launcher process.

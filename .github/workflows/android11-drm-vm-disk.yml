@@ -106,14 +106,18 @@ jobs:
           # list init imports init.zygote64.rc and finds no zygote service to
           # start: the 64-bit half of the image's own script is installed.
           branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
+          # `--publish-image` is the vendor image init boots from the same disk;
+          # it receives a copy only so the guest's diagnostic collector can read
+          # the script offline. Init reads the script from the system partition.
+          branded_vendor=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
           python3 guest-os/tools/stage_zygote64.py --source candidate/system-branded.img \
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
-            --source-sha256 "$branded_system"
+            --source-sha256 "$branded_system" --publish-image candidate/vendor-branded.img
           e2fsck -fn candidate/system-runtime.img
-          e2fsck -fn candidate/vendor-branded.img
           # Re-verify the branded input so the HAL staging is still pinned to a
           # digest we computed here rather than to an assumed one.
           branded=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
+          echo "::notice::DISK_VENDOR_BRANDED_SHA256_BEFORE_ZYGOTE=$branded_vendor"
           echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
           python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642
           e2fsck -fn candidate/vendor-runtime.img

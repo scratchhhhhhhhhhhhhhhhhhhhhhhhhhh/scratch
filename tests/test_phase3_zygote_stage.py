@@ -96,6 +96,46 @@ class StageTests(unittest.TestCase):
                 m.stage(root / 'derived.img', root / 'again.img', root / 'again.json',
                         m.sha(root / 'derived.img'))
 
+    def test_publishes_a_copy_into_a_second_image(self):
+        debugfs = shutil.which('debugfs') or ('/usr/sbin/debugfs'
+                                              if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4'
+                                             if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        if not debugfs or not mkfs:
+            self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = root / 'tree'
+            (tree / 'system/etc/init/hw').mkdir(parents=True)
+            (tree / 'system/etc/init/hw/init.zygote64_32.rc').write_bytes(DUAL)
+            source = root / 'source.img'
+            source.write_bytes(bytes(16 * 1024 * 1024))
+            subprocess.run([mkfs, '-q', '-F', '-d', str(tree), str(source)],
+                           check=True, capture_output=True)
+            subprocess.run([debugfs, '-w', '-R',
+                            'ea_set /system/etc/init/hw/init.zygote64_32.rc security.selinux '
+                            'u:object_r:system_file:s0', str(source)],
+                           check=True, capture_output=True)
+            publish = root / 'publish.img'
+            publish.write_bytes(source.read_bytes())
+            import os
+            old = os.environ.get('PATH', '')
+            os.environ['PATH'] = str(Path(debugfs).parent) + os.pathsep + old
+            try:
+                result = m.stage(source, root / 'derived.img', root / 'manifest.json',
+                                 m.sha(source), publish_image=publish)
+            finally:
+                os.environ['PATH'] = old
+            self.assertEqual(result['published_to'], str(publish))
+            dumped = root / 'published.rc'
+            subprocess.run([debugfs, '-R', f'dump {result["created"]} {dumped}', str(publish)],
+                           check=True, capture_output=True)
+            self.assertEqual(dumped.read_bytes(), m.split_zygote64_rc(DUAL))
+            # Publishing twice must not silently overwrite.
+            with self.assertRaises(ValueError):
+                m.stage(source, root / 'third.img', root / 'third.json', m.sha(source),
+                        publish_image=publish)
+
 
 if __name__ == '__main__':
     unittest.main()
