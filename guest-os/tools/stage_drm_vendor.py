@@ -34,55 +34,48 @@ SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/dri/card0 0660 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
 DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
 DIAG_SH = b'''#!/system/bin/sh
-# The full capture goes to /data, which the tombstone workflow exports and reads.
-# Only a few high-signal records are mirrored to the kernel console, because the
-# VM harness reads that channel and a notice-based report has a small budget.
+# The full capture goes to /data, which the tombstone workflow captures and reads.
+# Only a few high-signal records reach the kernel console: the VM harness reads
+# that channel and a notice-based report has a small budget.
 LOG=/data/nexus-graphics-diag.log
-kmsg() {
-    echo "$@" >>$LOG
-    echo "NEXUS_LOG $@" >/dev/kmsg
-}
-exec >/data/nexus-graphics-diag.log 2>&1
+exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
-# Sampling has to cover the whole live window, not the first two minutes:
-# the framework starts after the boot animation and dex2oat, so a sampler that
-# stops early cannot see system_server at all.
-for i in $(seq 1 36); do
+# The guest runs roughly half a guest second per wall second here, so a sampler
+# that waits on sleep between full logcat dumps starves the very boot it is
+# watching: dex2oat and system_server then never get to run. Each tick therefore
+# costs one short dump, and the expensive full dump happens rarely.
+i=0
+while [ $i -lt 60 ]; do
+    i=$((i+1))
     sleep 10
     for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl \
              ro.build.display.id ro.product.brand ro.custom.version ro.product.cpu.abilist; do
-        echo NEXUS_PROPERTY $p=$(getprop $p)
         echo "NEXUS_PROPERTY $p=$(getprop $p)" >/dev/kmsg
     done
     ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
-    echo NEXUS_SAMPLE $i
     echo "NEXUS_SAMPLE $i" >/dev/kmsg
-    # The zygote service definition init actually used, straight from the
-    # partition this collector can mount, so "which runtime started" is read
-    # rather than inferred from a status flag.
-    for f in /vendor/etc/init/hw/init.zygote64.rc /vendor/etc/init/hw/init.zygote64_32.rc; do
-        [ -f "$f" ] && { echo NEXUS_ZYGOTE_RC "$f"; grep '^service' "$f"; } >/dev/kmsg
-    done
     # The engine's boot trace keys "Home ready" off this exact token on the
-    # console, so readiness is signalled from the guest's own logcat rather than
+    # console, so readiness is signalled from the guest's own record rather than
     # assumed from a timer or from the presence of a launcher process.
     if timeout 10 logcat -d -s boot_progress_enable_screen 2>&1 | grep -q 'EnableScreen'; then
         echo NEXUS_HOME_READY
         echo NEXUS_HOME_READY >/dev/kmsg
     fi
-    # SystemServer's own timeline is the answer to "how far did the framework
-    # get", and it is verbose, so it is captured whole rather than tailed.
-    timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' 'ActivityTaskManager:*' \
-        'WindowManager:*' 'PackageManager:*' 'Launcher3:*' 'ActivityTaskManager:*' 2>&1 | tail -400
-    timeout 15 logcat -b crash -d -v brief 2>&1 | tail -40
-    timeout 15 logcat -d -v brief '*:F' '*:E' 'art:*' 'Zygote:*' 'zygote:*' \
-        'SystemServer:*' 'AndroidRuntime:*' 'SurfaceFlinger:*' 'Composer:*' \
-        'libEGL:*' 'gralloc:*' 'DEBUG:*' 2>&1 | tail -150
     # Mirror libc's fatal signal line and ART's own abort reason, deduplicated:
     # ART reports the actual invariant it tripped, libc only the signal.
-    timeout 10 logcat -d -v brief 2>&1 | grep -E 'Fatal signal|Abort message|ART *\(|Runtime aborting|CheckJNI' | sort -u | while IFS= read -r line; do
+    timeout 10 logcat -d -v brief 2>&1 | grep -E 'Fatal signal|Abort message|ART *\(|Runtime aborting' | sort -u > /data/nexus-fatal.new
+    sort -u /data/nexus-fatal.old > /data/nexus-fatal.sorted 2>/dev/null
+    comm -13 /data/nexus-fatal.sorted /data/nexus-fatal.new | while IFS= read -r line; do
         echo "NEXUS_FATAL $line" >/dev/kmsg
     done
+    mv /data/nexus-fatal.new /data/nexus-fatal.old
+    # Full context is written locally every other minute; only this file holds
+    # the framework's own timeline, so it is kept small on purpose.
+    if [ $((i % 6)) -eq 0 ]; then
+        timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' \
+            'ActivityTaskManager:*' 'WindowManager:*' 'PackageManager:*' 'Launcher3:*' \
+            'Zygote:*' 'SurfaceFlinger:*' 'Composer:*' '*:F' '*:E' 2>&1 | tail -400
+    fi
 done
 echo NEXUS_GRAPHICS_DIAG_END
 '''
