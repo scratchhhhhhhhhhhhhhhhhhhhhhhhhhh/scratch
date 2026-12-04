@@ -103,7 +103,8 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
     user.PostMessageW.restype = wintypes.BOOL
     user.IsWindow.argtypes = [wintypes.HWND]
     user.IsWindow.restype = wintypes.BOOL
-    facts = {'opened': False, 'keys_sent': 0, 'closed': False}
+    facts = {'opened': False, 'keys_sent': 0, 'closed': False,
+             'cpus': int(os.environ.get('NEXUS_CPUS', '4'))}
     # The engine opens the serial log with create_new, so this must never
     # pre-create it; only append when a previous stage already left one.
     serial = open(serial_path, 'ab', buffering=0) if Path(serial_path).exists() else None
@@ -229,8 +230,12 @@ def main():
     target=next(iter(expected))
     before=sha(base)
     if before!=target: raise ValueError('ZLAG checksum mismatch')
-    cmd=('console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 nokaslr '
-         'acpi=off pci=off maxcpus=2 nmi_watchdog=0 panic=-1 printk.devkmsg=on '
+    # The boot is CPU-bound: dexopt, the package scan and surfaceflinger all
+    # queue behind two emulated cores. Four are requested here, in the kernel
+    # command line and in the engine, from one knob so they cannot disagree.
+    cpus=int(os.environ.get('NEXUS_CPUS', '4'))
+    cmd=(f'console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 nokaslr '
+         f'acpi=off pci=off maxcpus={cpus} nmi_watchdog=0 panic=-1 printk.devkmsg=on '
          'virtio_mmio.device=4K@0xd0000000:5 '
          'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init')
     results=[]
@@ -240,7 +245,7 @@ def main():
         log=Path(prefix+'.log');out=Path(prefix+'.stdout');err=Path(prefix+'.stderr')
         command=[str(exe),'boot-kernel-disk-create' if stage=='mount' else 'probe-android-observe-create',
                  str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9' if stage=='handoff' else ''),
-                 str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe','--cpus=2','--ram-mib=2048']
+                 str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe',f'--cpus={cpus}','--ram-mib=2048']
         if stage=='handoff':
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
             # A live player already installs its own virtio-input device; the

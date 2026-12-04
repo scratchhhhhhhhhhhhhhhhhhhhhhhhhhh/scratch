@@ -26,6 +26,11 @@ on:
         type: boolean
         required: false
         default: false
+      cpus:
+        description: 'APIC vCPUs (1-8); the Android start is CPU-bound'
+        type: string
+        required: false
+        default: '4'
 permissions:
   contents: read
   actions: read
@@ -81,11 +86,11 @@ jobs:
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
-          # The engine's observe bound is 900 s; the player is held open long
-          # enough for dex2oat and system_server on this emulated CPU (the guest
-          # advances about half a guest second per wall second), and it stops as
-          # soon as the guest reports its own boot-completed record.
+          # The engine's observe bound is 1800 s. The player is held open long
+          # enough for the package scan and system_server on emulated cores, and
+          # the harness stops as soon as the guest reaches the launcher.
           NEXUS_LIVE_SETTLE: '1500'
+          NEXUS_CPUS: ${{ inputs.cpus || '4' }}
         shell: python
         run: |
           import runpy, traceback

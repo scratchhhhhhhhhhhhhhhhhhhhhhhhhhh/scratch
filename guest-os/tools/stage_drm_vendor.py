@@ -15,14 +15,31 @@ import tempfile
 
 PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160',
-              # ART's optimizing compiler dereferences a bad address at
-              # 0xed8ffffc..0xee64bffc every time it runs here, in the 32-bit
-              # space, so every dexopt aborts and the framework restarts the
-              # compiler forever. `verify` still produces usable vdex, and it is
-              # the only filter this experiment can prove works.
-              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
+              # 32-bit dex2oat faults at an address just below 4 GiB every time
+              # the optimizing compiler runs here, so a `speed-profile` boot
+              # spends its whole budget restarting dexopt. Every package-manager
+              # dexopt stage therefore only verifies bytecode and leaves code
+              # generation to the JIT, which is also the fastest path to a
+              # usable Home screen on two emulated vCPUs.
+              'dalvik.vm.dex2oat-filter': 'verify',
+              'dalvik.vm.image-dex2oat-filter': 'verify',
               'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
-              'dalvik.vm.dex2oat-filter': 'verify'}
+              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
+              'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
+              'pm.dexopt.cmdline': 'verify',
+              # The watchdog aborts a compilation that is merely slow, and the
+              # compiler is genuinely slow on emulated cores.
+              'dalvik.vm.dex2oat-flags': '--no-watch-dog',
+              'dalvik.vm.image-dex2oat-flags': '--no-watch-dog',
+              'dalvik.vm.dex2oat-threads': '4',
+              'dalvik.vm.boot-dex2oat-threads': '4',
+              # Heap sizes are per-process limits in the guest's own RAM, which
+              # has well over a gigabyte free; the ART defaults are tuned for
+              # much smaller devices than this one.
+              'dalvik.vm.heapgrowthlimit': '256m', 'dalvik.vm.heapsize': '512m',
+              'dalvik.vm.heapstartsize': '16m',
+              'dalvik.vm.heaptargetutilization': '0.75',
+              'dalvik.vm.heapminfree': '512k', 'dalvik.vm.heapmaxfree': '8m'}
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
                   'ro.product.cpu.abilist64', 'ro.zygote'}
@@ -101,13 +118,16 @@ while [ $i -lt 90 ]; do
             echo NEXUS_SYSSERVER began > /dev/kmsg
             grep -E '^(MemTotal|MemFree|MemAvailable|CmaFree)' /proc/meminfo \
                 | sed 's/^/NEXUS_MEMORY /' > /dev/kmsg
-            # logcat itself is drained by this service into $LOG, so the
-            # interesting part of the framework's story is already on disk.
-            # Reading that file once is far cheaper than another logcat.
-            total=$(grep -ciE 'system_server|SystemServer|dex2oat|FATAL' $LOG)
+            # logd's buffers are read to disk here, once, so the framework's own
+            # account of the boot exists somewhere readable; the diary's file
+            # only holds stdout and cannot see a message the process never
+            # printed. Reading it costs one drain at a moment that matters.
+            timeout 25 logcat -d -v brief > /data/nexus-sysserver.log 2>&1
+            total=$(wc -l < /data/nexus-sysserver.log)
             echo "NEXUS_SYSSERVER lines=$total" > /dev/kmsg
-            grep -iE 'system_server|SystemServer|dex2oat' $LOG | cut -c1-150 \
-                | head -30 | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
+            grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote' \
+                /data/nexus-sysserver.log | cut -c1-150 | head -30 \
+                | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
         fi
     fi
     if [ $booted -eq 0 ]; then
