@@ -44,7 +44,10 @@ kmsg() {
 }
 exec >/data/nexus-graphics-diag.log 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
-for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+# Sampling has to cover the whole live window, not the first two minutes:
+# the framework starts after the boot animation and dex2oat, so a sampler that
+# stops early cannot see system_server at all.
+for i in $(seq 1 36); do
     sleep 10
     for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl \
              ro.build.display.id ro.product.brand ro.custom.version ro.product.cpu.abilist; do
