@@ -841,10 +841,13 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         # defined twice (init warns "ignored duplicate definition"), so every
         # copy that exists is disabled.
         camera_scripts=[]
-        for candidate in ('/vendor/etc/init/android.hardware.camera.provider@2.4-service.rc',
-                          '/system/etc/init/android.hardware.camera.provider@2.4-service.rc',
+        # Paths here are image paths, and this image's root is the guest's
+        # /vendor (its manifest is /etc/vintf/manifest.xml, not
+        # /vendor/etc/vintf/...), so the rc is at /etc/init, without the prefix.
+        for candidate in ('/etc/init/android.hardware.camera.provider@2.4-service.rc',
+                          '/etc/init/hw/android.hardware.camera.provider@2.4-service.rc',
                           '/odm/etc/init/android.hardware.camera.provider@2.4-service.rc',
-                          '/vendor/etc/init/hw/android.hardware.camera.provider@2.4-service.rc'):
+                          '/vendor/etc/init/android.hardware.camera.provider@2.4-service.rc'):
             located=resolve(output,candidate,(candidate,))
             path=located[0] if located else None
             if path is None or path in camera_scripts or kind(output,path)!='regular':
