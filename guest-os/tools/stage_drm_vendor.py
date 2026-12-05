@@ -795,8 +795,12 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         # has its own file under /system/etc/init, so every init directory is
         # scanned and each script that still starts a waydroid service has that
         # service marked `disabled`. Definitions stay; only the start is stopped.
+        # The camera provider's rc lives in /vendor/etc/init, and this image
+        # also keeps scripts under /system/etc/init/hw and /odm, so every init
+        # directory is scanned rather than a fixed shortlist.
         scanned_scripts=[]
-        for directory in ('/system/etc/init','/vendor/etc/init','/vendor/etc/init/hw'):
+        for directory in ('/system/etc/init','/system/etc/init/hw','/vendor/etc/init',
+                          '/vendor/etc/init/hw','/odm/etc/init'):
             if kind(output,directory)!='directory':
                 continue
             scanned_scripts.extend(script for script,_ in list_scripts(directory))
@@ -804,7 +808,10 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 if script==waydroid_rc_path:
                     continue
                 found=entry
-                if found=='symlink':
+                # kind() returns 'symlink:<target>' for a link, so an equality
+                # test against 'symlink' never matched and every symlinked init
+                # script was silently skipped.
+                if found.startswith('symlink'):
                     resolved=resolve(output,script,(script,))
                     script=resolved[0] if resolved else script
                     if kind(output,script)!='regular':
