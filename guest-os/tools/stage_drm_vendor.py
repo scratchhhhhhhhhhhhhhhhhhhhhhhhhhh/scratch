@@ -106,6 +106,13 @@ while [ $i -lt 90 ]; do
         load=$(cut -d' ' -f1-2 /proc/loadavg 2>/dev/null)
         echo "NEXUS_TICK $i uptime=$up load=$load" > /dev/kmsg
     fi
+    # The crash buffer was drained on every tick, and measured guest time says
+    # each pass cost about 35 s under this load, so the watcher was starving the
+    # boot it watches. A crash is only interesting once, so the buffer is read
+    # every sixth tick (60 s) and skipped entirely in between.
+    if [ $((i % 6)) -ne 0 ]; then
+        continue
+    fi
     timeout 10 logcat -b crash -d -v brief 2>&1 > /data/nexus-crash.buf
     grep -E 'Fatal signal|Abort message|Runtime aborting' /data/nexus-crash.buf \
         | sort -u > /data/nexus-fatal.new
