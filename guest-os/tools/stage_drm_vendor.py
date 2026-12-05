@@ -97,7 +97,19 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # A measured boot put bootanimation first in CPU at 38.5% of a
               # core while system_server's main thread was trying to stay inside
               # its hardcoded 60 s watchdog. Skipping it hands that back.
-              'debug.sf.nobootanimation': '1'}
+              'debug.sf.nobootanimation': '1',
+              # The only sensor HAL in this vendor image exits immediately
+              # ("Service 'vendor.sensors-hal-1-0' (pid 147) exited with status
+              # 0"), so hwservicemanager retries ISensors/default forever (486
+              # times in one boot) and SensorService::publish() never returns.
+              # SystemServer.startOtherServices() blocks on exactly that future
+              # at ConcurrentUtils.waitForFutureNoInterrupt(mSensorServiceStart,
+              # START_SENSOR_SERVICE), so the hardcoded 60 s watchdog killed
+              # system_server every time, and zygote then exited with it.
+              # system_init.startsensorservice is the documented switch for a
+              # device without a sensors HAL, and framework code reads it before
+              # publishing the service.
+              'system_init.startsensorservice': '0'}
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
                   'ro.product.cpu.abilist64', 'ro.zygote'}
