@@ -21,8 +21,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # dexopt stage therefore only verifies bytecode and leaves code
               # generation to the JIT, which is also the fastest path to a
               # usable Home screen on two emulated vCPUs.
-              'dalvik.vm.dex2oat-filter': 'extract',
-              'dalvik.vm.image-dex2oat-filter': 'extract',
+              'dalvik.vm.dex2oat-filter': 'verify',
+              'dalvik.vm.image-dex2oat-filter': 'verify',
               # Zygote compiles services.jar before it forks system_server, and
               # reads this one property to choose the filter
               # (ZygoteInit.performSystemServerDexOpt). A measured boot went
@@ -31,14 +31,17 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # ahead-of-time compile on the path to system_server is the one
               # that has to be turned off: none of the pm.dexopt.* stages
               # touch it.
-              # `extract` copies the dex out and compiles nothing, which is
-              # cheaper still than `verify` and is what keeps a two-vCPU guest
-              # from spending its whole boot inside dex2oat.
-              'dalvik.vm.systemservercompilerfilter': 'extract',
-              'pm.dexopt.boot': 'extract', 'pm.dexopt.install': 'extract',
-              'pm.dexopt.bg-dexopt': 'extract', 'pm.dexopt.first-boot': 'extract',
-              'pm.dexopt.core-app': 'extract', 'pm.dexopt.inactive': 'extract',
-              'pm.dexopt.cmdline': 'extract',
+              # `extract` compiles nothing but leaves the classes unverified, so
+              # the runtime verifies them on first use; a boot with `extract`
+              # logged "Verification of void ... startOtherServices() took 3.8s
+              # (8.36 bytecodes/s)" for method after method and died before the
+              # package scan. `verify` generates no machine code either, but it
+              # pays that verification cost once, in dex2oat, instead.
+              'dalvik.vm.systemservercompilerfilter': 'verify',
+              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
+              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
+              'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
+              'pm.dexopt.cmdline': 'verify',
               # The watchdog aborts a compilation that is merely slow, and the
               # compiler is genuinely slow on emulated cores.
               # dex2oat's in-process watchdog aborts with SIGALRM when a
@@ -132,7 +135,9 @@ while [ $i -lt 90 ]; do
         # guest whose ksoftirqd saturates is livelocked rather than idle.
         up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
         load=$(cut -d' ' -f1-2 /proc/loadavg 2>/dev/null)
-        echo "NEXUS_TICK $i uptime=$up load=$load" > /dev/kmsg
+        # pidof says whether the framework is alive at this instant; two
+        # consecutive ticks with an empty value and the boot has already died.
+        echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$(pidof system_server 2>/dev/null)" > /dev/kmsg
     fi
     # The crash buffer was drained on every tick, and measured guest time says
     # each pass cost about 35 s under this load, so the watcher was starving the
@@ -189,7 +194,7 @@ while [ $i -lt 90 ]; do
             # account of the boot exists somewhere readable; the diary's file
             # only holds stdout and cannot see a message the process never
             # printed. Reading it costs one drain at a moment that matters.
-            timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log || true
+            timeout 45 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log || true
             total=$(wc -l < /data/nexus-sysserver.log)
             echo "NEXUS_SYSSERVER lines=$total" > /dev/kmsg
             grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote' \
@@ -204,7 +209,7 @@ while [ $i -lt 90 ]; do
     if [ ! -e /data/nexus-sysserver2.done ] && [ -e /data/nexus-sysserver.done ] \
             && [ "${upnow:-0}" -ge 300 ]; then
         touch /data/nexus-sysserver2.done
-        timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
+        timeout 45 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
         echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
         # The last records before the guest went quiet are the ones that matter,
         # and their epoch stamps say whether it went quiet at all.
@@ -219,7 +224,7 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
     # spending the vCPUs on. One drain per 300 s is affordable; a loop is not.
     if [ ! -e /data/nexus-sysserver3.done ] && [ "${upnow:-0}" -ge 900 ]; then
         touch /data/nexus-sysserver3.done
-        timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
+        timeout 45 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
 retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         awk '{print $5}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
