@@ -99,7 +99,12 @@ while [ $i -lt 90 ]; do
     # says how far into wall time the boot actually got. Every tick would be
     # costly; a shifted tick would be invisible.
     if [ $((i % 5)) -eq 0 ]; then
-        echo "NEXUS_TICK $i" > /dev/kmsg
+        # Uptime and load are the guest's own account of health: a guest whose
+        # uptime keeps rising is running even when it prints nothing, and a
+        # guest whose ksoftirqd saturates is livelocked rather than idle.
+        up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+        load=$(cut -d' ' -f1-2 /proc/loadavg 2>/dev/null)
+        echo "NEXUS_TICK $i uptime=$up load=$load" > /dev/kmsg
     fi
     timeout 10 logcat -b crash -d -v brief 2>&1 > /data/nexus-crash.buf
     grep -E 'Fatal signal|Abort message|Runtime aborting' /data/nexus-crash.buf \
