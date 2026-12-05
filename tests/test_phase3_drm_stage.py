@@ -240,7 +240,10 @@ class StageTests(unittest.TestCase):
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
             try:
                 result=m.stage(source,binary,root/'derived.img',root/'manifest.json',m.sha(source),m.sha(binary))
-                self.assertEqual(result['skipped'][0]['path'],'/build.prop')
+                # skipped now also lists absent optional paths (the camera
+                # provider rc among them), so the build.prop entry is found by
+                # path rather than by position.
+                self.assertIn('/build.prop',[s['path'] for s in result['skipped']])
                 targets=[f['target'] for f in result['files']]
                 self.assertIn('/system-build.prop',targets)
                 self.assertNotIn('/build.prop',targets)

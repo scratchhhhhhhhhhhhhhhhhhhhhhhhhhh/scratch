@@ -835,6 +835,33 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 debug('rm '+script,True)
                 install(rewritten,script,0o644,label_scan)
                 disabled_services.extend(names)
+        # The camera provider's script is named after the HAL, so it is found by
+        # path rather than by listing a directory: the guest parses it from
+        # /vendor/etc/init and the image also keeps an /odm copy, and it is
+        # defined twice (init warns "ignored duplicate definition"), so every
+        # copy that exists is disabled.
+        camera_scripts=[]
+        for candidate in ('/vendor/etc/init/android.hardware.camera.provider@2.4-service.rc',
+                          '/system/etc/init/android.hardware.camera.provider@2.4-service.rc',
+                          '/odm/etc/init/android.hardware.camera.provider@2.4-service.rc',
+                          '/vendor/etc/init/hw/android.hardware.camera.provider@2.4-service.rc'):
+            located=resolve(output,candidate,(candidate,))
+            path=located[0] if located else None
+            if path is None or path in camera_scripts or kind(output,path)!='regular':
+                continue
+            camera_scripts.append(path)
+            payload=tmp/('camera'+path.replace('/','_'));debug(f'dump {path} {payload}')
+            if not payload.is_file():
+                continue
+            rewritten,changed=disable_camera_provider(payload.read_bytes())
+            if not changed:
+                continue
+            label_camera=get_label(path,'camera-label-'+str(len(files)))
+            debug('rm '+path,True)
+            install(rewritten,path,0o644,label_camera)
+            disabled_services.extend(changed)
+        if not camera_scripts:
+            skipped.append({'path':'camera provider rc','reason':'no known path exists in this image'})
         if waydroid_rc_path is None:
             skipped.append({'path':'/etc/init/init.waydroid.rc','reason':'absent in this image'})
         elif waydroid_rc[1] and waydroid_rc[1]!=waydroid_rc_path:
