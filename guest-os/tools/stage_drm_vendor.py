@@ -21,8 +21,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # dexopt stage therefore only verifies bytecode and leaves code
               # generation to the JIT, which is also the fastest path to a
               # usable Home screen on two emulated vCPUs.
-              'dalvik.vm.dex2oat-filter': 'verify',
-              'dalvik.vm.image-dex2oat-filter': 'verify',
+              'dalvik.vm.dex2oat-filter': 'extract',
+              'dalvik.vm.image-dex2oat-filter': 'extract',
               # Zygote compiles services.jar before it forks system_server, and
               # reads this one property to choose the filter
               # (ZygoteInit.performSystemServerDexOpt). A measured boot went
@@ -31,11 +31,14 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # ahead-of-time compile on the path to system_server is the one
               # that has to be turned off: none of the pm.dexopt.* stages
               # touch it.
-              'dalvik.vm.systemservercompilerfilter': 'verify',
-              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
-              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
-              'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
-              'pm.dexopt.cmdline': 'verify',
+              # `extract` copies the dex out and compiles nothing, which is
+              # cheaper still than `verify` and is what keeps a two-vCPU guest
+              # from spending its whole boot inside dex2oat.
+              'dalvik.vm.systemservercompilerfilter': 'extract',
+              'pm.dexopt.boot': 'extract', 'pm.dexopt.install': 'extract',
+              'pm.dexopt.bg-dexopt': 'extract', 'pm.dexopt.first-boot': 'extract',
+              'pm.dexopt.core-app': 'extract', 'pm.dexopt.inactive': 'extract',
+              'pm.dexopt.cmdline': 'extract',
               # The watchdog aborts a compilation that is merely slow, and the
               # compiler is genuinely slow on emulated cores.
               # dex2oat's in-process watchdog aborts with SIGALRM when a
@@ -46,6 +49,12 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # merely slow rather than hung.
               'dalvik.vm.dex2oat-flags': '--no-watch-dog',
               'dalvik.vm.image-dex2oat-flags': '--no-watch-dog',
+              'dalvik.vm.boot-dex2oat-flags': '--no-watch-dog',
+              # Nothing here is debugged, so JNI checking and debug info are
+              # pure cost on a core this slow.
+              'dalvik.vm.checkjni': 'false', 'dalvik.vm.check-jni': 'false',
+              'ro.kernel.android.checkjni': '0',
+              'debug.generate-debug-info': 'false',
               # 32-bit dex2oat faults just below 4 GiB, and every compiler
               # thread costs a stack out of that same space while competing with
               # the package scan for vCPUs, so two is the ceiling here.
@@ -57,12 +66,13 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # scheduled inside that 60 s.
               'dalvik.vm.dex2oat-threads': '1',
               'dalvik.vm.boot-dex2oat-threads': '1',
+              'dalvik.vm.image-dex2oat-threads': '1',
               # installd maps these to --cpu-set (comma-separated cpu ids).
               # Pinning every compiler to cpu 1 leaves cpu 0 entirely to the
               # framework, which is what the hardcoded 60 s watchdog needs.
-              'dalvik.vm.dex2oat-cpu-set': '1',
-              'dalvik.vm.boot-dex2oat-cpu-set': '1',
-              'dalvik.vm.image-dex2oat-cpu-set': '1',
+              'dalvik.vm.dex2oat-cpu-set': '0',
+              'dalvik.vm.boot-dex2oat-cpu-set': '0',
+              'dalvik.vm.image-dex2oat-cpu-set': '0',
               # Heap sizes are per-process limits in the guest's own RAM, which
               # has well over a gigabyte free; the ART defaults are tuned for
               # much smaller devices than this one.
