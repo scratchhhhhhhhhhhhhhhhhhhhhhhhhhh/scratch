@@ -86,6 +86,12 @@ booted=0
 while [ $i -lt 90 ]; do
     i=$((i+1))
     sleep 10
+    # One cheap line per five ticks (50 s) proves the diary is still alive and
+    # says how far into wall time the boot actually got. Every tick would be
+    # costly; a shifted tick would be invisible.
+    if [ $((i % 5)) -eq 0 ]; then
+        echo "NEXUS_TICK $i" > /dev/kmsg
+    fi
     timeout 10 logcat -b crash -d -v brief 2>&1 > /data/nexus-crash.buf
     grep -E 'Fatal signal|Abort message|Runtime aborting' /data/nexus-crash.buf \
         | sort -u > /data/nexus-fatal.new
@@ -182,12 +188,6 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
             echo NEXUS_HOME_READY >/dev/kmsg
         fi
         continue
-    fi
-    # The tick is the position of this sample in the boot, which is the only
-    # way to tell a guest that is working from one that has gone quiet. Every
-    # fifth tick is mirrored so a diary that dies is visible as a last tick.
-    if [ $((i % 5)) -eq 0 ]; then
-        echo "NEXUS_TICK $i" > /dev/kmsg
     fi
     # Post-boot the diary can afford the expensive part: the framework's own
     # timeline is the answer to "how far did it get", so it is captured whole.
