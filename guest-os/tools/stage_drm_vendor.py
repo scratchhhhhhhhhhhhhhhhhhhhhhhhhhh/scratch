@@ -134,7 +134,7 @@ while [ $i -lt 90 ]; do
             # account of the boot exists somewhere readable; the diary's file
             # only holds stdout and cannot see a message the process never
             # printed. Reading it costs one drain at a moment that matters.
-            timeout 25 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log
+            timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log || true
             total=$(wc -l < /data/nexus-sysserver.log)
             echo "NEXUS_SYSSERVER lines=$total" > /dev/kmsg
             grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote' \
@@ -148,7 +148,7 @@ while [ $i -lt 90 ]; do
     if [ ! -e /data/nexus-sysserver2.done ] && [ -e /data/nexus-sysserver.done ] \
             && [ $i -ge 40 ]; then
         touch /data/nexus-sysserver2.done
-        timeout 25 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log
+        timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
         echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
         # The last records before the guest went quiet are the ones that matter,
         # and their epoch stamps say whether it went quiet at all.
@@ -163,7 +163,7 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
     # spending the vCPUs on. One drain per 300 s is affordable; a loop is not.
     if [ ! -e /data/nexus-sysserver3.done ] && [ $i -ge 70 ]; then
         touch /data/nexus-sysserver3.done
-        timeout 25 logcat -d -v brief 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log
+        timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
 retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         awk '{print $3}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
@@ -184,8 +184,11 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         continue
     fi
     # The tick is the position of this sample in the boot, which is the only
-    # way to tell a guest that is working from one that has gone quiet.
-    echo "NEXUS_TICK $i" > /dev/kmsg
+    # way to tell a guest that is working from one that has gone quiet. Every
+    # fifth tick is mirrored so a diary that dies is visible as a last tick.
+    if [ $((i % 5)) -eq 0 ]; then
+        echo "NEXUS_TICK $i" > /dev/kmsg
+    fi
     # Post-boot the diary can afford the expensive part: the framework's own
     # timeline is the answer to "how far did it get", so it is captured whole.
     for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl \
