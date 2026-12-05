@@ -38,6 +38,12 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'pm.dexopt.cmdline': 'verify',
               # The watchdog aborts a compilation that is merely slow, and the
               # compiler is genuinely slow on emulated cores.
+              # dex2oat's in-process watchdog aborts with SIGALRM when a
+              # compilation overruns. The guest here runs roughly ten times
+              # slower than the hardware those timeouts were chosen for, and
+              # "Untracked pid N received signal 14" appears immediately before
+              # every dex2oat abort, so the watchdog is firing on work that is
+              # merely slow rather than hung.
               'dalvik.vm.dex2oat-flags': '--no-watch-dog',
               'dalvik.vm.image-dex2oat-flags': '--no-watch-dog',
               # 32-bit dex2oat faults just below 4 GiB, and every compiler
@@ -194,8 +200,14 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
         timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
 retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
-        awk '{print $3}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
+        awk '{print $5}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
             | head -8 | sed 's/^/NEXUS_BUSY /' > /dev/kmsg
+        # Why system_server died, if it did: zygote kills itself with SIGKILL
+        # when its child dies, and init then restarts the whole framework, so
+        # this one line names the cause of an otherwise silent restart loop.
+        grep -hE 'Zygote failed to write|Exit zygote because|system_server_watchdog|FATAL EXCEPTION|Watchdog.*blocked|Process .* has died' \
+            /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log \
+            | cut -c1-165 | tail -8 | sed 's/^/NEXUS_DEATH /' > /dev/kmsg
         grep -E 'SystemServerTiming|PackageManager' /data/nexus-sysserver3.log \
             | cut -c1-140 | tail -14 | sed 's/^/NEXUS_SYSSERVER3 /' > /dev/kmsg
         # A `verify` filter never creates a compiler thread, so the crash means
