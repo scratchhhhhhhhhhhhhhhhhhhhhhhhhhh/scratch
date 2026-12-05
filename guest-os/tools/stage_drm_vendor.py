@@ -143,7 +143,20 @@ while [ $i -lt 90 ]; do
         load=$(cut -d' ' -f1-2 /proc/loadavg 2>/dev/null)
         # pidof says whether the framework is alive at this instant; two
         # consecutive ticks with an empty value and the boot has already died.
-        echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$(pidof system_server 2>/dev/null)" > /dev/kmsg
+        sp=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+        echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$sp" > /dev/kmsg
+        if [ -n "$sp" ] && [ "$sp" != "$pinned_sp" ]; then
+            pinned_sp=$sp
+            for serv in surfaceflinger drmserver cameraserver audioserver netd wificond media; do
+                p=$(pidof $serv 2>/dev/null | cut -d' ' -f1)
+                [ -n "$p" ] && taskset -a -p 0x1 "$p" > /dev/null 2>&1
+            done
+            if taskset -a -p 0x2 "$sp" > /dev/null 2>&1; then
+                echo "NEXUS_PIN system_server=$sp cpu=1 servants=cpu0" > /dev/kmsg
+            else
+                echo "NEXUS_PIN system_server=$sp failed" > /dev/kmsg
+            fi
+        fi
     fi
     # The crash buffer was drained on every tick, and measured guest time says
     # each pass cost about 35 s under this load, so the watcher was starving the
@@ -238,9 +251,9 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         # Why system_server died, if it did: zygote kills itself with SIGKILL
         # when its child dies, and init then restarts the whole framework, so
         # this one line names the cause of an otherwise silent restart loop.
-        grep -hE 'Zygote failed to write|Exit zygote because|system_server_watchdog|FATAL EXCEPTION|Blocked in|Watchdog|Process .* has died' \
+        grep -hE 'Zygote failed to write|Exit zygote because|WATCHDOG KILLING|Blocked in|Watchdog:     at|FATAL EXCEPTION|Process .* has died' \
             /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log \
-            | cut -c1-165 | tail -8 | sed 's/^/NEXUS_DEATH /' > /dev/kmsg
+            | cut -c1-165 | head -26 | sed 's/^/NEXUS_DEATH /' > /dev/kmsg
         grep -E 'SystemServerTiming|PackageManager' /data/nexus-sysserver3.log \
             | cut -c1-140 | tail -14 | sed 's/^/NEXUS_SYSSERVER3 /' > /dev/kmsg
         # A `verify` filter never creates a compiler thread, so the crash means
