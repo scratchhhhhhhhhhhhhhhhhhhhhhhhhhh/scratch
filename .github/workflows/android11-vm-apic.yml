@@ -27,10 +27,10 @@ on:
         required: false
         default: false
       cpus:
-        description: 'APIC vCPUs (1-8); the Android start is CPU-bound'
+        description: 'APIC vCPUs (1-8); 2 is the default because 4 measured slower'
         type: string
         required: false
-        default: '4'
+        default: '2'
 permissions:
   contents: read
   actions: read
@@ -90,7 +90,7 @@ jobs:
           # enough for the package scan and system_server on emulated cores, and
           # the harness stops as soon as the guest reaches the launcher.
           NEXUS_LIVE_SETTLE: '2400'
-          NEXUS_CPUS: ${{ inputs.cpus || '4' }}
+          NEXUS_CPUS: ${{ inputs.cpus || '2' }}
         shell: python
         run: |
           import runpy, traceback

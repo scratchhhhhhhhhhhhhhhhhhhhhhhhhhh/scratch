@@ -23,6 +23,15 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # usable Home screen on two emulated vCPUs.
               'dalvik.vm.dex2oat-filter': 'verify',
               'dalvik.vm.image-dex2oat-filter': 'verify',
+              # Zygote compiles services.jar before it forks system_server, and
+              # reads this one property to choose the filter
+              # (ZygoteInit.performSystemServerDexOpt). A measured boot went
+              # silent for 2360 s right here, in
+              # performSystemServerDexOpt -> IInstalld.dexopt, so the last
+              # ahead-of-time compile on the path to system_server is the one
+              # that has to be turned off: none of the pm.dexopt.* stages
+              # touch it.
+              'dalvik.vm.systemservercompilerfilter': 'verify',
               'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
               'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
               'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
