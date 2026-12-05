@@ -110,6 +110,16 @@ jobs:
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system"
           e2fsck -fn candidate/system-runtime.img
+          # Layers 2 and 3 of the debloat run on the system image too, so the
+          # removals it made are published separately from the long manifest.
+          python3 - <<'PY'
+          import json, pathlib
+          data = json.loads(pathlib.Path('evidence/zygote64.json').read_text())
+          for key in ('removed_feature_xmls', 'removed_apps'):
+              values = data.get(key, [])
+              print(f'::notice::DISK_SYSTEM_{key.upper()}_count={len(values)}', flush=True)
+              print(f'::notice::DISK_SYSTEM_{key.upper()}=' + json.dumps(values)[:4000], flush=True)
+          PY
           # Re-verify the branded input so the HAL staging is still pinned to a
           # digest we computed here rather than to an assumed one.
           branded=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
@@ -164,7 +174,7 @@ jobs:
           show('DISK_BRANDING_SOURCE', 'evidence/branding-source.json', 2000)
           show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
           show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
-          show('DISK_ZYGOTE64', 'evidence/zygote64.json', 1200)
+          show('DISK_ZYGOTE64', 'evidence/zygote64.json', 600)
           show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
           zlag = pathlib.Path('evidence/zlag-sha256.txt')
           if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)

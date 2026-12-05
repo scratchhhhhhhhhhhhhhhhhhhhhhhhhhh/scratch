@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -110,6 +111,53 @@ class StageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.stage(root / 'derived.img', root / 'again.img', root / 'again.json',
                         m.sha(root / 'derived.img'))
+
+    def test_system_image_loses_unservable_features_and_apps(self):
+        """The APKs are on system, so the debloat has to run there, not on vendor."""
+        debugfs = shutil.which('debugfs') or ('/usr/sbin/debugfs'
+                                              if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4'
+                                             if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        if not debugfs or not mkfs:
+            self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = root / 'tree'
+            for path in ('system/etc/init/hw', 'etc/permissions', 'system/priv-app',
+                         'app', 'system/app'):
+                (tree / path).mkdir(parents=True)
+            (tree / 'system/etc/init/hw/init.zygote64_32.rc').write_bytes(DUAL)
+            (tree / 'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
+            (tree / 'etc/permissions/android.hardware.telephony.gsm.xml').write_text('<permissions/>')
+            for app in ('Dialer', 'ContactsProvider'):
+                (tree / 'system/priv-app' / app).mkdir()
+                (tree / 'system/priv-app' / app / (app + '.apk')).write_text('x')
+            (tree / 'app/Camera2').mkdir()
+            (tree / 'app/Camera2/Camera2.apk').write_text('x')
+            (tree / 'system/app/WebView').mkdir()
+            (tree / 'system/app/WebView/WebView.apk').write_text('x')
+            image = root / 'system.img'
+            image.write_bytes(bytes(48 * 1024 * 1024))
+            subprocess.run([mkfs, '-q', '-F', '-d', str(tree), str(image)],
+                           check=True, capture_output=True)
+            subprocess.run([debugfs, '-w', '-R',
+                            'ea_set /system/etc/init/hw/init.zygote64_32.rc '
+                            'security.selinux u:object_r:system_file:s0', str(image)],
+                           check=True, capture_output=True)
+            old = os.environ.get('PATH', '')
+            os.environ['PATH'] = str(Path(debugfs).parent) + os.pathsep + old
+            try:
+                result = m.stage(image, root / 'out.img', root / 'manifest.json', m.sha(image))
+            finally:
+                os.environ['PATH'] = old
+            self.assertEqual(result['removed_feature_xmls'],
+                             ['/etc/permissions/android.hardware.telephony.gsm.xml'])
+            self.assertEqual(sorted(result['removed_apps']),
+                             ['/app/Camera2', '/system/priv-app/Dialer'])
+            for kept in ('/etc/permissions/android.hardware.wifi.xml',
+                         '/system/priv-app/ContactsProvider/ContactsProvider.apk',
+                         '/system/app/WebView/WebView.apk'):
+                self.assertNotIn(kept, result['removed_feature_xmls'] + result['removed_apps'])
 
 if __name__ == '__main__':
     unittest.main()

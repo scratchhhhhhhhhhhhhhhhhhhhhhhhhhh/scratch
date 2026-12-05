@@ -30,6 +30,11 @@ _spec = importlib.util.spec_from_file_location('stage_drm_vendor_shared', _SIBLI
 _shared = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_shared)
 disable_waydroid_services = _shared.disable_waydroid_services
+# Layers 2 and 3 of the debloat share one definition between the two images.
+_DEBLOAT = Path(__file__).resolve().parent / 'debloat.py'
+_dspec = importlib.util.spec_from_file_location('nexus_debloat_shared', _DEBLOAT)
+_debloat = importlib.util.module_from_spec(_dspec)
+_dspec.loader.exec_module(_debloat)
 
 # The source file init imports when ro.zygote is zygote64_32, in probe order.
 SOURCES = ('/system/etc/init/hw/init.zygote64_32.rc', '/etc/init/hw/init.zygote64_32.rc')
@@ -221,7 +226,25 @@ def stage(source, output, manifest, source_hash):
                     continue
                 rewrite(script, rewritten)
                 disabled.extend(names)
+
+        # Layers 2 and 3: the system image is where the feature XMLs and nearly
+        # all of the APKs live, so the debloat runs here as well as on vendor.
+        # A removal is only reported once the path is really gone.
+        def probe(command, write=False):
+            return run(command, write)
+        features, apps = _debloat.find_removals(output, probe)
+        removed_features, removed_apps = [], []
+        for path in features:
+            if _debloat.remove_tree(output, path, probe):
+                removed_features.append(path)
+        for path in apps:
+            if _debloat.remove_tree(output, path, probe):
+                removed_apps.append(path)
+        for path in removed_features + removed_apps:
+            if kind(path) != 'absent':
+                raise ValueError('removal did not take effect: ' + path)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
+              'removed_feature_xmls': removed_features, 'removed_apps': removed_apps,
               'source_rc': source_rc, 'created': target,
               'created_sha256': hashlib.sha256(payload).hexdigest(),
               'mode': '0o644', 'disabled_services': disabled,

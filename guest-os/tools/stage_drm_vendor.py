@@ -6,6 +6,7 @@ Inputs are never modified; failures leave an explicitly named partial output.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -451,16 +452,26 @@ TYPE = re.compile(r'Type:\s*(\w+)')
 LINK = re.compile(r'Fast link dest:\s*"([^"]+)"')
 
 
-def kind(image, guest):
+def _stat_text(image, guest):
+    """`debugfs stat` output for one path, or '' when the path is not there.
+
+    debugfs exits non-zero for a missing path *and* for some parseable answers,
+    so stdout decides: an `Inode:` line means the entry exists.
+    """
     proc = subprocess.run([DEBUGFS, '-R', 'stat ' + guest, str(image)], capture_output=True,
-                          text=True, timeout=300, stdin=subprocess.DEVNULL, check=True)
-    if 'Inode:' not in proc.stdout:
+                          text=True, timeout=300, stdin=subprocess.DEVNULL)
+    return proc.stdout if 'Inode:' in proc.stdout else ''
+
+
+def kind(image, guest):
+    text = _stat_text(image, guest)
+    if not text:
         return 'absent'
-    match = TYPE.search(proc.stdout)
+    match = TYPE.search(text)
     if not match:
         return 'other'
     if match.group(1) == 'symlink':
-        link = LINK.search(proc.stdout)
+        link = LINK.search(text)
         return 'symlink:' + (link.group(1) if link else '')
     return match.group(1)
 
@@ -484,6 +495,23 @@ def resolve(image, guest, mapping=None):
     return None
 
 
+# Layers 2 and 3 of the debloat live in debloat.py because the system image has
+# the same feature XMLs and most of the APKs, and one rule must govern both.
+_DEBLOAT = Path(__file__).resolve().parent / 'debloat.py'
+_spec = importlib.util.spec_from_file_location('nexus_debloat', _DEBLOAT)
+_debloat = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_debloat)
+parse_ls_p = _debloat.parse_ls_p
+list_dir = _debloat.list_dir
+find_removals = _debloat.find_removals
+remove_tree = _debloat.remove_tree
+unwanted_feature_file = _debloat.unwanted_feature_file
+unwanted_app_dir = _debloat.unwanted_app_dir
+# Re-exported so the staging tool's own surface still names the lists it applies.
+UNWANTED_APPS = _debloat.UNWANTED_APPS
+KEPT_APPS = _debloat.KEPT_APPS
+PERMISSION_DIRS = _debloat.PERMISSION_DIRS
+APP_DIRS = _debloat.APP_DIRS
 def sha(path):
     h=hashlib.sha256()
     with path.open('rb') as f:
@@ -706,214 +734,6 @@ def disable_camera_provider(data):
         return b'\n'.join([head] + body)
 
     return CAMERA_SERVICE.sub(mark, data), changed
-
-
-# ---------------------------------------------------------------------------
-# Debloat, layers 2 and 3.
-#
-# Layer 1 (the VINTF declarations) is above: a declared HAL with no
-# implementation is what makes a framework client wait. Layers 2 and 3 remove
-# what *advertises* and what *ships* the same features, so the framework stops
-# looking for them at all:
-#
-#   layer 2  feature XMLs from /etc/permissions advertise camera, telephony,
-#            sensors, bluetooth, nfc, gps, fingerprint, biometrics, consumerir
-#            and printing to PackageManager. `pm list features` returning
-#            `android.hardware.camera` on a machine with no camera is what makes
-#            Chrome and the Play stack probe a device that cannot answer.
-#   layer 3  the APKs that implement those features. Each one costs boot time
-#            (dex2oat, then a process) and none can work without its HAL.
-#            ContactsProvider is deliberately kept: Google account sync needs it,
-#            and it works with no radio.
-#
-# Neither layer is "safe" in the abstract: removing an APK that something else
-# links against breaks that consumer. The lists below are the ones this image
-# can lose, and the report names every file that was actually removed so a boot
-# that regresses can be traced to a specific removal.
-# ---------------------------------------------------------------------------
-
-# Directories that hold feature XMLs, in the order they are searched. The guest
-# also mounts system_ext and product, so both are covered.
-PERMISSION_DIRS = (
-    '/etc/permissions',
-    '/system/etc/permissions',
-    '/vendor/etc/permissions',
-    '/system_ext/etc/permissions',
-    '/product/etc/permissions',
-)
-
-# XML file stems whose features this container cannot provide, matched as
-# prefixes so `android.hardware.camera.xml` and
-# `android.hardware.camera.flash-autofocus.xml` are both caught while
-# `android.hardware.audio.xml` is not.
-UNWANTED_FEATURE_STEMS = (
-    'android.hardware.camera',
-    'android.hardware.telephony',
-    'android.hardware.sensor',
-    'android.hardware.bluetooth',
-    'android.hardware.nfc',
-    'android.hardware.location.gps',
-    'android.hardware.fingerprint',
-    'android.hardware.biometrics',
-    'android.hardware.consumerir',
-    'android.software.print',
-    'tablet_core_hardware_camera',
-)
-
-# APK directories on every partition.
-APP_DIRS = (
-    '/app',
-    '/priv-app',
-    '/system/app',
-    '/system/priv-app',
-    '/system_ext/app',
-    '/system_ext/priv-app',
-    '/product/app',
-    '/product/priv-app',
-)
-
-# APKs to remove, by stem (the `.apk` and any split suffix are matched). Grouped
-# by what they are so the intent survives a future edit.
-UNWANTED_APPS = (
-    # Telephony
-    'TeleService', 'Telecom', 'InCallUI', 'Dialer', 'Messaging', 'MmsService',
-    'Stk', 'CarrierDefaultApp', 'CarrierConfig', 'CellBroadcastReceiver',
-    'CallLogBackup', 'SimAppDialog', 'BlockedNumberProvider',
-    # Camera, gallery and media
-    'Camera2', 'Snap', 'Aperture', 'Gallery2', 'Music', 'Eleven', 'AudioFX',
-    'Recorder', 'FM2', 'PhotoTable', 'BasicDreams', 'LiveWallpapersPicker',
-    # Personal information and miscellaneous
-    'Calendar', 'Etar', 'Email', 'ExactCalculator', 'DeskClock', 'Contacts',
-    'Bluetooth', 'BluetoothMidiService', 'NfcNci', 'BuiltInPrintService',
-    'PrintSpooler', 'PrintRecommendationService', 'EmergencyInfo', 'Tag',
-)
-
-# Kept on purpose. `ContactsProvider` backs Google account sync and needs no
-# radio, so it stays even though the `Contacts` UI beside it goes.
-KEPT_APPS = ('ContactsProvider',)
-
-
-def unwanted_feature_file(name):
-    """True when a permission XML advertises a feature this image cannot serve.
-
-    Matched on the stem so a file that carries several features in its name
-    (`android.hardware.camera.flash`) is still caught, and compared lower-case
-    because the image is inconsistent about capitalisation.
-    """
-    stem = name.lower()
-    if not stem.endswith('.xml'):
-        return False
-    return any(stem.startswith(prefix) for prefix in UNWANTED_FEATURE_STEMS)
-
-
-def unwanted_app_dir(name):
-    """True when an entry under an app directory is one of the removed APKs.
-
-    Matched on the stem with any `-split` or `.apk` suffix ignored, and an exact
-    match so `Bluetooth` does not also take `BluetoothMidiService` (which is
-    listed in its own right) and `Contacts` does not take `ContactsProvider`.
-    """
-    stem = name
-    for suffix in ('.apk', '.odex', '.vdex', '.art'):
-        if stem.endswith(suffix):
-            stem = stem[: -len(suffix)]
-            break
-    stem = stem.split('-split')[0]
-    if stem in KEPT_APPS:
-        return False
-    return stem in UNWANTED_APPS
-
-
-def parse_ls_p(line):
-    """Split one `ls -p` record into `(mode_octal, name)`; None if it is not one.
-
-    The format is `/inode/mode/uid/gid/name/[/size/]`, so the fields are fixed:
-    index 1 is the mode and index 5 the name. Reading them *positionally* is the
-    whole point -- searching for "a field that looks like a mode" can match the
-    inode instead (a 4- or 5-digit inode is all octal digits), and that is what
-    made the earlier script scan silently return nothing on this image.
-    """
-    if not line.endswith('/'):
-        return None
-    fields = line.split('/')
-    # fields[0] is empty (the record starts with `/`), so the inode is at 1 and
-    # the name at 5.
-    if len(fields) < 7:
-        return None
-    mode, name = fields[2], fields[5]
-    if not name or set(mode) - set('01234567'):
-        return None
-    return mode, name
-
-
-def list_dir(image, directory, debug):
-    """Names of the entries directly inside a guest directory.
-
-    Empty for a directory that does not exist, because an image without
-    `/product` is normal.
-    """
-    if kind(image, directory) != 'directory':
-        return []
-    names = []
-    for line in debug('ls -p ' + directory).splitlines():
-        parsed = parse_ls_p(line)
-        if parsed is None:
-            continue
-        mode, name = parsed
-        # Only real entries: skip `.` and `..`, which debugfs always lists.
-        if name in ('.', '..'):
-            continue
-        names.append(name)
-    return names
-
-
-def remove_tree(image, path, debug, _depth=0):
-    """Remove a guest file or directory, deepest entry first.
-
-    debugfs has two verbs and neither does the whole job: `rm` refuses a
-    directory ("file is a directory") and `rmdir` refuses a non-empty one, so an
-    APK directory has to be emptied and then unlinked. Files inside an APK
-    directory are removed first, then any subdirectory, then the directory
-    itself.
-    """
-    if _depth > 8:
-        raise ValueError('directory nested too deeply to remove: ' + path)
-    found = kind(image, path)
-    if found == 'absent':
-        return False
-    if found.startswith('symlink'):
-        debug('rm ' + path, True)
-        return True
-    if found != 'directory':
-        debug('rm ' + path, True)
-        return True
-    for child in list_dir(image, path, debug):
-        remove_tree(image, path.rstrip('/') + '/' + child, debug, _depth + 1)
-    debug('rmdir ' + path, True)
-    return True
-
-
-def find_removals(image, debug, feature_dirs=PERMISSION_DIRS, app_dirs=APP_DIRS):
-    """Guest paths of every file layers 2 and 3 should remove, deduplicated.
-
-    Resolving happens here rather than at removal time so the report can be
-    produced, and reviewed, before anything is deleted.
-    """
-    features = []
-    for directory in feature_dirs:
-        for name in list_dir(image, directory, debug):
-            if unwanted_feature_file(name):
-                path = directory.rstrip('/') + '/' + name
-                if path not in features:
-                    features.append(path)
-    apps = []
-    for directory in app_dirs:
-        for name in list_dir(image, directory, debug):
-            if unwanted_app_dir(name):
-                path = directory.rstrip('/') + '/' + name
-                if path not in apps:
-                    apps.append(path)
-    return features, apps
 
 
 def check_hal(path):
