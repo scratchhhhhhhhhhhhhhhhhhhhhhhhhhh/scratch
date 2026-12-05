@@ -49,8 +49,20 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # 32-bit dex2oat faults just below 4 GiB, and every compiler
               # thread costs a stack out of that same space while competing with
               # the package scan for vCPUs, so two is the ceiling here.
-              'dalvik.vm.dex2oat-threads': '2',
-              'dalvik.vm.boot-dex2oat-threads': '2',
+              # The framework watchdog in this release hardcodes a 60 s
+              # timeout (Watchdog.DEFAULT_TIMEOUT, no property override), so a
+              # boot thread blocked behind compilers loses the whole framework.
+              # One compile thread per process, pinned off the framework's
+              # core, is the only way two vCPUs keep a framework thread
+              # scheduled inside that 60 s.
+              'dalvik.vm.dex2oat-threads': '1',
+              'dalvik.vm.boot-dex2oat-threads': '1',
+              # installd maps these to --cpu-set (comma-separated cpu ids).
+              # Pinning every compiler to cpu 1 leaves cpu 0 entirely to the
+              # framework, which is what the hardcoded 60 s watchdog needs.
+              'dalvik.vm.dex2oat-cpu-set': '1',
+              'dalvik.vm.boot-dex2oat-cpu-set': '1',
+              'dalvik.vm.image-dex2oat-cpu-set': '1',
               # Heap sizes are per-process limits in the guest's own RAM, which
               # has well over a gigabyte free; the ART defaults are tuned for
               # much smaller devices than this one.
@@ -214,6 +226,16 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         # some caller passes its own filter. installd logs the real command line.
         grep -oE -- '--compiler-filter=[a-z-]+' /data/nexus-sysserver3.log | sort -u \
             | sed 's/^/NEXUS_DEXOPT_FILTER /' > /dev/kmsg
+        # NEXUS_BUSY counts log tags, which says who is logging but not who is
+        # running. The watchdog kills system_server after 60 s of a blocked
+        # thread, so the question behind every restart is simply what is using
+        # both vCPUs. This is the guest's own answer, taken once at 900 s.
+        echo NEXUS_PS_BEGIN > /dev/kmsg
+        ps -A -o pid,ppid,stat,pcpu,args 2>/dev/null | sort -k4 -rn | head -12 \
+            | cut -c1-150 | sed 's/^/NEXUS_PS /' > /dev/kmsg
+        echo NEXUS_PS_END > /dev/kmsg
+        echo "NEXUS_PROCS total=$(ls /proc | grep -c '^[0-9]') \
+running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
     fi
     if [ $booted -eq 0 ]; then
         if [ "$(getprop sys.boot_completed)" = "1" ]; then
