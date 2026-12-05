@@ -428,6 +428,38 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             booted=1
             echo NEXUS_HOME_READY
             echo NEXUS_HOME_READY >/dev/kmsg
+            continue
+        fi
+        # Until now every diagnostic lived behind the in-loop `if`, so a boot
+        # whose framework came up and then died took all of it to the grave: the
+        # tick that would have reported the death needed a lagging counter, and
+        # /data was never read. The cheap death watch below runs on every tick.
+        sp_now=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+        if [ -n "$sp_now" ]; then
+            if [ -z "$ss_seen" ]; then
+                ss_seen=$sp_now
+                echo "NEXUS_SS_SEEN pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            fi
+        elif [ -n "$ss_seen" ]; then
+            # It was here and it is not now. Read the buffers once, so the reason
+            # is captured before the next restart overwrites it.
+            echo "NEXUS_SS_DIED pid=$ss_seen uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            timeout 20 logcat -b crash -d -v brief 2>/dev/null > /data/nexus-crash2.buf || true
+            grep -E 'Fatal signal|Abort message|backtrace:|#0[0-9]|pid: [0-9]+, tid: [0-9]+' \
+                /data/nexus-crash2.buf | cut -c1-190 | head -40 \
+                | sed 's/^/NEXUS_SS_CRASH /' > /dev/kmsg
+            timeout 25 logcat -d -v brief 2>/dev/null | grep -E 'FATAL|Fatal signal|WATCHDOG|Abort message|SystemServer|died|Exit zygote' \
+                | cut -c1-190 | tail -25 | sed 's/^/NEXUS_SS_LAST /' > /dev/kmsg
+            touch /data/nexus-ss-died.done
+            ss_seen=
+        fi
+        # What the framework is doing, sampled while it is alive: the tail of the
+        # main buffer names the last thing that happened, which is what a boot
+        # that dies without a crash report has to be diagnosed from.
+        if [ -n "$sp_now" ] && [ $((i % 3)) -eq 0 ]; then
+            echo "NEXUS_SS_ALIVE pid=$sp_now" > /dev/kmsg
+            timeout 25 logcat -d -v brief 2>/dev/null | grep -vE 'Could not find|Control message' \
+                | cut -c1-180 | tail -16 | sed 's/^/NEXUS_SS_TAIL /' > /dev/kmsg
         fi
         continue
     fi
