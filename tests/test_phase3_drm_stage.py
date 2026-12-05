@@ -143,6 +143,28 @@ class StageTests(unittest.TestCase):
         three=b'<manifest>'+b''.join(block(n) for n in (b'display',b'task',b'window'))+b'</manifest>'
         self.assertEqual(m.strip_waydroid_hals(three).count(b'<hal'),0)
         with self.assertRaises(ValueError): m.strip_waydroid_hals(b'<manifest><hal><name>android.hardware.audio</name></hal></manifest>')
+    def test_declared_sensors_hal_is_dropped_because_its_service_cannot_run(self):
+        # A declared-but-dead sensors HAL is worse than none: SensorDevice only
+        # waits for one that the manifest declares, so SensorService never
+        # connects and system_server's main thread blocks in nativeCreate until
+        # the framework watchdog kills it.
+        sensors=(b'<hal format="hidl"><name>android.hardware.sensors</name>'
+                  b'<transport>hwbinder</transport><version>1.0</version>'
+                  b'<interface><name>ISensors</name><instance>default</instance>'
+                  b'</interface></hal>')
+        keep=b'<hal format="hidl"><name>android.hardware.graphics.composer</name></hal>'
+        data=b'<manifest version="1.0">'+sensors+keep+b'</manifest>'
+        removed=[]
+        out=m.drop_unserviceable_hals(data,removed)
+        self.assertNotIn(b'android.hardware.sensors',out)
+        self.assertIn(b'android.hardware.graphics.composer',out)
+        self.assertEqual(removed,['<name>android.hardware.sensors</name>'])
+        # Idempotent, and silent when there is nothing to drop.
+        self.assertEqual(m.drop_unserviceable_hals(out),out)
+        self.assertEqual(m.drop_unserviceable_hals(keep),keep)
+        # A HAL that merely mentions sensors in another interface is untouched.
+        other=b'<hal><name>android.hardware.audio</name><interface><name>ISensors</name></interface></hal>'
+        self.assertEqual(m.drop_unserviceable_hals(other),other)
     def test_composer_service_drops_waydroid_desktop_hint_and_host_user(self):
         rc=(b'on post-fs-data\n    mkdir /data/x\n\n'
             b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'

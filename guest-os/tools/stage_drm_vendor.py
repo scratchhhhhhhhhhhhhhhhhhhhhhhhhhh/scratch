@@ -110,9 +110,10 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # at ConcurrentUtils.waitForFutureNoInterrupt(mSensorServiceStart,
               # START_SENSOR_SERVICE), so the hardcoded 60 s watchdog killed
               # system_server every time, and zygote then exited with it.
-              # system_init.startsensorservice is the documented switch for a
-              # device without a sensors HAL, and framework code reads it before
-              # publishing the service.
+              # The manifest entry is dropped in the same pass, because only an
+              # undeclared HAL stops SensorService waiting for it;
+              # system_init.startsensorservice additionally stops the service
+              # being published at all.
               'system_init.startsensorservice': '0'}
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
@@ -404,6 +405,36 @@ def strip_waydroid_hals(data, removed=None):
     return result
 
 
+UNSERVICEABLE_HAL = re.compile(rb'<hal\b[^>]*>.*?</hal>', re.S)
+UNSERVICEABLE_NAME = re.compile(rb'<name>\s*android\.hardware\.sensors\s*</name>')
+
+
+def drop_unserviceable_hals(data, removed=None):
+    """Remove HAL declarations whose only implementation cannot run here.
+
+    The sensors HAL in this vendor image starts and exits immediately, and
+    SensorDevice::connectHidlService() only *waits* for a sensors HAL when the
+    device manifest declares one. Declared-but-dead is therefore worse than
+    absent: SensorService never finishes connecting, so system_server's main
+    thread blocks in SystemSensorManager.nativeCreate until the hardcoded 60 s
+    watchdog kills it. Dropping the declaration is the documented outcome for a
+    device without sensors, and it is what lets the boot continue without one.
+
+    Returns the rewritten manifest, appending dropped names to ``removed``.
+    """
+    found = []
+    def drop(match):
+        block = match.group(0)
+        if not UNSERVICEABLE_NAME.search(block):
+            return block
+        found.append(UNSERVICEABLE_NAME.search(block).group(0).decode('utf-8', 'replace'))
+        return b''
+    result = UNSERVICEABLE_HAL.sub(drop, data)
+    if removed is not None:
+        removed.extend(found)
+    return result
+
+
 def rewrite_composer_service(data):
     """Normalise the Waydroid composer service block for an AOSP composer HAL."""
     if b'--desktop_file_hint' not in data: raise ValueError('init.waydroid.rc already normalised or unexpected')
@@ -585,6 +616,10 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             if replaced==prop_path: updated=properties(original.read_bytes())
             elif replaced=='/etc/vintf/manifest.xml':
                 updated=strip_waydroid_hals(original.read_bytes(),removed_hals)
+                # ...and the sensors declaration, whose HAL cannot run here.
+                # Keeping the declaration is what makes SensorService wait for
+                # it; removing it is how the framework boots without sensors.
+                updated=drop_unserviceable_hals(updated,removed_hals)
             else:
                 updated=rewrite_composer_service(original.read_bytes())
                 updated,disabled=disable_waydroid_services(updated)
