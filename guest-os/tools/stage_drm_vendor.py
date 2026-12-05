@@ -21,8 +21,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # dexopt stage therefore only verifies bytecode and leaves code
               # generation to the JIT, which is also the fastest path to a
               # usable Home screen on two emulated vCPUs.
-              'dalvik.vm.dex2oat-filter': 'extract',
-              'dalvik.vm.image-dex2oat-filter': 'extract',
+              'dalvik.vm.dex2oat-filter': 'verify',
+              'dalvik.vm.image-dex2oat-filter': 'verify',
               # JIT is what replaces ahead-of-time compilation once the filter
               # is `extract`. Profiles are off because nothing here runs long
               # enough to accumulate a useful one, and a profile would only add
@@ -37,15 +37,18 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # ahead-of-time compile on the path to system_server is the one
               # that has to be turned off: none of the pm.dexopt.* stages
               # touch it.
-              # `extract` only pulls the dex out of the APK and compiles nothing
-              # ahead of time; with JIT enabled below, code is produced on
-              # demand instead. This keeps every dex2oat invocation off the
-              # critical path to the launcher.
-              'dalvik.vm.systemservercompilerfilter': 'extract',
-              'pm.dexopt.boot': 'extract', 'pm.dexopt.install': 'extract',
-              'pm.dexopt.bg-dexopt': 'extract', 'pm.dexopt.first-boot': 'extract',
-              'pm.dexopt.core-app': 'extract', 'pm.dexopt.inactive': 'extract',
-              'pm.dexopt.cmdline': 'extract',
+              # `verify` compiles no machine code, so it costs dex2oat nothing
+              # on the critical path, but unlike `extract` it verifies the
+              # bytecode up front. With `extract` a measured boot spent the
+              # whole framework start verifying classes on first use --
+              # "Verification of void ... startOtherServices() took 3.8s (8.36
+              # bytecodes/s)", method after method -- and died before the
+              # package scan. JIT still produces code on demand.
+              'dalvik.vm.systemservercompilerfilter': 'verify',
+              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
+              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
+              'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
+              'pm.dexopt.cmdline': 'verify',
               # The watchdog aborts a compilation that is merely slow, and the
               # compiler is genuinely slow on emulated cores.
               # dex2oat's in-process watchdog aborts with SIGALRM when a
@@ -164,6 +167,17 @@ while [ $i -lt 90 ]; do
         echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$sp" > /dev/kmsg
         if [ -n "$sp" ] && [ "$sp" != "$pinned_sp" ]; then
             pinned_sp=$sp
+            # init puts each service in a cgroup, and a cgroup's cpuset overrides
+            # a per-task affinity: `taskset` on system_server is refused (it
+            # returned EPERM on the last three boots). Widening the framework's
+            # cgroup cpuset is the lever that works.
+            for cg in system foreground top-app; do
+                f=/dev/cpuset/$cg/cpus
+                if [ -w "$f" ]; then
+                    echo "NEXUS_PIN cpuset=$cg cpus=$(cat $f)" > /dev/kmsg
+                    echo 0-1 > "$f" 2>/dev/null
+                fi
+            done
             for serv in surfaceflinger drmserver cameraserver audioserver netd wificond media; do
                 p=$(pidof $serv 2>/dev/null | cut -d' ' -f1)
                 [ -n "$p" ] && taskset -a -p 0x1 "$p" > /dev/null 2>&1
@@ -171,7 +185,7 @@ while [ $i -lt 90 ]; do
             if taskset -a -p 0x2 "$sp" > /dev/null 2>&1; then
                 echo "NEXUS_PIN system_server=$sp cpu=1 servants=cpu0" > /dev/kmsg
             else
-                echo "NEXUS_PIN system_server=$sp failed" > /dev/kmsg
+                echo "NEXUS_PIN system_server=$sp taskset-refused cpuset-widened" > /dev/kmsg
             fi
         fi
     fi

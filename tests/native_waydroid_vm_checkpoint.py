@@ -245,8 +245,21 @@ def main():
     # queue behind two emulated cores. Four are requested here, in the kernel
     # command line and in the engine, from one knob so they cannot disagree.
     cpus=int(os.environ.get('NEXUS_CPUS', '2'))
+    # Emulated SMP livelocks the scheduler under RCU load: three separate runs
+    # logged `rcu_sched detected expedited stalls ... Sending NMI from CPU 1 to
+    # CPUs 0` with the faulting frame inside load_balance(), and those runs died
+    # hundreds of seconds before reaching the framework. Expedited grace periods
+    # are the trigger -- they interrupt a vCPU that is already spinning in
+    # load_balance() -- so normal grace periods are requested instead, and the
+    # dynticks-idle state that leaves a vCPU's clock off is disabled. The two
+    # stall knobs then stop a detection from being reported and set its window
+    # well outside a healthy boot. Verified present in this 6.6 kernel:
+    # rcu_expedited, rcu_cpu_stall_suppress and rcu_cpu_stall_timeout are
+    # module_params in kernel/rcu/update.c and nohz is an early_param.
     cmd=(f'console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 nokaslr '
          f'acpi=off pci=off maxcpus={cpus} nmi_watchdog=0 panic=-1 printk.devkmsg=on '
+         'rcu_expedited=0 rcupdate.rcu_cpu_stall_suppress=1 '
+         'rcupdate.rcu_cpu_stall_timeout=120 nohz=off '
          'virtio_mmio.device=4K@0xd0000000:5 '
          'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init')
     results=[]
