@@ -114,19 +114,19 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.surface_flinger.has_wide_color_display': 'false',
               'ro.surface_flinger.use_color_management': 'false',
               'ro.surface_flinger.protected_contents': 'false',
-              # The only sensor HAL in this vendor image exits immediately
-              # ("Service 'vendor.sensors-hal-1-0' (pid 147) exited with status
-              # 0"), so hwservicemanager retries ISensors/default forever (486
-              # times in one boot) and SensorService::publish() never returns.
-              # SystemServer.startOtherServices() blocks on exactly that future
-              # at ConcurrentUtils.waitForFutureNoInterrupt(mSensorServiceStart,
-              # START_SENSOR_SERVICE), so the hardcoded 60 s watchdog killed
-              # system_server every time, and zygote then exited with it.
-              # The manifest entry is dropped in the same pass, because only an
-              # undeclared HAL stops SensorService waiting for it;
-              # system_init.startsensorservice additionally stops the service
-              # being published at all.
-              'system_init.startsensorservice': '0'}
+              # The only sensor HAL in this vendor image exits immediately, so
+              # its VINTF declaration is dropped (see drop_unserviceable_hals).
+              # SensorService itself must still publish "sensorservice": with it
+              # unpublished, SensorManager::assertStateLocked() -- reached from
+              # DisplayRotation -> WindowOrientationListener ->
+              # SystemSensorManager.nativeCreate -- loops on getService() for 60
+              # tries of one second each and then LOG_ALWAYS_FATAL. That 60 s
+              # block is exactly what the framework watchdog reported.
+              # SensorService::publish() is just `new SensorService()`, so it
+              # does not need a HAL: with the declaration gone it lists zero
+              # sensors and registers in milliseconds. AOSP's default is already
+              # 1; it is set explicitly so the intent is visible in the manifest.
+              'system_init.startsensorservice': '1'}
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
                   'ro.product.cpu.abilist64', 'ro.zygote'}
