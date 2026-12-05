@@ -172,8 +172,9 @@ while [ $i -lt 90 ]; do
     # system_server starts after the first drain, so a second one, well after
     # zygote, is what carries its own account of the boot. Two drains per boot
     # are affordable; the loop is not.
+    upnow=$(cut -d' ' -f1 /proc/uptime 2>/dev/null | cut -d. -f1)
     if [ ! -e /data/nexus-sysserver2.done ] && [ -e /data/nexus-sysserver.done ] \
-            && [ $i -ge 40 ]; then
+            && [ "${upnow:-0}" -ge 300 ]; then
         touch /data/nexus-sysserver2.done
         timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
         echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
@@ -188,7 +189,7 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
     # A third drain late in the boot, counted rather than read: by then the
     # package scan is the whole boot, and the tag histogram says what it is
     # spending the vCPUs on. One drain per 300 s is affordable; a loop is not.
-    if [ ! -e /data/nexus-sysserver3.done ] && [ $i -ge 70 ]; then
+    if [ ! -e /data/nexus-sysserver3.done ] && [ "${upnow:-0}" -ge 900 ]; then
         touch /data/nexus-sysserver3.done
         timeout 15 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
