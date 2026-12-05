@@ -258,7 +258,11 @@ def main():
     # module_params in kernel/rcu/update.c and nohz is an early_param.
     cmd=(f'console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 nokaslr '
          f'acpi=off pci=off maxcpus={cpus} nmi_watchdog=0 panic=-1 printk.devkmsg=on '
-         'rcu_expedited=0 rcupdate.rcu_cpu_stall_suppress=1 '
+         # kernel/rcu/update.c sets MODULE_PARAM_PREFIX "rcupdate.", so the
+         # variable `rcu_expedited` is only settable at boot as
+         # rcupdate.rcu_expedited. Passing it bare left it in the kernel's
+         # "Unknown kernel command line parameters" list, i.e. it did nothing.
+         'rcupdate.rcu_expedited=0 rcupdate.rcu_cpu_stall_suppress=1 '
          'rcupdate.rcu_cpu_stall_timeout=120 nohz=off '
          'virtio_mmio.device=4K@0xd0000000:5 '
          'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init')
