@@ -116,6 +116,20 @@ jobs:
             }
             exit $code
           }
+      - name: Keymapper .cfg tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $output = & cargo test --manifest-path rust/nexus-keymapper/Cargo.toml 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $output | Where-Object { "$_" -match 'error|fail|panic|thread' } | Select-Object -First 20 | ForEach-Object {
+              $text = "$_".Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+              Write-Output "::error::$text"
+            }
+            exit $code
+          }
       - name: Rust launch policy microbenchmark (not game FPS)
         run: cargo run --locked --release --manifest-path rust/nexus-core/Cargo.toml --bin runtime-bench
       - uses: jurplel/install-qt-action@v4

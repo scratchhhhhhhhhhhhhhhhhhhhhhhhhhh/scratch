@@ -341,6 +341,16 @@ class StageTests(unittest.TestCase):
                 targets=[f['target'] for f in result['files']]
                 self.assertIn('/etc/vintf/manifest.xml',targets)
                 self.assertIn('/lib64/hw/hwcomposer.drm.so',targets)
+                # The init-directory scan used to read the inode where it meant
+                # to read the mode and so reported nothing; every script it saw
+                # is now named in the manifest.
+                self.assertIn('/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                              result['scanned_init_scripts'])
+                # Layers 2 and 3 report what they removed even when an image has
+                # nothing to remove, so a boot diff can tell "kept" from "never
+                # found".
+                self.assertIsInstance(result['removed_feature_xmls'],list)
+                self.assertIsInstance(result['removed_apps'],list)
             finally: os.environ['PATH']=old
 
     def test_guest_path_probe_follows_one_in_image_symlink(self):
@@ -361,6 +371,137 @@ class StageTests(unittest.TestCase):
                 self.assertEqual(m.resolve(image,'/etc/prop.default'),('/etc/prop.default',None))
                 self.assertIsNone(m.resolve(image,'/missing'))
             finally: os.environ['PATH']=old
+
+    def test_feature_xmls_that_cannot_be_served_are_removed(self):
+        cases=(
+            ('android.hardware.audio.xml',False),
+            ('android.hardware.wifi.xml',False),
+            ('android.hardware.camera.xml',True),
+            ('android.hardware.camera.flash-autofocus.xml',True),
+            ('android.hardware.telephony.gsm.xml',True),
+            ('android.hardware.sensor.compass.xml',True),
+            ('android.hardware.bluetooth_le.xml',True),
+            ('android.hardware.nfc.xml',True),
+            ('android.hardware.location.gps.xml',True),
+            ('android.hardware.fingerprint.xml',True),
+            ('android.hardware.biometrics.face.xml',True),
+            ('android.hardware.consumerir.xml',True),
+            ('android.software.print.xml',True),
+            ('tablet_core_hardware_camera.xml',True),
+            # Not a feature file: directory entries and non-XML payloads.
+            ('android.hardware.camera',False),
+            ('README.txt',False))
+        for name,expected in cases:
+            self.assertEqual(m.unwanted_feature_file(name),expected,name)
+
+    def test_the_apk_list_keeps_contacts_provider(self):
+        for name in ('TeleService','Dialer','Camera2','Gallery2','Music','Calendar',
+                     'Email','DeskClock','Contacts','Bluetooth','NfcNci','PrintSpooler'):
+            self.assertTrue(m.unwanted_app_dir(name+'.apk'),name)
+            self.assertTrue(m.unwanted_app_dir(name),name+' directory form')
+        # ContactsProvider backs Google account sync and must survive.
+        self.assertFalse(m.unwanted_app_dir('ContactsProvider.apk'))
+        self.assertFalse(m.unwanted_app_dir('ContactsProvider'))
+        # An app whose name merely starts with a removed one is not matched:
+        # removal is by exact stem, not by prefix.
+        for name in ('BluetoothMidiService.apk','WebView.apk','Launcher3.apk',
+                     'Settings.apk','PermissionController.apk'):
+            self.assertEqual(m.unwanted_app_dir(name), name=='BluetoothMidiService.apk')
+        # Split APKs are matched by their base name.
+        self.assertTrue(m.unwanted_app_dir('Camera2-split_config.en.apk'))
+
+    def test_removal_lists_cover_every_named_app(self):
+        named=('TeleService Telecom InCallUI Dialer Messaging MmsService Stk '
+               'CarrierDefaultApp CarrierConfig CellBroadcastReceiver CallLogBackup '
+               'SimAppDialog BlockedNumberProvider Camera2 Snap Aperture Gallery2 '
+               'Music Eleven AudioFX Recorder FM2 PhotoTable BasicDreams '
+               'LiveWallpapersPicker Calendar Etar Email ExactCalculator DeskClock '
+               'Contacts Bluetooth BluetoothMidiService NfcNci BuiltInPrintService '
+               'PrintSpooler PrintRecommendationService EmergencyInfo Tag').split()
+        self.assertEqual(len(named),39)
+        missing=[n for n in named if n not in m.UNWANTED_APPS]
+        self.assertEqual(missing,[])
+        self.assertNotIn('ContactsProvider',m.UNWANTED_APPS)
+
+    def test_feature_and_app_discovery_reads_a_guest_image(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        if not debugfs or not mkfs: self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('etc/permissions','app','priv-app','system/priv-app'): (tree/path).mkdir(parents=True)
+            # Advertised-and-unservable, and advertised-and-served.
+            (tree/'etc/permissions/android.hardware.camera.xml').write_text('<permissions/>')
+            (tree/'etc/permissions/android.hardware.sensor.xml').write_text('<permissions/>')
+            (tree/'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
+            # An APK that goes and two that stay.
+            (tree/'app/Camera2').mkdir();(tree/'app/Camera2/Camera2.apk').write_text('x')
+            (tree/'app/WebView').mkdir();(tree/'app/WebView/WebView.apk').write_text('x')
+            (tree/'system/priv-app/ContactsProvider').mkdir()
+            (tree/'system/priv-app/ContactsProvider/ContactsProvider.apk').write_text('x')
+            image=root/'v.img';image.write_bytes(bytes(32*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(image)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                def debug(cmd,write=False):
+                    p=subprocess.run([debugfs,*(['-w'] if write else []),'-R',cmd,str(image)],
+                                     capture_output=True,text=True,check=True,stdin=subprocess.DEVNULL)
+                    return p.stdout
+                features,apps=m.find_removals(image,debug)
+                self.assertEqual(sorted(features),['/etc/permissions/android.hardware.camera.xml',
+                                                   '/etc/permissions/android.hardware.sensor.xml'])
+                self.assertEqual(apps,['/app/Camera2'])
+                # The wifi file and the two kept APKs are still there.
+                self.assertEqual(m.kind(image,'/etc/permissions/android.hardware.wifi.xml'),'regular')
+                self.assertEqual(m.kind(image,'/app/WebView'),'directory')
+                self.assertEqual(m.kind(image,'/system/priv-app/ContactsProvider'),'directory')
+            finally: os.environ['PATH']=old
+
+    def test_stage_removes_unservable_features_and_apps_and_reports_them(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','etc/permissions','app/Camera2',
+                         'system/priv-app/ContactsProvider'):
+                (tree/path).mkdir(parents=True)
+            (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>vendor.waydroid.display</name></hal></manifest>\n')
+            # One file each layer should keep and one each it should remove.
+            (tree/'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
+            (tree/'etc/permissions/android.hardware.camera.xml').write_text('<permissions/>')
+            (tree/'app/Camera2/Camera2.apk').write_text('x')
+            (tree/'system/priv-app/ContactsProvider/ContactsProvider.apk').write_text('x')
+            source=root/'source.img';source.write_bytes(bytes(32*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/vintf/manifest.xml','/etc/permissions/android.hardware.camera.xml',
+                          '/etc/permissions/android.hardware.wifi.xml'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            composer=root/'hwcomposer.drm.so'; composer.write_bytes(binary.read_bytes())
+            old_path=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old_path
+            try:
+                result=m.stage(source,composer,root/'derived.img',root/'manifest.json',
+                               m.sha(source),m.sha(composer))
+                out=root/'derived.img'
+                self.assertEqual(result['removed_feature_xmls'],
+                                 ['/etc/permissions/android.hardware.camera.xml'])
+                self.assertEqual(result['removed_apps'],['/app/Camera2'])
+                self.assertEqual(m.kind(out,'/etc/permissions/android.hardware.camera.xml'),'absent')
+                self.assertEqual(m.kind(out,'/app/Camera2'),'absent')
+                # What must survive did.
+                self.assertEqual(m.kind(out,'/etc/permissions/android.hardware.wifi.xml'),'regular')
+                self.assertEqual(m.kind(out,'/system/priv-app/ContactsProvider'),'directory')
+                self.assertEqual(m.kind(out,'/system/priv-app/ContactsProvider/ContactsProvider.apk'),'regular')
+            finally: os.environ['PATH']=old_path
 
     def test_requested_device_rules(self):
         self.assertIn(b'/dev/dri/card0 0660 system graphics',m.UEVENTD)

@@ -403,6 +403,25 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         echo "NEXUS_PROCS total=$(ls /proc | grep -c '^[0-9]') \
 running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
     fi
+    # A native crash in system_server prints its backtrace to the crash buffer
+    # and never to /data (tombstones are not written on this image), so the
+    # frames have to be read while the tracer's record is still in memory. The
+    # last boot died in `NDK MediaCodec_` at fault addr 0x0 during framework
+    # start-up, so this mirrors the newest native crash once, and only once so
+    # the log does not fill with the same trace every tick.
+    if [ ! -e /data/nexus-crash.done ]; then
+        timeout 10 logcat -b crash -d -v brief 2>/dev/null > /data/nexus-crash.buf || true
+        if grep -qE 'Fatal signal|SIGSEGV|SIGABRT' /data/nexus-crash.buf; then
+            grep -E 'Fatal signal|signal [0-9]+|backtrace:|#0[0-9]|pid: [0-9]+, tid: [0-9]+' \
+                /data/nexus-crash.buf | cut -c1-190 | head -45 \
+                | sed 's/^/NEXUS_CRASH_FRAME /' > /dev/kmsg
+            # The signal line names the thread and the fault; the frames name the
+            # code. Both are needed to tell a stale null handle from a bad ABI.
+            grep -E 'Fatal signal' /data/nexus-crash.buf | cut -c1-190 \
+                | sed 's/^/NEXUS_CRASH_SIGNAL /' > /dev/kmsg
+            touch /data/nexus-crash.done
+        fi
+    fi
     if [ $booted -eq 0 ]; then
         if [ "$(getprop sys.boot_completed)" = "1" ]; then
             booted=1
@@ -689,6 +708,214 @@ def disable_camera_provider(data):
     return CAMERA_SERVICE.sub(mark, data), changed
 
 
+# ---------------------------------------------------------------------------
+# Debloat, layers 2 and 3.
+#
+# Layer 1 (the VINTF declarations) is above: a declared HAL with no
+# implementation is what makes a framework client wait. Layers 2 and 3 remove
+# what *advertises* and what *ships* the same features, so the framework stops
+# looking for them at all:
+#
+#   layer 2  feature XMLs from /etc/permissions advertise camera, telephony,
+#            sensors, bluetooth, nfc, gps, fingerprint, biometrics, consumerir
+#            and printing to PackageManager. `pm list features` returning
+#            `android.hardware.camera` on a machine with no camera is what makes
+#            Chrome and the Play stack probe a device that cannot answer.
+#   layer 3  the APKs that implement those features. Each one costs boot time
+#            (dex2oat, then a process) and none can work without its HAL.
+#            ContactsProvider is deliberately kept: Google account sync needs it,
+#            and it works with no radio.
+#
+# Neither layer is "safe" in the abstract: removing an APK that something else
+# links against breaks that consumer. The lists below are the ones this image
+# can lose, and the report names every file that was actually removed so a boot
+# that regresses can be traced to a specific removal.
+# ---------------------------------------------------------------------------
+
+# Directories that hold feature XMLs, in the order they are searched. The guest
+# also mounts system_ext and product, so both are covered.
+PERMISSION_DIRS = (
+    '/etc/permissions',
+    '/system/etc/permissions',
+    '/vendor/etc/permissions',
+    '/system_ext/etc/permissions',
+    '/product/etc/permissions',
+)
+
+# XML file stems whose features this container cannot provide, matched as
+# prefixes so `android.hardware.camera.xml` and
+# `android.hardware.camera.flash-autofocus.xml` are both caught while
+# `android.hardware.audio.xml` is not.
+UNWANTED_FEATURE_STEMS = (
+    'android.hardware.camera',
+    'android.hardware.telephony',
+    'android.hardware.sensor',
+    'android.hardware.bluetooth',
+    'android.hardware.nfc',
+    'android.hardware.location.gps',
+    'android.hardware.fingerprint',
+    'android.hardware.biometrics',
+    'android.hardware.consumerir',
+    'android.software.print',
+    'tablet_core_hardware_camera',
+)
+
+# APK directories on every partition.
+APP_DIRS = (
+    '/app',
+    '/priv-app',
+    '/system/app',
+    '/system/priv-app',
+    '/system_ext/app',
+    '/system_ext/priv-app',
+    '/product/app',
+    '/product/priv-app',
+)
+
+# APKs to remove, by stem (the `.apk` and any split suffix are matched). Grouped
+# by what they are so the intent survives a future edit.
+UNWANTED_APPS = (
+    # Telephony
+    'TeleService', 'Telecom', 'InCallUI', 'Dialer', 'Messaging', 'MmsService',
+    'Stk', 'CarrierDefaultApp', 'CarrierConfig', 'CellBroadcastReceiver',
+    'CallLogBackup', 'SimAppDialog', 'BlockedNumberProvider',
+    # Camera, gallery and media
+    'Camera2', 'Snap', 'Aperture', 'Gallery2', 'Music', 'Eleven', 'AudioFX',
+    'Recorder', 'FM2', 'PhotoTable', 'BasicDreams', 'LiveWallpapersPicker',
+    # Personal information and miscellaneous
+    'Calendar', 'Etar', 'Email', 'ExactCalculator', 'DeskClock', 'Contacts',
+    'Bluetooth', 'BluetoothMidiService', 'NfcNci', 'BuiltInPrintService',
+    'PrintSpooler', 'PrintRecommendationService', 'EmergencyInfo', 'Tag',
+)
+
+# Kept on purpose. `ContactsProvider` backs Google account sync and needs no
+# radio, so it stays even though the `Contacts` UI beside it goes.
+KEPT_APPS = ('ContactsProvider',)
+
+
+def unwanted_feature_file(name):
+    """True when a permission XML advertises a feature this image cannot serve.
+
+    Matched on the stem so a file that carries several features in its name
+    (`android.hardware.camera.flash`) is still caught, and compared lower-case
+    because the image is inconsistent about capitalisation.
+    """
+    stem = name.lower()
+    if not stem.endswith('.xml'):
+        return False
+    return any(stem.startswith(prefix) for prefix in UNWANTED_FEATURE_STEMS)
+
+
+def unwanted_app_dir(name):
+    """True when an entry under an app directory is one of the removed APKs.
+
+    Matched on the stem with any `-split` or `.apk` suffix ignored, and an exact
+    match so `Bluetooth` does not also take `BluetoothMidiService` (which is
+    listed in its own right) and `Contacts` does not take `ContactsProvider`.
+    """
+    stem = name
+    for suffix in ('.apk', '.odex', '.vdex', '.art'):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    stem = stem.split('-split')[0]
+    if stem in KEPT_APPS:
+        return False
+    return stem in UNWANTED_APPS
+
+
+def parse_ls_p(line):
+    """Split one `ls -p` record into `(mode_octal, name)`; None if it is not one.
+
+    The format is `/inode/mode/uid/gid/name/[/size/]`, so the fields are fixed:
+    index 1 is the mode and index 5 the name. Reading them *positionally* is the
+    whole point -- searching for "a field that looks like a mode" can match the
+    inode instead (a 4- or 5-digit inode is all octal digits), and that is what
+    made the earlier script scan silently return nothing on this image.
+    """
+    if not line.endswith('/'):
+        return None
+    fields = line.split('/')
+    # fields[0] is empty (the record starts with `/`), so the inode is at 1 and
+    # the name at 5.
+    if len(fields) < 7:
+        return None
+    mode, name = fields[2], fields[5]
+    if not name or set(mode) - set('01234567'):
+        return None
+    return mode, name
+
+
+def list_dir(image, directory, debug):
+    """Names of the entries directly inside a guest directory.
+
+    Empty for a directory that does not exist, because an image without
+    `/product` is normal.
+    """
+    if kind(image, directory) != 'directory':
+        return []
+    names = []
+    for line in debug('ls -p ' + directory).splitlines():
+        parsed = parse_ls_p(line)
+        if parsed is None:
+            continue
+        mode, name = parsed
+        # Only real entries: skip `.` and `..`, which debugfs always lists.
+        if name in ('.', '..'):
+            continue
+        names.append(name)
+    return names
+
+
+def remove_tree(image, path, debug, _depth=0):
+    """Remove a guest file or directory, deepest entry first.
+
+    debugfs has two verbs and neither does the whole job: `rm` refuses a
+    directory ("file is a directory") and `rmdir` refuses a non-empty one, so an
+    APK directory has to be emptied and then unlinked. Files inside an APK
+    directory are removed first, then any subdirectory, then the directory
+    itself.
+    """
+    if _depth > 8:
+        raise ValueError('directory nested too deeply to remove: ' + path)
+    found = kind(image, path)
+    if found == 'absent':
+        return False
+    if found.startswith('symlink'):
+        debug('rm ' + path, True)
+        return True
+    if found != 'directory':
+        debug('rm ' + path, True)
+        return True
+    for child in list_dir(image, path, debug):
+        remove_tree(image, path.rstrip('/') + '/' + child, debug, _depth + 1)
+    debug('rmdir ' + path, True)
+    return True
+
+
+def find_removals(image, debug, feature_dirs=PERMISSION_DIRS, app_dirs=APP_DIRS):
+    """Guest paths of every file layers 2 and 3 should remove, deduplicated.
+
+    Resolving happens here rather than at removal time so the report can be
+    produced, and reviewed, before anything is deleted.
+    """
+    features = []
+    for directory in feature_dirs:
+        for name in list_dir(image, directory, debug):
+            if unwanted_feature_file(name):
+                path = directory.rstrip('/') + '/' + name
+                if path not in features:
+                    features.append(path)
+    apps = []
+    for directory in app_dirs:
+        for name in list_dir(image, directory, debug):
+            if unwanted_app_dir(name):
+                path = directory.rstrip('/') + '/' + name
+                if path not in apps:
+                    apps.append(path)
+    return features, apps
+
+
 def check_hal(path):
     """A replacement HAL must be a 64-bit little-endian x86-64 shared object."""
     with Path(path).open('rb') as f: head=f.read(20)
@@ -727,23 +954,22 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             """Guest paths of the init scripts directly inside a directory.
 
             `debugfs -R "ls -p <dir>"` prints one `/inode/mode/uid/gid/name/size/`
-            record per entry, so the fields are read by shape rather than by
-            position: the six-digit octal mode identifies the type.
+            record per entry; `parse_ls_p` reads the mode and the name
+            positionally. Only regular files are rewritten here -- symlinks are
+            followed by the caller so the target keeps its own label.
             """
             names=[]
             for line in debug('ls -p '+directory).splitlines():
-                if not line.endswith('/'):
+                parsed=parse_ls_p(line)
+                if parsed is None:
                     continue
-                fields=line.split('/')
-                mode=next((f for f in fields if 5<=len(f)<=7 and f[0] in '01234567'
-                           and set(f)<=set('01234567')), None)
-                name=next((f for f in fields if f.endswith('.rc')), None)
-                # Only regular files are rewritten; symlinks are followed by the
-                # caller so the target keeps its own label.
-                if mode is None or name is None:
+                mode,name=parsed
+                if not name.endswith('.rc'):
                     continue
                 kind_of={'10':'regular','12':'symlink'}.get(mode.zfill(6)[0:2])
                 if kind_of is None:
+                    continue
+                if name in ('.','..'):
                     continue
                 names.append((name, kind_of))
             base=directory.rstrip('/')
@@ -836,8 +1062,11 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         # also keeps scripts under /system/etc/init/hw and /odm, so every init
         # directory is scanned rather than a fixed shortlist.
         scanned_scripts=[]
-        for directory in ('/system/etc/init','/system/etc/init/hw','/vendor/etc/init',
-                          '/vendor/etc/init/hw','/odm/etc/init'):
+        # This image's root is the guest's /vendor, so its vendor init scripts
+        # are at /etc/init -- a list that only names the /vendor/etc/init spelling
+        # scans nothing at all and reports an empty set of scripts.
+        for directory in ('/etc/init','/etc/init/hw','/system/etc/init','/system/etc/init/hw',
+                          '/vendor/etc/init','/vendor/etc/init/hw','/odm/etc/init'):
             if kind(output,directory)!='directory':
                 continue
             scanned_scripts.extend(script for script,_ in list_scripts(directory))
@@ -917,6 +1146,20 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             # one the composer's gralloc module is expected under.
             label_gralloc=get_label('/lib64/hw/gralloc.gbm.so','gralloc-label')
             install(gralloc.read_bytes(),'/lib64/hw/gralloc.gbm.so',0o644,label_gralloc,replace=True)
+        # Layers 2 and 3: stop advertising features this container cannot serve,
+        # and drop the APKs that implement them. Removal happens after every
+        # rewrite so the report lists exactly what a boot is missing.
+        features, apps = find_removals(output, debug)
+        removed_features, removed_apps = [], []
+        for path in features:
+            if remove_tree(output, path, debug):
+                removed_features.append(path)
+        for path in apps:
+            if remove_tree(output, path, debug):
+                removed_apps.append(path)
+        for path in removed_features + removed_apps:
+            if kind(output, path) != 'absent':
+                raise ValueError('removal did not take effect: ' + path)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
@@ -924,6 +1167,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             gralloc is not None and sha(gralloc)!=gralloc_hash):
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
+            'removed_feature_xmls':removed_features,'removed_apps':removed_apps,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
