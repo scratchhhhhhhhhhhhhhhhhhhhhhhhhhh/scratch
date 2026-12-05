@@ -30,6 +30,7 @@ add_dependencies(nexus_rust nexus_rust_build)
 
 add_library(nexus_controls STATIC
     src/keymap.cpp src/keymap.h
+    src/keymapcfg.cpp src/keymapcfg.h
     src/qmp.cpp src/qmp.h
     src/clicksequence.cpp src/clicksequence.h
     src/multisequence.cpp src/multisequence.h
@@ -102,6 +103,10 @@ if(BUILD_TESTING)
     add_executable(download_tests tests/download_tests.cpp)
     target_link_libraries(download_tests PRIVATE nexus_download)
     add_test(NAME download_tests COMMAND download_tests)
+    add_executable(keymap_cfg_tests tests/keymap_cfg_tests.cpp)
+    target_link_libraries(keymap_cfg_tests PRIVATE nexus_controls)
+    add_test(NAME keymap_cfg_tests COMMAND keymap_cfg_tests)
+
     add_executable(keymap_tests tests/keymap_tests.cpp)
     target_link_libraries(keymap_tests PRIVATE nexus_controls)
     add_test(NAME keymap_tests COMMAND keymap_tests)
