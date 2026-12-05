@@ -165,6 +165,31 @@ class StageTests(unittest.TestCase):
         # A HAL that merely mentions sensors in another interface is untouched.
         other=b'<hal><name>android.hardware.audio</name><interface><name>ISensors</name></interface></hal>'
         self.assertEqual(m.drop_unserviceable_hals(other),other)
+    def test_crashing_camera_provider_is_undeclared_and_disabled(self):
+        # The camera provider exits with status 1 three seconds after start, so
+        # cameraserver loops; it is undeclared like sensors and its service is
+        # marked disabled in whichever init script defines it.
+        man=(b'<manifest version="1.0">'
+             b'<hal format="hidl"><name>android.hardware.camera.provider</name>'
+             b'<version>2.4</version></hal>'
+             b'<hal format="hidl"><name>android.hardware.camera.device</name></hal>'
+             b'</manifest>')
+        removed=[]
+        out,found=m.drop_camera_hals(man,removed)
+        self.assertNotIn(b'camera.provider',out)
+        self.assertIn(b'camera.device',out)
+        self.assertEqual(found,['<name>android.hardware.camera.provider</name>'])
+        self.assertEqual(m.drop_camera_hals(out)[0],out)
+        rc=(b'service vendor.camera-provider-2-4 /vendor/bin/hw/provider_64\n'
+            b'    class hal\n    user cameraserver\n\n'
+            b'on boot\n    start vendor.camera-provider-2-4\n')
+        marked,changed=m.disable_camera_provider(rc)
+        self.assertEqual(changed,['vendor.camera-provider-2-4'])
+        self.assertIn(b'    disabled\n',marked)
+        self.assertIn(b'start vendor.camera-provider-2-4',marked)
+        # Idempotent, and silent when the service is absent.
+        self.assertEqual(m.disable_camera_provider(marked)[1],[])
+        self.assertEqual(m.disable_camera_provider(b'service other /bin/x\n')[1],[])
     def test_composer_service_drops_waydroid_desktop_hint_and_host_user(self):
         rc=(b'on post-fs-data\n    mkdir /data/x\n\n'
             b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'

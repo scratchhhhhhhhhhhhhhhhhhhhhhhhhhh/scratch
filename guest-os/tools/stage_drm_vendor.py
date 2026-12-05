@@ -105,6 +105,15 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # core while system_server's main thread was trying to stay inside
               # its hardcoded 60 s watchdog. Skipping it hands that back.
               'debug.sf.nobootanimation': '1',
+              # The composer is the DRM one, but nothing here has a real VSYNC
+              # source. Without this the framework waits on a vsync it never
+              # receives, which stalls WindowManagerService bring-up; software
+              # vsync keeps SurfaceFlinger's clock turning on an emulated panel.
+              'debug.sf.vsync_phase_offset_ns': '0',
+              'debug.cpurenderer.vsync': '1',
+              'ro.surface_flinger.has_wide_color_display': 'false',
+              'ro.surface_flinger.use_color_management': 'false',
+              'ro.surface_flinger.protected_contents': 'false',
               # The only sensor HAL in this vendor image exits immediately
               # ("Service 'vendor.sensors-hal-1-0' (pid 147) exited with status
               # 0"), so hwservicemanager retries ISensors/default forever (486
@@ -349,6 +358,38 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         ps -A -o pid,ppid,stat,pcpu,args 2>/dev/null | sort -k4 -rn | head -12 \
             | cut -c1-150 | sed 's/^/NEXUS_PS /' > /dev/kmsg
         echo NEXUS_PS_END > /dev/kmsg
+        # The watchdog's own dump names every thread and where it is blocked,
+        # but it goes to DropBox and /data/anr, and on this image DropBox starts
+        # yet never commits the entry, so /data/anr/traces.txt is never written.
+        # The whole log is kept to /data (the artifact uploader reads it) and the
+        # blocked threads are mirrored to the kernel console.
+        grep -E 'WATCHDOG KILLING|Blocked in|Watchdog:     at ' \
+            /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log \
+            2>/dev/null > /data/nexus-watchdog.log || true
+        echo "NEXUS_WATCHDOG lines=$(wc -l < /data/nexus-watchdog.log 2>/dev/null || echo 0)" > /dev/kmsg
+        # The thread names the watchdog reports for are the ones that matter:
+        # main, android.fg, android.ui, and the AMS/WMS handlers.
+        grep -E 'Blocked in .*(main|android\.fg|android\.ui|ActivityManager|WindowManager)' \
+            /data/nexus-watchdog.log 2>/dev/null | cut -c1-190 | tail -6 \
+            | sed 's/^/NEXUS_BLOCKED /' > /dev/kmsg
+        grep -E 'Watchdog:     at ' /data/nexus-watchdog.log 2>/dev/null \
+            | cut -c1-150 | head -22 | sed 's/^/NEXUS_STACK /' > /dev/kmsg
+        # A live stack of every thread in the framework is stronger evidence
+        # than a Watchdog frame when the framework is alive but stuck, so it is
+        # taken once, from the kernel, which cannot itself block on the JVM.
+        sp_now=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+        if [ -n "$sp_now" ] && [ ! -e /data/nexus-stack.done ]; then
+            touch /data/nexus-stack.done
+            for t in /proc/$sp_now/task/*; do
+                comm=$(cat $t/comm 2>/dev/null)
+                state=$(cut -d' ' -f3 $t/stat 2>/dev/null)
+                case "$comm" in
+                    main|android.fg|android.ui|Binder*|Watchdog*|ActivityManager*|WindowManager*)
+                        wchan=$(cat $t/wchan 2>/dev/null)
+                        echo "NEXUS_TSTACK $comm state=$state wchan=$wchan" > /dev/kmsg ;;
+                esac
+            done
+        fi
         echo "NEXUS_PROCS total=$(ls /proc | grep -c '^[0-9]') \
 running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
     fi
@@ -558,6 +599,59 @@ def disable_waydroid_services(data):
     return WAYDROID_SERVICES.sub(mark, data), names
 
 
+CAMERA_PROVIDER = b'vendor.camera-provider-2-4'
+CAMERA_SERVICE = re.compile(
+    rb'^service\s+vendor\.camera-provider-2-4\s+\S*[^\n]*\n(?:[ \t]+[^\n]*\n)*', re.M)
+
+
+CAMERA_HAL_NAME = re.compile(rb'<name>\s*android\.hardware\.camera\.provider\s*</name>')
+
+
+def drop_camera_hals(data, removed=None):
+    """Remove the camera provider declaration; return (manifest, dropped)."""
+    found = []
+
+    def drop(match):
+        block = match.group(0)
+        if not CAMERA_HAL_NAME.search(block):
+            return block
+        found.append(CAMERA_HAL_NAME.search(block).group(0).decode('utf-8', 'replace'))
+        return b''
+
+    result = UNSERVICEABLE_HAL.sub(drop, data)
+    if removed is not None:
+        removed.extend(found)
+    return result, found
+
+
+def disable_camera_provider(data):
+    """Mark the camera provider service `disabled`; return (data, changed).
+
+    The service exits with status 1 three seconds after start, so cameraserver
+    restarts in a loop and its cgroup is missing on this kernel. Marking the
+    definition `disabled` stops the start without deleting the declaration, so
+    the manifest and the service stay consistent.
+    """
+    changed = []
+
+    def mark(match):
+        block = match.group(0)
+        if re.search(rb'^[ \t]+disabled[ \t]*$', block, re.M):
+            return block
+        changed.append('vendor.camera-provider-2-4')
+        lines = block.split(b'\n')
+        head, body = lines[0], lines[1:]
+        for index, line in enumerate(body):
+            if line.startswith(b'on ') or not line.strip():
+                body = body[:index] + [b'    disabled'] + body[index:]
+                break
+        else:
+            body = [line for line in body if line.strip()] + [b'    disabled', b'']
+        return b'\n'.join([head] + body)
+
+    return CAMERA_SERVICE.sub(mark, data), changed
+
+
 def check_hal(path):
     """A replacement HAL must be a 64-bit little-endian x86-64 shared object."""
     with Path(path).open('rb') as f: head=f.read(20)
@@ -684,6 +778,11 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 # Keeping the declaration is what makes SensorService wait for
                 # it; removing it is how the framework boots without sensors.
                 updated=drop_unserviceable_hals(updated,removed_hals)
+                # The camera provider crashes with status 1 three seconds after
+                # start, so its declared interface is never registered and
+                # cameraserver loops. Same reasoning as sensors: an undeclared
+                # HAL is better than a declared one that cannot answer.
+                updated,removed_camera=drop_camera_hals(updated,removed_hals)
             else:
                 updated=rewrite_composer_service(original.read_bytes())
                 updated,disabled=disable_waydroid_services(updated)
@@ -717,6 +816,12 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 if not original.is_file():
                     continue
                 rewritten,names=disable_waydroid_services(original.read_bytes())
+                # The camera provider is not a waydroid service, but it fails
+                # the same way: it exits with status 1 and takes cameraserver
+                # into a restart loop. It is marked `disabled` here so the
+                # definition and its manifest entry stay consistent.
+                rewritten,camera=disable_camera_provider(rewritten)
+                names.extend(camera)
                 if not names:
                     continue
                 label_scan=get_label(script,'scan-label-'+str(len(files)))
