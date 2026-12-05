@@ -206,7 +206,11 @@ while [ $i -lt 90 ]; do
     fi
     # The kernel's own record: an OOM kill is printed here with the task and the
     # reclaim state. Only new lines are mirrored.
-    dmesg 2>/dev/null | grep -iE 'oom|killed process|invoked oom|out of memory|segfault|sigkill' \
+    # `out of memory` and `invoked oom` are the kernel OOM killer's own words;
+    # matching the bare words `kill`/`oom` instead pulls in init's
+    # "Successfully killed process cgroup" cleanup lines and this script's own
+    # markers, which dmesg reads back out of the ring.
+    dmesg 2>/dev/null | grep -E 'invoked oom-killer|Out of memory: Killed process|oom_reaper' \
         > /data/nexus-dmesg.kills 2>/dev/null || true
     if [ -s /data/nexus-dmesg.kills ] && ! cmp -s /data/nexus-dmesg.kills /data/nexus-dmesg.last; then
         cp /data/nexus-dmesg.kills /data/nexus-dmesg.last
@@ -244,9 +248,17 @@ while [ $i -lt 90 ]; do
             echo "NEXUS_TRACE source=crash-buffer" > /dev/kmsg
             # `logcat -v brief` prefixes each line with level and tag, so the
             # frames are matched anywhere in the line rather than at its start.
+            # head, not tail: the Abort message and the faulting frames are the
+            # first lines of a debuggerd dump, and system_server's own fatal
+            # message is logged before the dump, so a tail drops the cause.
             sed 's/^F DEBUG   : //' /data/nexus-crash.buf \
                 | grep -E '^(Cmdline|pid:|signal |Abort message|backtrace| *cause:| *#[0-9])' \
-                | cut -c1-170 | head -45 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
+                | cut -c1-170 | head -24 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
+            # Whatever the crashing process said about itself, in the main
+            # buffer, just before the dump.
+            timeout 15 logcat -d -v brief -s AndroidRuntime SystemServer ActivityManager \
+                2>/dev/null | grep -E 'FATAL EXCEPTION|Aborted|Shutting down|Recovering|crash' \
+                | cut -c1-165 | tail -12 | sed 's/^/NEXUS_CRASHLOG /' > /dev/kmsg || true
         fi
     fi
     cat /data/nexus-fatal.new >> /data/nexus-fatal.old
@@ -295,7 +307,7 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
     # A third drain late in the boot, counted rather than read: by then the
     # package scan is the whole boot, and the tag histogram says what it is
     # spending the vCPUs on. One drain per 300 s is affordable; a loop is not.
-    if [ ! -e /data/nexus-sysserver3.done ] && [ "${upnow:-0}" -ge 900 ]; then
+    if [ ! -e /data/nexus-sysserver3.done ] && [ "${upnow:-0}" -ge 450 ]; then
         touch /data/nexus-sysserver3.done
         timeout 45 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
