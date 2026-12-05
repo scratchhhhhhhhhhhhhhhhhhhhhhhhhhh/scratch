@@ -1284,12 +1284,11 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     };
     let handle=partition.0 as usize;let ram=memory.address as usize;let bytes=memory.bytes;
     // The APIC Android path has its own bound, separate from run_platform's.
-    // An observe run is capped at 300 s so a stalled framework fails fast: a
-    // boot that reaches Home does it well inside this, and a boot that does not
-    // was dying in the same watchdog loop regardless of how long it was given.
-    // Init-only probes keep the short bound because they stop at second-stage
-    // init.
-    let apic_limit=if android_observe {300000} else if android_init {180000} else {30000};
+    // An observe run gets 600 s: the framework's own start does not begin until
+    // ~260-450 s of guest uptime here, so a shorter cap ends the run mid-init and
+    // reports nothing about system_server. Init-only probes keep the short bound
+    // because they stop at second-stage init.
+    let apic_limit=if android_observe {600000} else if android_init {180000} else {30000};
     let result=timer_pump(partition,||bounded(partition,apic_limit,||std::thread::scope(|scope| {
         let _stop=StopApic(fabric.clone());
         let mut workers=Vec::new();let mut routes=vec![None];

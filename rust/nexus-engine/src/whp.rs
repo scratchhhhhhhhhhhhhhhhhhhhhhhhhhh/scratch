@@ -525,12 +525,12 @@ mod windows {
         // Diagnostic wall budgets. Android/APK runs need room for CI scheduling variance;
         // they still terminate via this global deadline and the bridge's completion exit.
         //
-        // The observe budget is 300 s of wall time. JIT with `extract` reached
-        // system_server at 304-452 s of guest uptime on this emulated CPU, and a
-        // 45-minute budget only lengthened a failing run without changing its
-        // outcome: every long run died in the same framework watchdog loop. A
-        // failure now costs five minutes instead of forty-five.
-        let limit=if matches!(goal,RunGoal::AndroidHome|RunGoal::AndroidObserve) {300000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
+        // The observe budget is 600 s of wall time. The framework does not start
+        // until ~260-450 s of guest uptime on this emulated CPU, so a 300 s cap
+        // cut runs while services were still initialising and said nothing about
+        // the framework. Ten minutes covers a cold first boot without restoring
+        // the forty-five minute stall.
+        let limit=if matches!(goal,RunGoal::AndroidHome|RunGoal::AndroidObserve) {600000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
         let elapsed_ms=||start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);let mut input_irq_high=false;
         timer_pump(partition,|| {

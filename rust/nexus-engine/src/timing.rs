@@ -132,11 +132,11 @@ mod tests {
 /// Per-vCPU watchdog for the LAPIC path.
 ///
 /// This is not a boot budget: it only exists to catch a vCPU that has wedged. It
-/// matches the observe run's own 300 s cap rather than exceeding it, so a wedged
+/// matches the observe run's own 600 s cap rather than exceeding it, so a wedged
 /// vCPU ends the run at the same moment the run's deadline does; a longer
 /// watchdog only outlives the budget and turns a fast failure into a slow one.
 pub fn apic_run_deadline_seconds(os:bool,android:bool)->u64 {
-    if !os {5} else if android {300} else {30}
+    if !os {5} else if android {600} else {30}
 }
 #[cfg(test)]
 mod apic_deadline_tests {
@@ -144,6 +144,6 @@ mod apic_deadline_tests {
         assert_eq!(super::apic_run_deadline_seconds(false,false),5);
         assert_eq!(super::apic_run_deadline_seconds(false,true),5);
         assert_eq!(super::apic_run_deadline_seconds(true,false),30);
-        assert_eq!(super::apic_run_deadline_seconds(true,true),300);
+        assert_eq!(super::apic_run_deadline_seconds(true,true),600);
     }
 }

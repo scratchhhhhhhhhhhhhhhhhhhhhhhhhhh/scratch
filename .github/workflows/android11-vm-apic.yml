@@ -51,11 +51,11 @@ jobs:
   boot:
     needs: initramfs
     runs-on: windows-2022
-    # Fail fast. Setup and artifact download take about three minutes, the
-    # observation window is capped at 300 s, and the reporting steps are
-    # seconds, so fifteen minutes is generous headroom without ever reaching
-    # the forty-five minute stall this job used to sit in.
-    timeout-minutes: 15
+    # Setup and artifact download take about three minutes, the observation
+    # window is capped at 600 s, and the reporting steps are seconds, so twenty
+    # minutes leaves headroom without approaching the forty-five minute stall
+    # this job used to sit in.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -90,11 +90,11 @@ jobs:
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
-          # Matches the engine's 300 s observe bound. The harness still stops
+          # Matches the engine's 600 s observe bound. The harness still stops
           # the moment the guest reaches the launcher, so a boot that works is
-          # never held to this cap; a boot that stalls now costs five minutes
-          # rather than forty-five.
-          NEXUS_LIVE_SETTLE: '300'
+          # never held to this cap; a boot that stalls costs ten minutes rather
+          # than forty-five.
+          NEXUS_LIVE_SETTLE: '600'
           NEXUS_CPUS: ${{ inputs.cpus || '2' }}
         shell: python
         run: |

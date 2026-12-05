@@ -189,6 +189,29 @@ while [ $i -lt 90 ]; do
             fi
         fi
     fi
+    # Why did that process die? Three independent senders are possible: the
+    # kernel OOM killer, lmkd, and ActivityManager's own low-memory kill, and
+    # only the last one names itself -- in the *events* buffer, as am_kill /
+    # am_proc_died with an explicit reason. That buffer is separate from the
+    # main one the boot is writing, so reading it does not disturb the boot.
+    # A death is reported the moment it appears rather than six ticks later.
+    timeout 10 logcat -b events -d -v brief 2>/dev/null > /data/nexus-events.buf || true
+    grep -E 'am_kill|am_proc_died|am_low_memory|lmkd' /data/nexus-events.buf \
+        > /data/nexus-events.kills 2>/dev/null || true
+    if [ -s /data/nexus-events.kills ]; then
+        if ! cmp -s /data/nexus-events.kills /data/nexus-kills.last; then
+            cp /data/nexus-events.kills /data/nexus-kills.last
+            cut -c1-150 /data/nexus-events.kills | tail -6 | sed 's/^/NEXUS_KILL /' > /dev/kmsg
+        fi
+    fi
+    # The kernel's own record: an OOM kill is printed here with the task and the
+    # reclaim state. Only new lines are mirrored.
+    dmesg 2>/dev/null | grep -iE 'oom|killed process|invoked oom|out of memory|segfault|sigkill' \
+        > /data/nexus-dmesg.kills 2>/dev/null || true
+    if [ -s /data/nexus-dmesg.kills ] && ! cmp -s /data/nexus-dmesg.kills /data/nexus-dmesg.last; then
+        cp /data/nexus-dmesg.kills /data/nexus-dmesg.last
+        cut -c1-150 /data/nexus-dmesg.kills | tail -4 | sed 's/^/NEXUS_OOM /' > /dev/kmsg
+    fi
     # The crash buffer was drained on every tick, and measured guest time says
     # each pass cost about 35 s under this load, so the watcher was starving the
     # boot it watches. A crash is only interesting once, so the buffer is read
@@ -295,6 +318,21 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         # running. The watchdog kills system_server after 60 s of a blocked
         # thread, so the question behind every restart is simply what is using
         # both vCPUs. This is the guest's own answer, taken once at 900 s.
+        # Every declared-but-unserviceable HAL is the same failure mode as the
+        # sensors one: hwservicemanager retries an interface whose service exits,
+        # and any framework client that blocks on it inherits a 60 s watchdog
+        # death. Count them by interface so the next one is visible instead of
+        # inferred.
+        grep -hoE "Could not find '[^']*'" /data/nexus-sysserver.log \
+            /data/nexus-sysserver2.log /data/nexus-sysserver3.log 2>/dev/null \
+            | sed "s/Could not find '//;s/'$//" | sort | uniq -c | sort -rn \
+            | head -10 | sed 's/^/NEXUS_UNSERVICED /' > /dev/kmsg
+        # A service that starts and exits on its own is the other half of the
+        # same problem, and init records it verbatim.
+        grep -hoE "Service '[^']*' .pid [0-9]+. exited with status [0-9]+" \
+            /data/nexus-sysserver.log 2>/dev/null \
+            | sed 's/ (pid [0-9]*)//' | sort | uniq -c | sort -rn | head -8 \
+            | sed 's/^/NEXUS_EXITED /' > /dev/kmsg
         echo NEXUS_PS_BEGIN > /dev/kmsg
         ps -A -o pid,ppid,stat,pcpu,args 2>/dev/null | sort -k4 -rn | head -12 \
             | cut -c1-150 | sed 's/^/NEXUS_PS /' > /dev/kmsg

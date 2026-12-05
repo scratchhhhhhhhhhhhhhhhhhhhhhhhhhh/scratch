@@ -245,6 +245,12 @@ def main():
     # queue behind two emulated cores. Four are requested here, in the kernel
     # command line and in the engine, from one knob so they cannot disagree.
     cpus=int(os.environ.get('NEXUS_CPUS', '2'))
+    # 3072 MiB is the engine's own ceiling (kernel::parse_ram_mib accepts
+    # 128..=3072), so 4 GiB is not reachable without changing the contract. A
+    # measured boot had 2.0 GiB with ~1.5 GiB available, so memory was not the
+    # constraint, but the guest reports this value at boot and it is worth
+    # ruling out under the full framework load.
+    ram_mib=int(os.environ.get('NEXUS_RAM_MIB', '3072'))
     # Emulated SMP livelocks the scheduler under RCU load: three separate runs
     # logged `rcu_sched detected expedited stalls ... Sending NMI from CPU 1 to
     # CPUs 0` with the faulting frame inside load_balance(), and those runs died
@@ -273,7 +279,7 @@ def main():
         log=Path(prefix+'.log');out=Path(prefix+'.stdout');err=Path(prefix+'.stderr')
         command=[str(exe),'boot-kernel-disk-create' if stage=='mount' else 'probe-android-observe-create',
                  str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9' if stage=='handoff' else ''),
-                 str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe',f'--cpus={cpus}','--ram-mib=2048']
+                 str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe',f'--cpus={cpus}',f'--ram-mib={ram_mib}']
         if stage=='handoff':
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
             # A live player already installs its own virtio-input device; the
