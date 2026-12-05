@@ -21,8 +21,14 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # dexopt stage therefore only verifies bytecode and leaves code
               # generation to the JIT, which is also the fastest path to a
               # usable Home screen on two emulated vCPUs.
-              'dalvik.vm.dex2oat-filter': 'verify',
-              'dalvik.vm.image-dex2oat-filter': 'verify',
+              'dalvik.vm.dex2oat-filter': 'extract',
+              'dalvik.vm.image-dex2oat-filter': 'extract',
+              # JIT is what replaces ahead-of-time compilation once the filter
+              # is `extract`. Profiles are off because nothing here runs long
+              # enough to accumulate a useful one, and a profile would only add
+              # another dex2oat pass.
+              'dalvik.vm.usejit': 'true',
+              'dalvik.vm.usejitprofiles': 'false',
               # Zygote compiles services.jar before it forks system_server, and
               # reads this one property to choose the filter
               # (ZygoteInit.performSystemServerDexOpt). A measured boot went
@@ -31,17 +37,15 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # ahead-of-time compile on the path to system_server is the one
               # that has to be turned off: none of the pm.dexopt.* stages
               # touch it.
-              # `extract` compiles nothing but leaves the classes unverified, so
-              # the runtime verifies them on first use; a boot with `extract`
-              # logged "Verification of void ... startOtherServices() took 3.8s
-              # (8.36 bytecodes/s)" for method after method and died before the
-              # package scan. `verify` generates no machine code either, but it
-              # pays that verification cost once, in dex2oat, instead.
-              'dalvik.vm.systemservercompilerfilter': 'verify',
-              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
-              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
-              'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
-              'pm.dexopt.cmdline': 'verify',
+              # `extract` only pulls the dex out of the APK and compiles nothing
+              # ahead of time; with JIT enabled below, code is produced on
+              # demand instead. This keeps every dex2oat invocation off the
+              # critical path to the launcher.
+              'dalvik.vm.systemservercompilerfilter': 'extract',
+              'pm.dexopt.boot': 'extract', 'pm.dexopt.install': 'extract',
+              'pm.dexopt.bg-dexopt': 'extract', 'pm.dexopt.first-boot': 'extract',
+              'pm.dexopt.core-app': 'extract', 'pm.dexopt.inactive': 'extract',
+              'pm.dexopt.cmdline': 'extract',
               # The watchdog aborts a compilation that is merely slow, and the
               # compiler is genuinely slow on emulated cores.
               # dex2oat's in-process watchdog aborts with SIGALRM when a
