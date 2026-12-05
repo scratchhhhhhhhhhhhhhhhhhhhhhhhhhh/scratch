@@ -91,7 +91,13 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # Android scales this timeout for slow devices through this
               # property (Build.HW_TIMEOUT_MULTIPLIER), which is the intended
               # knob rather than a patched timeout.
-              'ro.hw_timeout_multiplier': '10'}
+              'ro.hw_timeout_multiplier': '10',
+              # Nobody watches this guest, and the boot animation renders
+              # through SwiftShader on the same two vCPUs the framework needs.
+              # A measured boot put bootanimation first in CPU at 38.5% of a
+              # core while system_server's main thread was trying to stay inside
+              # its hardcoded 60 s watchdog. Skipping it hands that back.
+              'debug.sf.nobootanimation': '1'}
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
                   'ro.product.cpu.abilist64', 'ro.zygote'}
@@ -232,7 +238,7 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         # Why system_server died, if it did: zygote kills itself with SIGKILL
         # when its child dies, and init then restarts the whole framework, so
         # this one line names the cause of an otherwise silent restart loop.
-        grep -hE 'Zygote failed to write|Exit zygote because|system_server_watchdog|FATAL EXCEPTION|Watchdog.*blocked|Process .* has died' \
+        grep -hE 'Zygote failed to write|Exit zygote because|system_server_watchdog|FATAL EXCEPTION|Blocked in|Watchdog|Process .* has died' \
             /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log \
             | cut -c1-165 | tail -8 | sed 's/^/NEXUS_DEATH /' > /dev/kmsg
         grep -E 'SystemServerTiming|PackageManager' /data/nexus-sysserver3.log \
