@@ -126,7 +126,17 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # does not need a HAL: with the declaration gone it lists zero
               # sensors and registers in milliseconds. AOSP's default is already
               # 1; it is set explicitly so the intent is visible in the manifest.
-              'system_init.startsensorservice': '1'}
+              'system_init.startsensorservice': '1',
+              # This image targets gaming plus WebView/Chrome and Google account
+              # sign-in. Telephony, camera, bluetooth and consumer IR are not
+              # present as hardware, so the framework is told so up front: each
+              # of these stops a framework service from initialising a subsystem
+              # that can only fail.
+              'ro.radio.noril': 'yes', 'hw.nophone': 'true',
+              'ro.telephony.sim_slots.count': '0',
+              'config.disable_cameraservice': 'true',
+              'config.disable_bluetooth': 'true',
+              'config.disable_consumerir': 'true'}
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
                   'ro.product.cpu.abilist64', 'ro.zygote'}
@@ -511,7 +521,34 @@ def strip_waydroid_hals(data, removed=None):
 
 
 UNSERVICEABLE_HAL = re.compile(rb'<hal\b[^>]*>.*?</hal>', re.S)
-UNSERVICEABLE_NAME = re.compile(rb'<name>\s*android\.hardware\.sensors\s*</name>')
+# Declared HALs whose implementations cannot run in this container, so the
+# frameworks that wait on them block instead of degrading. Each is dropped from
+# the manifest rather than left declared: a declared-but-absent service is what
+# makes a client wait, and AOSP treats an undeclared HAL as "the device has
+# none", which every one of these callers already handles.
+#
+# sensors   - the HAL exits at once; SensorService's client-side wait is 60 s
+#             (SensorManager::assertStateLocked) and ends in LOG_ALWAYS_FATAL.
+# camera    - the provider exits with status 1 and cameraserver loops.
+# radio     - no modem behind it; this is a gaming/WebView image, not a phone.
+# bluetooth - no controller; the stack would retry forever.
+# gnss/nfc/biometrics/ir/vibrator/thermal/vr - no hardware, and each one either
+#             blocks a framework thread or spins a service for nothing.
+UNSERVICEABLE_NAMES = (
+    b'android\\.hardware\\.sensors',
+    b'android\\.hardware\\.camera\\.provider',
+    b'android\\.hardware\\.radio(\\.[a-z]+)?',
+    b'android\\.hardware\\.bluetooth(\\.[a-z]+)?',
+    b'android\\.hardware\\.gnss',
+    b'android\\.hardware\\.nfc',
+    b'android\\.hardware\\.biometrics\\.[a-z]+',
+    b'android\\.hardware\\.ir',
+    b'android\\.hardware\\.vibrator',
+    b'android\\.hardware\\.thermal',
+    b'android\\.hardware\\.vr',
+)
+UNSERVICEABLE_NAME = re.compile(
+    rb'<name>\s*(' + b'|'.join(UNSERVICEABLE_NAMES) + rb')\s*</name>')
 
 
 def drop_unserviceable_hals(data, removed=None):

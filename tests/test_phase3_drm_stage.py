@@ -190,6 +190,24 @@ class StageTests(unittest.TestCase):
         # Idempotent, and silent when the service is absent.
         self.assertEqual(m.disable_camera_provider(marked)[1],[])
         self.assertEqual(m.disable_camera_provider(b'service other /bin/x\n')[1],[])
+    def test_unserviceable_hals_are_declared_away_but_graphics_kept(self):
+        # Every one of these has no working implementation in the container, and
+        # a declared-but-absent HAL is what makes a client block on it.
+        gone=['sensors','camera.provider','radio','radio.config','radio.deprecated',
+              'bluetooth','bluetooth.audio','gnss','nfc','biometrics.fingerprint',
+              'biometrics.face','ir','vibrator','thermal','vr']
+        keep=['graphics.composer','graphics.allocator','audio','keymaster','gatekeeper','wifi']
+        block=lambda n:b'<hal format="hidl"><name>android.hardware.'+n.encode()+b'</name></hal>'
+        man=b'<manifest>'+b''.join(block(n) for n in gone+keep)+b'</manifest>'
+        removed=[]
+        out=m.drop_unserviceable_hals(man,removed)
+        self.assertEqual(len(removed),len(gone))
+        for n in gone:
+            self.assertNotIn(b'android.hardware.'+n.encode()+b'<',out)
+        for n in keep:
+            self.assertIn(b'android.hardware.'+n.encode()+b'</name>',out)
+        # A second pass changes nothing.
+        self.assertEqual(m.drop_unserviceable_hals(out),out)
     def test_composer_service_drops_waydroid_desktop_hint_and_host_user(self):
         rc=(b'on post-fs-data\n    mkdir /data/x\n\n'
             b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
