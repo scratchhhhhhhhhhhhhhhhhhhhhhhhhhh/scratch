@@ -152,7 +152,10 @@ int main(int argc, char **argv) {
     if (!profile.aim.enabled) TEST_FAIL(37);
     if (profile.aim.toggleKey != 0x70) TEST_FAIL(38);
     if (std::abs(profile.aim.anchorX - 0.5) > 1e-9) TEST_FAIL(39);       // 50% of the screen
-    if (profile.taps.size() != 1) TEST_FAIL(40);
+    // Both Tap and TapRepeat reach `taps`: a repeating binding is the same
+    // binding with a flag, not a different kind of control. kSample carries one
+    // of each, so this is 2. It read 1 while the pair was counted as one kind.
+    if (profile.taps.size() != 2) TEST_FAIL(40);
     if (std::abs(profile.taps[0].x - 0.785) > 1e-9) TEST_FAIL(41);
     if (profile.taps[0].key != '1') TEST_FAIL(42);
     // A pad needs four keys; its up key is the one the pair shares with the model.
@@ -160,6 +163,9 @@ int main(int argc, char **argv) {
         profile.dpads[0].keyLeft != 'A' || profile.dpads[0].sprintKey != 0x10) TEST_FAIL(43);
     if (profile.scripts.size() != 1) TEST_FAIL(44);
     if (!profile.scripts[0].scriptText.contains(QStringLiteral("wait 120"))) TEST_FAIL(45);
+    // ...and the second one kept its own flag, so the studio shows it as
+    // repeating rather than as a plain tap.
+    if (!profile.taps[1].repeat) TEST_FAIL(107);
 
     // 9. Exporting a profile with no source controls creates one control per
     //    binding rather than dropping them.
