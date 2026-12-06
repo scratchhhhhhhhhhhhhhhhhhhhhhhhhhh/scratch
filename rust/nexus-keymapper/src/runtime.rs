@@ -120,7 +120,10 @@ pub enum ContactEvent {
 /// A `DOWN`/`MOVE`/`UP` trace, which is what the tests compare against.
 pub type Trace = Vec<ContactEvent>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// `held` is a BTreeSet of directions, so the type needs an ordering. The
+// variant order below *is* that ordering, which is why `Ord` is derived rather
+// than implemented: nothing depends on the order beyond it being total.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Direction {
     Up,
     Down,
