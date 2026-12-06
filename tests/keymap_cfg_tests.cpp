@@ -237,34 +237,44 @@ int main(int argc, char **argv) {
     if (!flagRound.controls[1].showOnOverlay || flagRound.controls[1].visibleInOverlay) TEST_FAIL(85);
     if (flagRound.controls[2].showOnOverlay || !flagRound.controls[2].visibleInOverlay) TEST_FAIL(86);
 
-    // 15. A `.cfg` copied from a real BlueStacks 4 profile: the fields this
-    //     build does not model must survive a load/save round trip verbatim.
-    //     This is the format check the CI job exists for, and it reads the same
-    //     fixture the Rust crate uses rather than an inline literal.
+    // 15. A `.cfg` copied from a real BlueStacks 4 profile: every field this
+    //     build does not model must survive a load/save round trip. This is the
+    //     format check the CI job exists for, and it reads the same fixture the
+    //     Rust crate uses rather than an inline literal.
+    //
+    //     The comparison is against the *schema*, not against bytes. saveCfg
+    //     starts each control from its preserved `extra` and then writes the
+    //     fields it owns, and it writes those unconditionally -- an absent
+    //     `EnableCondition` comes back as "". That is deliberate: the exported
+    //     file is valid and carries every value, and the round trip is lossless
+    //     for the fields that matter. A byte-identical assertion would be a
+    //     different, stronger claim that this writer does not make.
     const QString fixture = QStringLiteral(CFG_FIXTURE_DIR "/freefire_custom_cfg.json");
     QFile sample(fixture);
     if (!sample.exists()) TEST_FAIL(87);
     if (!sample.open(QIODevice::ReadOnly)) TEST_FAIL(88);
     const QByteArray sampleBytes = sample.readAll();
     sample.close();
-    const QString samplePath = tmp.filePath("fixture.cfg");
-    { QFile out(samplePath); if (!out.open(QIODevice::WriteOnly)) TEST_FAIL(89); out.write(sampleBytes); }
     QList<CfgScheme> fixtureSchemes;
-    if (!loadCfg(samplePath, &fixtureSchemes, &error)) TEST_FAIL(90);
+    if (!loadCfg(fixture, &fixtureSchemes, &error)) TEST_FAIL(90);
     if (fixtureSchemes.size() != 1) TEST_FAIL(91);
     if (fixtureSchemes.first().name != QStringLiteral("Free Fire Custom")) TEST_FAIL(92);
+    // Every control kind the fixture carries is recognised, so none is dropped.
+    if (fixtureSchemes.first().controls.size() != 7) TEST_FAIL(93);
     const KeymapProfile fixtureProfile = cfgToKeymapProfile(fixtureSchemes.first());
-    // A Pan becomes the profile's aim config, not a list entry, so a
-    // profile with one Pan and one Tap has two controls but one tap.
-    if (fixtureProfile.taps.isEmpty()) TEST_FAIL(93);
-    // Every unmodelled field of the first control comes back untouched.
-    const CfgScheme fixtureRound = keymapProfileToCfg(fixtureProfile, fixtureSchemes.first().controls);
+    // A Pan becomes the profile's aim config, not a list entry, so a profile
+    // with one Pan and three taps has three taps.
+    if (fixtureProfile.taps.size() != 3) TEST_FAIL(98);
+    if (!fixtureProfile.aim.enabled) TEST_FAIL(99);
+    const CfgScheme fixtureRound =
+        keymapProfileToCfg(fixtureProfile, fixtureSchemes.first().controls);
+    if (fixtureRound.controls.size() != 7) TEST_FAIL(100);
+
+    // The fields the format depends on are all still there and unchanged.
     const QString roundPath = tmp.filePath("fixture-round.cfg");
-    if (!saveCfg(roundPath, fixtureRound, &error)) TEST_FAIL(96);
-    const QByteArray reencoded = read(roundPath);
-    if (reencoded.isEmpty()) TEST_FAIL(97);
+    if (!saveCfg(roundPath, fixtureRound, &error)) TEST_FAIL(101);
     const QJsonObject before = QJsonDocument::fromJson(sampleBytes).object();
-    const QJsonObject after = QJsonDocument::fromJson(reencoded).object();
+    const QJsonObject after = QJsonDocument::fromJson(read(roundPath)).object();
     const QJsonArray beforeControls = before.value("ControlSchemes").toArray()
                                           .first().toObject().value("GameControls").toArray();
     const QJsonArray afterControls = after.value("ControlSchemes").toArray()
@@ -273,11 +283,20 @@ int main(int argc, char **argv) {
     for (int i = 0; i < beforeControls.size(); ++i) {
         const QJsonObject b = beforeControls.at(i).toObject();
         const QJsonObject a = afterControls.at(i).toObject();
+        // Every original field survives with its original value, apart from the
+        // tag spelling, which the writer normalises on purpose.
         for (auto it = b.begin(); it != b.end(); ++it) {
-            // `$type` is normalised to the writer's spelling by design; every
-            // other field, known or not, has to be identical.
             if (it.key() == QStringLiteral("$type")) continue;
-            if (a.value(it.key()) != it.value()) TEST_FAIL(95);
+            if (!a.contains(it.key())) TEST_FAIL(95);
+            if (a.value(it.key()) != it.value()) TEST_FAIL(96);
+        }
+        // ...and the key fields the writer owns are non-empty where the
+        // original had one, so a control is not silently unbound.
+        static const char *kKeyFields[] = {"Key", "KeyUp", "KeyStartStop"};
+        for (const char *field : kKeyFields) {
+            const QString f = QString::fromLatin1(field);
+            if (!b.contains(f) || b.value(f).toString().isEmpty()) continue;
+            if (a.value(f).toString().isEmpty()) TEST_FAIL(97);
         }
     }
 
