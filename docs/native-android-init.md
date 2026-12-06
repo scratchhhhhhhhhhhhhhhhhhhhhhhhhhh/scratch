@@ -569,3 +569,50 @@ uploaded.
 verified; a real host audio backend (not the null backend) and a guest OS with
 a VirtIO-sound driver remain undone. Real audio playback, general
 Linux/Android boot, and guest GPU acceleration remain unproven workstreams.
+
+## The framework's two hard dependencies
+
+Two findings from boots 47593884080 and 47596080755 changed what this image
+stages. Both are recorded here because each looks like a different bug until the
+mechanism is named.
+
+### The power HAL is not optional
+
+`PowerManagerService` binds `android.hardware.power@1.0::IPower/default` during
+`startOtherServices`, before any display or window work. A blanket rewrite marks
+every Waydroid HAL service `disabled`, and that sweep took the power HAL with it.
+The symptoms were indirect: `hwservicemanager` logged
+`Could not find 'android.hardware.power@1.0::IPower/default' for
+ctl.interface_start` 119 times, and the framework's main thread sat in
+`StartPowerManager` until `I/Watchdog: WAITED_HALF`. Nothing named the power HAL
+as the cause; only the neighbouring `SystemServerTiming` line did.
+
+The composer and the power HAL are now the two services that sweep leaves alone.
+The power HAL's own implementation only writes `/sys/power/state`, so it runs
+unmodified in this VM and needs no stub. If its binary is ever absent, its VINTF
+declaration is dropped instead, because a declared interface that nobody serves
+is what makes a client wait.
+
+After the fix the retries are zero and the boot reaches package scanning.
+
+### That stall was a watchdog, not a package-manager fault
+
+`I/Watchdog: WAITED_HALF` is half of the watchdog's timeout, not a message about
+packages. `ro.hw_timeout_multiplier` (Android reads it as
+`Build.HW_TIMEOUT_MULTIPLIER`) is set to 10 here, so the framework's hardcoded
+60 s becomes 600 s of real time. Every stall below that is slow, not fatal.
+
+`StartPackageManagerService took to complete: 82068ms` is therefore within
+budget. It is also the honest number to quote for this image: on two emulated
+vCPUs the package scan alone costs more than a minute, so no further
+`100`-second-scale boot claim can rest on this configuration.
+
+### What is still unexplained
+
+On that same boot zygote was SIGKILLed while `system_server` was alive and
+healthy, and init restarted the whole framework. Init's child-death path and
+`ZygoteServer`'s own timeout kill both write to logcat, not to the kernel
+console, so the console shows the kill and never its cause. The diary now
+watches zygote's pid as well as the framework's and mirrors zygote's last words
+the moment that pid changes. Until that evidence exists, the cause of the
+restart is **not established**.
