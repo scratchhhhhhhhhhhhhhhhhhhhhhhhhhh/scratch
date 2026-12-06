@@ -39,6 +39,10 @@ on:
         type: string
         required: false
         default: '600'
+      cow_in:
+        description: 'Optional run id whose kept overlay (android11-vm-apic-overlay) this run resumes from, so first-boot dexopt work is not repaid'
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
@@ -99,6 +103,13 @@ jobs:
         run: |
           import runpy
           runpy.run_path('tests/build_native_engine.py',run_name='__main__')
+      - name: Recover a kept overlay, if this run resumes one
+        if: inputs.cow_in
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-overlay
+          run-id: ${{ inputs.cow_in }}
+          github-token: ${{ github.token }}
       - name: Mount and observe Android on isolated APIC COW disks
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
@@ -109,19 +120,23 @@ jobs:
           #
           # 600 s was the engine's own bound and was chosen when a boot died
           # long before it. The framework now boots stably -- no watchdog kill,
-          # no zygote restart, no dex2oat crash -- and is simply out of wall
-          # clock: the latest run finished MakePackageManagerServiceReady and
-          # kept starting services when the window closed at 423 s of guest
-          # uptime. Two emulated vCPUs run the guest at roughly a third of real
-          # time, so the remaining work needs well under 400 s of extra wall
-          # clock, which the job's twenty-minute timeout still covers.
+          # no zygote restart, no dex2oat crash -- and the last run was inside
+          # first-boot dexopt, 54 SystemServerTiming phases in, when that budget
+          # ran out. A 600 s run therefore reports real progress and simply does
+          # not finish; a longer run is a diagnostic.
           NEXUS_LIVE_SETTLE: ${{ inputs.run_seconds || '600' }}
+          NEXUS_COW_IN: ${{ inputs.cow_in && 'waydroid-handoff.cow' || '' }}
           # The engine's own Android deadline is a separate stopwatch, and it
           # is the one that actually stops the guest: at 600 s it ended runs
           # while system_server was still inside startOtherServices, before any
           # of the observe window was used, so raising the window alone changed
           # nothing. Both now follow the same input.
           NEXUS_ANDROID_RUN_SECONDS: ${{ inputs.run_seconds || '600' }}
+          # Carry the compiled state across runs when asked. The overlay is
+          # disposable and re-derived from the untouched base every time; what
+          # it carries forward is only the output of dexopt, which is the one
+          # part of a cold boot that cannot be made cheaper.
+          NEXUS_KEEP_COW: ${{ inputs.cow_in && '1' || '0' }}
           NEXUS_CPUS: ${{ inputs.cpus || '2' }}
         shell: python
         run: |
@@ -288,3 +303,14 @@ jobs:
           path: waydroid-data.img.gz
           if-no-files-found: warn
           retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.cow_in
+        with:
+          # The handoff overlay as it stood at the end of the run, so a later run
+          # can resume the same first-boot work instead of repeating it.
+          name: android11-vm-apic-overlay
+          path: |
+            waydroid-handoff.cow
+            waydroid-handoff.cow.sha256
+          if-no-files-found: warn
+          retention-days: 3

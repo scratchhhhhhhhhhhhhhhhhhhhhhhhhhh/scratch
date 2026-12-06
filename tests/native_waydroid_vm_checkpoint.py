@@ -11,6 +11,7 @@ import json
 import os
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -295,6 +296,13 @@ def main():
             # A live player already installs its own virtio-input device; the
             # scripted probe backend cannot be combined with it.
             if not live:command.append('--input-probe')
+        # A previously kept overlay is fed back in as this stage's overlay, which
+        # is how a diagnostic run resumes compiling where the last one stopped.
+        start_cow=os.environ.get('NEXUS_COW_IN','')
+        if stage=='handoff' and start_cow and Path(start_cow).is_file():
+            shutil.copyfile(start_cow,prefix+'.cow')
+            emit('WAYDROID_COW_RESUMED',json.dumps({'from':start_cow,
+                 'bytes':Path(prefix+'.cow').stat().st_size}))
         window=None
         started=time.monotonic()
         if stage=='handoff' and live:
@@ -310,6 +318,17 @@ def main():
             except subprocess.TimeoutExpired:
                 code=None
         elapsed_ms=int((time.monotonic()-started)*1000)
+        # A diagnostic run may hand its overlay back, so the next run starts
+        # with whatever the last one compiled already on disk. The Android
+        # first boot pays a one-time dexopt of every system app, and on two
+        # emulated vCPUs that cost is larger than any single run budget. This is
+        # still a disposable overlay, re-derived from the untouched base image
+        # every time; keeping it only carries forward compilation output, and
+        # only when a workflow asks to carry it.
+        if stage=='handoff' and os.environ.get('NEXUS_KEEP_COW') == '1' and Path(prefix+'.cow').is_file():
+            stamp=sha(Path(prefix+'.cow'))
+            Path('waydroid-handoff.cow.sha256').write_text(stamp)
+            emit('WAYDROID_COW_KEPT',json.dumps({'bytes':Path(prefix+'.cow').stat().st_size,'sha256':stamp}))
         serial=log.read_text(errors='replace') if log.exists() else ''
         stderr=err.read_text(errors='replace') if err.exists() else ''
         checks={name:token in serial for name,token in {
