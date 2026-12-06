@@ -187,15 +187,29 @@ jobs:
           $code = $LASTEXITCODE
           $output | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) {
-            # The test binary names the field it lost on stderr; ctest folds that
-            # into its own failure report, so match the test's own wording too
-            # rather than only ctest's summary lines.
+            # Carry the *whole* output, compressed, the same way the Rust job
+            # does. The filtered summary above matched only ctest's own
+            # bookkeeping lines -- "1/1 Test #5 ... ***Failed" -- and threw away
+            # the test binary's own report of which control lost which field,
+            # which is the only line worth having.
+            $all = ($output | Out-String)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($all)
+            $mem = New-Object System.IO.MemoryStream
+            $gz = New-Object System.IO.Compression.GZipStream($mem, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+            $gz.Write($bytes, 0, $bytes.Length); $gz.Dispose()
+            $packed = [Convert]::ToBase64String($mem.ToArray())
+            Write-Output "::notice::KEYMAP_CFG_C_PACKED_LEN=$($packed.Length)"
+            for ($i = 0; $i -lt [Math]::Ceiling($packed.Length / 3800); $i++) {
+              $start = $i * 3800
+              $take = [Math]::Min(3800, $packed.Length - $start)
+              Write-Output "::notice::KEYMAP_CFG_C_${i}=$($packed.Substring($start, $take))"
+            }
             $summary = ($output | Where-Object {
-                            "$_" -match 'error|Failed|failed|lost field|changed field'
-                        } | Select-Object -First 24) -join ' | '
+                            "$_" -match 'error|lost field|changed field|assert'
+                        } | Select-Object -First 8) -join ' | '
             $text = $summary.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Output "::notice::KEYMAP_CFG_C_TEST_FAILED $text"
-            Write-Output "::error::keymap_cfg_tests failed; see the notice for the failing line"
+            Write-Output "::error::keymap_cfg_tests failed; the full output is in the KEYMAP_CFG_C_n notices"
             exit $code
           }
           Write-Output "::notice::KEYMAP_CFG_C_TESTS_OK"

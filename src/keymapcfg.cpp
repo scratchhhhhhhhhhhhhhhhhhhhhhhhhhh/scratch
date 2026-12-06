@@ -344,13 +344,18 @@ bool saveCfg(const QString &path, const CfgScheme &scheme, QString *error) {
             // `extra`, so an empty `key` must not overwrite it.
             o.insert(QStringLiteral("Key"), keyName);
         }
+        // `Guidance` is the author's own object and arrives complete in
+        // `extra`; the label only fills in a caption when the imported object
+        // had none. Never build it from `label` alone -- that is how the rest of
+        // a real profile's Guidance ("Sensitivity", "SensitivityRatioY") was
+        // lost on export.
         if (!c.label.isEmpty()) {
             QJsonObject guidance = o.value(QStringLiteral("Guidance")).toObject();
             if (!guidance.contains(QStringLiteral("Key")) &&
                 !guidance.contains(QStringLiteral("KeyAction"))) {
                 guidance.insert(QStringLiteral("Key"), c.label);
+                o.insert(QStringLiteral("Guidance"), guidance);
             }
-            o.insert(QStringLiteral("Guidance"), guidance);
         }
         controls.append(o);
     }
@@ -476,21 +481,32 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
                 c.y = keepUnlessMoved(c.y, profile.aim.anchorY * 100.0);
                 c.key = profile.aim.toggleKey;
                 c.showOnOverlay = profile.aim.showOverlay;
-                // `extra` already holds this .cfg's own value, because a field the
-                // studio models is still not read into a dedicated member. Adding
-                // to it overwrote the value being set on the next line.
-                // `extra` still holds this .cfg's own values for the fields the
+                // `extra` already holds this .cfg's own values for the fields the
                 // studio models but does not keep in a member of their own.
                 // Clearing them before writing stops one field being written
                 // twice, which is not a value the format allows.
-                for (const char *field : {"Sensitivity", "SensitivityRatioY", "Tweaks"}) {
-                    c.extra.remove(QLatin1String(field));
-                }
+                //
+                // `Tweaks` is deliberately not in this list. It is the response
+                // curve -- "{\"CurveY\":0.85}" in a real profile -- and the
+                // studio has no member for it, so removing it deleted the user's
+                // aiming curve from their file on every export while nothing put
+                // it back. A field this editor does not model is exactly the
+                // kind that has to survive untouched.
+                const double importedGain =
+                    c.extra.value(QStringLiteral("SensitivityRatioY")).toDouble(1.0);
+                c.extra.remove(QStringLiteral("Sensitivity"));
+                c.extra.remove(QStringLiteral("SensitivityRatioY"));
                 c.extra.insert(QStringLiteral("Sensitivity"), profile.aim.sensitivityX);
                 const double gain = profile.aim.sensitivityX > 0.0
                                         ? profile.aim.sensitivityY / profile.aim.sensitivityX
                                         : 1.0;
-                c.extra.insert(QStringLiteral("SensitivityRatioY"), gain);
+                // The studio keeps Y as an absolute product, so deriving the
+                // ratio back from it is not bit-exact: 1.35 * 0.92 returns as
+                // 0.9200000000000002 and would show up as an edit nobody made.
+                // Same rule as keepUnlessMoved: keep the document's own number
+                // while it still says the same thing.
+                c.extra.insert(QStringLiteral("SensitivityRatioY"),
+                               std::abs(importedGain - gain) < 1e-9 ? importedGain : gain);
                 panUpdated = true;
             }
         } else if (c.kind == QStringLiteral("Tap") || c.kind == QStringLiteral("TapRepeat")) {

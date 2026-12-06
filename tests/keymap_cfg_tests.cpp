@@ -332,6 +332,30 @@ int main(int argc, char **argv) {
         }
     }
 
+    // 16. Two fields a real profile carries and this editor does not model:
+    //     the Pan's response curve, and the guidance object's own extras. Both
+    //     used to be deleted on export -- `Tweaks` was removed and never written
+    //     back, and Guidance was rebuilt from the label alone -- which silently
+    //     changed the user's aiming file every time it was saved.
+    const QJsonObject panBefore = beforeControls.at(0).toObject();
+    const QJsonObject panAfter = afterControls.at(0).toObject();
+    if (!panBefore.contains(QStringLiteral("Tweaks"))) TEST_FAIL(103);
+    if (panAfter.value(QStringLiteral("Tweaks")) != panBefore.value(QStringLiteral("Tweaks"))) {
+        TEST_FAIL(104);
+    }
+    // The ratio must come back as the number that went in, not as
+    // 0.9200000000000002 from re-deriving it out of a product.
+    if (panAfter.value(QStringLiteral("SensitivityRatioY")).toDouble() !=
+        panBefore.value(QStringLiteral("SensitivityRatioY")).toDouble()) TEST_FAIL(105);
+    const QJsonObject guidanceAfter = panAfter.value(QStringLiteral("Guidance")).toObject();
+    for (auto it = panBefore.value(QStringLiteral("Guidance")).toObject().begin();
+         it != panBefore.value(QStringLiteral("Guidance")).toObject().end(); ++it) {
+        if (guidanceAfter.value(it.key()) != it.value()) {
+            std::cerr << "Pan guidance lost " << it.key().toStdString() << "\n";
+            TEST_FAIL(106);
+        }
+    }
+
     std::cout << "keymap_cfg_tests ok\n";
     return 0;
 }
