@@ -414,6 +414,20 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
             /data/nexus-sysserver.log 2>/dev/null \
             | sed 's/ (pid [0-9]*)//' | sort | uniq -c | sort -rn | head -8 \
             | sed 's/^/NEXUS_EXITED /' > /dev/kmsg
+        # The complete inventory of HALs nobody serves, taken from the one
+        # source that knows: hwservicemanager's own answers to init's
+        # ctl.interface_start. Every entry here is a blocking lookup waiting to
+        # become the watchdog's next victim, so the full list is printed rather
+        # than a truncated count -- this is the sweep the fix works from.
+        cat /data/nexus-sysserver.log /data/nexus-sysserver2.log 2>/dev/null \
+            | grep -hoE "Could not find '[^']*'" | sed "s/Could not find '//;s/'$//" \
+            | sort -u | sed 's/^/NEXUS_DEAD_HAL /' > /dev/kmsg
+        # A service that init started and that then exited is the same failure
+        # seen from init's side, and it names the binary that cannot run here.
+        cat /data/nexus-sysserver.log /data/nexus-sysserver2.log 2>/dev/null \
+            | grep -hoE "Service '[^']*' \(pid [0-9]+\) exited with status [0-9]+" \
+            | sed -E "s/Service '([^']*)'.*/\1/" | sort -u \
+            | sed 's/^/NEXUS_DEAD_SERVICE /' > /dev/kmsg
         echo NEXUS_PS_BEGIN > /dev/kmsg
         ps -A -o pid,ppid,stat,pcpu,args 2>/dev/null | sort -k4 -rn | head -12 \
             | cut -c1-150 | sed 's/^/NEXUS_PS /' > /dev/kmsg
