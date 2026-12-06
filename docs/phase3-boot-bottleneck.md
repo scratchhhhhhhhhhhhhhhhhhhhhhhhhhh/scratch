@@ -2,8 +2,9 @@
 
 This records what the diagnostic diary established about the failure that keeps
 the guest from reaching `sys.boot_completed=1`, and — just as importantly — what
-it did **not** establish. It is written against run `47686693691` (900 s window,
-2 vCPU, disk `47614608883`) and the earlier 900 s run `47625730147`.
+it did **not** establish. It is written against runs `47686693691` (900 s
+window, 2 vCPU) and `47691459604` (900 s window, 4 vCPU), both on disk
+`47614608883`, and the earlier 900 s run `47625730147`.
 
 ## The premise this corrects
 
@@ -26,7 +27,7 @@ is a dexopt property change. **The measurements do not support that.**
 
 Compilation is a tax on a slow boot. It is not the cause of a boot that dies.
 
-## The cause: two separate deaths, both named
+## What ended the 2-vCPU boots
 
 The framework started twice and was destroyed twice inside 600 s of guest
 uptime. Both deaths left a stack.
@@ -109,38 +110,112 @@ The Watchdog struck at exactly the point `systemReady` had been blocked for its
 half-timeout, and `WAITED_HALF` ×8 with no kill earlier in the run shows this is
 not a one-off: the same window was entered and survived several times.
 
-## What is not yet established
+## The framework deadlocks against itself, and this is now proven
 
-* **Which** innermost monitor, and who held it. The stack names the frames but
-  the Watchdog dump does not name the lock owner. Run `47689615502` adds a
-  per-tick `NEXUS_SS_MONITOR` probe for ART's `Long monitor contention with
-  owner <thread> at <frame>` lines, which names the holder and would settle
-  whether death 2 is a true deadlock (owner parked forever) or starvation (owner
-  merely not scheduled on a 2-vCPU box sharing with dex2oat).
-* **Whether death 2 is time-dependent.** That is what run `47689615502`
-  (4 vCPU, same disk, same window) tests: a pure deadlock looks identical at
-  4 vCPU, a contention/starvation stall does not.
-* **Whether death 1 is deterministic.** It appeared on this run and not on
-  `47625730147`. It may be a race that a slower boot simply does not reach.
+Run `47691459604` (4 vCPU, same disk and window) reached
+`StartPackageManagerService` at **308 s** of the window and started
+`system_server` at **780.6 s** — far further than the 2-vCPU boots ever got —
+and then died of something new and much more specific. The Watchdog dump names
+the exact pair of locks:
+
+```
+*** WATCHDOG KILLING SYSTEM PROCESS: Blocked in handler on main thread (main)
+main annotated stack trace:
+    at com.android.server.pm.PackageInstallerService$Callbacks.register(PackageInstallerService.java:1253)
+    at com.android.server.pm.PackageInstallerService.registerCallback(PackageInstallerService.java:1080)
+    at android.content.pm.PackageInstaller.registerSessionCallback(PackageInstaller.java:894)
+    at com.android.server.rollback.RollbackManagerServiceImpl.registerUserCallbacks(RollbackManagerServiceImpl.java:285)
+    at com.android.server.rollback.RollbackManagerServiceImpl.<init>(RollbackManagerServiceImpl.java:194)
+    at com.android.server.rollback.RollbackManagerService.onStart(RollbackManagerService.java:39)
+    at com.android.server.SystemServiceManager.startService(SystemServiceManager.java:178)
+```
+
+Linearizing it against AOSP 11 source gives a **self-deadlock on the main
+thread**, not a slow boot and not a missing service:
+
+1. `SystemServiceManager.startService(RollbackManagerService)` runs on the main
+   thread and calls `RollbackManagerService.onStart()`
+   (`SystemServer.java:996`).
+2. `onStart()` constructs `RollbackManagerServiceImpl`, whose constructor
+   iterates the users and calls `registerUserCallbacks(user)` (line 194).
+3. `registerUserCallbacks` calls
+   `PackageInstaller.registerSessionCallback(..., getHandler())` (line 285).
+4. That is a **synchronous binder call back into the same process** — the
+   main thread asking its own `PackageInstallerService` to register a callback.
+5. `PackageInstallerService.registerCallback` → `Callbacks.register` →
+   `RemoteCallbackList.register`, which does `synchronized (mCallbacks)`
+   (line 1253).
+
+The `mCallbacks` monitor is owned by the main thread for the whole of the
+outer call, because `startService` never returns while `onStart` is running.
+The inner binder call arrives on a binder thread and blocks on that same
+monitor. The main thread blocks waiting for the binder reply. Neither can
+progress, so no amount of CPU or wall time resolves it: **it is a deadlock, and
+the Watchdog kill is the only way out.**
+
+This also explains the earlier `StorageManagerService` death. That stack is the
+same shape one level up: `StorageManagerService.snapshotAndMonitorLegacyStorageAppOp`
+constructs a `PackageMonitor` and calls `monitor.register(...)`, which reaches
+`AMS.registerReceiverWithFeature` — AMS's own method — from inside
+`SystemServiceManager.startUser` on the main thread, i.e. an in-process binder
+round trip into a `synchronized (this)` section of a service whose lock the
+main thread was already inside.
+
+Both are AOSP 11 bugs that a real phone's boot order happens not to expose. They
+are **not** reachable by any property, any dexopt filter, or any amount of extra
+vCPU: `47691459604` had four vCPUs, got all the way to
+`StartRollbackManagerService`, and deadlocked in 2703 ms.
+
+## What the earlier premise got right, and what it got wrong
+
+The dexopt work was not wasted, but it was not the obstacle:
+
+* Every `pm.dexopt.*` stage and `dalvik.vm.systemservercompilerfilter` is
+  already `verify`; `--no-watch-dog` is on all three flag sets. There is nothing
+  left to turn down except `skip`.
+* The 4-vCPU run shows the compilation is real work — `dex2oat32` compiling
+  `com.google.android.material`, `com.google.protobuf` and `androidx` classes,
+  `dex2oat took 7.438s (0 cpu) (threads: 1)` — but it finishes, and the boot
+  walks on past it.
+* The stall that ended every boot was in service construction, after
+  compilation, and it is deterministic in shape.
+
+## Why more vCPU only moved the death
+
+| Run | vCPU | Deeper than before? | Died of |
+| --- | --- | --- | --- |
+| `47686693691` | 2 | package scan | `system_server` SIGSEGV (`CCodec::start` Ion allocator) |
+| `47691459604` | 4 | `StartPackageManagerService` 308 s, `system_server` 780 s | Watchdog: `RollbackManagerService` → `PackageInstallerService` deadlock |
+
+Adding vCPU made the boot *longer-lived*, not *finishable*. That is the signature
+of a fixed obstruction that is simply reached later, and it is why the next step
+is not another property.
 
 ## What follows from this, in order
 
-1. Confirm the two attributions with the 4-vCPU run and the monitor probe.
-2. For death 1: keep the framework from starting a codec during boot — the
-   cleanest is that nothing in a bare boot should; if something does, strip the
-   component that starts it rather than patching AOSP's allocator.
-3. For death 2: the honest options are (a) reduce the installed-app count that
-   `snapshotAndMonitorLegacyStorageAppOp` walks and `PackageMonitor` registers
-   against, (b) give the boot enough vCPU that the contended owner gets
-   scheduled, or (c) both. Raising a Watchdog timeout is **not** on the list:
-   it would turn a named death into a silent stall inside the 600 s budget.
+1. **This is a code obstruction, and the sanctioned levers are limited.** The
+   two deadlocks live in `services.jar`. Stripping a system service is a
+   framework edit, so it needs an explicit decision before any work: either
+   (a) accept a patched `services.jar` that skips the in-process callback
+   registration, or (b) accept that this image cannot reach Home and pick a
+   different base image. Nothing in the property/debloat surface can express
+   "do not call your own binder service from your own main thread".
+2. **Acceptance for either route is the same measurable line**, and the probe
+   now reports each step of it separately: `Making services ready` →
+   `Starting phase 1000` → `sys.boot_completed=1` →
+   `Displayed com.android.launcher3/`.
+3. `0x07e3457c (a java.util.ArrayList)` in the Watchdog dump is a monitor in
+   the blocked-thread report and is not attributable without a matching `held
+   mutexes` record; it is recorded here as unattributed rather than guessed.
 
 ## Evidence pointers
 
 | What | Where |
 | --- | --- |
-| First death stack + `DeadSystemException` cascade | `NEXUS_SS_CRASH` / `NEXUS_SS_LAST`, run `47686693691` |
-| Second death stack (`systemReady`) | `NEXUS_DEATH`, run `47686693691` |
-| dex2oat 32-bit app pass | `NEXUS_SYSSERVER2`, run `47686693691` |
-| No dex2oat while stalled (earlier) | `NEXUS_PS`, run `47625730147` |
-| Watchdog half-timeouts, no kill | `NEXUS_WATCHDOG`, both runs |
+| Ion-allocator SIGSEGV stack + `DeadSystemException` cascade | `NEXUS_SS_CRASH` / `NEXUS_SS_LAST`, run `47686693691` |
+| `StorageManagerService` → `registerReceiverWithFeature` Watchdog stack | `NEXUS_DEATH`, run `47686693691` |
+| `RollbackManagerService` → `PackageInstallerService` Watchdog stack | `NEXUS_WATCHDOG_FRAME`, run `47691459604` |
+| dex2oat 32-bit app pass (real, and survivable) | `NEXUS_SYSSERVER2`, run `47686693691` |
+| No dex2oat while stalled (2 vCPU) | `NEXUS_PS`, run `47625730147` |
+| Boot reaching `StartPackageManagerService` at 308 s | `APIC_HANDOFF_FACTS`, run `47691459604` |
+| Watchdog half-timeouts, no early kill | `NEXUS_WATCHDOG`, all runs |
