@@ -187,6 +187,12 @@ impl Program {
             if !self.step(sink) {
                 return;
             }
+            // An op that costs no time (a tap, a comment) would otherwise run
+            // the rest of the program inside this single tick, ignoring the
+            // tick's length entirely.
+            if budget + f64::EPSILON <= 0.0 {
+                return;
+            }
         }
     }
 
@@ -200,7 +206,11 @@ impl Program {
         match op {
             Op::Wait { ms } => {
                 self.wait_ms = ms;
-                ms <= 0.0
+                // Continue the loop so the wait is advanced by whatever is left
+                // of this tick. Yielding here threw that budget away: a
+                // "wait 100" in two ticks of 50 and 60 ms had advanced only 60,
+                // which is why the test that follows a wait saw no tap.
+                true
             }
             Op::Tap { x, y } => {
                 let point = (crate::runtime::to_abs(x), crate::runtime::to_abs(y));
@@ -216,7 +226,11 @@ impl Program {
                         return false;
                     }
                 }
-                false
+                // A tap is finished the moment its Up is emitted. Returning
+                // false here yielded the tick with budget still in hand, so
+                // "wait 100 / Tap" never tapped on the tick that finished the
+                // wait, and the settle delay below was never spent.
+                true
             }
             Op::Swipe { from, to, ms } => {
                 // The contact goes down at the start point immediately: a swipe
@@ -241,9 +255,15 @@ impl Program {
                         // No slot free: skip the gesture rather than write to a
                         // contact the device does not have.
                         self.wait_ms = SETTLE_MS;
+                        return true;
                     }
                 }
-                false
+                // The contact is down, so the swipe is now in flight: hand the
+                // rest of this tick to the swipe branch above, which is what
+                // moves the contact to its second point inside the same tick.
+                // Returning false here emitted the Down and then stopped, so a
+                // 50 ms slice of a 100 ms swipe contained no motion at all.
+                true
             }
         }
     }
@@ -282,7 +302,15 @@ fn parse_block(it: &mut Lines<'_>, depth: usize) -> Result<Vec<Node>, String> {
                 // end of the file, which parse() reports.
                 body.push(Node::Loop { count, body: inner });
             }
-            "endloop" => return Ok(body),
+            "endloop" => {
+                // Only a nested block may close here. At the top level this is
+                // an unmatched EndLoop, and silently dropping it let
+                // "Tap 1 1 / EndLoop" load as a program with one tap.
+                if depth == 0 {
+                    return Err("EndLoop without Loop".to_string());
+                }
+                return Ok(body);
+            }
             _ => {
                 if let Some(op) = parse_op(head, &mut parts) {
                     body.push(Node::Op(op));

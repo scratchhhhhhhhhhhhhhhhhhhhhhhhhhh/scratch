@@ -136,9 +136,14 @@ impl Key {
             "oem3" | "grave" | "backquote" => Key::Oem3,
             "oemminus" | "minus" => Key::OemMinus,
             "oemplus" | "plus" | "equal" => Key::OemPlus,
-            "mouseleft" | "mouseleftbutton" | "lbutton" => Key::MouseLeft,
-            "mouseright" | "mouserightbutton" | "rbutton" => Key::MouseRight,
-            "mousemiddle" | "mousemiddlebutton" | "mbutton" => Key::MouseMiddle,
+            // Both spellings are accepted: `name()` writes the short `B`
+            // form (MouseLButton), which is what a .cfg carries, and the long
+            // `Button` form is what a hand-written studio profile tends to say.
+            // Without the short form, a profile this crate saved could not be
+            // read back by it -- which the round-trip test caught.
+            "mouseleft" | "mouseleftbutton" | "mouselbutton" | "lbutton" => Key::MouseLeft,
+            "mouseright" | "mouserightbutton" | "mouserbutton" | "rbutton" => Key::MouseRight,
+            "mousemiddle" | "mousemiddlebutton" | "mousembutton" | "mbutton" => Key::MouseMiddle,
             "mousexbutton1" => Key::MouseXButton1,
             "mousexbutton2" => Key::MouseXButton2,
             "gamepada" => Key::GamepadA,

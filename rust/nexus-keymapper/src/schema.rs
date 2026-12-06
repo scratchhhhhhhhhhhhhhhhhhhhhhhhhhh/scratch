@@ -23,7 +23,7 @@ pub const WRITE_SUFFIX: &str = "Bluestacks";
 pub const PARSER_VERSION: &str = "17";
 
 /// `MetaData` as written at the top of a profile.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MetaData {
     #[serde(rename = "ParserVersion", default = "default_parser_version")]
     pub parser_version: String,
@@ -33,6 +33,19 @@ pub struct MetaData {
 
 fn default_parser_version() -> String {
     PARSER_VERSION.to_string()
+}
+
+/// `Default` has to mean "the current parser version", not "".
+///
+/// The serde `default = "default_parser_version"` attribute only covers a field
+/// that is *absent from the input*; a struct built with `Default::default()` and
+/// no serde involvement gets `String::default()`, which is empty. A fresh
+/// profile written that way would carry `"ParserVersion": ""` and every reader
+/// downstream would treat it as an old file.
+impl Default for MetaData {
+    fn default() -> Self {
+        Self::current()
+    }
 }
 
 impl MetaData {
