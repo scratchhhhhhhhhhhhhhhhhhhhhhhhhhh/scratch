@@ -92,13 +92,16 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'dalvik.vm.heaptargetutilization': '0.75',
               'dalvik.vm.heapminfree': '512k', 'dalvik.vm.heapmaxfree': '8m',
               # system_server's Watchdog aborts the boot when a handler misses
-              # its 60 s deadline, and on emulated cores it always does: run
-              # 47407569948 died in startOtherServices with
-              # `system_server_watchdog`, which killed system_server and made
-              # zygote exit, so init restarted the whole framework forever.
-              # Android scales this timeout for slow devices through this
-              # property (Build.HW_TIMEOUT_MULTIPLIER), which is the intended
-              # knob rather than a patched timeout.
+              # its deadline, and on emulated cores it does: run 47407569948
+              # died in startOtherServices with `system_server_watchdog`, and
+              # boot 47600254535 died with `*** WATCHDOG KILLING SYSTEM PROCESS:
+              # Blocked in handler on main thread (main)`.
+              # This property is Build.HW_TIMEOUT_MULTIPLIER, which is the
+              # documented multiplier for ANR and service timeouts. It is kept
+              # because those paths do read it, but it is *not* a fix for the
+              # watchdog: this release's Watchdog uses a constant 60 s
+              # (DEFAULT_TIMEOUT) and never consults the multiplier, so the only
+              # cure is not leaving the main thread blocked that long.
               'ro.hw_timeout_multiplier': '10',
               # Nobody watches this guest, and the boot animation renders
               # through SwiftShader on the same two vCPUs the framework needs.
@@ -502,6 +505,23 @@ newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
             grep -hoE '(Watchdog|WATCHDOG KILLING|Blocked in [^ ]+|FATAL EXCEPTION|SystemServer.*exit)' \
                 /data/system/dropbox/* /data/anr/* 2>/dev/null \
                 | sort -u | cut -c1-150 | head -12 | sed 's/^/NEXUS_DEATH_CAUSE /' > /dev/kmsg
+            # The watchdog's own dump names the blocked thread and the frame it
+            # is stuck in; DropBox never commits it on this image, but the same
+            # text is written to /data/anr and to logcat. Both are read here,
+            # because that stack is the difference between "the boot is slow"
+            # and "this call never returns".
+            timeout 20 logcat -d -v brief -t 6000 2>/dev/null \
+                | grep -A14 'WATCHDOG KILLING' | cut -c1-190 | head -20 \
+                | sed 's/^/NEXUS_WATCHDOG_FRAME /' > /dev/kmsg
+            anr=$(ls -t /data/anr/anr_* 2>/dev/null | head -1)
+            if [ -n "$anr" ]; then
+                echo "NEXUS_ANR_FILE ${anr} lines=$(wc -l < $anr)" > /dev/kmsg
+                head -6 "$anr" | cut -c1-170 | sed 's/^/NEXUS_ANR /' > /dev/kmsg
+                # The blocked thread's stack, from its name to the first blank
+                # line, is the whole answer.
+                sed -n '/^"main"/,/^$/p' "$anr" | cut -c1-170 | head -26 \
+                    | sed 's/^/NEXUS_ANR_MAIN /' > /dev/kmsg
+            fi
             timeout 20 logcat -b crash -d -v brief 2>/dev/null > /data/nexus-crash2.buf || true
             grep -E 'Fatal signal|Abort message|backtrace:|#0[0-9]|pid: [0-9]+, tid: [0-9]+' \
                 /data/nexus-crash2.buf | cut -c1-190 | head -40 \

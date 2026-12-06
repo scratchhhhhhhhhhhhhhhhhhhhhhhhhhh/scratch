@@ -607,12 +607,46 @@ budget. It is also the honest number to quote for this image: on two emulated
 vCPUs the package scan alone costs more than a minute, so no further
 `100`-second-scale boot claim can rest on this configuration.
 
-### What is still unexplained
+### The multiplier is not a watchdog fix
 
-On that same boot zygote was SIGKILLed while `system_server` was alive and
-healthy, and init restarted the whole framework. Init's child-death path and
-`ZygoteServer`'s own timeout kill both write to logcat, not to the kernel
-console, so the console shows the kill and never its cause. The diary now
-watches zygote's pid as well as the framework's and mirrors zygote's last words
-the moment that pid changes. Until that evidence exists, the cause of the
-restart is **not established**.
+`ro.hw_timeout_multiplier` is `Build.HW_TIMEOUT_MULTIPLIER`, and it does scale
+ANR and service timeouts. It does **not** reach `Watchdog` in this release:
+`Watchdog` uses a constant `DEFAULT_TIMEOUT` of 60 s and never consults the
+property. An earlier note in this document implied otherwise; the boot below
+disproves it.
+
+### The real cause of the restart loop (boot 47600254535)
+
+Once the pid watch ran on every tick instead of one tick in six, the death was
+recorded instead of missed, and the cause is unambiguous:
+
+```
+NEXUS_SS_DIED pid=245 uptime=265.91
+init: Service 'zygote' (pid 101) received signal 9
+NEXUS_DEATH_DIR /data/anr files=2 newest=anr_2026-12-06-02-56-45-469
+NEXUS_DEATH_CAUSE Watchdog
+W/Watchdog(245): *** WATCHDOG KILLING SYSTEM PROCESS: Blocked in handler on main thread (main)
+```
+
+So it is not zygote misbehaving: `system_server`'s watchdog killed the framework
+process for leaving its main thread blocked past its fixed 60 s, zygote then
+followed its dead child, and init restarted the framework. `zygote`'s SIGKILL is
+a consequence, and so is every later one.
+
+The main thread's position at that moment is the remaining question, and the
+answer is already on the disk: `/data/anr` holds the watchdog's thread dump,
+which DropBox never commits here. The diary now mirrors that file's header and
+the whole `"main"` stack at the moment of death, so the next boot names the call
+that never returns rather than the fact that it did not.
+
+### What was ruled out along the way
+
+- The power HAL: excluded once its service was left enabled (119 retries
+  became 0 and `StartPowerManager` returned).
+- Package scanning as the *fault*: `StartPackageManagerService took to
+  complete: 82068ms` is slow, and the framework pauses its own watchdog around
+  that work (`Pausing HandlerChecker: main thread for reason:
+  packagemanagermain`). The eventual block happens after that pause ends.
+- Priors on this same image that spent whole runs guessing: a missing dex2oat
+  filter, an ART mini-debug-info bug, init's onrestart actions. Each is visible
+  in these logs and none of them killed the framework.
