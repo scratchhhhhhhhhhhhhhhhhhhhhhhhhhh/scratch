@@ -18,7 +18,7 @@ on:
         required: false
         default: false
       android_kernel_run:
-        description: 'Run containing android-vm-linux-kernel; leave empty to reuse Phase 2 test kernel'
+        description: 'Run containing android-vm-linux-kernel; leave empty to use the pinned Android kernel run'
         type: string
         required: false
       window:
@@ -64,9 +64,13 @@ jobs:
           path: vm-init
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.android_kernel_run != '' && 'android-vm-linux-kernel' || 'native-apic-linux-kernel' }}
+          # Always the Android-configured kernel. The previous default was a
+          # Phase 2 *test* kernel built from tinyconfig, which has no MULTIUSER,
+          # TMPFS or NAMESPACES: handing it to an Android image stops the boot
+          # in init's first stage, and the failure looks like an image problem.
+          name: android-vm-linux-kernel
           path: apic-kernel
-          run-id: ${{ inputs.android_kernel_run || '47137942807' }}
+          run-id: ${{ inputs.android_kernel_run || '47300729095' }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
@@ -139,6 +143,20 @@ jobs:
               print('::notice::APIC_HANDOFF_FACTS=' +
                     text.replace('%', '%25').replace('\n', '%0A'), flush=True)
           PY
+      - name: Refuse to boot Android on a non-Android kernel
+        shell: bash
+        run: |
+          # The test kernel's provenance file names it as such. Failing here is
+          # louder and cheaper than diagnosing a tinyconfig boot as if the image
+          # were broken.
+          source=apic-kernel/SOURCE.txt
+          if grep -qi 'TEST KERNEL ONLY' "$source"; then
+            echo "::error::apic-kernel is the Phase 2 test kernel, not the Android kernel"
+            cat "$source"
+            exit 1
+          fi
+          echo "::notice::KERNEL_ANDROID_OK $(head -c 200 "$source")"
+
       - name: Report exactly which kernel image was booted
         if: always()
         shell: bash

@@ -61,13 +61,11 @@ APP_DIRS = (
     '/product/priv-app',
 )
 
-# APKs to remove, by stem (`.apk` and any `-split` suffix are ignored). Grouped
-# by what they are so the intent survives a future edit.
+# APKs to remove, by stem (`.apk` and any `-split` suffix are ignored). This
+# list is user-facing bloatware only: the apps a player would open.
 UNWANTED_APPS = (
-    # Telephony
-    'TeleService', 'Telecom', 'InCallUI', 'Dialer', 'Messaging', 'MmsService',
-    'Stk', 'CarrierDefaultApp', 'CarrierConfig', 'CellBroadcastReceiver',
-    'CallLogBackup', 'SimAppDialog', 'BlockedNumberProvider',
+    # User-facing telephony UI
+    'InCallUI', 'Dialer', 'Messaging', 'Stk', 'CarrierDefaultApp', 'SimAppDialog',
     # Camera, gallery and media
     'Camera2', 'Snap', 'Aperture', 'Gallery2', 'Music', 'Eleven', 'AudioFX',
     'Recorder', 'FM2', 'PhotoTable', 'BasicDreams', 'LiveWallpapersPicker',
@@ -77,9 +75,42 @@ UNWANTED_APPS = (
     'PrintSpooler', 'PrintRecommendationService', 'EmergencyInfo', 'Tag',
 )
 
+# Headless backends that SystemServer or another in-image component binds to,
+# and therefore must stay even though nothing here shows a UI.
+#
+#   Telecom             SystemServer.startOtherServices() starts
+#                       TelecomLoaderService, which binds to the
+#                       com.android.server.telecom package inside Telecom.apk.
+#                       With the APK gone the bind fails while the framework is
+#                       still starting, and that path ends in SystemServer's own
+#                       FATAL EXCEPTION handler.
+#   TeleService         the phone service PhoneInterfaceManager lives in it, and
+#                       TelephonyRegistry/PhoneSubInfoController resolve it at
+#                       boot. hw.nophone does not remove the service, only its
+#                       subscription assumptions.
+#   MmsService          MmsServiceBroker binds it during startOtherServices;
+#                       with no radio it simply never receives an SMS.
+#   BlockedNumberProvider
+#                       BlockedNumberContract is resolved by the dialer and by
+#                       phone-account code that TelephonyRegistry still runs.
+#   CarrierConfig       read during telephony initialisation.
+#
+# None of these draw a UI, so keeping them does not put a phone app on the
+# Launcher.
+REQUIRED_BACKENDS = (
+    'Telecom', 'TeleService', 'MmsService', 'BlockedNumberProvider', 'CarrierConfig',
+)
+
 # Kept on purpose. `ContactsProvider` backs Google account sync and needs no
-# radio, so it stays even though the `Contacts` UI beside it goes.
-KEPT_APPS = ('ContactsProvider',)
+# radio, so it stays even though the `Contacts` UI beside it goes. The Launcher
+# is Home, so it is named here rather than left to chance: a debloat that
+# removed it would make every boot measure that could never finish.
+KEPT_APPS = ('ContactsProvider', 'Launcher3', 'Trebuchet') + REQUIRED_BACKENDS
+
+# The parts of a `.cfg` profile this image keeps working: nothing here touches
+# them, but the keymapper needs the input and display devices the debloat leaves
+# alone. Stated as a tuple so a future removal can be checked against it.
+KEYMAPPER_NEEDS = ('/dev/input/event*', '/dev/dri/card0')
 
 # Init directories on both images. Two spellings of the same directory appear
 # here because an image's root may itself be the guest's /vendor.

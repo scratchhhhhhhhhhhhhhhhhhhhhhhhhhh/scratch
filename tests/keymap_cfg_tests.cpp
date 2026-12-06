@@ -214,6 +214,28 @@ int main(int argc, char **argv) {
     if (reread.first().controls[1].key != '1') TEST_FAIL(76);
     if (std::abs(reread.first().controls[1].x - 50.0) > 1e-9) TEST_FAIL(77);
 
+    // 14. The two overlay switches are distinct and both survive a round trip:
+    //     `ShowOnOverlay` is the author's, `IsVisibleInOverlay` is the runtime's.
+    const QString flags = tmp.filePath("flags.cfg");
+    const char *hidden = R"({"MetaData":{"ParserVersion":"17"},"ControlSchemes":[{
+      "Name":"Flags","GameControls":[
+        {"$type":"Tap, Bluestacks","X":10,"Y":10,"Key":"1","ShowOnOverlay":true,"IsVisibleInOverlay":true},
+        {"$type":"Tap, Bluestacks","X":20,"Y":20,"Key":"2","ShowOnOverlay":true,"IsVisibleInOverlay":false},
+        {"$type":"Tap, Bluestacks","X":30,"Y":30,"Key":"3","ShowOnOverlay":false,"IsVisibleInOverlay":true}]}]})";
+    if (!write(flags, hidden)) TEST_FAIL(78);
+    QList<CfgScheme> flagSchemes;
+    if (!loadCfg(flags, &flagSchemes, &error)) TEST_FAIL(79);
+    const KeymapProfile flagProfile = cfgToKeymapProfile(flagSchemes.first());
+    if (flagProfile.taps.size() != 3) TEST_FAIL(80);
+    if (!flagProfile.taps[0].visibleInOverlay) TEST_FAIL(81);
+    if (flagProfile.taps[1].visibleInOverlay) TEST_FAIL(82);
+    if (!flagProfile.taps[1].showOverlay) TEST_FAIL(83);
+    if (flagProfile.taps[2].showOverlay) TEST_FAIL(84);
+    // Re-exporting the untouched profile keeps the exact same two bits.
+    const CfgScheme flagRound = keymapProfileToCfg(flagProfile, flagSchemes.first().controls);
+    if (!flagRound.controls[1].showOnOverlay || flagRound.controls[1].visibleInOverlay) TEST_FAIL(85);
+    if (flagRound.controls[2].showOnOverlay || !flagRound.controls[2].visibleInOverlay) TEST_FAIL(86);
+
     std::cout << "keymap_cfg_tests ok\n";
     return 0;
 }

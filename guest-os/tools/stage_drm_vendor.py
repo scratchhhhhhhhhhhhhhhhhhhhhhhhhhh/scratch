@@ -137,7 +137,44 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.telephony.sim_slots.count': '0',
               'config.disable_cameraservice': 'true',
               'config.disable_bluetooth': 'true',
-              'config.disable_consumerir': 'true'}
+              'config.disable_consumerir': 'true',
+              # PackageManagerService enforces privileged permissions at boot.
+              # In enforce mode a `priv-app` whose permission it cannot grant --
+              # or a permission XML this debloat removed while a remaining APK
+              # still asked for the feature -- aborts system_server with
+              # `System.exit()`, and the whole framework restarts forever.
+              # `log` keeps the exact same audit trail in logcat and lets the
+              # boot continue, which is what a disposable experiment wants.
+              'ro.control_privapp_permissions': 'log'}
+# No lock screen, keyguard, PIN/pattern or biometric prompt: this is a single
+# user, never-locked gaming guest, and the point of the boot is to reach
+# Launcher3. LockSettingsService reads ro.lockscreen.disable.default and the
+# SystemUI/OEM settings path reads lockscreen.disabled, so both are set; the
+# remaining properties remove the prompts that would otherwise sit in front of
+# the first Home screen (setup wizard, SIM/RIL gating, encryption gate).
+KEYGUARD_PROPERTIES = {
+    # LockSettingsService: `disableLockScreen` is the whole screen lock.
+    'ro.lockscreen.disable.default': 'true',
+    # Settings.Secure-backed flag the framework and SystemUI both consult.
+    'lockscreen.disabled': '1',
+    # KeyguardManager.isKeyguardSecure() and the SIM/PIN path: with no radio
+    # there is no SIM to unlock, so the gate must not wait for one.
+    'keyguard.no_require_sim': 'true',
+    'ro.com.android.dataroaming': 'false',
+    # The setup wizard would otherwise run before Home; DISABLED is the AOSP
+    # value that skips it entirely (EMULATOR also works but leaves the wizard
+    # installed and occasionally re-armed).
+    'ro.setupwizard.mode': 'DISABLED',
+    # Nothing here encrypts the data partition; being explicit keeps the
+    # `vold.decrypt` gate from holding the boot at the keyguard.
+    'ro.crypto.state': 'unencrypted',
+    'ro.crypto.type': 'none',
+    # Let the screen come up already awake: no power key exists to wake it, and
+    # a dozing display is rendered as a blank frame.
+    'ro.boot.wakeup_keys_only': 'false',
+    'persist.sys.disable_rescue': 'true',
+}
+PROPERTIES.update(KEYGUARD_PROPERTIES)
 # Reported, never rewritten here: they are set explicitly by the installer.
 ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
                   'ro.product.cpu.abilist64', 'ro.zygote'}
@@ -457,9 +494,21 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
         # main buffer names the last thing that happened, which is what a boot
         # that dies without a crash report has to be diagnosed from.
         if [ -n "$sp_now" ] && [ $((i % 3)) -eq 0 ]; then
-            echo "NEXUS_SS_ALIVE pid=$sp_now" > /dev/kmsg
-            timeout 25 logcat -d -v brief 2>/dev/null | grep -vE 'Could not find|Control message' \
-                | cut -c1-180 | tail -16 | sed 's/^/NEXUS_SS_TAIL /' > /dev/kmsg
+            echo "NEXUS_SS_ALIVE pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            # A full `logcat -d` costs about 35 s of guest time under this load,
+            # which is a third of a tick and more than the framework can spare.
+            # One narrow dump answers the only question that matters -- how far
+            # startOtherServices got and what it is waiting on -- for a fraction
+            # of that. `-t` bounds it from the tail so a growing buffer does not
+            # grow the cost.
+            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+                | grep -E 'SystemServerTiming|Start[A-Z][A-Za-z]+(Service|Manager)|Watchdog|SystemServer: ' \
+                | cut -c1-150 | tail -12 | sed 's/^/NEXUS_SS_PHASE /' > /dev/kmsg
+            # PackageManager is where a privileged-permission abort happens; its
+            # last words are worth their own line, before the abort.
+            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+                | grep -E 'PackageManager|privapp|Priv-app|permission' \
+                | cut -c1-150 | tail -8 | sed 's/^/NEXUS_SS_PKG /' > /dev/kmsg
         fi
         continue
     fi

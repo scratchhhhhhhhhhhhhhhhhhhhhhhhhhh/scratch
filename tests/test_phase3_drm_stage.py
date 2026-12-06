@@ -394,8 +394,26 @@ class StageTests(unittest.TestCase):
         for name,expected in cases:
             self.assertEqual(m.unwanted_feature_file(name),expected,name)
 
+    def test_keyguard_is_disabled_by_property_not_by_patching_framework(self):
+        # Part 2 of the mission: no lock screen, keyguard swipe, PIN/pattern or
+        # biometric prompt. Every one of these is a property a framework class
+        # already reads, so nothing is patched and nothing is invented.
+        self.assertEqual(m.PROPERTIES['ro.lockscreen.disable.default'],'true')
+        self.assertEqual(m.PROPERTIES['lockscreen.disabled'],'1')
+        self.assertEqual(m.PROPERTIES['keyguard.no_require_sim'],'true')
+        self.assertEqual(m.PROPERTIES['ro.setupwizard.mode'],'DISABLED')
+        self.assertEqual(m.PROPERTIES['ro.crypto.state'],'unencrypted')
+        # Privileged-permission enforcement is downgraded to its log mode, so a
+        # debloated priv-app or a removed permission XML cannot abort the
+        # framework with System.exit().
+        self.assertEqual(m.PROPERTIES['ro.control_privapp_permissions'],'log')
+        # The Launcher is the thing being measured; it must not be removable.
+        self.assertIn('Launcher3',m.KEPT_APPS)
+        self.assertFalse(m.unwanted_app_dir('Launcher3.apk'))
+
     def test_the_apk_list_keeps_contacts_provider(self):
-        for name in ('TeleService','Dialer','Camera2','Gallery2','Music','Calendar',
+        # TeleService is a headless backend now, not bloatware; the UI apps are.
+        for name in ('Dialer','Camera2','Gallery2','Music','Calendar',
                      'Email','DeskClock','Contacts','Bluetooth','NfcNci','PrintSpooler'):
             self.assertTrue(m.unwanted_app_dir(name+'.apk'),name)
             self.assertTrue(m.unwanted_app_dir(name),name+' directory form')
@@ -411,17 +429,32 @@ class StageTests(unittest.TestCase):
         self.assertTrue(m.unwanted_app_dir('Camera2-split_config.en.apk'))
 
     def test_removal_lists_cover_every_named_app(self):
-        named=('TeleService Telecom InCallUI Dialer Messaging MmsService Stk '
-               'CarrierDefaultApp CarrierConfig CellBroadcastReceiver CallLogBackup '
-               'SimAppDialog BlockedNumberProvider Camera2 Snap Aperture Gallery2 '
-               'Music Eleven AudioFX Recorder FM2 PhotoTable BasicDreams '
-               'LiveWallpapersPicker Calendar Etar Email ExactCalculator DeskClock '
-               'Contacts Bluetooth BluetoothMidiService NfcNci BuiltInPrintService '
-               'PrintSpooler PrintRecommendationService EmergencyInfo Tag').split()
-        self.assertEqual(len(named),39)
+        # User-facing bloatware: every one of these must go.
+        named=('InCallUI Dialer Messaging Stk CarrierDefaultApp SimAppDialog '
+               'Camera2 Snap Aperture Gallery2 Music Eleven AudioFX Recorder FM2 '
+               'PhotoTable BasicDreams LiveWallpapersPicker Calendar Etar Email '
+               'ExactCalculator DeskClock Contacts Bluetooth BluetoothMidiService '
+               'NfcNci BuiltInPrintService PrintSpooler PrintRecommendationService '
+               'EmergencyInfo Tag').split()
+        self.assertEqual(len(named),32)
         missing=[n for n in named if n not in m.UNWANTED_APPS]
         self.assertEqual(missing,[])
         self.assertNotIn('ContactsProvider',m.UNWANTED_APPS)
+
+    def test_headless_telephony_backends_survive_while_their_ui_goes(self):
+        # SystemServer binds TelecomLoaderService to com.android.server.telecom
+        # during startOtherServices, and the phone services in TeleService are
+        # resolved at boot, so those APKs stay even with no radio. Their UI
+        # counterparts are removed, so no phone app reaches the Launcher.
+        for backend in ('Telecom','TeleService','MmsService','BlockedNumberProvider',
+                        'CarrierConfig','ContactsProvider'):
+            self.assertIn(backend,m.KEPT_APPS)
+            self.assertNotIn(backend,m.UNWANTED_APPS)
+            self.assertFalse(m.unwanted_app_dir(backend+'.apk'),backend)
+        for ui in ('Dialer','Messaging','InCallUI','Contacts','Stk','SimAppDialog'):
+            self.assertTrue(m.unwanted_app_dir(ui+'.apk'),ui)
+        # Nothing may appear in both lists.
+        self.assertEqual(set(m.UNWANTED_APPS) & set(m.KEPT_APPS),set())
 
     def test_feature_and_app_discovery_reads_a_guest_image(self):
         debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)

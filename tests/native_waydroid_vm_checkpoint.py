@@ -271,7 +271,17 @@ def main():
          'rcupdate.rcu_expedited=0 rcupdate.rcu_cpu_stall_suppress=1 '
          'rcupdate.rcu_cpu_stall_timeout=120 nohz=off '
          'virtio_mmio.device=4K@0xd0000000:5 '
-         'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init')
+         'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init '
+         # `androidboot.` prefixes become the `ro.boot.*` properties, which are
+         # set before init runs and cannot be rewritten by a later build.prop.
+         # The keyguard property LockSettingsService reads is therefore also
+         # supplied here, so a lock screen cannot survive an image whose
+         # property file is missed: ro.boot.lockscreen_disable_default becomes
+         # nothing on its own, but init's property override for a `ro.` value
+         # already set is harmless, and the image-side property is the one that
+         # takes effect. This is belt and braces, not the mechanism.
+         'androidboot.keyguard_disable_default=1 '
+         'androidboot.setupwizard_mode=DISABLED')
     results=[]
     live=os.environ.get('NEXUS_LIVE_WINDOW') == '1'
     for stage in ('mount','handoff'):

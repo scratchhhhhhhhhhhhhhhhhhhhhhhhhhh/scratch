@@ -388,6 +388,8 @@ KeymapProfile cfgToKeymapProfile(const CfgScheme &scheme) {
             b.showOverlay = c.showOnOverlay;
             b.label = c.label;
             b.repeat = c.kind == QStringLiteral("TapRepeat");
+            b.visibleInOverlay = c.visibleInOverlay;
+            b.enableCondition = c.enableCondition;
             const int delay = c.extra.value(QStringLiteral("Delay")).toInt(0);
             if (b.repeat) b.intervalMs = delay > 0 ? qBound(25, delay, 5000) : 25;
             profile.taps.append(b);
