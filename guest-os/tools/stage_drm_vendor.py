@@ -522,6 +522,13 @@ newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
             timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
                 | grep -E 'SystemServerTiming|Start[A-Z][A-Za-z]+(Service|Manager)|Watchdog|Blocked in|SystemServer: ' \
                 | cut -c1-150 | tail -12 | sed 's/^/NEXUS_SS_PHASE /' > /dev/kmsg
+            # A watchdog warning names the one subsystem that blocks the
+            # framework, and it is cheap to ask for by name. WAITED_HALF means
+            # half of the (multiplied) timeout has already gone by, so this line
+            # arrives before the kill, while a stack can still be taken.
+            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+                | grep -E 'WAITED_HALF|Watchdog.*(Blocked|blocked)|Watchdog: ' \
+                | cut -c1-190 | tail -10 | sed 's/^/NEXUS_WATCHDOG /' > /dev/kmsg
             # PackageManager is where a privileged-permission abort happens; its
             # last words are worth their own line, before the abort.
             timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
@@ -723,6 +730,35 @@ def drop_unserviceable_hals(data, removed=None):
     return result
 
 
+POWER_HAL_NAME = re.compile(
+    rb'<name>\s*android\.hardware\.power(\.[a-z]+)?\s*</name>')
+
+
+def drop_power_hal_if_binary_missing(data, binary_present, removed=None):
+    """Drop the power HAL declaration when its binary is not in the image.
+
+    PowerManagerService reaches android.hardware.power@1.0::IPower/default
+    during startOtherServices and blocks the framework's main thread if the
+    interface is declared but never served. A binary that exists is the better
+    outcome and is left declared; this only removes the declaration when init
+    provably has nothing to start, which is the case AOSP treats as "no power
+    HAL here". Returns (manifest, dropped names).
+    """
+    if binary_present:
+        return data, []
+    found = []
+    def drop(match):
+        block = match.group(0)
+        if not POWER_HAL_NAME.search(block):
+            return block
+        found.append(POWER_HAL_NAME.search(block).group(0).decode('utf-8', 'replace'))
+        return b''
+    result = UNSERVICEABLE_HAL.sub(drop, data)
+    if removed is not None:
+        removed.extend(found)
+    return result, found
+
+
 def rewrite_composer_service(data):
     """Normalise the Waydroid composer service block for an AOSP composer HAL."""
     if b'--desktop_file_hint' not in data: raise ValueError('init.waydroid.rc already normalised or unexpected')
@@ -748,9 +784,35 @@ def rewrite_composer_service(data):
 # marked `disabled`, which keeps the image's own definitions intact and stops
 # init from starting them; the HAL-declaring vendor.waydroid.* entries are
 # already removed from the VINTF manifest.
+# Every service this sweep disables is one the framework can do without, or one
+# whose HAL cannot run here. Two are exceptions and both are excluded by name so
+# the reason survives:
+#
+#   vendor.hwcomposer-2-1  the composer is rewritten into AOSP's own, and
+#                          SurfaceFlinger cannot start without it.
+#   *power@1.0-service*    PowerManagerService binds IPower/default during
+#                          startOtherServices and takes a wakelock before any
+#                          display work. With it disabled, hwservicemanager asks
+#                          init for the interface and init answers "Could not
+#                          find 'android.hardware.power@1.0::IPower/default' for
+#                          ctl.interface_start" forever, while the framework's
+#                          main thread sits in StartPowerManager. The HAL itself
+#                          is a small /sys/power/state writer that runs fine in
+#                          this VM, so it is started normally rather than
+#                          replaced by a stub.
 WAYDROID_SERVICES = re.compile(
     rb'^service\s+(?!vendor\.hwcomposer-2-1\b)([A-Za-z0-9_.@-]+)\s+\S*waydroid[^\n]*\n'
     rb'(?:[ \t]+[^\n]*\n)*', re.M)
+# Kept out of that sweep: the composer (rewritten into AOSP's own) and the power
+# HAL (PowerManagerService binds android.hardware.power@1.0::IPower/default
+# during startOtherServices and waits on it before any display work; with it
+# disabled, hwservicemanager asks init for the interface and init answers
+# "Could not find ... for ctl.interface_start" forever while the framework's
+# main thread sits in StartPowerManager). The power HAL is a small
+# /sys/power/state writer that runs fine in this VM, so it is started normally
+# rather than replaced by a stub.
+KEPT_WAYDROID_SERVICES = ('vendor.hwcomposer-2-1',)
+KEPT_WAYDROID_HINT = b'power@1.0-service'
 
 
 def disable_waydroid_services(data):
@@ -763,6 +825,8 @@ def disable_waydroid_services(data):
 
     def mark(match):
         block = match.group(0)
+        if KEPT_WAYDROID_HINT in block:
+            return block
         if re.search(rb'^[ \t]+disabled[ \t]*$', block, re.M):
             return block
         names.append(match.group(1).decode())
@@ -965,6 +1029,13 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 # cameraserver loops. Same reasoning as sensors: an undeclared
                 # HAL is better than a declared one that cannot answer.
                 updated,removed_camera=drop_camera_hals(updated,removed_hals)
+                # The power HAL is the one Waydroid HAL this image keeps, so its
+                # declaration is only dropped when its binary is provably absent
+                # -- see drop_power_hal_if_binary_missing for the wait it avoids.
+                power_bins=('/bin/hw/android.hardware.power@1.0-service.waydroid',
+                            '/lib64/hw/android.hardware.power@1.0-service.waydroid.so')
+                updated,removed_power=drop_power_hal_if_binary_missing(
+                    updated,any(exists(b) for b in power_bins),removed_hals)
             else:
                 updated=rewrite_composer_service(original.read_bytes())
                 updated,disabled=disable_waydroid_services(updated)

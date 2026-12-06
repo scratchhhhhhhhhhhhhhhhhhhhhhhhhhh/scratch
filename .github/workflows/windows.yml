@@ -152,6 +152,26 @@ jobs:
             }
             exit $code
           }
+      - name: Keymapper .cfg bridge tests (built, not just listed)
+        shell: pwsh
+        run: |
+          # `ctest -R` returns 0 when no test matches, so a suite that was never
+          # built would look like a pass. Ask CTest for the test by name first.
+          $ErrorActionPreference = 'Continue'
+          $listed = & ctest --test-dir build -C Release -N -R '^keymap_cfg_tests$' 2>&1
+          $listed | ForEach-Object { Write-Host $_ }
+          if (-not ($listed | Select-String -SimpleMatch 'keymap_cfg_tests')) {
+            Write-Output "::error::keymap_cfg_tests was not built or not registered with CTest"
+            exit 1
+          }
+          $output = & ctest --test-dir build -C Release -R '^keymap_cfg_tests$' --output-on-failure 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $text = ($output | Out-String).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error::$text"
+            exit $code
+          }
       - name: Native unit and integration tests
         shell: pwsh
         run: |

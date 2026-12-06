@@ -7,7 +7,11 @@
 
 use crate::*;
 
-const SAMPLE: &str = include_str!("../../tests/freefire_custom_cfg.json");
+// From `src/`, one level up is the crate root, and the sample lives with the
+// other integration fixtures in the repository's own `tests/` directory. The two
+// `../` form climbs to `rust/tests/`, which does not exist, and that alone stops
+// the whole crate -- and so every `.cfg` test -- from compiling.
+const SAMPLE: &str = include_str!("../../../tests/freefire_custom_cfg.json");
 
 #[test]
 fn sample_parses_with_the_expected_controls() {

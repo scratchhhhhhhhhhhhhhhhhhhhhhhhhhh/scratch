@@ -105,6 +105,10 @@ if(BUILD_TESTING)
     add_test(NAME download_tests COMMAND download_tests)
     add_executable(keymap_cfg_tests tests/keymap_cfg_tests.cpp)
     target_link_libraries(keymap_cfg_tests PRIVATE nexus_controls)
+    # The suite reads the same `.cfg` fixture the Rust crate does, so a format
+    # change is caught once instead of in one language only.
+    target_compile_definitions(keymap_cfg_tests PRIVATE
+        CFG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME keymap_cfg_tests COMMAND keymap_cfg_tests)
 
     add_executable(keymap_tests tests/keymap_tests.cpp)

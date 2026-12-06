@@ -411,6 +411,40 @@ class StageTests(unittest.TestCase):
         self.assertIn('Launcher3',m.KEPT_APPS)
         self.assertFalse(m.unwanted_app_dir('Launcher3.apk'))
 
+    def test_the_power_hal_declaration_follows_its_binary(self):
+        # Declared-but-unserved is the failure that stalls StartPowerManager, so
+        # the declaration is only kept when init has something to start.
+        man=(b'<manifest><hal format="hidl"><name>android.hardware.power</name>'
+             b'<version>1.0</version></hal>'
+             b'<hal format="hidl"><name>android.hardware.light</name></hal></manifest>')
+        kept,dropped=m.drop_power_hal_if_binary_missing(man,True)
+        self.assertEqual(dropped,[])
+        self.assertIn(b'android.hardware.power',kept)
+        kept,dropped=m.drop_power_hal_if_binary_missing(man,False)
+        self.assertEqual(len(dropped),1)
+        self.assertNotIn(b'android.hardware.power',kept)
+        # The unrelated declaration survives either way.
+        self.assertIn(b'android.hardware.light',kept)
+
+    def test_the_power_hal_is_not_swept_away_with_the_waydroid_services(self):
+        # PowerManagerService binds android.hardware.power@1.0::IPower/default
+        # in startOtherServices. Every Waydroid HAL service is disabled by a
+        # blanket sweep, which took the power HAL with it: the boot then sat in
+        # StartPowerManager while hwservicemanager retried ctl.interface_start
+        # forever. The composer and the power HAL are the two exceptions.
+        rc = (b"service vendor.power /vendor/bin/hw/"
+              b"android.hardware.power@1.0-service.waydroid\n    class hal\n"
+              b"service vendor.light /vendor/bin/hw/"
+              b"android.hardware.light@2.0-service.waydroid\n    class hal\n"
+              b"service vendor.hwcomposer-2-1 /vendor/bin/hw/hwcomposer.waydroid\n"
+              b"    class hal\n")
+        out,names = m.disable_waydroid_services(rc)
+        self.assertEqual(names,['vendor.light'])
+        body = out.split(b'service vendor.light')[0]
+        self.assertIn(b'power@1.0-service.waydroid',body)
+        self.assertNotIn(b'disabled',body)
+        self.assertGreaterEqual(m.KEPT_WAYDROID_SERVICES.count('vendor.hwcomposer-2-1'),1)
+
     def test_the_apk_list_keeps_contacts_provider(self):
         # TeleService is a headless backend now, not bloatware; the UI apps are.
         for name in ('Dialer','Camera2','Gallery2','Music','Calendar',

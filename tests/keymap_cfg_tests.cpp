@@ -236,6 +236,51 @@ int main(int argc, char **argv) {
     if (!flagRound.controls[1].showOnOverlay || flagRound.controls[1].visibleInOverlay) TEST_FAIL(85);
     if (flagRound.controls[2].showOnOverlay || !flagRound.controls[2].visibleInOverlay) TEST_FAIL(86);
 
+    // 15. A `.cfg` copied from a real BlueStacks 4 profile: the fields this
+    //     build does not model must survive verbatim, and the two overlay
+    //     switches must keep their distinct values. This is the format check
+    //     the CI job exists for, so it reads the same fixture the Rust crate
+    //     uses rather than an inline literal.
+    const QString fixture = QStringLiteral(CFG_FIXTURE_DIR "/freefire_custom_cfg.json");
+    QFile sample(fixture);
+    if (!sample.exists()) TEST_FAIL(87);
+    if (!sample.open(QIODevice::ReadOnly)) TEST_FAIL(88);
+    const QByteArray sampleBytes = sample.readAll();
+    sample.close();
+    const QString samplePath = tmp.filePath("fixture.cfg");
+    { QFile out(samplePath); if (!out.open(QIODevice::WriteOnly)) TEST_FAIL(89); out.write(sampleBytes); }
+    QList<CfgScheme> fixtureSchemes;
+    if (!loadCfg(samplePath, &fixtureSchemes, &error)) TEST_FAIL(90);
+    if (fixtureSchemes.size() != 1) TEST_FAIL(91);
+    if (fixtureSchemes.first().name != QStringLiteral("Free Fire Custom")) TEST_FAIL(92);
+    const KeymapProfile fixtureProfile = cfgToKeymapProfile(fixtureSchemes.first());
+    if (fixtureProfile.taps.size() + fixtureProfile.pans.size() < 2) TEST_FAIL(93);
+    // Every unmodelled field of the first control comes back untouched.
+    const CfgScheme fixtureRound = keymapProfileToCfg(fixtureProfile, fixtureSchemes.first().controls);
+    const QString roundPath = tmp.filePath("fixture-round.cfg");
+    if (!saveCfg(roundPath, fixtureRound, &error)) TEST_FAIL(96);
+    QFile roundFile(roundPath);
+    if (!roundFile.open(QIODevice::ReadOnly)) TEST_FAIL(97);
+    const QByteArray reencoded = roundFile.readAll();
+    roundFile.close();
+    const QJsonObject before = QJsonDocument::fromJson(sampleBytes).object();
+    const QJsonObject after = QJsonDocument::fromJson(reencoded).object();
+    const QJsonArray beforeControls = before.value("ControlSchemes").toArray()
+                                          .first().toObject().value("GameControls").toArray();
+    const QJsonArray afterControls = after.value("ControlSchemes").toArray()
+                                         .first().toObject().value("GameControls").toArray();
+    if (beforeControls.size() != afterControls.size()) TEST_FAIL(94);
+    for (int i = 0; i < beforeControls.size(); ++i) {
+        const QJsonObject b = beforeControls.at(i).toObject();
+        const QJsonObject a = afterControls.at(i).toObject();
+        for (auto it = b.begin(); it != b.end(); ++it) {
+            // `$type` is normalised to the writer's spelling by design; every
+            // other field, known or not, has to be identical.
+            if (it.key() == QStringLiteral("$type")) continue;
+            if (a.value(it.key()) != it.value()) TEST_FAIL(95);
+        }
+    }
+
     std::cout << "keymap_cfg_tests ok\n";
     return 0;
 }

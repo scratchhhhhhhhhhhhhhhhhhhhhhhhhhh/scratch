@@ -19,7 +19,7 @@ use nexus_keymapper::runtime::{to_abs, ContactEvent, InputEvent, Runtime, Viewpo
 use nexus_keymapper::keys::Key;
 use nexus_keymapper::schema::{GameControl, Profile};
 
-const SAMPLE: &str = include_str!("../tests/freefire_custom_cfg.json");
+const SAMPLE: &str = include_str!("../../../tests/freefire_custom_cfg.json");
 
 // Codes from `include/uapi/linux/input-event-codes.h`.
 const EV_SYN: u16 = 0x00;

@@ -11,7 +11,7 @@ use nexus_keymapper::runtime::{
 use nexus_keymapper::schema::{GameControl, Profile};
 use nexus_keymapper::keys::{parse_combo, Key};
 
-const SAMPLE: &str = include_str!("../tests/freefire_custom_cfg.json");
+const SAMPLE: &str = include_str!("../../../tests/freefire_custom_cfg.json");
 
 fn profile() -> Profile {
     nexus_keymapper::parse(SAMPLE).expect("sample parses")
