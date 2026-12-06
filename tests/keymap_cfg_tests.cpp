@@ -388,8 +388,14 @@ int main(int argc, char **argv) {
             .value(QStringLiteral("Images")).toArray().size() !=
         before.value(QStringLiteral("ControlSchemes")).toArray().first().toObject()
             .value(QStringLiteral("Images")).toArray().size()) TEST_FAIL(122);
-    if (after.value(QStringLiteral("Strings")).toObject()
-            .value(QStringLiteral("en-US")).toObject().isEmpty()) TEST_FAIL(123);
+    // The strings are the document's own text, not a placeholder: compare the
+    // locale table the fixture ships, not merely "not empty".
+    const QJsonObject stringsBefore = before.value(QStringLiteral("Strings")).toObject();
+    const QJsonObject stringsAfter = after.value(QStringLiteral("Strings")).toObject();
+    if (stringsBefore.value(QStringLiteral("en-US")).toObject().isEmpty()) TEST_FAIL(123);
+    if (stringsAfter.value(QStringLiteral("en-US")) != stringsBefore.value(QStringLiteral("en-US"))) {
+        TEST_FAIL(124);
+    }
 
     // The ratio must come back as the number that went in, not as
     // 0.9200000000000002 from re-deriving it out of a product.

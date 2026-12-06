@@ -340,6 +340,10 @@ bool loadCfg(const QString &path, QList<CfgScheme> *schemes, QString *error) {
         scheme.parserVersion = version > 0 ? version : kCfgMaxParserVersion;
         scheme.minParserVersion = minVersion > 0 ? minVersion : kCfgMinParserVersion;
         scheme.images = o.value(QStringLiteral("Images")).toArray();
+        // `Strings` is a document-level table of localised captions, keyed by
+        // locale. It was never read, so every export wrote the empty default in
+        // its place and the file lost its own text.
+        scheme.strings = root.value(QStringLiteral("Strings")).toObject();
         const auto controls = o.value(QStringLiteral("GameControls")).toArray();
         for (const auto &c : controls) {
             if (!c.isObject()) continue;
