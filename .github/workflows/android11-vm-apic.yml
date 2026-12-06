@@ -110,6 +110,12 @@ jobs:
           # time, so the remaining work needs well under 400 s of extra wall
           # clock, which the job's twenty-minute timeout still covers.
           NEXUS_LIVE_SETTLE: '900'
+          # The engine's own Android deadline is a separate stopwatch, and it
+          # is the one that actually stops the guest: at 600 s it ended the last
+          # run while system_server was still inside StartPackageManagerService,
+          # before any of the 900 s window was used. A larger window alone
+          # changed nothing. This raises the engine's bound to match.
+          NEXUS_ANDROID_RUN_SECONDS: '900'
           NEXUS_CPUS: ${{ inputs.cpus || '2' }}
         shell: python
         run: |

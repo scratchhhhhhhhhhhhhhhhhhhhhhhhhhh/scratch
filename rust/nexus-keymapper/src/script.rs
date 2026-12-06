@@ -119,6 +119,13 @@ impl Program {
             }
             if let Some(state) = self.swipe {
                 let step = budget.min(state.duration_ms - state.elapsed_ms);
+                // No time left in this tick: the contact cannot move, and
+                // emitting a Move at the position it already has is a
+                // duplicate. Without this the loop spun here until the guard
+                // fired and reported the same point ten thousand times.
+                if step <= 0.0 {
+                    return;
+                }
                 let elapsed = state.elapsed_ms + step;
                 let t = if state.duration_ms > 0.0 {
                     (elapsed / state.duration_ms).clamp(0.0, 1.0)
@@ -170,7 +177,9 @@ impl Program {
                     self.wait_ms = SETTLE_MS;
                 }
                 budget -= step;
-                if budget + f64::EPSILON <= 0.0 && self.swipe.is_some() {
+                // `budget + EPSILON <= 0.0` was never true at exactly zero, the
+                // one value that matters, so an exhausted tick kept looping.
+                if budget <= 0.0 && self.swipe.is_some() {
                     return;
                 }
                 continue;
@@ -190,7 +199,7 @@ impl Program {
             // An op that costs no time (a tap, a comment) would otherwise run
             // the rest of the program inside this single tick, ignoring the
             // tick's length entirely.
-            if budget + f64::EPSILON <= 0.0 {
+            if budget <= 0.0 {
                 return;
             }
         }

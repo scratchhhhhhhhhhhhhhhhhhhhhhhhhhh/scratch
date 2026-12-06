@@ -136,7 +136,25 @@ mod tests {
 /// vCPU ends the run at the same moment the run's deadline does; a longer
 /// watchdog only outlives the budget and turns a fast failure into a slow one.
 pub fn apic_run_deadline_seconds(os:bool,android:bool)->u64 {
-    if !os {5} else if android {600} else {30}
+    // The Android headroom is a stopwatch, not a safety property: the guest is
+    // fully isolated (disposable COW overlay, no host filesystem, no network),
+    // so how long it runs changes nothing about what it can reach. 600 s was
+    // chosen when every boot died early; the framework now boots stably --
+    // no watchdog kill, no zygote restart, no dex2oat crash -- and reaches the
+    // end of its budget while still starting services. Two emulated vCPUs run
+    // Android at roughly a third of real time, so a boot needs more wall clock
+    // than the guest itself spends.
+    //
+    // NEXUS_ANDROID_RUN_SECONDS raises the bound for a diagnostic run; it can
+    // only extend the deadline, never shorten the 5 s and 30 s bounds above,
+    // and it is ignored for non-Android runs.
+    if !os {return 5;}
+    if !android {return 30;}
+    let extra=std::env::var("NEXUS_ANDROID_RUN_SECONDS").ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|v| v.clamp(600,3_600))
+        .unwrap_or(600);
+    extra
 }
 #[cfg(test)]
 mod apic_deadline_tests {
@@ -145,5 +163,13 @@ mod apic_deadline_tests {
         assert_eq!(super::apic_run_deadline_seconds(false,true),5);
         assert_eq!(super::apic_run_deadline_seconds(true,false),30);
         assert_eq!(super::apic_run_deadline_seconds(true,true),600);
+        std::env::set_var("NEXUS_ANDROID_RUN_SECONDS","1200");
+        assert_eq!(super::apic_run_deadline_seconds(true,true),1200);
+        // Never shortens, and never applies to the non-Android bounds.
+        std::env::set_var("NEXUS_ANDROID_RUN_SECONDS","60");
+        assert_eq!(super::apic_run_deadline_seconds(true,true),600);
+        assert_eq!(super::apic_run_deadline_seconds(true,false),30);
+        assert_eq!(super::apic_run_deadline_seconds(false,true),5);
+        std::env::remove_var("NEXUS_ANDROID_RUN_SECONDS");
     }
 }

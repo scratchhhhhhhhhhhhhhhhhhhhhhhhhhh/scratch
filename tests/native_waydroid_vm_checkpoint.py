@@ -325,6 +325,17 @@ def main():
             'gralloc_ready':'EGL information',
         }.items()}
         timings=timing_json(Path(str(log.resolve())+'.timing.json'))
+        # The engine's deadline and the observe window are two separate
+        # stopwatches, and only the engine's stops the guest. Saying which one
+        # ended the run is the difference between "the boot stalled" and "the
+        # harness was free to wait longer".
+        emit('WAYDROID_'+stage.upper()+'_CLOCK',json.dumps({
+            'wall_ms':elapsed_ms,
+            'engine_deadline_s':os.environ.get('NEXUS_ANDROID_RUN_SECONDS','600'),
+            'observe_window_s':os.environ.get('NEXUS_LIVE_SETTLE','110'),
+            'engine_notes':[line for line in stderr.splitlines()
+                            if 'deadline' in line.lower() or 'budget' in line.lower()][-4:],
+        }))
         frame=ppm_facts(Path(prefix+'.ppm')) if stage=='handoff' else {'exists':False}
         # The engine's serial timeline is the only clock shared with the stage
         # timings, so it is carried into the report instead of being inferred.
