@@ -59,7 +59,13 @@ const QStringList kBaseFields{
     QStringLiteral("$type"), QStringLiteral("X"), QStringLiteral("Y"),
     QStringLiteral("ShowOnOverlay"), QStringLiteral("IsVisibleInOverlay"),
     QStringLiteral("EnableCondition"), QStringLiteral("StartCondition"),
-    QStringLiteral("GuidanceCategory"), QStringLiteral("Guidance"),
+    // `Guidance` is deliberately *not* listed: the overlay caption is read out of
+    // it into `label`, but the object itself carries more than the caption
+    // (a Guidance may hold its own KeyAction, Sensitivity and
+    // SensitivityRatioY). Rewriting it from `label` alone turned
+    // {"KeyAction": "F1", ...} into {"Key": "F1"} and threw the rest away, so it
+    // is preserved in `extra` and only added to when it has no key at all.
+    QStringLiteral("GuidanceCategory"),
     QStringLiteral("Exclusive"), QStringLiteral("ExclusiveDelay"),
     QStringLiteral("XExpr"), QStringLiteral("YExpr"),
     QStringLiteral("XOverlayOffset"), QStringLiteral("YOverlayOffset"),
