@@ -359,6 +359,23 @@ int main(int argc, char **argv) {
     if (panAfter.value(QStringLiteral("Tweaks")) != panBefore.value(QStringLiteral("Tweaks"))) {
         TEST_FAIL(104);
     }
+    // Autofire's zero delay means "every frame". The studio's spin box cannot
+    // show 0, and clamping it on import turned a held trigger into a 40 Hz one.
+    // Control 4 is the fixture's TapRepeat with Delay 0.
+    if (panBefore.isEmpty()) TEST_FAIL(115);
+    const QJsonObject repeatBefore = beforeControls.at(4).toObject();
+    const QJsonObject repeatAfter = afterControls.at(4).toObject();
+    if (repeatBefore.value(QStringLiteral("Delay")).toInt(-1) != 0) TEST_FAIL(116);
+    if (repeatAfter.value(QStringLiteral("Delay")).toInt(-1) != 0) TEST_FAIL(117);
+    if (repeatAfter.value(QStringLiteral("Count")).toInt(0) != 99999) TEST_FAIL(118);
+    // The profile shows it as repeating, and its editor-facing interval says
+    // "no delay" rather than a made-up 25 ms. It is the fourth control in the
+    // document and `taps` keeps document order, so it is taps[3]; the assertion
+    // checks the flag first so a reordering fails loudly instead of quietly
+    // measuring the wrong control.
+    if (!fixtureProfile.taps.at(3).repeat) TEST_FAIL(119);
+    if (fixtureProfile.taps.at(3).intervalMs != 0) TEST_FAIL(120);
+
     // The ratio must come back as the number that went in, not as
     // 0.9200000000000002 from re-deriving it out of a product.
     if (panAfter.value(QStringLiteral("SensitivityRatioY")).toDouble() !=

@@ -494,7 +494,16 @@ KeymapProfile cfgToKeymapProfile(const CfgScheme &scheme) {
             b.visibleInOverlay = c.visibleInOverlay;
             b.enableCondition = c.enableCondition;
             const int delay = c.extra.value(QStringLiteral("Delay")).toInt(0);
-            if (b.repeat) b.intervalMs = delay > 0 ? qBound(25, delay, 5000) : 25;
+            // A zero delay means "as fast as the frame rate allows" -- that is
+            // autofire, and it is what a real profile uses (the fixture's
+            // TapRepeat is Delay 0 with Count 99999). The clamp below is for the
+            // studio's editor spin box, which cannot show 0, and it was being
+            // applied on import: a Delay of 0 came back as 25, so opening and
+            // saving an autofire control multiplied its interval by twenty-five
+            // and turned a held trigger into a 40 Hz one. The document's own
+            // value is kept in `extra` and the export writes that back, so the
+            // file is unchanged while the editor still has a number to show.
+            if (b.repeat) b.intervalMs = delay > 0 ? qBound(25, delay, 5000) : 0;
             profile.taps.append(b);
         } else if (c.kind == QStringLiteral("Dpad")) {
             DpadControl d;
@@ -610,10 +619,22 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
                     }
                     c.extra.insert(QStringLiteral("Count"), 1);
                     c.extra.insert(QStringLiteral("RepeatUntilKeyUp"), true);
+                    // A TapRepeat without a Delay is not the shape the format
+                    // writes, and removing it above left the converted control
+                    // with none at all.
+                    c.extra.insert(QStringLiteral("Delay"), b.intervalMs);
                 }
                 if (b.repeat) {
-                    c.extra.remove(QStringLiteral("Delay"));
-                    c.extra.insert(QStringLiteral("Delay"), b.intervalMs);
+                    // Only replace the document's Delay when the editor actually
+                    // changed it. `intervalMs` is a display value -- clamped to
+                    // at least 25 and holding 0 for "every frame" -- so writing
+                    // it back unconditionally re-encoded 0 as 25 on every save.
+                    const int original = c.extra.value(QStringLiteral("Delay")).toInt(b.intervalMs);
+                    if (b.intervalMs != original &&
+                        !(b.intervalMs == 0 || original == 0)) {
+                        c.extra.remove(QStringLiteral("Delay"));
+                        c.extra.insert(QStringLiteral("Delay"), b.intervalMs);
+                    }
                 }
             }
         } else if (c.kind == QStringLiteral("Dpad")) {
