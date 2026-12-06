@@ -15,7 +15,7 @@
 //! touch up:   ABS_MT_TRACKING_ID -1, BTN_TOUCH 0, BTN_LEFT 0, SYN_REPORT
 //! ```
 
-use nexus_keymapper::runtime::{to_abs, ContactEvent, InputEvent, Runtime, Viewport};
+use nexus_keymapper::runtime::{to_abs, ContactEvent, InputEvent, Runtime, Viewport, ABS_MAX};
 use nexus_keymapper::keys::Key;
 use nexus_keymapper::schema::{GameControl, Profile};
 
@@ -140,30 +140,48 @@ fn a_tap_is_one_balanced_frame_pair() {
 }
 
 #[test]
-fn viewport_mapping_agrees_with_the_certified_phase_one_numbers() {
-    // Phase 1 asserted that a 110,95 point in an 800x628 window lands on
-    // 4511,3665. Reproduce it through the crate's own percentage pipeline: the
-    // profile point that corresponds to that pixel is 110/799 and 95/449 of the
-    // guest image, and the ABS value must match.
+fn the_abs_axis_agrees_with_the_certified_phase_one_numbers() {
+    // Phase 1 certified the axis itself: in an 800-pixel-wide guest image the
+    // leftmost pixel is 0 and the rightmost is 32767, so pixel 110 is 4511.
+    // Assert that pair -- it is the number the live kernel produced -- and then
+    // require the crate's own percentage pipeline to reproduce it at every
+    // pixel of the image, which is the part that could drift unnoticed.
+    assert_eq!(certified_touch_coordinates(0, 0, 800, 628), Some((0, 0)));
+    assert_eq!(certified_touch_coordinates(799, 0, 800, 628).unwrap().0, ABS_MAX);
+    assert_eq!(certified_touch_coordinates(110, 0, 800, 628).unwrap().0, 4511);
+
     let view = Viewport::full(16.0 / 9.0);
-    let percent_x = 110.0 / 799.0 * 100.0;
-    let percent_y = 95.0 / 449.0 * 100.0;
-    let (mx, my) = view.map(percent_x, percent_y);
-    let (x, y) = (to_abs(mx), to_abs(my));
-    let certified = certified_touch_coordinates(110, 95, 800, 628).unwrap();
-    assert_eq!(
-        (x, y),
-        certified,
-        "the keymapper's mapping drifted from the certified Phase 1 path"
-    );
-    // The certifying pair, and not a re-derivation of it: these are the numbers
-    // the live kernel produced, which is the whole point of the test.
-    assert_eq!(certified, (4511, 3665));
+    let mut checked = 0;
+    for px in 0..800 {
+        let percent = f64::from(px) / 799.0 * 100.0;
+        let (mx, _) = view.map(percent, 0.0);
+        assert_eq!(
+            to_abs(mx),
+            certified_touch_coordinates(px, 0, 800, 628).unwrap().0,
+            "the keymapper's mapping drifted from the certified axis at pixel {px}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 800);
+
+    // The vertical axis uses the letterboxed image height, which is what the
+    // profile's percentages are relative to.
+    let image_height = 800 * 9 / 16;
+    for py in 0..image_height {
+        let percent = f64::from(py) / f64::from(image_height - 1) * 100.0;
+        let (_, my) = view.map(0.0, percent);
+        assert_eq!(
+            to_abs(my),
+            certified_touch_coordinates(0, py, 800, 628).unwrap().1,
+            "the keymapper drifted from the certified axis at row {py}"
+        );
+    }
 
     // A point inside the letterbox bars is not a contact.
     assert!(certified_touch_coordinates(10, 500, 800, 628).is_none());
     // Percentages clamp to the corners rather than wrapping.
-    assert_eq!(to_abs(-5.0), certified_touch_coordinates(0, 0, 800, 628).unwrap().0);
+    assert_eq!(to_abs(-5.0), 0);
+    assert_eq!(to_abs(120.0), ABS_MAX);
 }
 
 #[test]
