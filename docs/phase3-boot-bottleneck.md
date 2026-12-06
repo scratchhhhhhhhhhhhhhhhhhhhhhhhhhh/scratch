@@ -191,6 +191,27 @@ Adding vCPU made the boot *longer-lived*, not *finishable*. That is the signatur
 of a fixed obstruction that is simply reached later, and it is why the next step
 is not another property.
 
+## The one untested escape: no users at all
+
+There is no property or DeviceConfig flag in AOSP 11 that skips
+`RollbackManagerService` — `SystemServer.java:996` starts it unconditionally.
+But the deadlock needs a *user to iterate*: the constructor loops
+`UserManager.get(mContext).getUsers(true)` and only enters `registerUserCallbacks`
+for users that exist (line 192-194). With no users, the constructor skips the
+in-process callback registration entirely and the obstruction is gone.
+
+`/data/system/users/0` exists in the staged image, so user 0 is always present
+on every boot so far, and the loop always runs. Making the initial set empty
+means changing how `/data` is seeded, not how the framework behaves — which is
+the same lever the warm-`/data` idea already uses, and the same reason it is a
+sanctioned exception rather than a property change.
+
+**This is a hypothesis, not a result.** It says the deadlock is avoidable by
+removing its precondition; it does not say the framework boots to Home without a
+user, and `sys.boot_completed=1` plus Home require user 0 to come up. What it
+buys is a decision point: either the guest is defined as needing a single-user
+boot path we do not have, or the image is the wrong base.
+
 ## What follows from this, in order
 
 1. **This is a code obstruction, and the sanctioned levers are limited.** The
