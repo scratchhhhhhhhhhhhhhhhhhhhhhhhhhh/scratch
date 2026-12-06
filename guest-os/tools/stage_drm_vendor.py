@@ -783,31 +783,37 @@ def drop_unserviceable_hals(data, removed=None):
 
 POWER_HAL_NAME = re.compile(
     rb'<name>\s*android\.hardware\.power(\.[a-z]+)?\s*</name>')
+HEALTH_HAL_NAME = re.compile(
+    rb'<name>\s*android\.hardware\.health(\.[a-z]+)?\s*</name>')
 
 
-def drop_power_hal_if_binary_missing(data, binary_present, removed=None):
-    """Drop the power HAL declaration when its binary is not in the image.
+def drop_hal_if_binary_missing(data, name_pattern, binary_present, removed=None):
+    """Drop one HAL declaration when its binary is not in the image.
 
-    PowerManagerService reaches android.hardware.power@1.0::IPower/default
-    during startOtherServices and blocks the framework's main thread if the
-    interface is declared but never served. A binary that exists is the better
+    The framework blocks on a HAL that is declared but never served, and that
+    block is what its watchdog kills it for. A binary that exists is the better
     outcome and is left declared; this only removes the declaration when init
-    provably has nothing to start, which is the case AOSP treats as "no power
-    HAL here". Returns (manifest, dropped names).
+    provably has nothing to start, which is the case AOSP treats as "this
+    device has no such HAL". Returns (manifest, dropped names).
     """
     if binary_present:
         return data, []
     found = []
     def drop(match):
         block = match.group(0)
-        if not POWER_HAL_NAME.search(block):
+        if not name_pattern.search(block):
             return block
-        found.append(POWER_HAL_NAME.search(block).group(0).decode('utf-8', 'replace'))
+        found.append(name_pattern.search(block).group(0).decode('utf-8', 'replace'))
         return b''
     result = UNSERVICEABLE_HAL.sub(drop, data)
     if removed is not None:
         removed.extend(found)
     return result, found
+
+
+def drop_power_hal_if_binary_missing(data, binary_present, removed=None):
+    """PowerManagerService's IPower binding; see drop_hal_if_binary_missing."""
+    return drop_hal_if_binary_missing(data, POWER_HAL_NAME, binary_present, removed)
 
 
 def rewrite_composer_service(data):
@@ -863,7 +869,17 @@ WAYDROID_SERVICES = re.compile(
 # /sys/power/state writer that runs fine in this VM, so it is started normally
 # rather than replaced by a stub.
 KEPT_WAYDROID_SERVICES = ('vendor.hwcomposer-2-1',)
-KEPT_WAYDROID_HINT = b'power@1.0-service'
+# `IHealth` is the same trap as `IPower`. BatteryService is started in
+# startCoreServices and its constructor obtains
+# android.hardware.health@2.0::IHealth/default with a blocking lookup, so a
+# health HAL that this sweep disabled leaves hwservicemanager answering
+# "Could not find 'android.hardware.health@2.0::IHealth/default' for
+# ctl.interface_start" while the framework's main thread waits -- which is the
+# state the watchdog killed the boot in. `ILight` is kept for the same class of
+# reason and because LightsService is on the path to a lit display. All three
+# implementations are thin /sys writers that run unmodified in this VM.
+KEPT_WAYDROID_HINTS = (b'power@1.0-service', b'health@2.0-service',
+                       b'light@2.0-service')
 
 
 def disable_waydroid_services(data):
@@ -876,7 +892,7 @@ def disable_waydroid_services(data):
 
     def mark(match):
         block = match.group(0)
-        if KEPT_WAYDROID_HINT in block:
+        if any(hint in block for hint in KEPT_WAYDROID_HINTS):
             return block
         if re.search(rb'^[ \t]+disabled[ \t]*$', block, re.M):
             return block
@@ -1087,6 +1103,13 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                             '/lib64/hw/android.hardware.power@1.0-service.waydroid.so')
                 updated,removed_power=drop_power_hal_if_binary_missing(
                     updated,any(exists(b) for b in power_bins),removed_hals)
+                # BatteryService blocks on IHealth the same way
+                # PowerManagerService blocks on IPower.
+                health_bins=('/bin/hw/android.hardware.health@2.0-service.waydroid',
+                             '/lib64/hw/android.hardware.health@2.0-service.waydroid.so')
+                updated,removed_health=drop_hal_if_binary_missing(
+                    updated,HEALTH_HAL_NAME,
+                    any(exists(b) for b in health_bins),removed_hals)
             else:
                 updated=rewrite_composer_service(original.read_bytes())
                 updated,disabled=disable_waydroid_services(updated)

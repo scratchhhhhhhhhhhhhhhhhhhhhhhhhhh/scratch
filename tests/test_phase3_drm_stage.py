@@ -458,12 +458,21 @@ class StageTests(unittest.TestCase):
               b"android.hardware.power@1.0-service.waydroid\n    class hal\n"
               b"service vendor.light /vendor/bin/hw/"
               b"android.hardware.light@2.0-service.waydroid\n    class hal\n"
+              b"service vendor.health /vendor/bin/hw/"
+              b"android.hardware.health@2.0-service.waydroid\n    class hal\n"
               b"service vendor.hwcomposer-2-1 /vendor/bin/hw/hwcomposer.waydroid\n"
               b"    class hal\n")
         out,names = m.disable_waydroid_services(rc)
-        self.assertEqual(names,['vendor.light'])
-        body = out.split(b'service vendor.light')[0]
-        self.assertIn(b'power@1.0-service.waydroid',body)
+        # The power, health and light HALs all stay: BatteryService blocks on
+        # IHealth from startCoreServices exactly as PowerManagerService blocks
+        # on IPower, and LightsService is on the path to a lit display.
+        self.assertEqual(names,[])
+        rc2 = (b"service vendor.other /vendor/bin/hw/x.waydroid\n    class hal\n")
+        _,others = m.disable_waydroid_services(rc2)
+        self.assertEqual(others,['vendor.other'])
+        body = out
+        for hint in (b'power@1.0-service.waydroid', b'health@2.0-service.waydroid'):
+            self.assertIn(hint, body)
         self.assertNotIn(b'disabled',body)
         self.assertGreaterEqual(m.KEPT_WAYDROID_SERVICES.count('vendor.hwcomposer-2-1'),1)
 
