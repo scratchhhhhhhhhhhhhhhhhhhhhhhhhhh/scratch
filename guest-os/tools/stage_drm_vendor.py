@@ -277,9 +277,17 @@ while [ $i -lt 90 ]; do
     # each pass cost about 35 s under this load, so the watcher was starving the
     # boot it watches. A crash is only interesting once, so the buffer is read
     # every sixth tick (60 s) and skipped entirely in between.
-    if [ $((i % 6)) -ne 0 ]; then
-        continue
+    #
+    # That `continue` used to skip everything below it, including the pid watch
+    # for system_server and zygote, which is how a boot that lost zygote between
+    # two of those ticks produced no death record at all. Only the drains are
+    # gated now; the watch runs on every tick, because a pid lookup costs
+    # milliseconds and a missed death costs the whole run.
+    crash_tick=0
+    if [ $((i % 6)) -eq 0 ]; then
+        crash_tick=1
     fi
+    if [ "$crash_tick" = 1 ]; then
     timeout 10 logcat -b crash -d -v brief 2>&1 > /data/nexus-crash.buf
     grep -E 'Fatal signal|Abort message|Runtime aborting' /data/nexus-crash.buf \
         | sort -u > /data/nexus-fatal.new
@@ -320,6 +328,7 @@ while [ $i -lt 90 ]; do
     fi
     cat /data/nexus-fatal.new >> /data/nexus-fatal.old
     rm -f /data/nexus-fatal.new /data/nexus-fatal.sorted /data/nexus-fresh
+    fi
     # system_server appears and then disappears before any boot-complete
     # property is set. Its own log is the only place that says why, so it is
     # taken exactly once, after zygote has started, which is late enough not to

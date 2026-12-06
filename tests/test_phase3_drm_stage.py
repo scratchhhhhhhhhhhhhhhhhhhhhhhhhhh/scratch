@@ -6,6 +6,15 @@ import subprocess
 import tempfile
 import shutil
 
+def _diag_shell():
+    """The guest-side shell of the boot diary, as text."""
+    source = (Path(__file__).resolve().parents[1] /
+              'guest-os/tools/stage_drm_vendor.py').read_text()
+    start = source.index("DIAG_SH = ")
+    body = source[source.index(chr(39) * 3, start) + 3:]
+    body = body[:body.index(chr(39) * 3)]
+    return body.replace(chr(92) + 'n', chr(10))
+
 spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve().parents[1]/'guest-os/tools/stage_drm_vendor.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
@@ -393,6 +402,19 @@ class StageTests(unittest.TestCase):
             ('README.txt',False))
         for name,expected in cases:
             self.assertEqual(m.unwanted_feature_file(name),expected,name)
+
+    def test_the_pid_watch_is_not_behind_the_crash_drain_gate(self):
+        # The diary once skipped six ticks at a time, and the `continue` that
+        # did it also skipped the system_server/zygote pid watch. A boot that
+        # lost zygote between two of those ticks produced no death record.
+        sh = _diag_shell()
+        gate = sh.index('crash_tick=0')
+        drain = sh.index('logcat -b crash -d -v brief 2>&1 > /data/nexus-crash.buf')
+        close = sh.index('rm -f /data/nexus-fatal.new /data/nexus-fatal.sorted')
+        watch = sh.index('NEXUS_ZYGOTE_DIED')
+        self.assertLess(gate, drain)
+        self.assertLess(close, watch, 'the pid watch must run on every tick')
+        self.assertLess(close, sh.index('NEXUS_SS_ALIVE'))
 
     def test_keyguard_is_disabled_by_property_not_by_patching_framework(self):
         # Part 2 of the mission: no lock screen, keyguard swipe, PIN/pattern or
