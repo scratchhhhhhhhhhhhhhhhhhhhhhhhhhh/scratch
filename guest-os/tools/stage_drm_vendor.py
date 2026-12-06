@@ -508,6 +508,28 @@ newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
             touch /data/nexus-ss-died.done
             ss_seen=
         fi
+        # The framework's *parent* can also be the one that dies. On the last
+        # boot zygote was SIGKILLed while system_server was still alive and
+        # working (StartPackageManagerService had just taken 82 s), and init
+        # then restarted the whole framework for no reason the console records.
+        # Watch zygote itself, and when its pid changes, read what zygote said
+        # about itself: its own tag, on its own buffer, which is where a
+        # self-inflicted kill or a parent-side timeout is written down.
+        zy_now=$(pidof zygote64 2>/dev/null | cut -d' ' -f1)
+        [ -z "$zy_now" ] && zy_now=$(pidof zygote 2>/dev/null | cut -d' ' -f1)
+        if [ -n "$zy_seen" ] && [ "$zy_now" != "$zy_seen" ]; then
+            echo "NEXUS_ZYGOTE_DIED pid=$zy_seen now=${zy_now:-none} \
+sysserver=$(pidof system_server 2>/dev/null | cut -d' ' -f1) \
+uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            timeout 25 logcat -d -v brief -t 8000 2>/dev/null \
+                | grep -E 'Zygote|zygote' \
+                | grep -vE 'Could not find' | cut -c1-190 | tail -18 \
+                | sed 's/^/NEXUS_ZYGOTE_LAST /' > /dev/kmsg
+            timeout 20 logcat -b crash -d -v brief 2>/dev/null \
+                | grep -E 'Fatal signal|Abort message' | cut -c1-190 | tail -6 \
+                | sed 's/^/NEXUS_ZYGOTE_CRASH /' > /dev/kmsg
+        fi
+        [ -n "$zy_now" ] && zy_seen=$zy_now
         # What the framework is doing, sampled while it is alive: the tail of the
         # main buffer names the last thing that happened, which is what a boot
         # that dies without a crash report has to be diagnosed from.
