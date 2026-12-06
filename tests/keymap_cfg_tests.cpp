@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -237,10 +238,9 @@ int main(int argc, char **argv) {
     if (flagRound.controls[2].showOnOverlay || !flagRound.controls[2].visibleInOverlay) TEST_FAIL(86);
 
     // 15. A `.cfg` copied from a real BlueStacks 4 profile: the fields this
-    //     build does not model must survive verbatim, and the two overlay
-    //     switches must keep their distinct values. This is the format check
-    //     the CI job exists for, so it reads the same fixture the Rust crate
-    //     uses rather than an inline literal.
+    //     build does not model must survive a load/save round trip verbatim.
+    //     This is the format check the CI job exists for, and it reads the same
+    //     fixture the Rust crate uses rather than an inline literal.
     const QString fixture = QStringLiteral(CFG_FIXTURE_DIR "/freefire_custom_cfg.json");
     QFile sample(fixture);
     if (!sample.exists()) TEST_FAIL(87);
@@ -254,15 +254,15 @@ int main(int argc, char **argv) {
     if (fixtureSchemes.size() != 1) TEST_FAIL(91);
     if (fixtureSchemes.first().name != QStringLiteral("Free Fire Custom")) TEST_FAIL(92);
     const KeymapProfile fixtureProfile = cfgToKeymapProfile(fixtureSchemes.first());
-    if (fixtureProfile.taps.size() + fixtureProfile.pans.size() < 2) TEST_FAIL(93);
+    // A Pan becomes the profile's aim config, not a list entry, so a
+    // profile with one Pan and one Tap has two controls but one tap.
+    if (fixtureProfile.taps.isEmpty()) TEST_FAIL(93);
     // Every unmodelled field of the first control comes back untouched.
     const CfgScheme fixtureRound = keymapProfileToCfg(fixtureProfile, fixtureSchemes.first().controls);
     const QString roundPath = tmp.filePath("fixture-round.cfg");
     if (!saveCfg(roundPath, fixtureRound, &error)) TEST_FAIL(96);
-    QFile roundFile(roundPath);
-    if (!roundFile.open(QIODevice::ReadOnly)) TEST_FAIL(97);
-    const QByteArray reencoded = roundFile.readAll();
-    roundFile.close();
+    const QByteArray reencoded = read(roundPath);
+    if (reencoded.isEmpty()) TEST_FAIL(97);
     const QJsonObject before = QJsonDocument::fromJson(sampleBytes).object();
     const QJsonObject after = QJsonDocument::fromJson(reencoded).object();
     const QJsonArray beforeControls = before.value("ControlSchemes").toArray()
