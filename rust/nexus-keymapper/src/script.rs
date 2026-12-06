@@ -82,7 +82,10 @@ impl Program {
         }
         let mut ops = Vec::new();
         flatten(&nodes, &mut ops)?;
-        Ok(Program { ops, pc: 0, wait_ms: 0.0, swipe: None, done: ops.is_empty() })
+        // `ops` is moved into the struct first; the emptiness test has to be
+        // read before the move, or it would borrow the value it just gave away.
+        let done = ops.is_empty();
+        Ok(Program { ops, pc: 0, wait_ms: 0.0, swipe: None, done })
     }
 
     /// True when nothing is left to run.
