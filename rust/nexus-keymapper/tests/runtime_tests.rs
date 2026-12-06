@@ -185,19 +185,20 @@ fn w_and_a_together_move_north_west() {
     let p = profile();
     let mut rt = runtime(&p);
     rt.handle(InputEvent::KeyDown(Key::Char('W')), &all());
-    // ActivationTime ramps from the centre, so let the ramp finish.
+    // ActivationTime (120 ms here) ramps deflection from zero, so the Down that
+    // opens the contact is at the pad's centre by design and only the steady
+    // state after the ramp describes where W points.
     rt.handle(InputEvent::Tick { elapsed_ms: 200.0 }, &all());
-    let Some(ContactEvent::Down { x: x_w, y: y_w, slot }) = rt
-        .trace
-        .iter()
-        .find(|e| matches!(e, ContactEvent::Down { .. }))
-        .copied()
-    else {
-        panic!("W starts a contact: {:?}", rt.trace);
+    let slot = match rt.trace.first() {
+        Some(ContactEvent::Down { slot, .. }) => *slot,
+        other => panic!("W starts a contact: {other:?}"),
     };
+    let Some(ContactEvent::Move { x: x_w, y: y_w, slot: s_w }) = rt.trace.last().copied() else {
+        panic!("the ramp should move the contact: {:?}", rt.trace);
+    };
+    assert_eq!(slot, s_w, "the ramp must drag one contact, not start another");
     // The pad sits at one point and its directions displace a contact by the
-    // pad's own radius: a dpad is a stick, not a set of fixed buttons. The
-    // steady state is the centre, never a point beyond the radius.
+    // pad's own radius: a dpad is a stick, not a set of fixed buttons.
     let (centre, radius) = controls(&p)
         .iter()
         .find_map(|c| match c {
@@ -384,6 +385,10 @@ fn a_combo_binding_waits_for_every_part() {
         rt.trace
     );
     rt.handle(InputEvent::KeyDown(Key::GamepadDpadUp), &all());
+    // Completing the combo starts the script; the script itself is a scheduler
+    // and advances on ticks, so nothing has been emitted yet.
+    assert!(rt.trace.is_empty(), "a script emits on its first tick: {:?}", rt.trace);
+    rt.handle(InputEvent::Tick { elapsed_ms: 0.0 }, &all());
     assert!(
         !rt.trace.is_empty(),
         "the completed combo should have started the script"
@@ -396,8 +401,9 @@ fn a_script_runs_its_commands_over_time() {
     let mut rt = runtime(&p);
     rt.handle(InputEvent::KeyDown(Key::GamepadLeftShoulder), &all());
     rt.handle(InputEvent::KeyDown(Key::GamepadDpadUp), &all());
-    // The script's first command is `Tap 50 50`, which fires immediately: a Tap
-    // emits its press and release together, then holds the settle delay.
+    // The script's first command is `Tap 50 50`, which fires on the first tick:
+    // a Tap emits its press and release together, then holds the settle delay.
+    rt.handle(InputEvent::Tick { elapsed_ms: 0.0 }, &all());
     assert_eq!(
         rt.trace.len(),
         2,
