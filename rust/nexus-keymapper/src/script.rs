@@ -78,7 +78,7 @@ impl Program {
         let mut it = Lines { lines: commands, pos: 0 };
         let nodes = parse_block(&mut it, 0)?;
         if it.pos < commands.len() {
-            return Err("EndLoop without Loop".to_string());
+            return Err(format!("EndLoop without Loop (line {})", it.pos + 1));
         }
         let mut ops = Vec::new();
         flatten(&nodes, &mut ops)?;
@@ -292,7 +292,10 @@ enum Node {
 
 fn parse_block(it: &mut Lines<'_>, depth: usize) -> Result<Vec<Node>, String> {
     if depth > 8 {
-        return Err("loops nested too deeply".to_string());
+        // A line number, not just the complaint. The engine's own validator
+        // reports the index of the command that failed, and without one an
+        // author with a forty-line script has to bisect it by hand.
+        return Err(format!("loops nested too deeply (line {})", it.pos + 1));
     }
     let mut body = Vec::new();
     while it.pos < it.lines.len() {
@@ -316,7 +319,9 @@ fn parse_block(it: &mut Lines<'_>, depth: usize) -> Result<Vec<Node>, String> {
                 // an unmatched EndLoop, and silently dropping it let
                 // "Tap 1 1 / EndLoop" load as a program with one tap.
                 if depth == 0 {
-                    return Err("EndLoop without Loop".to_string());
+                    // `it.pos` already moved past this line, so the line the
+                    // author is looking for is the one just read.
+                    return Err(format!("EndLoop without Loop (line {})", it.pos));
                 }
                 return Ok(body);
             }
@@ -328,7 +333,7 @@ fn parse_block(it: &mut Lines<'_>, depth: usize) -> Result<Vec<Node>, String> {
         }
     }
     if depth > 0 {
-        return Err("Loop without EndLoop".to_string());
+        return Err(format!("Loop without EndLoop (line {})", it.pos));
     }
     Ok(body)
 }
@@ -471,6 +476,19 @@ mod tests {
         assert!(Program::parse(&cmds(&["Loop 2", "Tap 1 1"])).is_err());
         assert!(Program::parse(&cmds(&["Tap 1 1", "EndLoop"])).is_err());
         assert!(Program::parse(&cmds(&["Loop 999999", "Tap 1 1", "EndLoop"])).is_err());
+    }
+
+    #[test]
+    fn a_parse_error_names_the_line_to_look_at() {
+        // The message has to be usable, not just true: an author fixes a script
+        // by the line number, and the engine's own validator reports an index
+        // for the same reason.
+        let stray = Program::parse(&cmds(&["Tap 1 1", "Tap 2 2", "EndLoop"])).unwrap_err();
+        assert!(stray.contains("line 3"), "{stray}");
+        let unclosed = Program::parse(&cmds(&["Tap 1 1", "Loop 2", "Tap 1 1"])).unwrap_err();
+        assert!(unclosed.contains("Loop without EndLoop"), "{unclosed}");
+        // A well-formed program still parses.
+        assert!(Program::parse(&cmds(&["Loop 2", "Tap 1 1", "EndLoop"])).is_ok());
     }
 
     #[test]

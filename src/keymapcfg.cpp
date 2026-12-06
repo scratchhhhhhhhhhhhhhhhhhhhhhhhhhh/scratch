@@ -135,6 +135,35 @@ bool isCfgKeyBinding(const QString &text) {
 
 QString cfgKeyName(int studioKey) {
     if (studioKey == 0) return QString();
+    // Gamepad buttons are a fixed, small set, and a name is the only thing a
+    // `.cfg` can carry, so the reverse table is spelled out rather than derived.
+    static const QHash<int, QString> gamepad{
+        {0x200, QStringLiteral("GamepadA")},
+        {0x201, QStringLiteral("GamepadB")},
+        {0x202, QStringLiteral("GamepadX")},
+        {0x203, QStringLiteral("GamepadY")},
+        {0x204, QStringLiteral("GamepadLeftShoulder")},
+        {0x205, QStringLiteral("GamepadRightShoulder")},
+        {0x206, QStringLiteral("GamepadLeftTrigger")},
+        {0x207, QStringLiteral("GamepadRightTrigger")},
+        {0x208, QStringLiteral("GamepadDpadUp")},
+        {0x209, QStringLiteral("GamepadDpadDown")},
+        {0x20a, QStringLiteral("GamepadDpadLeft")},
+        {0x20b, QStringLiteral("GamepadDpadRight")},
+        {0x20c, QStringLiteral("GamepadStart")},
+        {0x20d, QStringLiteral("GamepadBack")},
+        {0x20e, QStringLiteral("GamepadLeftStick")},
+        {0x20f, QStringLiteral("GamepadRightStick")},
+        {0x210, QStringLiteral("GamepadLeftStickUp")},
+        {0x211, QStringLiteral("GamepadLeftStickDown")},
+        {0x212, QStringLiteral("GamepadLeftStickLeft")},
+        {0x213, QStringLiteral("GamepadLeftStickRight")},
+        {0x214, QStringLiteral("GamepadRightStickUp")},
+        {0x215, QStringLiteral("GamepadRightStickDown")},
+        {0x216, QStringLiteral("GamepadRightStickLeft")},
+        {0x217, QStringLiteral("GamepadRightStickRight")},
+    };
+    if (const auto it = gamepad.constFind(studioKey); it != gamepad.cend()) return it.value();
     if (studioKey >= 'A' && studioKey <= 'Z') return QString(QChar(studioKey));
     if (studioKey >= '0' && studioKey <= '9') return QString(QChar(studioKey));
     if (studioKey >= 0x70 && studioKey <= 0x7B) {
@@ -215,6 +244,36 @@ int cfgKeyFromName(const QString &name) {
         {QStringLiteral("MouseMiddleButton"), MouseMiddleButton},
         {QStringLiteral("MouseXButton1"), MouseX1Button},
         {QStringLiteral("MouseXButton2"), MouseX2Button},
+        // Gamepad names. A `.cfg` from a real profile binds them -- the fixture's
+        // script is "GamepadLeftShoulder + GamepadDpadUp" -- and without these
+        // the whole binding was reported invalid, so the pad binding could not be
+        // typed, validated or round tripped. The values are DirectInput button
+        // codes past the mouse range, kept clear of the Win32 virtual keys the
+        // rest of this table uses.
+        {QStringLiteral("GamepadA"), 0x200},
+        {QStringLiteral("GamepadB"), 0x201},
+        {QStringLiteral("GamepadX"), 0x202},
+        {QStringLiteral("GamepadY"), 0x203},
+        {QStringLiteral("GamepadLeftShoulder"), 0x204},
+        {QStringLiteral("GamepadRightShoulder"), 0x205},
+        {QStringLiteral("GamepadLeftTrigger"), 0x206},
+        {QStringLiteral("GamepadRightTrigger"), 0x207},
+        {QStringLiteral("GamepadDpadUp"), 0x208},
+        {QStringLiteral("GamepadDpadDown"), 0x209},
+        {QStringLiteral("GamepadDpadLeft"), 0x20a},
+        {QStringLiteral("GamepadDpadRight"), 0x20b},
+        {QStringLiteral("GamepadStart"), 0x20c},
+        {QStringLiteral("GamepadBack"), 0x20d},
+        {QStringLiteral("GamepadLeftStick"), 0x20e},
+        {QStringLiteral("GamepadRightStick"), 0x20f},
+        {QStringLiteral("GamepadLeftStickUp"), 0x210},
+        {QStringLiteral("GamepadLeftStickDown"), 0x211},
+        {QStringLiteral("GamepadLeftStickLeft"), 0x212},
+        {QStringLiteral("GamepadLeftStickRight"), 0x213},
+        {QStringLiteral("GamepadRightStickUp"), 0x214},
+        {QStringLiteral("GamepadRightStickDown"), 0x215},
+        {QStringLiteral("GamepadRightStickLeft"), 0x216},
+        {QStringLiteral("GamepadRightStickRight"), 0x217},
     };
     const auto it = named.constFind(t);
     if (it != named.cend()) return it.value();
