@@ -161,6 +161,10 @@ int main(int argc, char **argv) {
     // A pad needs four keys; its up key is the one the pair shares with the model.
     if (profile.dpads.size() != 1 || profile.dpads[0].keyUp != 'W' ||
         profile.dpads[0].keyLeft != 'A' || profile.dpads[0].sprintKey != 0x10) TEST_FAIL(43);
+    // Every direction, not just the two above: the pad's up key arrives in
+    // `key` and the other three only in `extra`, so a reader that looks in one
+    // place binds WASD as _ASD without saying anything.
+    if (profile.dpads[0].keyDown != 'S' || profile.dpads[0].keyRight != 'D') TEST_FAIL(108);
     if (profile.scripts.size() != 1) TEST_FAIL(44);
     if (!profile.scripts[0].scriptText.contains(QStringLiteral("wait 120"))) TEST_FAIL(45);
     // ...and the second one kept its own flag, so the studio shows it as

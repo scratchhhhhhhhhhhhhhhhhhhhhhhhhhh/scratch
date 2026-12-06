@@ -424,7 +424,14 @@ KeymapProfile cfgToKeymapProfile(const CfgScheme &scheme) {
             DpadControl d;
             d.x = fx;
             d.y = fy;
-            d.keyUp = cfgKeyFromName(c.extra.value(QStringLiteral("KeyUp")).toString());
+            // The loader decodes a pad's up key into `key`, because that is the
+            // one binding field it shares with every other kind, and
+            // knownFields("Dpad") therefore keeps "KeyUp" *out* of `extra`.
+            // Reading it back from `extra` alone found nothing and left the
+            // studio's forward key unbound on every import; the other three
+            // directions live only in `extra`, which is why they worked.
+            const int upFromDocument = cfgKeyFromName(c.extra.value(QStringLiteral("KeyUp")).toString());
+            d.keyUp = upFromDocument != 0 ? upFromDocument : c.key;
             d.keyDown = cfgKeyFromName(c.extra.value(QStringLiteral("KeyDown")).toString());
             d.keyLeft = cfgKeyFromName(c.extra.value(QStringLiteral("KeyLeft")).toString());
             d.keyRight = cfgKeyFromName(c.extra.value(QStringLiteral("KeyRight")).toString());
@@ -541,12 +548,14 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
                 c.key = d.keyUp;
                 c.showOnOverlay = d.showOverlay;
                 c.label = d.label;
-                for (const char *field : {"XRadius", "KeyUp", "KeyDown", "KeyLeft", "KeyRight",
+                for (const char *field : {"XRadius", "KeyDown", "KeyLeft", "KeyRight",
                                           "KeySpeedModifier1", "XRadius1"}) {
                     c.extra.remove(QLatin1String(field));
                 }
                 c.extra.insert(QStringLiteral("XRadius"), d.radius * 100.0);
-                c.extra.insert(QStringLiteral("KeyUp"), cfgKeyName(d.keyUp));
+                // `KeyUp` is written once, from `key`, by saveCfg; putting it in
+                // `extra` as well wrote the same field twice into one object,
+                // which is not a shape the format allows.
                 c.extra.insert(QStringLiteral("KeyDown"), cfgKeyName(d.keyDown));
                 c.extra.insert(QStringLiteral("KeyLeft"), cfgKeyName(d.keyLeft));
                 c.extra.insert(QStringLiteral("KeyRight"), cfgKeyName(d.keyRight));
@@ -599,7 +608,8 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
         c.showOnOverlay = d.showOverlay;
         c.label = d.label;
         c.extra.insert(QStringLiteral("XRadius"), d.radius * 100.0);
-        c.extra.insert(QStringLiteral("KeyUp"), cfgKeyName(d.keyUp));
+        // Not KeyUp: `saveCfg` writes it from `key`, and writing it here too
+        // means the same field twice in one object.
         c.extra.insert(QStringLiteral("KeyDown"), cfgKeyName(d.keyDown));
         c.extra.insert(QStringLiteral("KeyLeft"), cfgKeyName(d.keyLeft));
         c.extra.insert(QStringLiteral("KeyRight"), cfgKeyName(d.keyRight));
