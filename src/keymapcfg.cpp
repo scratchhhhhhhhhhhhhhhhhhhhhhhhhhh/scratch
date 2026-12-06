@@ -549,7 +549,18 @@ KeymapProfile cfgToKeymapProfile(const CfgScheme &scheme) {
     return profile;
 }
 
-CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgControl> &original) {
+CfgDocument CfgDocument::fromScheme(const CfgScheme &scheme) {
+    CfgDocument document;
+    document.images = scheme.images;
+    document.strings = scheme.strings;
+    document.keyboardLayout = scheme.keyboardLayout;
+    document.parserVersion = scheme.parserVersion;
+    document.minParserVersion = scheme.minParserVersion;
+    return document;
+}
+
+CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgControl> &original,
+                             const CfgDocument *document) {
     CfgScheme scheme;
     // The document keeps the user's own scheme name: sanitizeSchemeName strips
     // characters that are illegal in a *file name*, and a name like "Free Fire
@@ -557,6 +568,18 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
     scheme.name = profile.name.trimmed();
     if (scheme.name.isEmpty()) scheme.name = QStringLiteral("Default");
     scheme.parserVersion = kCfgMaxParserVersion;
+    // Everything outside the control list is the imported document's, not ours
+    // to invent: template images and strings are referred to by name from the
+    // controls, so dropping them leaves conditions that can never match.
+    if (document) {
+        scheme.images = document->images;
+        scheme.strings = document->strings;
+        scheme.keyboardLayout = document->keyboardLayout;
+        scheme.parserVersion = document->parserVersion > 0 ? document->parserVersion
+                                                           : kCfgMaxParserVersion;
+        scheme.minParserVersion = document->minParserVersion > 0 ? document->minParserVersion
+                                                                 : kCfgMinParserVersion;
+    }
 
     // Controls are paired by kind and position: the i-th tap of the profile
     // updates the i-th tap of the imported document, so an edit in the studio

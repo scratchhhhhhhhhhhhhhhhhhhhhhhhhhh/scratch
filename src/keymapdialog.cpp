@@ -1442,9 +1442,12 @@ void KeymapDialog::exportCfgFile() {
         this, "Export Keymap Profile", currentSchemeName + ".cfg", "Keymap profile (*.cfg)");
     if (path.isEmpty()) return;
     // An imported scheme is merged with the edited profile, so an exported file
-    // still carries the fields the editor never shows.
+    // still carries the fields the editor never shows -- including the ones
+    // outside the control list: template images, strings, and the layout.
+    const CfgDocument document = CfgDocument::fromScheme(importedCfg);
     const CfgScheme scheme = keymapProfileToCfg(
-        canvas->profile, hasImportedCfg ? importedCfg.controls : QList<CfgControl>{});
+        canvas->profile, hasImportedCfg ? importedCfg.controls : QList<CfgControl>{},
+        hasImportedCfg ? &document : nullptr);
     if (!saveCfg(path, scheme, &err)) {
         QMessageBox::warning(this, "Export Failed", err);
         return;

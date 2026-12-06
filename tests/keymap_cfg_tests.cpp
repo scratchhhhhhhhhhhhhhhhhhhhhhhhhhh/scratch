@@ -296,8 +296,13 @@ int main(int argc, char **argv) {
     if (std::count_if(fixtureProfile.taps.begin(), fixtureProfile.taps.end(),
                       [](const KeyBinding &b) { return b.repeat; }) != 1) TEST_FAIL(114);
     if (!fixtureProfile.aim.enabled) TEST_FAIL(99);
+    // The document's non-control fields are handed back explicitly, because a
+    // profile has no member for them: without this the export wrote empty Images
+    // and Strings, and an EnableCondition naming a template then referred to an
+    // image the file no longer declared.
+    const CfgDocument fixtureDocument = CfgDocument::fromScheme(fixtureSchemes.first());
     const CfgScheme fixtureRound =
-        keymapProfileToCfg(fixtureProfile, fixtureSchemes.first().controls);
+        keymapProfileToCfg(fixtureProfile, fixtureSchemes.first().controls, &fixtureDocument);
     if (fixtureRound.controls.size() != 7) TEST_FAIL(100);
 
     // The fields the format depends on are all still there and unchanged.
@@ -376,13 +381,28 @@ int main(int argc, char **argv) {
     if (!fixtureProfile.taps.at(3).repeat) TEST_FAIL(119);
     if (fixtureProfile.taps.at(3).intervalMs != 0) TEST_FAIL(120);
 
+    // Template images and strings belong to the document, not the profile.
+    if (before.value(QStringLiteral("ControlSchemes")).toArray().first().toObject()
+            .value(QStringLiteral("Images")).toArray().isEmpty()) TEST_FAIL(121);
+    if (after.value(QStringLiteral("ControlSchemes")).toArray().first().toObject()
+            .value(QStringLiteral("Images")).toArray().size() !=
+        before.value(QStringLiteral("ControlSchemes")).toArray().first().toObject()
+            .value(QStringLiteral("Images")).toArray().size()) TEST_FAIL(122);
+    if (after.value(QStringLiteral("Strings")).toObject()
+            .value(QStringLiteral("en-US")).toObject().isEmpty()) TEST_FAIL(123);
+
     // The ratio must come back as the number that went in, not as
     // 0.9200000000000002 from re-deriving it out of a product.
     if (panAfter.value(QStringLiteral("SensitivityRatioY")).toDouble() !=
         panBefore.value(QStringLiteral("SensitivityRatioY")).toDouble()) TEST_FAIL(105);
+    // The objects have to be named. `x.toObject().begin()` compared against a
+    // different `x.toObject().end()` takes both iterators from *temporaries* that
+    // die at the end of the full expression, so the loop walked freed memory;
+    // Windows reported it as STATUS_HEAP_CORRUPTION (0xc0000374) rather than as a
+    // wrong assertion.
+    const QJsonObject guidanceBefore = panBefore.value(QStringLiteral("Guidance")).toObject();
     const QJsonObject guidanceAfter = panAfter.value(QStringLiteral("Guidance")).toObject();
-    for (auto it = panBefore.value(QStringLiteral("Guidance")).toObject().begin();
-         it != panBefore.value(QStringLiteral("Guidance")).toObject().end(); ++it) {
+    for (auto it = guidanceBefore.begin(); it != guidanceBefore.end(); ++it) {
         if (guidanceAfter.value(it.key()) != it.value()) {
             std::cerr << "Pan guidance lost " << it.key().toStdString() << "\n";
             TEST_FAIL(106);

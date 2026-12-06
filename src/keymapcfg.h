@@ -71,10 +71,31 @@ bool saveCfg(const QString &path, const CfgScheme &scheme, QString *error);
 /// and engine work on an imported `.cfg` unchanged.
 KeymapProfile cfgToKeymapProfile(const CfgScheme &scheme);
 
+/// The parts of an imported document that have no representation in the studio's
+/// profile and therefore have to be handed back on export.
+///
+/// A `.cfg` carries more than controls: the template images that EnableCondition
+/// and the overlay refer to, the localised `Strings`, the keyboard layout, and a
+/// version floor. None of them appear in the studio, so an export that is given
+/// only the controls silently deletes all of them -- which is what happened: the
+/// fixture's Images and Strings came back empty.
+struct CfgDocument {
+    QJsonArray images;
+    QJsonObject strings;
+    QString keyboardLayout;
+    int parserVersion = kCfgMaxParserVersion;
+    int minParserVersion = kCfgMinParserVersion;
+
+    /// Capture everything except the controls from a loaded scheme.
+    static CfgDocument fromScheme(const CfgScheme &scheme);
+};
+
 /// Convert the studio's profile into a scheme for export. Controls keep their
-/// original `extra` when the profile was imported.
+/// original `extra` when the profile was imported, and `document` -- when given
+/// -- restores the fields that live outside the control list.
 CfgScheme keymapProfileToCfg(const KeymapProfile &profile,
-                             const QList<CfgControl> &original = {});
+                             const QList<CfgControl> &original = {},
+                             const CfgDocument *document = nullptr);
 
 /// True when `text` is a bare key name or a `" + "` combo this build knows, e.g.
 /// `F1`, `MouseXButton2`, `GamepadLeftShoulder + GamepadDpadUp`.
