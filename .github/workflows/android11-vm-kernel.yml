@@ -1,0 +1,105 @@
+name: Experimental Android VM Linux kernel
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-vm-kernel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: torvalds/linux
+          ref: ffc253263a1375a65fa6c9f62a893e9767fbebfa
+          path: kernel-source
+      - run: sudo apt-get update && sudo apt-get install -y build-essential flex bison bc libelf-dev libssl-dev
+      - name: Build experimental Android-oriented kernel
+        shell: bash
+        run: |
+          set -o pipefail
+          cd kernel-source
+          mkdir -p drivers/android/uapi
+          cp -r ../guest-kernel/ashmem/* drivers/android/
+          make tinyconfig
+          scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e X86_IOPL_IOPERM -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e VIRTIO_INPUT -e INPUT -e INPUT_EVDEV -e DRM -e DRM_VIRTIO_GPU -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -e SHMEM -e ANDROID_BINDER_IPC -d ANDROID_BINDERFS -e STAGING -d RANDOMIZE_BASE -e SMP -e X86_MPPARSE -e X86_LOCAL_APIC -e X86_IO_APIC -d HYPERV -d PARAVIRT -d X86_5LEVEL
+          scripts/config -e FUSE_FS -e UNIX98_PTYS -e MODULES -e BPF -e BPF_SYSCALL -e BPF_JIT -e CGROUP_BPF -e NET_CLS_ACT -e NET_CLS_BPF -e NET_ACT_BPF -e IA32_EMULATION -e MULTIUSER -e TMPFS -e TMPFS_XATTR -e TMPFS_POSIX_ACL -e SYSVIPC -e FUTEX -e FUTEX_PI -e EPOLL -e SIGNALFD -e TIMERFD -e EVENTFD -e INOTIFY_USER -e POSIX_TIMERS -e UNIX -e NET -e INET -e PACKET -e IPV6 -e NETLINK_DIAG -e NAMESPACES -e UTS_NS -e IPC_NS -e PID_NS -e NET_NS -e USER_NS -e CGROUPS -e CGROUP_PIDS -e CGROUP_FREEZER -e CGROUP_CPUACCT -e CGROUP_SCHED -e CPUSETS -e MEMCG -e FHANDLE -e KALLSYMS -e AUDIT -e SECURITY -e SECURITY_SELINUX -e SECURITY_SELINUX_BOOTPARAM -e SECCOMP -e SECCOMP_FILTER -e POSIX_MQUEUE -e DEVTMPFS_MOUNT -e OVERLAY_FS -e SQUASHFS -e BLK_DEV_LOOP -e IKCONFIG -e IKCONFIG_PROC
+          # Options Android 11 userspace requires that `make tinyconfig` omits.
+          # madvise() returning ENOSYS aborts zygote64 during IcuRegistration;
+          # missing netfilter/policy-routing makes netd and SystemServer boot-loop.
+          # Dependency order matters: policy routing needs IP_ADVANCED_ROUTER,
+          # xtables need NETFILTER, and Android needs those built in (y), not m.
+          # libc++'s mutexes are priority-inheriting: without FUTEX_PI every
+          # pthread_mutex_lock of that kind returns ENOSYS ("futex wait failed
+          # for GC barrier condition: Function not implemented") and ART aborts
+          # inside dex2oat/zygote instead of starting the framework.
+          scripts/config -e ADVISE_SYSCALLS -e BINFMT_SCRIPT -e FILE_LOCKING -e MEMFD_CREATE -e ANON_VMA_NAME -e MEMBARRIER -e AIO -e CROSS_MEMORY_ATTACH -e KCMP -e UID16 -e RSEQ -e COREDUMP -e ELF_CORE -e HIGH_RES_TIMERS -e PROC_PID_CPUSET -e PSI -e TASKSTATS -e TASK_XACCT -e TASK_IO_ACCOUNTING -e QUOTA -e QUOTACTL -e QFMT_V2
+          # ART's finalizer threads died with SEGV_ACCERR inside a mapped region
+          # (fault addresses just under 4 GiB) while the boot continued, which is
+          # the signature of a missing execute/permission bit rather than a bad
+          # pointer: enable the page-table and FPU features ART and Android's JIT
+          # assume, rather than tuning ART itself.
+          scripts/config -e X86_PAT -e FPU -e TRANSPARENT_HUGEPAGE -e SHUFFLE_PAGE_ALLOCATOR
+          scripts/config -e X86_INTEL_MEMORY_PROTECTION_KEYS -e ARCH_HAS_PTE_SPECIAL -e MMU -e MEMBARRIER
+          scripts/config -e USER_NS -e MEMFD_CREATE -e ANON_VMA_NAME -e SECCOMP -e SECCOMP_FILTER
+          scripts/config -e EXT4_FS_SECURITY -e EXT4_FS_POSIX_ACL -e FS_POSIX_ACL -e TMPFS_POSIX_ACL -e TMPFS_XATTR -e SYNC_FILE -e DMABUF_HEAPS -e DMABUF_HEAPS_SYSTEM -e MD -e BLK_DEV_DM -e DM_VERITY -e DM_SNAPSHOT -e RTC_CLASS -e RTC_DRV_CMOS -e HID -e HID_GENERIC -e UHID
+          scripts/config -e NETDEVICES -e DUMMY -e TUN -e VETH -e NET_SCHED -e NETFILTER -e NETFILTER_ADVANCED -e NETFILTER_XTABLES
+          # netd exits 1 and its onrestart kills zygote unless these exist: it opens
+          # NETLINK_NETFILTER (family 12) and NETLINK_NFLOG (family 5) sockets and
+          # initialises XfrmController over NETLINK_XFRM. Socket diag and the
+          # classifier/qdisc/xt modules are what its controllers probe next.
+          scripts/config -e NETFILTER_NETLINK -e NETFILTER_NETLINK_LOG -e NETFILTER_NETLINK_GLUE_CT
+          scripts/config -e XFRM -e XFRM_USER -e XFRM_ALGO -e XFRM_STATISTICS -e XFRM_SUB_POLICY -e XFRM_MIGRATE -e NET_KEY
+          scripts/config -e INET_AH -e INET_ESP -e INET_IPCOMP -e INET_TUNNEL -e INET_XFRM_TUNNEL -e INET_XFRM_MODE_TRANSPORT -e INET_XFRM_MODE_TUNNEL -e INET_XFRM_MODE_BEET
+          scripts/config -e NET -e UNIX -e INET -e INET_DIAG -e INET_TCP_DIAG -e INET_UDP_DIAG -e INET_RAW_DIAG -e UNIX_DIAG -e PACKET_DIAG
+          scripts/config -e NET_CLS_ACT -e NET_CLS_U32 -e NET_CLS_FW -e NET_SCH_INGRESS -e NET_SCH_HTB -e NET_SCH_PRIO -e NET_SCH_FQ_CODEL -e NET_ACT_MIRRED
+          scripts/config -e NETFILTER_XT_MATCH_MARK -e NETFILTER_XT_TARGET_MARK -e NETFILTER_XT_MATCH_OWNER -e NETFILTER_XT_MATCH_COMMENT -e NETFILTER_XT_MATCH_SOCKET -e NETFILTER_XT_MATCH_TCPMSS -e NETFILTER_XT_TARGET_TCPMSS
+          scripts/config -e IP_NF_TARGET_REJECT -e IP6_NF_TARGET_REJECT -e IP_NF_TARGET_MASQUERADE -e IP6_NF_TARGET_MASQUERADE -e IP_NF_TARGET_TTL -e IP_SET -e NETFILTER_XT_SET
+          scripts/config -e IP_ADVANCED_ROUTER -e IP_MULTIPLE_TABLES -e IPV6_MULTIPLE_TABLES
+          scripts/config -e IP_NF_IPTABLES -e IP_NF_FILTER -e IP_NF_MANGLE -e IP6_NF_IPTABLES -e IP6_NF_FILTER -e IP6_NF_MANGLE
+          scripts/config -d IP6_NF_NAT -d NFSD -d NFS_FS -d DEVMEM
+          echo 'config ASHMEM' >> drivers/android/Kconfig
+          echo '    bool "Enable the Anonymous Shared Memory Subsystem"' >> drivers/android/Kconfig
+          echo '    depends on SHMEM' >> drivers/android/Kconfig
+          echo '    default y' >> drivers/android/Kconfig
+          echo 'obj-$(CONFIG_ASHMEM) += ashmem.o' >> drivers/android/Makefile
+          python3 ../scripts/patch_binder_debug.py
+          make olddefconfig
+          scripts/config --set-str ANDROID_BINDER_DEVICES "binder,hwbinder,vndbinder"
+          missing=()
+          for setting in FUSE_FS UNIX98_PTYS TMPFS_POSIX_ACL FS_POSIX_ACL BPF NETFILTER_NETLINK XFRM XFRM_USER INET_DIAG NET_SCH_INGRESS NET_CLS_U32 NETFILTER_XT_MATCH_MARK NETFILTER_XT_TARGET_MARK BPF_SYSCALL BPF_JIT CGROUP_BPF IA32_EMULATION SMP X86_LOCAL_APIC X86_IO_APIC PROC_FS SYSFS MULTIUSER TMPFS UNIX NET FUTEX EPOLL SIGNALFD TIMERFD EVENTFD INOTIFY_USER CGROUPS NAMESPACES EXT4_FS VIRTIO VIRTIO_MMIO VIRTIO_BLK VIRTIO_INPUT DRM DRM_VIRTIO_GPU ANDROID_BINDER_IPC ASHMEM ADVISE_SYSCALLS BINFMT_SCRIPT FILE_LOCKING MEMFD_CREATE SYNC_FILE HIGH_RES_TIMERS EXT4_FS_SECURITY EXT4_FS_POSIX_ACL NETFILTER NETFILTER_XTABLES IP_NF_IPTABLES IP6_NF_IPTABLES IP_MULTIPLE_TABLES IPV6_MULTIPLE_TABLES IP_ADVANCED_ROUTER NET_SCHED DUMMY TUN RTC_CLASS HID_GENERIC FUTEX_PI; do
+            grep -q "CONFIG_${setting}=y" .config || missing+=("$setting")
+          done
+          # Report every omission at once so one run identifies all gaps.
+          if [ ${#missing[@]} -ne 0 ]; then echo "::error::Missing kernel configuration: ${missing[*]}"; exit 1; fi
+          grep -q 'CONFIG_MODULES=y' .config || true
+          grep -q 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' .config
+          if ! make -j4 bzImage 2>&1 | tee ../android-kernel-build.log; then tail -20 ../android-kernel-build.log; exit 1; fi
+          # The built image is what matters, not the .config: confirm the tmpfs
+          # option parser and the multi-user syscalls are really linked in.
+          symbols=()
+          for symbol in shmem_fs_parameters shmem_parse_one shmem_init_fs_context __x64_sys_setgroups futex_lock_pi futex_unlock_pi; do
+            if nm vmlinux | grep -qE " [TtDdRr] ${symbol}\$"; then symbols+=("${symbol}=present"); else symbols+=("${symbol}=MISSING"); fi
+          done
+          echo "::notice::KERNEL_SYMBOLS=${symbols[*]}"
+          # The config alone is not evidence; the object file is what Android
+          # links against at run time.
+          grep -q '^CONFIG_FUTEX_PI=y' .config && echo '::notice::KERNEL_FUTEX_PI=config' || echo '::notice::KERNEL_FUTEX_PI=absent'
+          mkdir ../android-vm-kernel
+          cp arch/x86/boot/bzImage ../android-vm-kernel/
+          cp .config ../android-vm-kernel/kernel.config
+          cp COPYING ../android-vm-kernel/
+          echo 'Experimental Linux v6.6 ffc253263a1375a65fa6c9f62a893e9767fbebfa tinyconfig with Android options and ashmem backport. Not Android-certified.' > ../android-vm-kernel/SOURCE.txt
+          cd ../android-vm-kernel
+          sha256sum bzImage > SHA256SUMS.txt
+          echo "::notice::KERNEL_BZIMAGE_SHA256=$(cut -d' ' -f1 SHA256SUMS.txt)"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: android-vm-linux-kernel
+          path: android-vm-kernel/
+          retention-days: 14

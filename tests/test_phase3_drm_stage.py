@@ -1,0 +1,627 @@
+import importlib.util
+from pathlib import Path
+import unittest
+import os
+import subprocess
+import tempfile
+import shutil
+
+def _diag_shell():
+    """The guest-side shell of the boot diary, as text."""
+    source = (Path(__file__).resolve().parents[1] /
+              'guest-os/tools/stage_drm_vendor.py').read_text()
+    start = source.index("DIAG_SH = ")
+    body = source[source.index(chr(39) * 3, start) + 3:]
+    body = body[:body.index(chr(39) * 3)]
+    return body.replace(chr(92) + 'n', chr(10))
+
+spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve().parents[1]/'guest-os/tools/stage_drm_vendor.py')
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+
+class StageTests(unittest.TestCase):
+    def test_gralloc_is_staged_with_the_foreign_composer(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf'): (tree/path).mkdir(parents=True)
+            (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'lib64/hw/gralloc.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'lib64/hw/gralloc.gbm.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            # A Waydroid HAL defined in its own script, not in init.waydroid.rc:
+            # this is the shape that kept restarting on the real image.
+            (tree/'system/etc/init').mkdir(parents=True)
+            (tree/'system/etc/init/vendor.waydroid.task@1.0-service.rc').write_text(
+                'service task-hal-1-0 /vendor/bin/hw/vendor.waydroid.task@1.0-service\n'
+                '    class hal\n    user system\n    group system graphics\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>vendor.waydroid.display</name></hal></manifest>\n')
+            source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/lib64/hw/gralloc.waydroid.so',
+                          '/lib64/hw/gralloc.gbm.so','/bin/sh',
+                          '/system/etc/init/vendor.waydroid.task@1.0-service.rc',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/vintf/manifest.xml'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            composer=root/'hwcomposer.drm.so'; composer.write_bytes(binary.read_bytes())
+            gralloc=root/'gralloc.gbm.so'; gralloc.write_bytes(b'/bin/false' and binary.read_bytes())
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                result=m.stage(source,composer,root/'derived.img',root/'manifest.json',
+                               m.sha(source),m.sha(composer),str(gralloc),m.sha(gralloc))
+                targets=[f['target'] for f in result['files']]
+                self.assertIn('/lib64/hw/hwcomposer.drm.so',targets)
+                self.assertIn('/lib64/hw/gralloc.gbm.so',targets)
+                self.assertEqual(result['foreign_gralloc_sha256'],m.sha(gralloc))
+                self.assertIn('task-hal-1-0',result['disabled_services'])
+                dumped=root/'task.rc'
+                subprocess.run([debugfs,'-R',f'dump /system/etc/init/vendor.waydroid.task@1.0-service.rc {dumped}',str(root/'derived.img')],check=True,capture_output=True)
+                self.assertIn(b'    disabled\n',dumped.read_bytes())
+                with self.assertRaises(ValueError):
+                    m.stage(source,composer,root/'other.img',root/'other.json',
+                            m.sha(source),m.sha(composer),gralloc,'0'*64)
+            finally: os.environ['PATH']=old
+
+    def test_container_hal_services_are_disabled_not_removed(self):
+        sample = (b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics'
+                  b'.composer@2.1-service\n    override\n    class hal animation\n\n'
+                  b'service vendor.waydroid.task@1.0-service /vendor/bin/hw/'
+                  b'vendor.waydroid.task@1.0-service\n    class hal\n    user system\n\n'
+                  b'on post-fs-data\n    start vendor.waydroid.task@1.0-service\n')
+        out, names = m.disable_waydroid_services(sample)
+        self.assertEqual(names, ['vendor.waydroid.task@1.0-service'])
+        # The definition stays, so the image keeps its own service block; only
+        # the start is suppressed, which is what stops the restart storm.
+        self.assertIn(b'service vendor.waydroid.task@1.0-service', out)
+        self.assertIn(b'    disabled\n', out)
+        self.assertIn(b'    user system\n', out)
+        self.assertIn(b'on post-fs-data', out)
+        # The composer this experiment installs is never disabled.
+        self.assertNotIn(b'    override\n    class hal animation\n    disabled', out)
+        again, names_again = m.disable_waydroid_services(out)
+        self.assertEqual(names_again, [])
+        self.assertEqual(again, out)
+
+    def test_property_update_preserves_other_lines_and_prevents_duplicates(self):
+        out=m.properties(b'# original\nro.hardware.hwcomposer=waydroid\nother=1\n').decode()
+        self.assertIn('# original\n',out)
+        self.assertIn('ro.hardware.hwcomposer=drm\n',out)
+        self.assertIn('other=1\n',out)
+        self.assertEqual(out.count('ro.hardware.gralloc=gbm'),1)
+        self.assertEqual(out.count('ro.hardware.egl=swiftshader'),1)
+        with self.assertRaises(ValueError): m.properties(b'ro.hardware.egl=a\nro.hardware.egl=b\n')
+        with self.assertRaises(ValueError): m.properties(b'bad\0text')
+    def test_stages_synthetic_ext4_without_touching_source(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin'): (tree/path).mkdir(parents=True)
+            (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf').mkdir()
+            (tree/'etc/vintf/manifest.xml').write_text(
+                '<manifest version="1.0">' + ''.join(
+                    f'<hal format="hidl"><name>vendor.waydroid.{name}</name>'
+                    f'<version>1.0</version><interface><name>I</name>'
+                    f'<instance>default</instance></interface></hal>'
+                    for name in ('display','task','window','clipboard'))
+                + '<hal><name>android.hardware.audio</name></hal></manifest>\n')
+            (tree/'etc/init/init.waydroid.rc').write_text(
+                'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
+                ' --desktop_file_hint=Waydroid.desktop\n    override\n    class hal animation\n'
+                '    user host\n    group system graphics drmrpc\n    capabilities SYS_NICE\n'
+                '    onrestart restart surfaceflinger\n')
+            source=root/'source.img'; source.write_bytes(bytes(16*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh','/etc/init/android.hardware.graphics.composer@2.1-service.rc','/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            original=m.sha(source); old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                result=m.stage(source,binary,root/'derived.img',root/'manifest.json',original,m.sha(binary))
+                self.assertEqual(len(result['files']),7)
+                self.assertEqual(m.sha(source),original)
+                with self.assertRaises(FileExistsError): m.stage(source,binary,root/'derived.img',root/'manifest2.json',original,m.sha(binary))
+            finally: os.environ['PATH']=old
+
+    def test_vintf_waydroid_hals_are_stripped_without_touching_others(self):
+        block=lambda name:(b'<hal format="hidl"><name>vendor.waydroid.'+name+
+                            b'</name><version>1.0</version></hal>')
+        data=(b'<manifest version="1.0">'+b''.join(block(n) for n in (b'display',b'task',b'window',b'clipboard'))+
+              b'<hal><name>android.hardware.audio</name></hal></manifest>')
+        out=m.strip_waydroid_hals(data)
+        self.assertNotIn(b'vendor.waydroid.',out)
+        self.assertIn(b'<name>android.hardware.audio</name>',out)
+        self.assertTrue(out.startswith(b'<manifest version="1.0">'))
+        # Any count is accepted and reported; a manifest with none is an error.
+        removed=[]
+        partial=m.strip_waydroid_hals(b'<manifest>'+block(b'display')+b'<hal><name>android.hardware.audio</name></hal></manifest>',removed)
+        self.assertNotIn(b'vendor.waydroid.',partial)
+        self.assertEqual(removed,['<name>vendor.waydroid.display</name>'])
+        three=b'<manifest>'+b''.join(block(n) for n in (b'display',b'task',b'window'))+b'</manifest>'
+        self.assertEqual(m.strip_waydroid_hals(three).count(b'<hal'),0)
+        with self.assertRaises(ValueError): m.strip_waydroid_hals(b'<manifest><hal><name>android.hardware.audio</name></hal></manifest>')
+    def test_declared_sensors_hal_is_dropped_because_its_service_cannot_run(self):
+        # A declared-but-dead sensors HAL is worse than none: SensorDevice only
+        # waits for one that the manifest declares, so SensorService never
+        # connects and system_server's main thread blocks in nativeCreate until
+        # the framework watchdog kills it.
+        sensors=(b'<hal format="hidl"><name>android.hardware.sensors</name>'
+                  b'<transport>hwbinder</transport><version>1.0</version>'
+                  b'<interface><name>ISensors</name><instance>default</instance>'
+                  b'</interface></hal>')
+        keep=b'<hal format="hidl"><name>android.hardware.graphics.composer</name></hal>'
+        data=b'<manifest version="1.0">'+sensors+keep+b'</manifest>'
+        removed=[]
+        out=m.drop_unserviceable_hals(data,removed)
+        self.assertNotIn(b'android.hardware.sensors',out)
+        self.assertIn(b'android.hardware.graphics.composer',out)
+        self.assertEqual(removed,['<name>android.hardware.sensors</name>'])
+        # Idempotent, and silent when there is nothing to drop.
+        self.assertEqual(m.drop_unserviceable_hals(out),out)
+        self.assertEqual(m.drop_unserviceable_hals(keep),keep)
+        # A HAL that merely mentions sensors in another interface is untouched.
+        other=b'<hal><name>android.hardware.audio</name><interface><name>ISensors</name></interface></hal>'
+        self.assertEqual(m.drop_unserviceable_hals(other),other)
+    def test_crashing_camera_provider_is_undeclared_and_disabled(self):
+        # The camera provider exits with status 1 three seconds after start, so
+        # cameraserver loops; it is undeclared like sensors and its service is
+        # marked disabled in whichever init script defines it.
+        man=(b'<manifest version="1.0">'
+             b'<hal format="hidl"><name>android.hardware.camera.provider</name>'
+             b'<version>2.4</version></hal>'
+             b'<hal format="hidl"><name>android.hardware.camera.device</name></hal>'
+             b'</manifest>')
+        removed=[]
+        out,found=m.drop_camera_hals(man,removed)
+        self.assertNotIn(b'camera.provider',out)
+        self.assertIn(b'camera.device',out)
+        self.assertEqual(found,['<name>android.hardware.camera.provider</name>'])
+        self.assertEqual(m.drop_camera_hals(out)[0],out)
+        rc=(b'service vendor.camera-provider-2-4 /vendor/bin/hw/provider_64\n'
+            b'    class hal\n    user cameraserver\n\n'
+            b'on boot\n    start vendor.camera-provider-2-4\n')
+        marked,changed=m.disable_camera_provider(rc)
+        self.assertEqual(changed,['vendor.camera-provider-2-4'])
+        self.assertIn(b'    disabled\n',marked)
+        self.assertIn(b'start vendor.camera-provider-2-4',marked)
+        # Idempotent, and silent when the service is absent.
+        self.assertEqual(m.disable_camera_provider(marked)[1],[])
+        self.assertEqual(m.disable_camera_provider(b'service other /bin/x\n')[1],[])
+    def test_unserviceable_hals_are_declared_away_but_graphics_kept(self):
+        # Every one of these has no working implementation in the container, and
+        # a declared-but-absent HAL is what makes a client block on it.
+        gone=['sensors','camera.provider','radio','radio.config','radio.deprecated',
+              'bluetooth','bluetooth.audio','gnss','nfc','biometrics.fingerprint',
+              'biometrics.face','ir','vibrator','thermal','vr']
+        keep=['graphics.composer','graphics.allocator','audio','keymaster','gatekeeper','wifi']
+        block=lambda n:b'<hal format="hidl"><name>android.hardware.'+n.encode()+b'</name></hal>'
+        man=b'<manifest>'+b''.join(block(n) for n in gone+keep)+b'</manifest>'
+        removed=[]
+        out=m.drop_unserviceable_hals(man,removed)
+        self.assertEqual(len(removed),len(gone))
+        for n in gone:
+            self.assertNotIn(b'android.hardware.'+n.encode()+b'<',out)
+        for n in keep:
+            self.assertIn(b'android.hardware.'+n.encode()+b'</name>',out)
+        # A second pass changes nothing.
+        self.assertEqual(m.drop_unserviceable_hals(out),out)
+    def test_composer_service_drops_waydroid_desktop_hint_and_host_user(self):
+        rc=(b'on post-fs-data\n    mkdir /data/x\n\n'
+            b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
+            b' --desktop_file_hint=Waydroid.desktop\n    override\n    class hal animation\n'
+            b'    user host\n    group system graphics drmrpc\n    capabilities SYS_NICE\n'
+            b'    onrestart restart surfaceflinger\n\nservice other /bin/true\n    user host\n')
+        out=m.rewrite_composer_service(rc)
+        self.assertNotIn(b'--desktop_file_hint',out)
+        self.assertIn(b'    user system\n',out)
+        self.assertIn(b'    capabilities SYS_NICE\n',out)
+        self.assertIn(b'on post-fs-data\n    mkdir /data/x\n',out)
+        self.assertIn(b'service other /bin/true\n    user host\n',out)
+        self.assertEqual(out.count(b'service vendor.hwcomposer-2-1'),1)
+        with self.assertRaises(ValueError): m.rewrite_composer_service(b'service vendor.hwcomposer-2-1 /bin/x\n    user host\n')
+        with self.assertRaises(ValueError): m.rewrite_composer_service(
+            b'service vendor.hwcomposer-2-1 /bin/x\n    user system\n')
+    def test_lcd_density_is_pinned_for_framework_boot(self):
+        out=m.properties(b'ro.hardware.hwcomposer=waydroid\n').decode()
+        self.assertIn('ro.sf.lcd_density=160\n',out)
+
+    def test_symlinked_build_prop_is_followed_not_replaced(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf'): (tree/path).mkdir(parents=True)
+            (tree/'system-build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest>'+''.join(
+                f'<hal><name>vendor.waydroid.{n}</name></hal>' for n in ('display','task','window','clipboard'))+'</manifest>\n')
+            (tree/'etc/init/init.waydroid.rc').write_text(
+                'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
+                ' --desktop_file_hint=Waydroid.desktop\n    user host\n    group system graphics drmrpc\n'
+                '    capabilities SYS_NICE\n')
+            source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            subprocess.run([debugfs,'-w','-R','symlink /build.prop /system-build.prop',str(source)],check=True,capture_output=True)
+            for guest in ('/system-build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            subprocess.run([debugfs,'-w','-R','ea_set /build.prop security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                result=m.stage(source,binary,root/'derived.img',root/'manifest.json',m.sha(source),m.sha(binary))
+                # skipped now also lists absent optional paths (the camera
+                # provider rc among them), so the build.prop entry is found by
+                # path rather than by position.
+                self.assertIn('/build.prop',[s['path'] for s in result['skipped']])
+                targets=[f['target'] for f in result['files']]
+                self.assertIn('/system-build.prop',targets)
+                self.assertNotIn('/build.prop',targets)
+                self.assertEqual(m.kind(root/'derived.img','/build.prop'),'symlink:/system-build.prop')
+                dump=root/'prop.out'
+                subprocess.run([debugfs,'-R',f'dump /system-build.prop {dump}',str(root/'derived.img')],check=True,capture_output=True)
+                self.assertIn(b'ro.hardware.hwcomposer=drm',dump.read_bytes())
+            finally: os.environ['PATH']=old
+
+    def test_symlinked_waydroid_init_rc_is_rewritten_at_its_target(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init/hw'): (tree/path).mkdir(parents=True)
+            (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest>'+''.join(
+                f'<hal><name>vendor.waydroid.{n}</name></hal>' for n in ('display','task','window','clipboard'))+'</manifest>\n')
+            (tree/'vendor/etc/init/hw/init.waydroid.rc').write_text(
+                'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'
+                ' --desktop_file_hint=Waydroid.desktop\n    user host\n    group system graphics drmrpc\n'
+                '    capabilities SYS_NICE\n')
+            source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            subprocess.run([debugfs,'-w','-R','symlink /etc/init/init.waydroid.rc /vendor/etc/init/hw/init.waydroid.rc',
+                            str(source)],check=True,capture_output=True)
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc','/etc/vintf/manifest.xml',
+                          '/vendor/etc/init/hw/init.waydroid.rc','/etc/init/init.waydroid.rc'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                result=m.stage(source,binary,root/'derived.img',root/'manifest.json',m.sha(source),m.sha(binary))
+                self.assertEqual(m.kind(root/'derived.img','/etc/init/init.waydroid.rc'),
+                                 'symlink:/vendor/etc/init/hw/init.waydroid.rc')
+                self.assertIn('/vendor/etc/init/hw/init.waydroid.rc',[f['target'] for f in result['files']])
+                dump=root/'rc.out'
+                subprocess.run([debugfs,'-R',f'dump /vendor/etc/init/hw/init.waydroid.rc {dump}',
+                                str(root/'derived.img')],check=True,capture_output=True)
+                text=dump.read_text()
+                self.assertNotIn('--desktop_file_hint',text)
+                self.assertIn('user system',text)
+                self.assertIn('capabilities SYS_NICE',text)
+            finally: os.environ['PATH']=old
+
+    def test_absent_waydroid_init_rc_is_reported_not_required(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf'): (tree/path).mkdir(parents=True)
+            (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest>'+''.join(
+                f'<hal><name>vendor.waydroid.{n}</name></hal>' for n in ('display','task','window','clipboard'))+'</manifest>\n')
+            source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc','/etc/vintf/manifest.xml'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                result=m.stage(source,binary,root/'derived.img',root/'manifest.json',m.sha(source),m.sha(binary))
+                skipped={item['path']:item['reason'] for item in result['skipped']}
+                self.assertEqual(skipped['/etc/init/init.waydroid.rc'],'absent in this image')
+                targets=[f['target'] for f in result['files']]
+                self.assertIn('/etc/vintf/manifest.xml',targets)
+                self.assertIn('/lib64/hw/hwcomposer.drm.so',targets)
+                # The init-directory scan used to read the inode where it meant
+                # to read the mode and so reported nothing; every script it saw
+                # is now named in the manifest.
+                self.assertIn('/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                              result['scanned_init_scripts'])
+                # Layers 2 and 3 report what they removed even when an image has
+                # nothing to remove, so a boot diff can tell "kept" from "never
+                # found".
+                self.assertIsInstance(result['removed_feature_xmls'],list)
+                self.assertIsInstance(result['removed_apps'],list)
+            finally: os.environ['PATH']=old
+
+    def test_guest_path_probe_follows_one_in_image_symlink(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        if not debugfs or not mkfs: self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            (tree/'etc').mkdir(parents=True)
+            (tree/'etc/prop.default').write_text('ro.secure=1\n')
+            image=root/'v.img';image.write_bytes(bytes(8*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(image)],check=True,capture_output=True)
+            subprocess.run([debugfs,'-w','-R','symlink /default.prop /etc/prop.default',str(image)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                self.assertEqual(m.resolve(image,'/default.prop'),('/etc/prop.default','/default.prop'))
+                self.assertEqual(m.resolve(image,'/etc/prop.default'),('/etc/prop.default',None))
+                self.assertIsNone(m.resolve(image,'/missing'))
+            finally: os.environ['PATH']=old
+
+    def test_feature_xmls_that_cannot_be_served_are_removed(self):
+        cases=(
+            ('android.hardware.audio.xml',False),
+            ('android.hardware.wifi.xml',False),
+            ('android.hardware.camera.xml',True),
+            ('android.hardware.camera.flash-autofocus.xml',True),
+            ('android.hardware.telephony.gsm.xml',True),
+            ('android.hardware.sensor.compass.xml',True),
+            ('android.hardware.bluetooth_le.xml',True),
+            ('android.hardware.nfc.xml',True),
+            ('android.hardware.location.gps.xml',True),
+            ('android.hardware.fingerprint.xml',True),
+            ('android.hardware.biometrics.face.xml',True),
+            ('android.hardware.consumerir.xml',True),
+            ('android.software.print.xml',True),
+            ('tablet_core_hardware_camera.xml',True),
+            # Not a feature file: directory entries and non-XML payloads.
+            ('android.hardware.camera',False),
+            ('README.txt',False))
+        for name,expected in cases:
+            self.assertEqual(m.unwanted_feature_file(name),expected,name)
+
+    def test_the_lock_screen_feature_declaration_is_removed_as_well(self):
+        # Property alone is not the whole answer: an app that asks whether this
+        # device has a secure lock screen must be told no, or Settings still
+        # offers to enrol a PIN, pattern or fingerprint that nothing can unlock.
+        self.assertTrue(m.unwanted_feature_file('android.software.secure_lock_screen.xml'))
+        for stem in ('android.hardware.fingerprint.xml',
+                     'android.hardware.biometrics.face.xml'):
+            self.assertTrue(m.unwanted_feature_file(stem), stem)
+        # ...while the file that declares the Launcher's own home screen stays.
+        self.assertFalse(m.unwanted_feature_file('android.software.home_screen.xml'))
+
+    def test_mini_debug_info_is_off_for_every_dex2oat(self):
+        # installd adds --generate-mini-debug-info when this property is true,
+        # and the thread that writes that info faults in 32-bit dex2oat on this
+        # image, so every compile costs a crashed process and a retry.
+        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-minidebuginfo'],'false')
+        self.assertEqual(m.PROPERTIES['debug.generate-debug-info'],'false')
+
+    def test_the_pid_watch_is_not_behind_the_crash_drain_gate(self):
+        # The diary once skipped six ticks at a time, and the `continue` that
+        # did it also skipped the system_server/zygote pid watch. A boot that
+        # lost zygote between two of those ticks produced no death record.
+        sh = _diag_shell()
+        gate = sh.index('crash_tick=0')
+        drain = sh.index('logcat -b crash -d -v brief 2>&1 > /data/nexus-crash.buf')
+        close = sh.index('rm -f /data/nexus-fatal.new /data/nexus-fatal.sorted')
+        watch = sh.index('NEXUS_ZYGOTE_DIED')
+        self.assertLess(gate, drain)
+        self.assertLess(close, watch, 'the pid watch must run on every tick')
+        self.assertLess(close, sh.index('NEXUS_SS_ALIVE'))
+
+    def test_keyguard_is_disabled_by_property_not_by_patching_framework(self):
+        # Part 2 of the mission: no lock screen, keyguard swipe, PIN/pattern or
+        # biometric prompt. Every one of these is a property a framework class
+        # already reads, so nothing is patched and nothing is invented.
+        self.assertEqual(m.PROPERTIES['ro.lockscreen.disable.default'],'true')
+        self.assertEqual(m.PROPERTIES['lockscreen.disabled'],'1')
+        self.assertEqual(m.PROPERTIES['keyguard.no_require_sim'],'true')
+        self.assertEqual(m.PROPERTIES['ro.setupwizard.mode'],'DISABLED')
+        self.assertEqual(m.PROPERTIES['ro.crypto.state'],'unencrypted')
+        # Privileged-permission enforcement is downgraded to its log mode, so a
+        # debloated priv-app or a removed permission XML cannot abort the
+        # framework with System.exit().
+        self.assertEqual(m.PROPERTIES['ro.control_privapp_permissions'],'log')
+        # The Launcher is the thing being measured; it must not be removable.
+        self.assertIn('Launcher3',m.KEPT_APPS)
+        self.assertFalse(m.unwanted_app_dir('Launcher3.apk'))
+
+    def test_the_power_hal_declaration_follows_its_binary(self):
+        # Declared-but-unserved is the failure that stalls StartPowerManager, so
+        # the declaration is only kept when init has something to start.
+        man=(b'<manifest><hal format="hidl"><name>android.hardware.power</name>'
+             b'<version>1.0</version></hal>'
+             b'<hal format="hidl"><name>android.hardware.light</name></hal></manifest>')
+        kept,dropped=m.drop_power_hal_if_binary_missing(man,True)
+        self.assertEqual(dropped,[])
+        self.assertIn(b'android.hardware.power',kept)
+        kept,dropped=m.drop_power_hal_if_binary_missing(man,False)
+        self.assertEqual(len(dropped),1)
+        self.assertNotIn(b'android.hardware.power',kept)
+        # The unrelated declaration survives either way.
+        self.assertIn(b'android.hardware.light',kept)
+
+    def test_the_power_hal_is_not_swept_away_with_the_waydroid_services(self):
+        # PowerManagerService binds android.hardware.power@1.0::IPower/default
+        # in startOtherServices. Every Waydroid HAL service is disabled by a
+        # blanket sweep, which took the power HAL with it: the boot then sat in
+        # StartPowerManager while hwservicemanager retried ctl.interface_start
+        # forever. The composer and the power HAL are the two exceptions.
+        rc = (b"service vendor.power /vendor/bin/hw/"
+              b"android.hardware.power@1.0-service.waydroid\n    class hal\n"
+              b"service vendor.light /vendor/bin/hw/"
+              b"android.hardware.light@2.0-service.waydroid\n    class hal\n"
+              b"service vendor.health /vendor/bin/hw/"
+              b"android.hardware.health@2.0-service.waydroid\n    class hal\n"
+              b"service vendor.hwcomposer-2-1 /vendor/bin/hw/hwcomposer.waydroid\n"
+              b"    class hal\n")
+        out,names = m.disable_waydroid_services(rc)
+        # The power, health and light HALs all stay: BatteryService blocks on
+        # IHealth from startCoreServices exactly as PowerManagerService blocks
+        # on IPower, and LightsService is on the path to a lit display.
+        self.assertEqual(names,[])
+        rc2 = (b"service vendor.other /vendor/bin/hw/x.waydroid\n    class hal\n")
+        _,others = m.disable_waydroid_services(rc2)
+        self.assertEqual(others,['vendor.other'])
+        body = out
+        for hint in (b'power@1.0-service.waydroid', b'health@2.0-service.waydroid'):
+            self.assertIn(hint, body)
+        self.assertNotIn(b'disabled',body)
+        self.assertGreaterEqual(m.KEPT_WAYDROID_SERVICES.count('vendor.hwcomposer-2-1'),1)
+
+    def test_the_apk_list_keeps_contacts_provider(self):
+        # TeleService is a headless backend now, not bloatware; the UI apps are.
+        for name in ('Dialer','Camera2','Gallery2','Music','Calendar',
+                     'Email','DeskClock','Contacts','Bluetooth','NfcNci','PrintSpooler'):
+            self.assertTrue(m.unwanted_app_dir(name+'.apk'),name)
+            self.assertTrue(m.unwanted_app_dir(name),name+' directory form')
+        # ContactsProvider backs Google account sync and must survive.
+        self.assertFalse(m.unwanted_app_dir('ContactsProvider.apk'))
+        self.assertFalse(m.unwanted_app_dir('ContactsProvider'))
+        # An app whose name merely starts with a removed one is not matched:
+        # removal is by exact stem, not by prefix.
+        for name in ('BluetoothMidiService.apk','WebView.apk','Launcher3.apk',
+                     'Settings.apk','PermissionController.apk'):
+            self.assertEqual(m.unwanted_app_dir(name), name=='BluetoothMidiService.apk')
+        # Split APKs are matched by their base name.
+        self.assertTrue(m.unwanted_app_dir('Camera2-split_config.en.apk'))
+
+    def test_removal_lists_cover_every_named_app(self):
+        # User-facing bloatware: every one of these must go.
+        named=('InCallUI Dialer Messaging Stk CarrierDefaultApp SimAppDialog '
+               'Camera2 Snap Aperture Gallery2 Music Eleven AudioFX Recorder FM2 '
+               'PhotoTable BasicDreams LiveWallpapersPicker Calendar Etar Email '
+               'ExactCalculator DeskClock Contacts Bluetooth BluetoothMidiService '
+               'NfcNci BuiltInPrintService PrintSpooler PrintRecommendationService '
+               'EmergencyInfo Tag').split()
+        self.assertEqual(len(named),32)
+        missing=[n for n in named if n not in m.UNWANTED_APPS]
+        self.assertEqual(missing,[])
+        self.assertNotIn('ContactsProvider',m.UNWANTED_APPS)
+
+    def test_headless_telephony_backends_survive_while_their_ui_goes(self):
+        # SystemServer binds TelecomLoaderService to com.android.server.telecom
+        # during startOtherServices, and the phone services in TeleService are
+        # resolved at boot, so those APKs stay even with no radio. Their UI
+        # counterparts are removed, so no phone app reaches the Launcher.
+        for backend in ('Telecom','TeleService','MmsService','BlockedNumberProvider',
+                        'CarrierConfig','ContactsProvider'):
+            self.assertIn(backend,m.KEPT_APPS)
+            self.assertNotIn(backend,m.UNWANTED_APPS)
+            self.assertFalse(m.unwanted_app_dir(backend+'.apk'),backend)
+        for ui in ('Dialer','Messaging','InCallUI','Contacts','Stk','SimAppDialog'):
+            self.assertTrue(m.unwanted_app_dir(ui+'.apk'),ui)
+        # Nothing may appear in both lists.
+        self.assertEqual(set(m.UNWANTED_APPS) & set(m.KEPT_APPS),set())
+
+    def test_feature_and_app_discovery_reads_a_guest_image(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        if not debugfs or not mkfs: self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('etc/permissions','app','priv-app','system/priv-app'): (tree/path).mkdir(parents=True)
+            # Advertised-and-unservable, and advertised-and-served.
+            (tree/'etc/permissions/android.hardware.camera.xml').write_text('<permissions/>')
+            (tree/'etc/permissions/android.hardware.sensor.xml').write_text('<permissions/>')
+            (tree/'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
+            # An APK that goes and two that stay.
+            (tree/'app/Camera2').mkdir();(tree/'app/Camera2/Camera2.apk').write_text('x')
+            (tree/'app/WebView').mkdir();(tree/'app/WebView/WebView.apk').write_text('x')
+            (tree/'system/priv-app/ContactsProvider').mkdir()
+            (tree/'system/priv-app/ContactsProvider/ContactsProvider.apk').write_text('x')
+            image=root/'v.img';image.write_bytes(bytes(32*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(image)],check=True,capture_output=True)
+            old=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
+            try:
+                def debug(cmd,write=False):
+                    p=subprocess.run([debugfs,*(['-w'] if write else []),'-R',cmd,str(image)],
+                                     capture_output=True,text=True,check=True,stdin=subprocess.DEVNULL)
+                    return p.stdout
+                features,apps=m.find_removals(image,debug)
+                self.assertEqual(sorted(features),['/etc/permissions/android.hardware.camera.xml',
+                                                   '/etc/permissions/android.hardware.sensor.xml'])
+                self.assertEqual(apps,['/app/Camera2'])
+                # The wifi file and the two kept APKs are still there.
+                self.assertEqual(m.kind(image,'/etc/permissions/android.hardware.wifi.xml'),'regular')
+                self.assertEqual(m.kind(image,'/app/WebView'),'directory')
+                self.assertEqual(m.kind(image,'/system/priv-app/ContactsProvider'),'directory')
+            finally: os.environ['PATH']=old
+
+    def test_stage_removes_unservable_features_and_apps_and_reports_them(self):
+        debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
+        binary=Path('/bin/true')
+        if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);tree=root/'tree'
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','etc/permissions','app/Camera2',
+                         'system/priv-app/ContactsProvider'):
+                (tree/path).mkdir(parents=True)
+            (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
+            (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
+            (tree/'bin/sh').write_bytes(binary.read_bytes())
+            (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>vendor.waydroid.display</name></hal></manifest>\n')
+            # One file each layer should keep and one each it should remove.
+            (tree/'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
+            (tree/'etc/permissions/android.hardware.camera.xml').write_text('<permissions/>')
+            (tree/'app/Camera2/Camera2.apk').write_text('x')
+            (tree/'system/priv-app/ContactsProvider/ContactsProvider.apk').write_text('x')
+            source=root/'source.img';source.write_bytes(bytes(32*1024*1024))
+            subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
+            for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/vintf/manifest.xml','/etc/permissions/android.hardware.camera.xml',
+                          '/etc/permissions/android.hardware.wifi.xml'):
+                subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
+            composer=root/'hwcomposer.drm.so'; composer.write_bytes(binary.read_bytes())
+            old_path=os.environ.get('PATH','')
+            os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old_path
+            try:
+                result=m.stage(source,composer,root/'derived.img',root/'manifest.json',
+                               m.sha(source),m.sha(composer))
+                out=root/'derived.img'
+                self.assertEqual(result['removed_feature_xmls'],
+                                 ['/etc/permissions/android.hardware.camera.xml'])
+                self.assertEqual(result['removed_apps'],['/app/Camera2'])
+                self.assertEqual(m.kind(out,'/etc/permissions/android.hardware.camera.xml'),'absent')
+                self.assertEqual(m.kind(out,'/app/Camera2'),'absent')
+                # What must survive did.
+                self.assertEqual(m.kind(out,'/etc/permissions/android.hardware.wifi.xml'),'regular')
+                self.assertEqual(m.kind(out,'/system/priv-app/ContactsProvider'),'directory')
+                self.assertEqual(m.kind(out,'/system/priv-app/ContactsProvider/ContactsProvider.apk'),'regular')
+            finally: os.environ['PATH']=old_path
+
+    def test_requested_device_rules(self):
+        self.assertIn(b'/dev/dri/card0 0660 system graphics',m.UEVENTD)
+        self.assertIn(b'/dev/binder 0666 root root',m.UEVENTD)
+        self.assertIn(b'/dev/input/event* 0660 system input',m.UEVENTD)
+
+if __name__=='__main__': unittest.main()

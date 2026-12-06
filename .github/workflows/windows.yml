@@ -1,6 +1,29 @@
 name: Emulator CI
 on:
   push:
+    paths-ignore:
+      - 'rust/nexus-engine/**'
+      - 'tests/native_engine_cli_test.py'
+      - 'tests/build_native_engine.py'
+      - 'tests/whp_sdk_abi.cpp'
+      - '.github/workflows/native-engine.yml'
+      - '.github/workflows/native-android.yml'
+      - '.github/workflows/native-android-system.yml'
+      - 'tests/native_android_*.py'
+      - 'tests/native_graphics*.py'
+      - 'tests/native_device_checkpoint.py'
+      - '.github/workflows/native-graphics.yml'
+      - '.github/workflows/native-apk.yml'
+      - '.github/workflows/native-kernel.yml'
+      - 'tests/native_kernel_checkpoint.py'
+      - 'tests/native_initramfs.py'
+      - 'tests/native_initramfs_tests.py'
+      - 'tests/native_display_checkpoint.py'
+      - 'docs/native-*.md'
+      - 'docs/engine-progress-report.md'
+      - 'docs/native-kernel-loader.md'
+      - 'docs/native-engine-roadmap.md'
+      - 'docs/zlag-image-format.md'
   pull_request:
   workflow_dispatch:
     inputs:
@@ -8,6 +31,12 @@ on:
         description: 'Reuse QEMU-source-build artifact from this run ID (optional)'
         required: false
         type: string
+
+      engine_benchmark:
+        description: 'Compare reused candidate engine with the previous baseline'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   qemu-build:
@@ -37,7 +66,7 @@ jobs:
           set -o pipefail
           if ! pacman --noconfirm --needed -S base-devel git \
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-pixman \
-            mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-libslirp mingw-w64-ucrt-x86_64-pkgconf \
+            mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-virglrenderer mingw-w64-ucrt-x86_64-libepoxy mingw-w64-ucrt-x86_64-libslirp mingw-w64-ucrt-x86_64-pkgconf \
             mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-packaging \
             mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja 2>&1 | tee "$RUNNER_TEMP/deps.log"; then
             tail -30 "$RUNNER_TEMP/deps.log" | while IFS= read -r line; do echo "::error::$line"; done
@@ -71,6 +100,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+      - name: OTA payload extraction tests
+        run: python tests/payload_tests.py
       - name: Rust core unit tests
         shell: pwsh
         run: |
@@ -85,6 +116,41 @@ jobs:
             }
             exit $code
           }
+      - name: Keymapper .cfg tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          # `--locked` needs a Cargo.lock next to the manifest; this crate has
+          # none and is not a workspace member, so it is built on its own.
+          $output = & cargo test --manifest-path rust/nexus-keymapper/Cargo.toml 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            # A notice survives in the run summary even when the step log is not
+            # downloadable, which is the only way this failure was readable. One
+            # notice per chunk carries the *whole* output, gzip+base64, because a
+            # single error line without its file:line and note is not actionable.
+            $plain = ($output | Out-String)
+            $stream = [System.IO.MemoryStream]::new()
+            $gzip = [System.IO.Compression.GZipStream]::new(
+                $stream, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($plain)
+            $gzip.Write($bytes, 0, $bytes.Length)
+            $gzip.Dispose()
+            $b64 = [Convert]::ToBase64String($stream.ToArray())
+            $stream.Dispose()
+            $size = 3000
+            $index = 0
+            for ($offset = 0; $offset -lt $b64.Length; $offset += $size) {
+              $len = [Math]::Min($size, $b64.Length - $offset)
+              Write-Output "::notice::RUST_LOG_$($index)=$($b64.Substring($offset, $len))"
+              $index++
+            }
+            Write-Output "::notice::RUST_LOG_END chunks=$index"
+            exit $code
+          }
+      - name: Rust launch policy microbenchmark (not game FPS)
+        run: cargo run --locked --release --manifest-path rust/nexus-core/Cargo.toml --bin runtime-bench
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
@@ -105,8 +171,72 @@ jobs:
             }
             exit $code
           }
-      - name: Download integrity tests
-        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Keymapper .cfg bridge tests (built, not just listed)
+        shell: pwsh
+        run: |
+          # `ctest -R` returns 0 when no test matches, so a suite that was never
+          # built would look like a pass. Ask CTest for the test by name first.
+          $ErrorActionPreference = 'Continue'
+          $listed = & ctest --test-dir build -C Release -N -R '^keymap_cfg_tests$' 2>&1
+          $listed | ForEach-Object { Write-Host $_ }
+          if (-not ($listed | Select-String -SimpleMatch 'keymap_cfg_tests')) {
+            Write-Output "::error::keymap_cfg_tests was not built or not registered with CTest"
+            exit 1
+          }
+          $output = & ctest --test-dir build -C Release -R '^keymap_cfg_tests$' --output-on-failure 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            # Carry the *whole* output, compressed, the same way the Rust job
+            # does. The filtered summary above matched only ctest's own
+            # bookkeeping lines -- "1/1 Test #5 ... ***Failed" -- and threw away
+            # the test binary's own report of which control lost which field,
+            # which is the only line worth having.
+            $all = ($output | Out-String)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($all)
+            $mem = New-Object System.IO.MemoryStream
+            $gz = New-Object System.IO.Compression.GZipStream($mem, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+            $gz.Write($bytes, 0, $bytes.Length); $gz.Dispose()
+            $packed = [Convert]::ToBase64String($mem.ToArray())
+            Write-Output "::notice::KEYMAP_CFG_C_PACKED_LEN=$($packed.Length)"
+            for ($i = 0; $i -lt [Math]::Ceiling($packed.Length / 3800); $i++) {
+              $start = $i * 3800
+              $take = [Math]::Min(3800, $packed.Length - $start)
+              Write-Output "::notice::KEYMAP_CFG_C_${i}=$($packed.Substring($start, $take))"
+            }
+            $summary = ($output | Where-Object {
+                            "$_" -match 'error|lost field|changed field|assert'
+                        } | Select-Object -First 8) -join ' | '
+            $text = $summary.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::notice::KEYMAP_CFG_C_TEST_FAILED $text"
+            Write-Output "::error::keymap_cfg_tests failed; the full output is in the KEYMAP_CFG_C_n notices"
+            exit $code
+          }
+          Write-Output "::notice::KEYMAP_CFG_C_TESTS_OK"
+      - uses: actions/upload-artifact@v4
+        if: failure() || success()
+        with:
+          # The .cfg round-trip test writes its before and after documents when
+          # they differ, so a failing comparison can be read rather than guessed
+          # at. Missing files are normal on a passing run.
+          name: keymap-cfg-round-trip
+          path: |
+            before.json
+            after.json
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Native unit and integration tests
+        shell: pwsh
+        run: |
+          # Managed-disk integration runs below, after the real QEMU artifact is installed.
+          $output = & ctest --test-dir build -C Release --output-on-failure -E '^managed_disk_tests$' 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Output $_ }
+          if ($code -ne 0) {
+            $text = ($output | Out-String).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error::$text"
+            exit $code
+          }
       - name: PowerShell syntax and launcher contract tests
         shell: pwsh
         run: |
@@ -139,34 +269,63 @@ jobs:
             Write-Output "::error::$text"
             exit $code
           }
+      - name: Image Studio ISO-only workflow contracts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $output = & pwsh -NoProfile -File ./tests/archive_studio_tests.ps1 -Stub "$PWD/build/Release/qemu_stub.exe" 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $text = ($output | Out-String).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error::$text"
+            exit $code
+          }
       - uses: actions/download-artifact@v4
         with:
           name: QEMU-source-build
           path: package/qemu
           run-id: ${{ inputs.qemu_run_id || github.run_id }}
           github-token: ${{ github.token }}
+      - name: Brand embedded engine including reused artifacts
+        shell: pwsh
+        run: |
+          python packaging/brand_engine.py package/qemu
+          if ($LASTEXITCODE -ne 0) { throw 'Engine branding failed.' }
+          $engine = Get-Item package/qemu/bin/NexusEngine.exe
+          if ($engine.VersionInfo.FileDescription -ne 'Nexus Engine') { throw 'Engine file description mismatch.' }
+          if ($engine.VersionInfo.ProductName -ne 'Nexus Engine (QEMU-based)') { throw 'Engine product attribution mismatch.' }
+          if (Test-Path package/qemu/bin/qemu-system-x86_64.exe) { throw 'Unbranded runtime executable remains.' }
       - uses: actions/checkout@v4
         with:
           repository: qemu/qemu
           ref: 698104725efad4b29079d857dfdebbd804e34c99
           path: uefi-firmware-source
-      - name: Add upstream UEFI firmware and notices
+      - name: Add required upstream PC ROMs, UEFI firmware and notices
         shell: pwsh
         run: |
           python -c "import bz2,pathlib; s=pathlib.Path('uefi-firmware-source/pc-bios'); d=pathlib.Path('package/qemu/share/qemu'); [(d / n).write_bytes(bz2.decompress((s / (n + '.bz2')).read_bytes())) for n in ('edk2-x86_64-code.fd','edk2-i386-vars.fd')]"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Cached QEMU artifacts from older builds did not include this ROM.
+          Copy-Item uefi-firmware-source/pc-bios/kvmvapic.bin package/qemu/share/qemu/
+          Copy-Item uefi-firmware-source/pc-bios/vgabios-virtio.bin package/qemu/share/qemu/
           Copy-Item uefi-firmware-source/pc-bios/edk2-licenses.txt package/qemu/licenses/
           Copy-Item packaging/THIRD-PARTY.md package/qemu/licenses/
       - name: Test bundled QEMU without MSYS2 installed
         shell: pwsh
         run: |
           try {
-            $qemu = "$PWD/package/qemu/bin/qemu-system-x86_64.exe"
+            $qemu = "$PWD/package/qemu/bin/NexusEngine.exe"
             $img = "$PWD/package/qemu/bin/qemu-img.exe"
             $accels = & $qemu -accel help 2>&1
             if ($LASTEXITCODE -ne 0 -or ($accels -join "`n") -notmatch 'whpx') { throw "Bundled QEMU missing WHPX, exit $LASTEXITCODE : $accels" }
             $displays = & $qemu -display help 2>&1
             if ($LASTEXITCODE -ne 0 -or ($displays -join "`n") -notmatch 'sdl') { throw "Bundled QEMU missing SDL, exit $LASTEXITCODE : $displays" }
+            $audio = & $qemu -audiodev help 2>&1
+            if ($LASTEXITCODE -ne 0 -or ($audio -join "`n") -notmatch 'dsound') { throw "Bundled QEMU missing DirectSound: $audio" }
+            $devices = & $qemu -device help 2>&1
+            if (($devices -join "`n") -notmatch 'virtio-vga') { throw "Bundled QEMU missing virtio-vga" }
+            if ($LASTEXITCODE -ne 0 -or ($devices -join "`n") -notmatch 'hda-output' -or ($devices -join "`n") -notmatch 'ich9-intel-hda') { throw "Bundled QEMU missing HDA output devices" }
             $env:QEMU_SYSTEM = $qemu
             $env:QEMU_IMG = $img
             $env:QEMU_DATA = "$PWD/package/qemu/share/qemu"
@@ -180,6 +339,12 @@ jobs:
             $code = $LASTEXITCODE
             $output | ForEach-Object { Write-Host $_ }
             if ($code -ne 0) { throw "UEFI smoke failed: $output" }
+            $env:QEMU_TEST_GRAPHICS = 'virtio'
+            $output = & python tests/uefi_smoke.py 2>&1
+            $code = $LASTEXITCODE
+            Remove-Item Env:QEMU_TEST_GRAPHICS
+            $output | ForEach-Object { Write-Host $_ }
+            if ($code -ne 0) { throw "VirtIO UEFI display smoke failed: $output" }
             $output = & python tests/qmp_smoke.py 2>&1
             $code = $LASTEXITCODE
             $output | ForEach-Object { Write-Host $_ }
@@ -194,28 +359,60 @@ jobs:
             Write-Output "::error::$text"
             exit 1
           }
+      - name: Fetch isolated previous engine for reference comparison
+        if: ${{ inputs.qemu_run_id == '' || inputs.engine_benchmark == true }}
+        uses: actions/download-artifact@v4
+        with:
+          name: QEMU-source-build
+          path: baseline-qemu
+          run-id: '45580334830'
+          github-token: ${{ github.token }}
+      - name: Compare real TCG engines without Android FPS claims
+        if: ${{ inputs.qemu_run_id == '' || inputs.engine_benchmark == true }}
+        shell: pwsh
+        run: |
+          python tests/tcg_engine_benchmark.py --baseline baseline-qemu --candidate package/qemu
+          if ($LASTEXITCODE -ne 0) { throw 'Actual TCG engine comparison failed.' }
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && (inputs.qemu_run_id == '' || inputs.engine_benchmark == true) }}
+        with:
+          name: Nexus-engine-reference-evidence
+          path: |
+            tcg-engine-results.json
+            package/qemu/ENGINE-BUILD.txt
+          if-no-files-found: warn
       - name: Package shell
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path package -Force | Out-Null
           Copy-Item build/Release/ProjectNexus.exe package/
           windeployqt --release package/ProjectNexus.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Player Qt deployment failed.' }
           Copy-Item README.md package/
           New-Item -ItemType Directory -Path image-studio -Force | Out-Null
           Copy-Item -Recurse package/qemu image-studio/qemu
           Copy-Item scripts/launch.ps1 image-studio/
           Copy-Item scripts/prepare-android.ps1 image-studio/
-          Copy-Item -Recurse image-studio-tools image-studio/offline-files
+          Copy-Item scripts/image-studio.ps1 image-studio/
+          Copy-Item build/Release/NexusImageStudio.exe image-studio/
+          windeployqt --release image-studio/NexusImageStudio.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Image Studio Qt deployment failed.' }
+          New-Item -ItemType Directory -Path image-studio/offline-files -Force | Out-Null
+          Copy-Item image-studio-tools/offline_editor.py,image-studio-tools/image_workspace.py image-studio/offline-files/
           Copy-Item README.md image-studio/
+      - name: Create and verify portable ZIP downloads
+        run: python packaging/package_release.py package image-studio downloads
       - uses: actions/upload-artifact@v4
         with:
           name: ProjectNexus-Windows
-          path: package/
+          compression-level: 0
+          path: downloads/player/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: ProjectNexus-ImageStudio-Developer
-          path: image-studio/
+          compression-level: 0
+          path: downloads/studio/
           if-no-files-found: error
   offline-files:
     name: Offline image editor (Linux libguestfs)

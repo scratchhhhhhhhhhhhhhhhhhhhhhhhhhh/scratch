@@ -1,0 +1,193 @@
+name: Build experimental Android DRM test disk
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-drm-vm-disk.yml'
+      - 'guest-os/tools/stage_drm_vendor.py'
+      - 'guest-os/tools/install_branding.py'
+      - 'guest-os/tools/stage_zygote64.py'
+      - 'guest-os/branding/stage.py'
+      - 'guest-tools/brand_profile.py'
+      - 'guest-tools/brand-profile.example.json'
+      - 'guest-tools/make_boot_animation.py'
+      - 'tests/test_phase3_drm_stage.py'
+      - 'tests/test_phase3_zygote_stage.py'
+      - 'tests/test_phase3_branding.py'
+      - 'tests/test_phase3_brand_install.py'
+      - 'guest-os/tools/extract_branding_source.py'
+      - 'tests/test_phase3_branding_source.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: android11.iso
+          key: bliss14-foss-44e4144a3d31f823-v1
+      - uses: actions/cache/restore@v4
+        with:
+          path: phase3-source
+          key: waydroid18-20230902-x86-64-6877cf87-a0e79cc5-v1
+      - name: Assemble isolated cross-vendor DRM compatibility experiment
+        run: |
+          set -euo pipefail
+          # Surface the failing command as a check annotation: job logs are not
+          # retrievable from this sandbox, annotations are.
+          trap 'code=$?; echo "::error::disk assembly failed: exit ${code} at: ${BASH_COMMAND}"' ERR
+          sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core
+          python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
+          python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
+          python3 -m unittest discover -s tests -p test_phase3_branding.py
+          python3 -m unittest discover -s tests -p test_phase3_brand_install.py
+          python3 -m unittest discover -s tests -p test_phase3_branding_source.py
+          python3 -m unittest discover -s tests -p test_brand_profile.py
+          echo '44e4144a3d31f8233a5826b6a5079c4514589286a2f9b59bdf8d303d10e8f577  android11.iso' | sha256sum -c -
+          echo '6877cf870ecd7c1552015c2b88a1efc9fab55e570cb0695dd8f1a5a7f6d2110e  phase3-source/system.zip' | sha256sum -c -
+          echo 'a0e79cc5b347ef14bf333f3c72e0e5a9603140f4bdf2d46836c05dcdb338520c  phase3-source/vendor.zip' | sha256sum -c -
+          7z x android11.iso system.sfs -obliss-source
+          unsquashfs -d bliss-root bliss-source/system.sfs
+          debugfs -R 'dump /system/vendor/lib64/hw/hwcomposer.drm.so hwcomposer.drm.so' bliss-root/system.img
+          echo '515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17  hwcomposer.drm.so' | sha256sum -c -
+          # The same build's gralloc is the handle ABI its composer imports; the
+          # Waydroid gralloc pairing segfaults inside the HAL.
+          debugfs -R 'dump /system/vendor/lib64/hw/gralloc.gbm.so gralloc.gbm.so' bliss-root/system.img
+          echo 'ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642  gralloc.gbm.so' | sha256sum -c -
+          mkdir candidate
+          python3 - <<'PY'
+          import importlib.util
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('inventory','guest-os/tools/inspect_waydroid.py')
+          m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          for name in ('system','vendor'):
+              path=m.extract(Path('phase3-source')/(name+'.zip'),name+'.img',Path('candidate')/(name+'.img'))
+              Path('candidate/'+name+'-image-path').write_text(str(path))
+          PY
+          system=$(cat candidate/system-image-path)
+          vendor=$(cat candidate/vendor-image-path)
+          echo "de4e6fec225f9ab3a4e346fd55adfb616df2e8ce070bb56f9fc1c6233239c957  $system" | sha256sum -c -
+          echo "8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339  $vendor" | sha256sum -c -
+          mkdir evidence
+          python3 guest-os/tools/extract_branding_source.py --root branding-source \
+            --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
+          python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json
+          # `/media` and `/default.prop` may be absent in a given candidate; the
+          # installer creates them only from an allow list or from the overlay,
+          # and records the result in evidence/branded-system.json.
+          python3 guest-os/branding/stage.py --source branding-source --output branding-overlay \
+            --profile guest-tools/brand-profile.example.json --boot-animation evidence/bootanimation.zip
+          python3 guest-os/tools/install_branding.py --source "$system" --output candidate/system-branded.img \
+            --overlay branding-overlay --brand-manifest branding-overlay/branding-manifest.json \
+            --partition system --manifest evidence/branded-system.json --require-property 'EMU_BRAND OS 1.0' \
+            --set-property ro.zygote=zygote64 \
+            --set-property ro.product.cpu.abilist=x86_64 \
+            --set-property ro.product.cpu.abilist32= \
+            --set-property ro.product.cpu.abilist64=x86_64
+          # vendor/build.prop is loaded after system/build.prop, so a 32-bit ABI
+          # named there would win and init would derive zygote64_32 again. The
+          # branding overlay carries the *original* vendor properties, so this
+          # pass has to run before the HAL staging or it would reset
+          # ro.hardware.hwcomposer/gralloc and the composer service would start
+          # with no module to load.
+          python3 guest-os/tools/install_branding.py --source "$vendor" \
+            --output candidate/vendor-branded.img --overlay branding-overlay \
+            --brand-manifest branding-overlay/branding-manifest.json --partition vendor \
+            --manifest evidence/vendor-runtime.json \
+            --set-property ro.zygote=zygote64 \
+            --set-property ro.product.cpu.abilist=x86_64 \
+            --set-property ro.product.cpu.abilist32= \
+            --set-property ro.product.cpu.abilist64=x86_64
+          e2fsck -fn candidate/system-branded.img
+          # The image ships only init.zygote64_32.rc, so with a 64-bit-only ABI
+          # list init imports init.zygote64.rc and finds no zygote service to
+          # start: the 64-bit half of the image's own script is installed.
+          branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
+          python3 guest-os/tools/stage_zygote64.py --source candidate/system-branded.img \
+            --output candidate/system-runtime.img --manifest evidence/zygote64.json \
+            --source-sha256 "$branded_system"
+          e2fsck -fn candidate/system-runtime.img
+          # Layers 2 and 3 of the debloat run on the system image too, so the
+          # removals it made are published separately from the long manifest.
+          python3 - <<'PY'
+          import json, pathlib
+          data = json.loads(pathlib.Path('evidence/zygote64.json').read_text())
+          for key in ('removed_feature_xmls', 'removed_apps'):
+              values = data.get(key, [])
+              print(f'::notice::DISK_SYSTEM_{key.upper()}_count={len(values)}', flush=True)
+              print(f'::notice::DISK_SYSTEM_{key.upper()}=' + json.dumps(values)[:4000], flush=True)
+          PY
+          # Re-verify the branded input so the HAL staging is still pinned to a
+          # digest we computed here rather than to an assumed one.
+          branded=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
+          echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
+          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642
+          e2fsck -fn candidate/vendor-runtime.img
+          # Which zygote runtime the image can actually start decides whether
+          # ro.zygote=zygote64 is honest or has to be reverted.
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          image = Path('candidate/system-branded.img')
+          probes = ['/system/etc/init/hw/init.zygote64.rc', '/system/etc/init/hw/init.zygote64_32.rc',
+                    '/etc/init/hw/init.zygote64.rc', '/system/bin/app_process64', '/system/bin/app_process',
+                    '/system/bin/app_process32']
+          found = {}
+          for guest in probes:
+              proc = subprocess.run(['debugfs', '-R', 'stat ' + guest, str(image)],
+                                    capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+              size = ''
+              for line in proc.stdout.splitlines():
+                  if line.startswith('Size:'):
+                      size = line.split()[-1]
+              found[guest] = ('inode' if 'Inode:' in proc.stdout else 'absent') + (':' + size if size else '')
+              if 'Fast link dest' in proc.stdout:
+                  found[guest] += ' -> ' + proc.stdout.split('"')[1]
+          print('::notice::DISK_ZYGOTE_PROBE=' + str(found), flush=True)
+          PY
+          truncate -s 1G candidate/data.img
+          mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
+          python3 guest-os/tools/assemble_disk.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
+          cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
+          rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
+          rust/nexus-engine/target/release/nexus-engine verify phase3-guest.zlag
+          sha256sum phase3-guest.zlag > evidence/zlag-sha256.txt
+          printf '%s\n' 'Experimental cross-vendor HAL compatibility test only. No ABI, graphics, SELinux, licensing, Android boot or Home certification.' > evidence/NOT-A-RELEASE.txt
+      - name: Publish build evidence as check annotations
+        if: always()
+        shell: python
+        run: |
+          import json, pathlib
+          def escape(text): return text.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          def show(label, path, limit=1500):
+            file = pathlib.Path(path)
+            if not file.is_file():
+              print(f'::notice::{label}=unavailable', flush=True); return
+            try:
+              data = json.loads(file.read_text())
+            except ValueError:
+              print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
+            print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
+          show('DISK_BRANDING_SOURCE', 'evidence/branding-source.json', 2000)
+          show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
+          show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
+          show('DISK_ZYGOTE64', 'evidence/zygote64.json', 600)
+          show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
+          zlag = pathlib.Path('evidence/zlag-sha256.txt')
+          if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: android11-drm-experimental-disk
+          path: phase3-guest.zlag
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-drm-disk-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7

@@ -6,3 +6,22 @@
 *.img
 *.vhdx
 *.user
+
+# Python tools
+__pycache__/
+*.pyc
+
+# Local CI evidence and downloaded inspection files
+.cache/
+/decode_rdret.py
+
+# Native-engine local build/test containers
+*.zlag
+
+# Native integration scratch media (never user-ready releases)
+*.cow
+*.raw
+/android-boot-assets/
+/android-system-artifact/
+/source-payload/
+/android-tree/
