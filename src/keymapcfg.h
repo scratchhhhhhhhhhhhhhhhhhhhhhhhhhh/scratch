@@ -2,6 +2,7 @@
 
 #include "keymap.h"
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>

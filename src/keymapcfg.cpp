@@ -537,7 +537,7 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
         c.key = d.keyUp;
         c.x = d.x * 100.0;
         c.y = d.y * 100.0;
-        c.showOnOverlay = d.showOnOverlay;
+        c.showOnOverlay = d.showOverlay;
         c.label = d.label;
         c.extra.insert(QStringLiteral("XRadius"), d.radius * 100.0);
         c.extra.insert(QStringLiteral("KeyUp"), cfgKeyName(d.keyUp));
