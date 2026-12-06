@@ -245,6 +245,9 @@ pub struct Runtime<'a> {
     dpads: Vec<DpadState>,
     pan: Option<PanState>,
     scripts: Vec<(usize, Program)>,
+    /// Contacts that were pressed on an input event and must be lifted on a
+    /// later tick, so the guest sees the touch for at least one frame.
+    hold_then_release: Vec<(usize, f64)>,
     consumed: BTreeSet<Key>,
     pub trace: Trace,
 }
@@ -265,6 +268,7 @@ impl<'a> Runtime<'a> {
             dpads: Vec::new(),
             pan: None,
             scripts: Vec::new(),
+            hold_then_release: Vec::new(),
             consumed,
             trace: Vec::new(),
         }
@@ -424,15 +428,31 @@ impl<'a> Runtime<'a> {
         let Some(GameControl::Pan(settings)) = self.controls.get(index) else { return };
         // The left button is a tap at the fire button's own position, not at the
         // look contact, so hip-fire works without leaving shooting mode.
+        //
+        // A press and a release in the same instant is not a tap, though: the
+        // guest's InputReader needs to see the contact for a frame before it
+        // reads the lift, or the touch is swallowed. The same TAP_HOLD_MS the
+        // macro scheduler uses keeps the two consistent.
         let (x, y) = self.point(settings.lbutton_x, settings.lbutton_y);
         if let Some(slot) = self.slots.acquire() {
             self.trace.push(ContactEvent::Down { slot, x, y });
-            self.trace.push(ContactEvent::Up { slot });
-            self.slots.release(slot);
+            self.hold_then_release.push((slot, crate::script::TAP_HOLD_MS));
         }
     }
 
     fn tick(&mut self, elapsed_ms: f64, provider: &dyn ImageStateProvider) {
+        // Taps that were pressed on an event and must be lifted on a later one.
+        let mut still_held = Vec::new();
+        for (slot, remaining) in std::mem::take(&mut self.hold_then_release) {
+            let left = remaining - elapsed_ms;
+            if left <= 0.0 {
+                self.trace.push(ContactEvent::Up { slot });
+                self.slots.release(slot);
+            } else {
+                still_held.push((slot, left));
+            }
+        }
+        self.hold_then_release = still_held;
         // Repeating taps.
         let mut due = Vec::new();
         for index in 0..self.repeats.len() {

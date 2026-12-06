@@ -102,6 +102,9 @@ fn the_wifi_thumbs_expression_gates_the_e_tap() {
     rt.handle(InputEvent::KeyDown(Key::Char('E')), &visible);
     assert!(rt.trace.is_empty(), "thumbs-up should hide the control");
 
+    // A new press only counts after the previous one is released: `active` is
+    // what turns repeated KeyDown events from key repeat into one press.
+    rt.handle(InputEvent::KeyUp(Key::Char('E')), &visible);
     let visible = VisibleSet::new(["WiFi2"]);
     rt.handle(InputEvent::KeyDown(Key::Char('E')), &visible);
     assert_eq!(rt.trace.len(), 2, "wifi without thumbs should show it");
@@ -116,22 +119,49 @@ fn autofire_repeats_while_held_and_stops_on_release() {
     assert!(rt.trace.is_empty());
 
     rt.handle(InputEvent::KeyDown(Key::F2), &all());
-    let after_press = rt.trace.len();
-    assert_eq!(
-        after_press, 2,
-        "the first tap is immediate: {:?}",
+    // The first tap is immediate, but a tap is a press held for TAP_HOLD_MS and
+    // then released, not a press and release in the same instant: the release is
+    // what the guest reads as the end of the touch, and it arrives on a tick.
+    assert_eq!(rt.trace.len(), 1, "the press is immediate: {:?}", rt.trace);
+    assert!(
+        matches!(rt.trace[0], ContactEvent::Down { .. }),
+        "autofire starts with a press: {:?}",
+        rt.trace
+    );
+    // A tick lifts the hold and, because the period has elapsed, opens the next
+    // tap in the same tick: one press and one lift per frame at a zero delay.
+    rt.handle(InputEvent::Tick { elapsed_ms: 16.0 }, &all());
+    assert!(
+        matches!(rt.trace[1], ContactEvent::Up { .. }),
+        "a tap is a balanced pair: {:?}",
         rt.trace
     );
 
-    // A zero delay means a tap every frame: each tick closes the previous
-    // contact and opens the next.
     rt.handle(InputEvent::Tick { elapsed_ms: 16.0 }, &all());
     rt.handle(InputEvent::Tick { elapsed_ms: 16.0 }, &all());
+    let taps = |events: &[ContactEvent]| {
+        events.iter().filter(|e| matches!(e, ContactEvent::Down { .. })).count()
+    };
     assert!(
-        rt.trace.len() >= 6,
-        "autofire should keep tapping: {:?}",
+        taps(&rt.trace) >= 3,
+        "autofire should keep tapping, at least one tap per frame: {:?}",
         rt.trace
     );
+    // It never opens a second contact: each tap is lifted before the next
+    // begins, so the guest never sees two fingers on the fire button.
+    let mut open = 0i32;
+    let mut worst = 0i32;
+    for event in &rt.trace {
+        match event {
+            ContactEvent::Down { .. } => {
+                open += 1;
+                worst = worst.max(open);
+            }
+            ContactEvent::Up { .. } => open -= 1,
+            ContactEvent::Move { .. } => {}
+        }
+    }
+    assert_eq!(worst, 1, "autofire overlapped its own taps: {:?}", rt.trace);
 
     rt.handle(InputEvent::KeyUp(Key::F2), &all());
     let after_release = rt.trace.len();
@@ -165,15 +195,25 @@ fn w_and_a_together_move_north_west() {
     else {
         panic!("W starts a contact: {:?}", rt.trace);
     };
-    let centre = controls(&p)
+    // The pad sits at one point and its directions displace a contact by the
+    // pad's own radius: a dpad is a stick, not a set of fixed buttons. The
+    // steady state is the centre, never a point beyond the radius.
+    let (centre, radius) = controls(&p)
         .iter()
         .find_map(|c| match c {
-            GameControl::Dpad(d) => Some((d.common.x, d.common.y)),
+            GameControl::Dpad(d) => Some(((d.common.x, d.common.y), d.x_radius)),
             _ => None,
         })
         .unwrap();
+    let y_centre = to_abs(centre.1);
+    let lift = i64::from(y_centre) - i64::from(y_w);
+    assert!(lift > 0, "up means a smaller y: centre={y_centre} w={y_w}");
+    let expected = radius / 100.0 * f64::from(ABS_MAX);
+    assert!(
+        (lift as f64 - expected).abs() <= 2.0,
+        "up should displace by the pad radius {radius}: lift={lift} expected={expected}"
+    );
     assert_eq!(x_w, to_abs(centre.0), "W is straight up");
-    assert!(y_w < to_abs(centre.1), "up means a smaller y");
 
     // A is added: the same contact moves to the north-west diagonal.
     rt.handle(InputEvent::KeyDown(Key::Char('A')), &all());
@@ -287,20 +327,26 @@ fn left_click_in_shooting_mode_taps_the_fire_button() {
     let mut rt = runtime(&p);
     rt.handle(InputEvent::KeyDown(Key::F1), &all());
     rt.handle(InputEvent::MouseDown(Key::MouseLeft), &all());
-    let Some(ContactEvent::Up { slot }) = rt.trace.last().copied() else {
+    // The look contact is still down -- shooting mode holds the cursor until it
+    // is left -- so firing has to be a second contact, which is what a second
+    // thumb on the screen is. Reusing the look slot would teleport the aim.
+    let look_slot = match rt.trace.first() {
+        Some(ContactEvent::Down { slot, .. }) => *slot,
+        other => panic!("the look contact is the first contact: {other:?}"),
+    };
+    // The fire press is held for a tap hold and lifted on the next tick, so the
+    // guest's InputReader can see the contact before it reads the lift.
+    rt.handle(InputEvent::Tick { elapsed_ms: 16.0 }, &all());
+    let Some(ContactEvent::Up { slot } ) = rt.trace.last().copied() else {
         panic!("fire tap: {:?}", rt.trace);
     };
     let Some(ContactEvent::Down { x, y, .. }) = rt.trace.get(rt.trace.len() - 2).copied() else {
         panic!("fire tap: {:?}", rt.trace);
     };
-    assert_ne!(Some(slot), rt.trace.first().map(|e| match e {
-        ContactEvent::Down { slot, .. } => *slot,
-        _ => usize::MAX,
-    }));
+    assert_ne!(slot, look_slot, "fire must not reuse the aim contact");
     // LButtonX/LButtonY are the fire button's position.
     assert_eq!(x, to_abs(34.0));
     assert_eq!(y, to_abs(62.0));
-    assert!(matches!(rt.trace.last(), Some(ContactEvent::Down { .. })));
     // It is a real click: down immediately followed by up.
     let up = rt.trace.len();
     rt.handle(InputEvent::MouseUp(Key::MouseLeft), &all());
@@ -350,12 +396,16 @@ fn a_script_runs_its_commands_over_time() {
     let mut rt = runtime(&p);
     rt.handle(InputEvent::KeyDown(Key::GamepadLeftShoulder), &all());
     rt.handle(InputEvent::KeyDown(Key::GamepadDpadUp), &all());
-    // The script's first command is `Tap 50 50`, which fires immediately.
-    assert!(
-        matches!(rt.trace.first(), Some(ContactEvent::Down { .. })),
-        "script tap: {:?}",
+    // The script's first command is `Tap 50 50`, which fires immediately: a Tap
+    // emits its press and release together, then holds the settle delay.
+    assert_eq!(
+        rt.trace.len(),
+        2,
+        "the first script command is one whole tap: {:?}",
         rt.trace
     );
+    assert!(matches!(rt.trace.first(), Some(ContactEvent::Down { .. })), "script tap: {:?}", rt.trace);
+    assert!(matches!(rt.trace.get(1), Some(ContactEvent::Up { .. })), "script tap: {:?}", rt.trace);
 
     // Then the settle gap and `wait 120`: nothing happens until both elapse.
     let before = rt.trace.len();
