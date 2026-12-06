@@ -63,12 +63,12 @@ jobs:
   boot:
     needs: initramfs
     runs-on: windows-2022
-    # Setup and artifact download take about three minutes, the run budget is
-    # at most 3600 s (the engine clamps NEXUS_ANDROID_RUN_SECONDS to that), and
-    # the reporting steps are seconds. Twenty-five minutes covers a diagnostic
-    # run of about 1300 s with headroom, and the harness stops the moment the
-    # launcher appears, so a boot that works never costs the cap.
-    timeout-minutes: 25
+    # Setup and artifact download take about three minutes and the reporting
+    # steps are seconds. The default 600 s run therefore costs about 13 minutes.
+    # A diagnostic run of up to 1800 s needs about 35 minutes, so the cap is
+    # forty; the harness also stops the moment the launcher appears, so a boot
+    # that works never costs the cap.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -105,6 +105,10 @@ jobs:
           runpy.run_path('tests/build_native_engine.py',run_name='__main__')
       - name: Recover a kept overlay, if this run resumes one
         if: inputs.cow_in
+        # Resuming is an optimisation, not a precondition: a run must still boot
+        # from the pristine base when the overlay it named was never kept, which
+        # is the case for any run that predates this step.
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: android11-vm-apic-overlay
@@ -136,7 +140,7 @@ jobs:
           # disposable and re-derived from the untouched base every time; what
           # it carries forward is only the output of dexopt, which is the one
           # part of a cold boot that cannot be made cheaper.
-          NEXUS_KEEP_COW: ${{ inputs.cow_in && '1' || '0' }}
+          NEXUS_KEEP_COW: ${{ inputs.run_seconds != '600' && '1' || '0' }}
           NEXUS_CPUS: ${{ inputs.cpus || '2' }}
         shell: python
         run: |
@@ -304,7 +308,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 2
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.cow_in
+        if: always() && inputs.run_seconds != '600'
         with:
           # The handoff overlay as it stood at the end of the run, so a later run
           # can resume the same first-boot work instead of repeating it.
