@@ -47,10 +47,29 @@ bool readBool(const QJsonObject &o, const char *name, bool fallback) {
 
 /// Every field of `o` that the profile model does not interpret, so export can
 /// put it back. `known` is the set of names this build reads for that kind.
+/// The key fields `saveCfg` writes itself, whatever the control kind.
+///
+/// A field the writer regenerates must not also be carried in `extra`: after a
+/// save, the writer emits `Key` even for a kind that never had one, and the next
+/// load would then preserve it while the original document did not have it --
+/// so the round trip grew a field. The exception is a combined binding, which
+/// the writer cannot regenerate from a single key and which is carried in `extra`
+/// on purpose.
+bool isWrittenKeyField(const QJsonObject &o, const QString &name) {
+    if (name != QStringLiteral("Key") && name != QStringLiteral("KeyUp") &&
+        name != QStringLiteral("KeyStartStop")) {
+        return false;
+    }
+    const auto value = o.value(name);
+    return !(value.isString() && value.toString().contains(QStringLiteral(" + ")));
+}
+
 QJsonObject remainder(const QJsonObject &o, const QStringList &known) {
     QJsonObject out;
     for (auto it = o.begin(); it != o.end(); ++it) {
-        if (!known.contains(it.key())) out.insert(it.key(), it.value());
+        if (known.contains(it.key())) continue;
+        if (isWrittenKeyField(o, it.key())) continue;
+        out.insert(it.key(), it.value());
     }
     return out;
 }

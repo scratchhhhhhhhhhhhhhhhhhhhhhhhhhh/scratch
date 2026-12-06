@@ -195,6 +195,19 @@ jobs:
                         } | Select-Object -First 24) -join ' | '
             $text = $summary.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Output "::notice::KEYMAP_CFG_C_TEST_FAILED $text"
+            # The round-trip documents are written beside the build tree; carry
+            # them the same way the serial logs travel, so a mismatch can be
+            # compared rather than guessed at.
+            foreach ($doc in @('before.json', 'after.json')) {
+              if (-not (Test-Path $doc)) { continue }
+              $packed = [Convert]::ToBase64String(
+                  [IO.Compression.GZipStream]::new(
+                      [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes((Get-Content -Raw $doc))),
+                      [IO.Compression.CompressionLevel]::Optimal) | ForEach-Object {
+                          $ms = [IO.MemoryStream]::new(); $_.CopyTo($ms); $ms.ToArray() })
+              $label = $doc.Replace('.json', '').ToUpper()
+              Write-Output "::notice::CFG_${label}_PACKED=$packed"
+            }
             Write-Output "::error::keymap_cfg_tests failed; see the notice for the failing line"
             exit $code
           }

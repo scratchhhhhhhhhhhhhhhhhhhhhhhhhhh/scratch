@@ -53,6 +53,20 @@ const char *kSample = R"({
   "Strings": {"en-US": {"guidance.combat": "Combat"}}
 })";
 
+// The fixture round trip's after-image, written out on failure so the field
+// diff can be read instead of inferred. A CI round trip is twenty-five minutes,
+// which is too long to spend on an assertion without its data.
+void dumpRoundTrip(const QByteArray &before, const QByteArray &after) {
+    const char *names[] = {"before.json", "after.json"};
+    const QByteArray *bodies[] = {&before, &after};
+    for (int i = 0; i < 2; ++i) {
+        QFile f(QString::fromLatin1(names[i]));
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(*bodies[i]);
+    }
+    std::cerr << "ROUND_TRIP_BEFORE " << before.constData() << "\n";
+    std::cerr << "ROUND_TRIP_AFTER " << after.constData() << "\n";
+}
+
 bool write(const QString &path, const QByteArray &text) {
     QFile f(path);
     return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(text) == text.size();
@@ -280,6 +294,9 @@ int main(int argc, char **argv) {
     const QJsonArray afterControls = after.value("ControlSchemes").toArray()
                                          .first().toObject().value("GameControls").toArray();
     if (beforeControls.size() != afterControls.size()) TEST_FAIL(94);
+    // The full documents travel with the run, so a mismatch can be compared
+    // instead of guessed at.
+    dumpRoundTrip(sampleBytes, read(roundPath));
     for (int i = 0; i < beforeControls.size(); ++i) {
         const QJsonObject b = beforeControls.at(i).toObject();
         const QJsonObject a = afterControls.at(i).toObject();
