@@ -279,14 +279,25 @@ bool loadCfg(const QString &path, QList<CfgScheme> *schemes, QString *error) {
             control.guidanceCategory = readString(co, "GuidanceCategory");
             const auto guidance = co.value(QStringLiteral("Guidance")).toObject();
             control.label = readString(guidance, "KeyAction", readString(guidance, "Key"));
-            if (kind == QStringLiteral("Dpad")) {
-                control.key = cfgKeyFromName(readString(co, "KeyUp"));
-            } else if (kind == QStringLiteral("Pan")) {
-                control.key = cfgKeyFromName(readString(co, "KeyStartStop"));
+            // `key` is one key in the studio's encoding, so a combined binding
+            // ("A + B") cannot live in it: cfgKeyFromName returns 0 for the
+            // whole string. Leaving it there lost the binding entirely, because
+            // export then wrote an empty Key back. The combined text is kept
+            // verbatim in `extra`, which is what re-export writes.
+            const bool isDpadKey = kind == QStringLiteral("Dpad");
+            const bool isPanKey = kind == QStringLiteral("Pan");
+            const QString keyText = readString(co, isDpadKey ? "KeyUp" : (isPanKey ? "KeyStartStop" : "Key"));
+            if (keyText.contains(QStringLiteral(" + "))) {
+                control.key = 0;
+                control.extra = remainder(co, knownFields(kind));
+                control.extra.insert(isDpadKey ? QStringLiteral("KeyUp")
+                                     : isPanKey ? QStringLiteral("KeyStartStop")
+                                                : QStringLiteral("Key"),
+                                    keyText);
             } else {
-                control.key = cfgKeyFromName(readString(co, "Key"));
+                control.key = cfgKeyFromName(keyText);
+                control.extra = remainder(co, knownFields(kind));
             }
-            control.extra = remainder(co, knownFields(kind));
             scheme.controls.append(control);
         }
         loaded.append(scheme);
@@ -318,8 +329,15 @@ bool saveCfg(const QString &path, const CfgScheme &scheme, QString *error) {
         if (c.kind == QStringLiteral("Dpad")) {
             if (!keyName.isEmpty()) o.insert(QStringLiteral("KeyUp"), keyName);
         } else if (c.kind == QStringLiteral("Pan")) {
-            o.insert(QStringLiteral("KeyStartStop"), keyName);
-        } else {
+            // The imported binding may be a combination, which lives in `extra`
+            // rather than in `key`. Writing an empty string over it would delete
+            // the only copy of it.
+            if (!keyName.isEmpty() || !c.extra.contains(QStringLiteral("KeyStartStop"))) {
+                o.insert(QStringLiteral("KeyStartStop"), keyName);
+            }
+        } else if (!keyName.isEmpty() || !c.extra.contains(QStringLiteral("Key"))) {
+            // Same rule as KeyStartStop: a combined binding is carried in
+            // `extra`, so an empty `key` must not overwrite it.
             o.insert(QStringLiteral("Key"), keyName);
         }
         if (!c.label.isEmpty()) {
@@ -454,6 +472,16 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
                 c.y = profile.aim.anchorY * 100.0;
                 c.key = profile.aim.toggleKey;
                 c.showOnOverlay = profile.aim.showOverlay;
+                // `extra` already holds this .cfg's own value, because a field the
+                // studio models is still not read into a dedicated member. Adding
+                // to it overwrote the value being set on the next line.
+                // `extra` still holds this .cfg's own values for the fields the
+                // studio models but does not keep in a member of their own.
+                // Clearing them before writing stops one field being written
+                // twice, which is not a value the format allows.
+                for (const char *field : {"Sensitivity", "SensitivityRatioY", "Tweaks"}) {
+                    c.extra.remove(QLatin1String(field));
+                }
                 c.extra.insert(QStringLiteral("Sensitivity"), profile.aim.sensitivityX);
                 const double gain = profile.aim.sensitivityX > 0.0
                                         ? profile.aim.sensitivityY / profile.aim.sensitivityX
@@ -474,10 +502,16 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
                 // a Tap without losing its count and delay.
                 if (b.repeat && c.kind == QStringLiteral("Tap")) {
                     c.kind = QStringLiteral("TapRepeat");
+                    for (const char *field : {"Count", "RepeatUntilKeyUp", "Delay"}) {
+                        c.extra.remove(QLatin1String(field));
+                    }
                     c.extra.insert(QStringLiteral("Count"), 1);
                     c.extra.insert(QStringLiteral("RepeatUntilKeyUp"), true);
                 }
-                if (b.repeat) c.extra.insert(QStringLiteral("Delay"), b.intervalMs);
+                if (b.repeat) {
+                    c.extra.remove(QStringLiteral("Delay"));
+                    c.extra.insert(QStringLiteral("Delay"), b.intervalMs);
+                }
             }
         } else if (c.kind == QStringLiteral("Dpad")) {
             if (padIndex < profile.dpads.size()) {
@@ -487,6 +521,10 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
                 c.key = d.keyUp;
                 c.showOnOverlay = d.showOverlay;
                 c.label = d.label;
+                for (const char *field : {"XRadius", "KeyUp", "KeyDown", "KeyLeft", "KeyRight",
+                                          "KeySpeedModifier1", "XRadius1"}) {
+                    c.extra.remove(QLatin1String(field));
+                }
                 c.extra.insert(QStringLiteral("XRadius"), d.radius * 100.0);
                 c.extra.insert(QStringLiteral("KeyUp"), cfgKeyName(d.keyUp));
                 c.extra.insert(QStringLiteral("KeyDown"), cfgKeyName(d.keyDown));
@@ -506,6 +544,7 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
                 c.key = sc.key;
                 c.showOnOverlay = sc.showOverlay;
                 c.label = sc.label;
+                c.extra.remove(QStringLiteral("Commands"));
                 c.extra.insert(QStringLiteral("Commands"),
                                QJsonArray::fromStringList(sc.scriptText.split(QLatin1Char('\n'))));
             }
