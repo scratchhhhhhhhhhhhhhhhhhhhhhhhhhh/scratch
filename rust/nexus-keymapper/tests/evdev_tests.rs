@@ -116,12 +116,21 @@ fn a_tap_is_one_balanced_frame_pair() {
 
     let down = frames_for(rt.trace[0], 1);
     assert_eq!(down[0], record(EV_KEY, BTN_TOUCH, 1));
-    assert_eq!(down[1], record(EV_ABS, ABS_MT_SLOT, 0));
-    assert_eq!(down[2], record(EV_ABS, ABS_MT_TRACKING_ID, 1));
-    // The X and Y positions agree between the legacy and multitouch axes, which
-    // is what the guest's InputReader reads.
-    assert_eq!(down[3], down[5]);
-    assert_eq!(down[4], down[6]);
+    // The slot is named by its own value, not by position: the runtime emits it
+    // first on a Down and not at all afterwards, so comparing whole records by
+    // index measured the local helper's layout rather than the device's.
+    assert!(down.contains(&record(EV_ABS, ABS_MT_SLOT, 0)));
+    assert!(down.contains(&record(EV_ABS, ABS_MT_TRACKING_ID, 1)));
+    assert!(down.contains(&record(EV_KEY, BTN_LEFT, 1)));
+    // Every position the guest reads is written twice, once on the legacy axis
+    // and once on the multitouch axis; those two must agree, or a drag lands
+    // somewhere the press did not.
+    let legacy_x = down.iter().find(|r| r.code == ABS_X && r.kind == EV_ABS).unwrap().value;
+    let mt_x = down.iter().find(|r| r.code == ABS_MT_POSITION_X).unwrap().value;
+    let legacy_y = down.iter().find(|r| r.code == ABS_Y && r.kind == EV_ABS).unwrap().value;
+    let mt_y = down.iter().find(|r| r.code == ABS_MT_POSITION_Y).unwrap().value;
+    assert_eq!(legacy_x, mt_x);
+    assert_eq!(legacy_y, mt_y);
     assert_eq!(*down.last().unwrap(), record(EV_SYN, SYN_REPORT, 0));
 
     let up = frames_for(rt.trace[1], 1);
@@ -147,6 +156,8 @@ fn viewport_mapping_agrees_with_the_certified_phase_one_numbers() {
         certified,
         "the keymapper's mapping drifted from the certified Phase 1 path"
     );
+    // The certifying pair, and not a re-derivation of it: these are the numbers
+    // the live kernel produced, which is the whole point of the test.
     assert_eq!(certified, (4511, 3665));
 
     // A point inside the letterbox bars is not a contact.

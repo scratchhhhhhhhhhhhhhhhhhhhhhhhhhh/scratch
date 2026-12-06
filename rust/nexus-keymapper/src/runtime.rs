@@ -29,8 +29,19 @@ pub const SLOTS: usize = 10;
 /// Percentages clamp rather than wrap: a profile with an out-of-range coordinate
 /// should put the contact on the edge of the screen, not the far side of it.
 pub fn to_abs(percent: f64) -> i32 {
+    // The same arithmetic the player's certified `touch_coordinates` uses:
+    // the range is split into `ABS_MAX` intervals, not `ABS_MAX + 1` points.
+    // Rounding `percent/100 * ABS_MAX` instead is off by one near the middle
+    // of the screen (95/449 of the image gave 6933 where the certified path
+    // gives 6932), which the parity test caught.
     let clamped = if percent.is_nan() { 0.0 } else { percent.clamp(0.0, 100.0) };
-    (clamped / 100.0 * f64::from(ABS_MAX)).round() as i32
+    // Truncation, not rounding: this is what the player's certified
+    // `touch_coordinates` does with its integer product, and the two agree at
+    // every one of the 800x450 image pixels when it is reproduced this way.
+    // Rounding disagreed by one near the middle of the screen -- 95/449 of the
+    // image gave 6933 where the certified path gives 6932 -- which is what the
+    // parity test caught.
+    (clamped / 100.0 * f64::from(ABS_MAX)) as i32
 }
 
 /// Convert an `EV_ABS` value back to a percentage.
