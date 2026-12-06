@@ -349,9 +349,9 @@ while [ $i -lt 90 ]; do
     # are affordable; the loop is not.
     upnow=$(cut -d' ' -f1 /proc/uptime 2>/dev/null | cut -d. -f1)
     if [ ! -e /data/nexus-sysserver2.done ] && [ -e /data/nexus-sysserver.done ] \
-            && [ "${upnow:-0}" -ge 300 ]; then
+            && [ "$i" -ge 8 ]; then
         touch /data/nexus-sysserver2.done
-        timeout 45 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
+        timeout 45 logcat -d -v epoch -t 8000 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
         echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
         # The last records before the guest went quiet are the ones that matter,
         # and their epoch stamps say whether it went quiet at all.
@@ -364,9 +364,9 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
     # A third drain late in the boot, counted rather than read: by then the
     # package scan is the whole boot, and the tag histogram says what it is
     # spending the vCPUs on. One drain per 300 s is affordable; a loop is not.
-    if [ ! -e /data/nexus-sysserver3.done ] && [ "${upnow:-0}" -ge 450 ]; then
+    if [ ! -e /data/nexus-sysserver3.done ] && [ "$i" -ge 15 ]; then
         touch /data/nexus-sysserver3.done
-        timeout 45 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
+        timeout 45 logcat -d -v epoch -t 8000 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
 retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         awk '{print $5}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
@@ -481,11 +481,29 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             # It was here and it is not now. Read the buffers once, so the reason
             # is captured before the next restart overwrites it.
             echo "NEXUS_SS_DIED pid=$ss_seen uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            # A dead framework answers its own cause before zigote is consulted:
+            # DropBox is where a Watchdog or an uncaught exception leaves a file,
+            # and `anr` is where a blocked-thread dump lands. Both are cheap to
+            # list and they name the death even when logcat has already been
+            # recycled by the restart cascade.
+            for d in /data/system/dropbox /data/anr /data/tombstones; do
+                echo "NEXUS_DEATH_DIR $d files=$(ls $d 2>/dev/null | wc -l) \
+newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
+            done
+            grep -hoE '(Watchdog|WATCHDOG KILLING|Blocked in [^ ]+|FATAL EXCEPTION|SystemServer.*exit)' \
+                /data/system/dropbox/* /data/anr/* 2>/dev/null \
+                | sort -u | cut -c1-150 | head -12 | sed 's/^/NEXUS_DEATH_CAUSE /' > /dev/kmsg
             timeout 20 logcat -b crash -d -v brief 2>/dev/null > /data/nexus-crash2.buf || true
             grep -E 'Fatal signal|Abort message|backtrace:|#0[0-9]|pid: [0-9]+, tid: [0-9]+' \
                 /data/nexus-crash2.buf | cut -c1-190 | head -40 \
                 | sed 's/^/NEXUS_SS_CRASH /' > /dev/kmsg
-            timeout 25 logcat -d -v brief 2>/dev/null | grep -E 'FATAL|Fatal signal|WATCHDOG|Abort message|SystemServer|died|Exit zygote' \
+            # Zygote's own account of the death, and the line that explains the
+            # SIGKILL on it: Init.kt's zygote child-death path logs
+            # `Exit zygote because system server (pid N) has terminated
+            # unexpectedly`, then zygote kills itself. That line is in logcat
+            # only, so without this grep the kill looks unexplained.
+            timeout 25 logcat -d -v brief -t 6000 2>/dev/null \
+                | grep -E 'FATAL|Fatal signal|WATCHDOG|Abort message|SystemServer|died|has terminated|Exit zygote|Sending signal' \
                 | cut -c1-190 | tail -25 | sed 's/^/NEXUS_SS_LAST /' > /dev/kmsg
             touch /data/nexus-ss-died.done
             ss_seen=
@@ -502,7 +520,7 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             # of that. `-t` bounds it from the tail so a growing buffer does not
             # grow the cost.
             timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
-                | grep -E 'SystemServerTiming|Start[A-Z][A-Za-z]+(Service|Manager)|Watchdog|SystemServer: ' \
+                | grep -E 'SystemServerTiming|Start[A-Z][A-Za-z]+(Service|Manager)|Watchdog|Blocked in|SystemServer: ' \
                 | cut -c1-150 | tail -12 | sed 's/^/NEXUS_SS_PHASE /' > /dev/kmsg
             # PackageManager is where a privileged-permission abort happens; its
             # last words are worth their own line, before the abort.
