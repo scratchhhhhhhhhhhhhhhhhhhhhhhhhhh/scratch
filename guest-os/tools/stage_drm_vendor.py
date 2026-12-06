@@ -455,6 +455,15 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
         timeout 45 logcat -d -v epoch -t 8000 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
 retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
+        # Who is holding the locks the boot is waiting on. The framework does not
+        # name the monitor it is blocked on until it is already dead, but ART
+        # logs every long contention with the owning thread and frame, and that
+        # pair of names decides whether the stall is a deadlock or a vCPU
+        # shared with dex2oat.
+        grep -hE 'Long monitor contention with owner' /data/nexus-sysserver3.log \
+            2>/dev/null | sed 's/.*owner \([^(]*([0-9]*)\) at /owner=\1 at /' \
+            | sort | uniq -c | sort -rn | head -8 | cut -c1-170 \
+            | sed 's/^/NEXUS_SS_MONITOR /' > /dev/kmsg
         awk '{print $5}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
             | head -8 | sed 's/^/NEXUS_BUSY /' > /dev/kmsg
         # Why system_server died, if it did: zygote kills itself with SIGKILL
