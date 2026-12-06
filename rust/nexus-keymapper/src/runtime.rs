@@ -305,11 +305,18 @@ impl<'a> Runtime<'a> {
             return;
         }
         if let Some(index) = self.pan_suspend_trigger(key) {
-            if let Some(pan) = self.pan.as_mut().filter(|p| p.control == index) {
-                pan.suspended = !pan.suspended;
-                if pan.suspended {
-                    self.release_pan_contact();
+            // Toggle the flag and end the borrow before releasing the contact.
+            // Calling `release_pan_contact` while `self.pan` is mutably borrowed
+            // is E0502: it needs `&mut self` for the whole runtime.
+            let now_suspended = match self.pan.as_mut().filter(|p| p.control == index) {
+                Some(pan) => {
+                    pan.suspended = !pan.suspended;
+                    pan.suspended
                 }
+                None => return,
+            };
+            if now_suspended {
+                self.release_pan_contact();
             }
             return;
         }
@@ -379,17 +386,18 @@ impl<'a> Runtime<'a> {
     }
 
     fn mouse_move(&mut self, dx: f64, dy: f64) {
-        let Some(pan) = self.pan.as_mut() else { return };
-        if pan.suspended {
+        // Read everything that is needed from the immutable side first, then
+        // take the one mutable borrow and drop it before touching the trace.
+        let Some(index) = self.pan.as_ref().filter(|p| !p.suspended).map(|p| p.control) else {
             return;
-        }
-        let index = pan.control;
+        };
         let Some(GameControl::Pan(settings)) = self.controls.get(index) else { return };
         let gain = settings.sensitivity;
         let gain_y = settings.sensitivity * settings.sensitivity_ratio_y;
-        let pan = self.pan.as_mut().expect("checked above");
-        pan.look.0 += dx * gain;
-        pan.look.1 += dy * gain_y;
+        if let Some(pan) = self.pan.as_mut() {
+            pan.look.0 += dx * gain;
+            pan.look.1 += dy * gain_y;
+        }
         self.push_pan_contact();
     }
 
@@ -417,21 +425,31 @@ impl<'a> Runtime<'a> {
         // Repeating taps.
         let mut due = Vec::new();
         for index in 0..self.repeats.len() {
-            let state = &mut self.repeats[index];
-            state.elapsed_ms += elapsed_ms;
-            if state.down {
-                state.hold_ms -= elapsed_ms;
-            }
-            if state.hold_ms <= 0.0 && state.down {
-                state.down = false;
-                if let Some(slot) = state.slot.take() {
-                    self.trace.push(ContactEvent::Up { slot });
-                    self.slots.release(slot);
+            // Collect the release first and act on it after the borrow ends: a
+            // `state` created from `self.repeats` also borrows all of `*self`
+            // for as long as it lives, so the trace and the slot allocator are
+            // off limits until it is dropped.
+            let released = {
+                let state = &mut self.repeats[index];
+                state.elapsed_ms += elapsed_ms;
+                if state.down {
+                    state.hold_ms -= elapsed_ms;
                 }
-            }
-            if state.elapsed_ms + f64::EPSILON >= state.period_ms {
-                state.elapsed_ms -= state.period_ms;
-                due.push(index);
+                let released = if state.hold_ms <= 0.0 && state.down {
+                    state.down = false;
+                    state.slot.take()
+                } else {
+                    None
+                };
+                if state.elapsed_ms + f64::EPSILON >= state.period_ms {
+                    state.elapsed_ms -= state.period_ms;
+                    due.push(index);
+                }
+                released
+            };
+            if let Some(slot) = released {
+                self.trace.push(ContactEvent::Up { slot });
+                self.slots.release(slot);
             }
         }
         for index in due {
@@ -574,25 +592,34 @@ impl<'a> Runtime<'a> {
     }
 
     fn release_pan_contact(&mut self) {
-        if let Some(pan) = self.pan.as_mut() {
-            if let Some(slot) = pan.slot.take() {
-                self.trace.push(ContactEvent::Up { slot });
-                self.slots.release(slot);
-            }
-        }
+        // Take the slot out and end the borrow; pushing to the trace and giving
+        // the slot back both need the rest of `self`.
+        let Some(slot) = self.pan.as_mut().and_then(|pan| pan.slot.take()) else {
+            return;
+        };
+        self.trace.push(ContactEvent::Up { slot });
+        self.slots.release(slot);
     }
 
     fn push_pan_contact(&mut self) {
-        let Some(pan) = self.pan.as_mut() else { return };
-        let index = pan.control;
-        let look = pan.look;
+        // Copy the three values the contact needs out of the pan state, so the
+        // mutable borrow is over before anything else touches `self`.
+        let Some((index, look, existing)) = self
+            .pan
+            .as_ref()
+            .map(|pan| (pan.control, pan.look, pan.slot))
+        else {
+            return;
+        };
         let Some(GameControl::Pan(settings)) = self.controls.get(index) else { return };
         let (x, y) = self.point(settings.look_around_x + look.0, settings.look_around_y + look.1);
-        match pan.slot {
+        match existing {
             Some(slot) => self.trace.push(ContactEvent::Move { slot, x, y }),
             None => {
                 if let Some(slot) = self.slots.acquire() {
-                    pan.slot = Some(slot);
+                    if let Some(pan) = self.pan.as_mut() {
+                        pan.slot = Some(slot);
+                    }
                     self.trace.push(ContactEvent::Down { slot, x, y });
                 }
             }
@@ -631,7 +658,10 @@ impl<'a> Runtime<'a> {
         let ramp = if activation > 0.0 { (state.ramp_ms / activation).clamp(0.0, 1.0) } else { 1.0 };
 
         if state.held.is_empty() {
-            if let Some(slot) = state.slot.take() {
+            // `state` borrows `self.dpads`, so the release has to happen after
+            // the borrow ends; taking the slot out is the last use of it.
+            let released = state.slot.take();
+            if let Some(slot) = released {
                 self.trace.push(ContactEvent::Up { slot });
                 self.slots.release(slot);
             }
@@ -654,9 +684,11 @@ impl<'a> Runtime<'a> {
         let magnitude = vx.hypot(vy);
         if magnitude < f64::EPSILON {
             // A dead-on cancellation parks the contact at the centre rather than
-            // leaving it where it was.
+            // leaving it where it was. Read the slot, drop the `state` borrow,
+            // and only then touch the trace.
+            let held_slot = state.slot;
             let (x, y) = self.point(centre.0, centre.1);
-            if let Some(slot) = state.slot {
+            if let Some(slot) = held_slot {
                 self.trace.push(ContactEvent::Move { slot, x, y });
             }
             return;
@@ -667,12 +699,16 @@ impl<'a> Runtime<'a> {
         let reach = radius * speed * ramp;
         let (gx, gy) = (centre.0 + ux * reach, centre.1 + uy * reach);
         let (x, y) = self.point(gx, gy);
-        let state = self.dpads.iter_mut().find(|d| d.control == index).expect("checked");
-        match state.slot {
+        // Same ordering rule: read the current slot, end the borrow, then do the
+        // work that needs the slot allocator and the trace.
+        let existing = self.dpads.iter().find(|d| d.control == index).and_then(|d| d.slot);
+        match existing {
             Some(slot) => self.trace.push(ContactEvent::Move { slot, x, y }),
             None => {
                 if let Some(slot) = self.slots.acquire() {
-                    state.slot = Some(slot);
+                    if let Some(state) = self.dpads.iter_mut().find(|d| d.control == index) {
+                        state.slot = Some(slot);
+                    }
                     self.trace.push(ContactEvent::Down { slot, x, y });
                 }
             }

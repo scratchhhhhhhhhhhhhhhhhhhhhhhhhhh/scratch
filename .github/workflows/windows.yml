@@ -127,11 +127,26 @@ jobs:
           $output | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) {
             # A notice survives in the run summary even when the step log is not
-            # downloadable, which is the only way this failure was readable.
-            $summary = ($output | Where-Object { "$_" -match 'error|fail|panic|thread' } |
-                        Select-Object -First 12) -join ' | '
-            $text = $summary.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
-            Write-Output "::notice::KEYMAPPER_RUST_TEST_FAILED $text"
+            # downloadable, which is the only way this failure was readable. One
+            # notice per chunk carries the *whole* output, gzip+base64, because a
+            # single error line without its file:line and note is not actionable.
+            $plain = ($output | Out-String)
+            $stream = [System.IO.MemoryStream]::new()
+            $gzip = [System.IO.Compression.GZipStream]::new(
+                $stream, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($plain)
+            $gzip.Write($bytes, 0, $bytes.Length)
+            $gzip.Dispose()
+            $b64 = [Convert]::ToBase64String($stream.ToArray())
+            $stream.Dispose()
+            $size = 3000
+            $index = 0
+            for ($offset = 0; $offset -lt $b64.Length; $offset += $size) {
+              $len = [Math]::Min($size, $b64.Length - $offset)
+              Write-Output "::notice::RUST_LOG_$($index)=$($b64.Substring($offset, $len))"
+              $index++
+            }
+            Write-Output "::notice::RUST_LOG_END chunks=$index"
             exit $code
           }
       - name: Rust launch policy microbenchmark (not game FPS)
