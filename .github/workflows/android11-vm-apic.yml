@@ -94,11 +94,19 @@ jobs:
         env:
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
-          # Matches the engine's 600 s observe bound. The harness still stops
-          # the moment the guest reaches the launcher, so a boot that works is
-          # never held to this cap; a boot that stalls costs ten minutes rather
-          # than forty-five.
-          NEXUS_LIVE_SETTLE: '600'
+          # The observe window. The harness stops the moment the guest reaches
+          # the launcher, so a boot that works is never held to this cap; only a
+          # boot that is still going costs the full window.
+          #
+          # 600 s was the engine's own bound and was chosen when a boot died
+          # long before it. The framework now boots stably -- no watchdog kill,
+          # no zygote restart, no dex2oat crash -- and is simply out of wall
+          # clock: the latest run finished MakePackageManagerServiceReady and
+          # kept starting services when the window closed at 423 s of guest
+          # uptime. Two emulated vCPUs run the guest at roughly a third of real
+          # time, so the remaining work needs well under 400 s of extra wall
+          # clock, which the job's twenty-minute timeout still covers.
+          NEXUS_LIVE_SETTLE: '900'
           NEXUS_CPUS: ${{ inputs.cpus || '2' }}
         shell: python
         run: |
