@@ -287,8 +287,23 @@ int main(int argc, char **argv) {
         // tag spelling, which the writer normalises on purpose.
         for (auto it = b.begin(); it != b.end(); ++it) {
             if (it.key() == QStringLiteral("$type")) continue;
-            if (!a.contains(it.key())) TEST_FAIL(95);
-            if (a.value(it.key()) != it.value()) TEST_FAIL(96);
+            // Name the field: a bare code sent three CI round trips through the
+            // same assertion without saying which field was lost.
+            if (!a.contains(it.key())) {
+                std::cerr << "control " << i << " lost field " << it.key().toStdString()
+                          << " (" << QJsonDocument(QJsonObject{{it.key(), it.value()}})
+                                        .toJson(QJsonDocument::Compact).toStdString()
+                          << ")\n";
+                TEST_FAIL(95);
+            }
+            if (a.value(it.key()) != it.value()) {
+                std::cerr << "control " << i << " changed field " << it.key().toStdString()
+                          << " from " << QJsonDocument(QJsonObject{{it.key(), it.value()}})
+                                             .toJson(QJsonDocument::Compact).toStdString()
+                          << " to " << QJsonDocument(QJsonObject{{it.key(), a.value(it.key())}})
+                                            .toJson(QJsonDocument::Compact).toStdString() << "\n";
+                TEST_FAIL(96);
+            }
         }
         // ...and the key fields the writer owns are non-empty where the
         // original had one, so a control is not silently unbound.
