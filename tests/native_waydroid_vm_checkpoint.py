@@ -162,7 +162,29 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 'package_manager': 'StartPackageManagerService',
                 'boot_phase_500': 'OnBootPhase_500',
                 'boot_phase_1000': 'OnBootPhase_1000',
-                'launcher': 'Launcher',
+                # A bare substring 'Launcher' is not evidence of Home: the
+                # system image has /system/product/overlay/IconPackSamLauncher,
+                # and the package scan logs that path while it is still
+                # collecting certs. That matched at 164 s, the window closed,
+                # and a boot that was still inside its package scan was
+                # reported as having reached the launcher. The evidence that
+                # Home is up is the framework saying so -- Home is the
+                # activity the framework starts once systemReady has finished.
+                # `Making services ready` is where systemReady begins; phase
+                # 1000 is the framework's own last boot phase, and Home is
+                # started immediately after it. Both are single lines the
+                # framework writes itself, with no path or class name that can
+                # collide with an overlay.
+                'system_ready': 'Making services ready',
+                'boot_phase_1000_reached': 'Starting phase 1000',
+                'boot_completed': 'sys.boot_completed=1',
+                # Tokens are plain substrings, so these are the two literal
+                # forms the framework uses: the activity task manager's
+                # `Displayed <component>` and the process start line's
+                # `... <pid>:com.android.launcher3/<user>` field. Both contain
+                # the trailing slash, which no package-scan line does.
+                'launcher': ('Displayed com.android.launcher3/',
+                             ':com.android.launcher3/'),
             }
             reached = {}
             settle_start = time.monotonic()
@@ -173,7 +195,10 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 except OSError:
                     text = ''
                 for name, token in advance.items():
-                    if name not in reached and token in text:
+                    if name in reached:
+                        continue
+                    tokens = token if isinstance(token, tuple) else (token,)
+                    if any(each in text for each in tokens):
                         # Time since the window opened: the remaining-settle
                         # figure read like a boot duration and was misread once.
                         reached[name] = round(time.monotonic() - settle_start, 1)

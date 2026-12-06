@@ -1,0 +1,93 @@
+"""The observe window must not mistake a path for a boot milestone.
+
+Run 47689615502 reported `launcher: 164.1` and closed the window while the
+guest was still inside its package scan. The token it matched was the bare
+string `Launcher`, and the serial log contains
+`/system/product/overlay/IconPackSamLauncher changed; collecting certs`. The
+probe therefore needs two things this test pins down:
+
+* a Home token that only the framework's own Home start can produce, and
+* token matching that accepts the several spellings a milestone can take
+  without falling back to a substring broad enough to match a file path.
+
+The `advance` table is read out of the checkpoint module by parsing it, because
+the module touches ctypes.windll at import time and cannot be imported on a
+non-Windows host.
+"""
+import ast
+import pathlib
+import unittest
+
+CHECKPOINT = pathlib.Path(__file__).with_name('native_waydroid_vm_checkpoint.py')
+
+
+def _advance_table():
+    tree = ast.parse(CHECKPOINT.read_text())
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Dict):
+            continue
+        if any(isinstance(key, ast.Constant) and key.value == 'surfaceflinger'
+               for key in node.keys):
+            return {key.value: value for key, value in zip(node.keys, node.values)}
+    raise AssertionError('advance table not found')
+
+
+def _tokens(entry):
+    """The literal strings a table entry can match, as the runtime reads them."""
+    if isinstance(entry, ast.Tuple):
+        return tuple(each.value for each in entry.elts)
+    return (entry.value,)
+
+
+class HomeMilestoneTests(unittest.TestCase):
+    # The line that produced the false positive: an overlay directory under
+    # /system/product/overlay, logged while the package scan collects certs.
+    SCAN_LINES = (
+        'I/PackageManager(  410): /system/product/overlay/IconPackSamLauncher '
+        'changed; collecting certs',
+        # The launcher's own package name appears in package-scan output too,
+        # so a bare package name is not evidence of Home either.
+        'D/PackageManager: scanPackage: com.android.launcher3',
+    )
+
+    def test_home_tokens_do_not_match_scan_output(self):
+        launcher = _tokens(_advance_table()['launcher'])
+        for each in launcher:
+            # Only the framework's activity-start wording may match, and it is
+            # not a plain substring of scan output.
+            self.assertIn('com.android.launcher3', each)
+            # Every accepted form names a component or a user id after the
+            # package name; no scan line has either.
+            self.assertIn('com.android.launcher3/', each)
+            for line in self.SCAN_LINES:
+                self.assertNotIn(each, line)
+
+    def test_home_requires_the_framework_saying_it_started_home(self):
+        launcher = _tokens(_advance_table()['launcher'])
+        self.assertTrue(any('Displayed com.android.launcher3/' in each for each in launcher))
+        # A process start is the other half: `Displayed` follows it, and a
+        # guest whose Home is still starting is reported honestly as not Home.
+        self.assertTrue(any(each.startswith(':com.android.launcher3/')
+                            for each in launcher))
+
+    def test_boot_milestones_are_framework_lines_only(self):
+        table = _advance_table()
+        # `Making services ready` introduces systemReady and cannot be a path.
+        self.assertEqual(_tokens(table['system_ready']), ('Making services ready',))
+        # Phase 1000 is the last boot phase, immediately before Home.
+        self.assertEqual(_tokens(table['boot_phase_1000_reached']), ('Starting phase 1000',))
+        # Only the property write is proof the boot completed.
+        self.assertEqual(_tokens(table['boot_completed']), ('sys.boot_completed=1',))
+
+    def test_home_tokens_do_match_the_framework_starting_home(self):
+        launcher = _tokens(_advance_table()['launcher'])
+        real = ('I/ActivityManager( 1196): Start proc 1893:com.android.launcher3/u0a12 '
+                'for activity com.android.launcher3/.uioverrides.QuickstepLauncher',
+                'I/ActivityTaskManager: Displayed com.android.launcher3/'
+                '.uioverrides.QuickstepLauncher: +1s234ms')
+        for line in real:
+            self.assertTrue(any(each in line for each in launcher), line)
+
+
+if __name__ == '__main__':
+    unittest.main()
