@@ -74,64 +74,43 @@ QJsonObject remainder(const QJsonObject &o, const QStringList &known) {
     return out;
 }
 
+// The fields `loadCfg` reads into a member, and nothing else.
+//
+// This list is what `remainder()` subtracts, so naming a field here is a claim
+// that the loader keeps it. It did not: it named every field each control kind
+// could carry -- KeySuspend, LookAroundX, LButtonX, Sensitivity, Tweaks,
+// XRadius, Count, Delay, Commands and two dozen more -- while reading only the
+// few below into a member, so `remainder()` discarded all of them and a control
+// came back from a load/save round trip as a skeleton. Everything not named here
+// is preserved verbatim in `extra`, which is what re-export writes.
 const QStringList kBaseFields{
     QStringLiteral("$type"), QStringLiteral("X"), QStringLiteral("Y"),
     QStringLiteral("ShowOnOverlay"), QStringLiteral("IsVisibleInOverlay"),
-    QStringLiteral("EnableCondition"), QStringLiteral("StartCondition"),
-    // `Guidance` is deliberately *not* listed: the overlay caption is read out of
-    // it into `label`, but the object itself carries more than the caption
-    // (a Guidance may hold its own KeyAction, Sensitivity and
-    // SensitivityRatioY). Rewriting it from `label` alone turned
-    // {"KeyAction": "F1", ...} into {"Key": "F1"} and threw the rest away, so it
-    // is preserved in `extra` and only added to when it has no key at all.
-    QStringLiteral("GuidanceCategory"),
-    QStringLiteral("Exclusive"), QStringLiteral("ExclusiveDelay"),
-    QStringLiteral("XExpr"), QStringLiteral("YExpr"),
-    QStringLiteral("XOverlayOffset"), QStringLiteral("YOverlayOffset"),
+    QStringLiteral("EnableCondition"), QStringLiteral("GuidanceCategory"),
 };
 
+/// The one binding field of each kind, which the loader decodes into `key`.
+/// A combined binding is not decodable and stays in `extra` instead.
 QStringList knownFields(const QString &kind) {
     QStringList fields = kBaseFields;
-    if (kind == QStringLiteral("Tap") || kind == QStringLiteral("TapRepeat") ||
-        kind == QStringLiteral("Script")) {
-        fields << QStringLiteral("Key") << QStringLiteral("Key_alt1");
-    }
-    if (kind == QStringLiteral("Tap")) fields << QStringLiteral("Type");
-    if (kind == QStringLiteral("TapRepeat")) {
-        fields << QStringLiteral("Count") << QStringLiteral("Delay")
-               << QStringLiteral("RepeatUntilKeyUp");
-    }
-    if (kind == QStringLiteral("Script")) fields << QStringLiteral("Commands");
-    if (kind == QStringLiteral("Pan")) {
-        fields << QStringLiteral("KeyStartStop") << QStringLiteral("KeyStartStop_alt1")
-               << QStringLiteral("KeySuspend") << QStringLiteral("KeySuspend_alt1")
-               << QStringLiteral("LookAroundX") << QStringLiteral("LookAroundY")
-               << QStringLiteral("LookAroundXExpr") << QStringLiteral("LookAroundYExpr")
-               << QStringLiteral("KeyLookAround") << QStringLiteral("LButtonX")
-               << QStringLiteral("LButtonY") << QStringLiteral("Sensitivity")
-               << QStringLiteral("SensitivityRatioY") << QStringLiteral("Tweaks")
-               << QStringLiteral("MouseAcceleration") << QStringLiteral("GamepadStick")
-               << QStringLiteral("GamepadSensitivity") << QStringLiteral("LButtonXExpr")
-               << QStringLiteral("LButtonYExpr") << QStringLiteral("LButtonXOverlayOffset")
-               << QStringLiteral("LButtonYOverlayOffset")
-               << QStringLiteral("LButtonShowOnOverlayExpr")
-               << QStringLiteral("LookAroundShowOnOverlayExpr");
-    }
     if (kind == QStringLiteral("Dpad")) {
-        fields << QStringLiteral("XRadius") << QStringLiteral("KeyUp")
-               << QStringLiteral("KeyDown") << QStringLiteral("KeyLeft")
-               << QStringLiteral("KeyRight") << QStringLiteral("KeyUp_alt1")
-               << QStringLiteral("KeyDown_alt1") << QStringLiteral("KeyLeft_alt1")
-               << QStringLiteral("KeyRight_alt1") << QStringLiteral("GamepadStick")
-               << QStringLiteral("KeySpeedModifier1") << QStringLiteral("KeySpeedModifier2")
-               << QStringLiteral("KeySpeedModifier1_alt1")
-               << QStringLiteral("KeySpeedModifier2_alt1")
-               << QStringLiteral("XRadius1") << QStringLiteral("XRadius2")
-               << QStringLiteral("Speed") << QStringLiteral("ActivationTime")
-               << QStringLiteral("ActivationSpeed") << QStringLiteral("DeadzoneRadius")
-               << QStringLiteral("Tweaks");
+        fields << QStringLiteral("KeyUp");
+    } else if (kind == QStringLiteral("Pan")) {
+        fields << QStringLiteral("KeyStartStop");
+    } else {
+        fields << QStringLiteral("Key");
     }
     return fields;
+}
+
+/// Keep the document's own number unless the studio actually moved it.
+///
+/// The model stores a fraction of the screen and the document stores a
+/// percentage, so an untouched control still makes the trip x/100*100, which is
+/// not always bit-exact. Writing the result back would change the file for no
+/// reason and would show up as a spurious edit.
+double keepUnlessMoved(double original, double moved) {
+    return std::abs(original - moved) > 1e-9 ? moved : original;
 }
 
 double clampPercent(double value) {
@@ -493,8 +472,8 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
         CfgControl c = imported;
         if (c.kind == QStringLiteral("Pan")) {
             if (!panUpdated) {
-                c.x = profile.aim.anchorX * 100.0;
-                c.y = profile.aim.anchorY * 100.0;
+                c.x = keepUnlessMoved(c.x, profile.aim.anchorX * 100.0);
+                c.y = keepUnlessMoved(c.y, profile.aim.anchorY * 100.0);
                 c.key = profile.aim.toggleKey;
                 c.showOnOverlay = profile.aim.showOverlay;
                 // `extra` already holds this .cfg's own value, because a field the
@@ -517,8 +496,8 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
         } else if (c.kind == QStringLiteral("Tap") || c.kind == QStringLiteral("TapRepeat")) {
             if (tapIndex < profile.taps.size()) {
                 const auto &b = profile.taps.at(tapIndex++);
-                c.x = b.x * 100.0;
-                c.y = b.y * 100.0;
+                c.x = keepUnlessMoved(c.x, b.x * 100.0);
+                c.y = keepUnlessMoved(c.y, b.y * 100.0);
                 c.key = b.key;
                 c.showOnOverlay = b.showOverlay;
                 c.label = b.label;
@@ -541,8 +520,8 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
         } else if (c.kind == QStringLiteral("Dpad")) {
             if (padIndex < profile.dpads.size()) {
                 const auto &d = profile.dpads.at(padIndex++);
-                c.x = d.x * 100.0;
-                c.y = d.y * 100.0;
+                c.x = keepUnlessMoved(c.x, d.x * 100.0);
+                c.y = keepUnlessMoved(c.y, d.y * 100.0);
                 c.key = d.keyUp;
                 c.showOnOverlay = d.showOverlay;
                 c.label = d.label;
@@ -564,8 +543,8 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
         } else if (c.kind == QStringLiteral("Script")) {
             if (scriptIndex < profile.scripts.size()) {
                 const auto &sc = profile.scripts.at(scriptIndex++);
-                c.x = sc.x * 100.0;
-                c.y = sc.y * 100.0;
+                c.x = keepUnlessMoved(c.x, sc.x * 100.0);
+                c.y = keepUnlessMoved(c.y, sc.y * 100.0);
                 c.key = sc.key;
                 c.showOnOverlay = sc.showOverlay;
                 c.label = sc.label;
