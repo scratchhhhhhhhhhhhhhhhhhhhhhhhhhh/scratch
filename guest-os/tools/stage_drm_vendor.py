@@ -66,6 +66,17 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'dalvik.vm.checkjni': 'false', 'dalvik.vm.check-jni': 'false',
               'ro.kernel.android.checkjni': '0',
               'debug.generate-debug-info': 'false',
+              # The other half of the same switch. installd adds
+              # `--generate-mini-debug-info` to every dex2oat invocation when
+              # `dalvik.vm.dex2oat-minidebuginfo` is true, and on this image it
+              # is: 32-bit dex2oat then faults in the thread that compresses the
+              # mini debug info ("Mini-debug-info" in the tombstone) on every
+              # single compile. Boot 47613206599 lost nine dex2oat processes to
+              # it before the framework had finished starting, which is a large
+              # part of why app starts were slow enough to ANR. The debug info
+              # buys nothing on a disposable guest; the backtraces it exists for
+              # are not needed here.
+              'dalvik.vm.dex2oat-minidebuginfo': 'false',
               # 32-bit dex2oat faults just below 4 GiB, and every compiler
               # thread costs a stack out of that same space while competing with
               # the package scan for vCPUs, so two is the ceiling here.

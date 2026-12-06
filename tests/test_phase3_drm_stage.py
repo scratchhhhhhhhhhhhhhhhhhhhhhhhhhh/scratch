@@ -403,6 +403,24 @@ class StageTests(unittest.TestCase):
         for name,expected in cases:
             self.assertEqual(m.unwanted_feature_file(name),expected,name)
 
+    def test_the_lock_screen_feature_declaration_is_removed_as_well(self):
+        # Property alone is not the whole answer: an app that asks whether this
+        # device has a secure lock screen must be told no, or Settings still
+        # offers to enrol a PIN, pattern or fingerprint that nothing can unlock.
+        self.assertTrue(m.unwanted_feature_file('android.software.secure_lock_screen.xml'))
+        for stem in ('android.hardware.fingerprint.xml',
+                     'android.hardware.biometrics.face.xml'):
+            self.assertTrue(m.unwanted_feature_file(stem), stem)
+        # ...while the file that declares the Launcher's own home screen stays.
+        self.assertFalse(m.unwanted_feature_file('android.software.home_screen.xml'))
+
+    def test_mini_debug_info_is_off_for_every_dex2oat(self):
+        # installd adds --generate-mini-debug-info when this property is true,
+        # and the thread that writes that info faults in 32-bit dex2oat on this
+        # image, so every compile costs a crashed process and a retry.
+        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-minidebuginfo'],'false')
+        self.assertEqual(m.PROPERTIES['debug.generate-debug-info'],'false')
+
     def test_the_pid_watch_is_not_behind_the_crash_drain_gate(self):
         # The diary once skipped six ticks at a time, and the `continue` that
         # did it also skipped the system_server/zygote pid watch. A boot that

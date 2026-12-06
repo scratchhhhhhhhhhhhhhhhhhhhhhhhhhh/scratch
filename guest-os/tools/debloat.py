@@ -46,6 +46,17 @@ UNWANTED_FEATURE_STEMS = (
     'android.hardware.biometrics',
     'android.hardware.consumerir',
     'android.software.print',
+    # The lock-screen feature declaration. Removing it is the third leg of the
+    # keyguard removal, next to ro.lockscreen.disable.default and
+    # lockscreen.disabled: an app that asks PackageManager whether this device
+    # has a secure lock screen is told no, so nothing offers to set a PIN,
+    # pattern or password in the first place.
+    'android.software.secure_lock_screen',
+    # Nothing here has a face or a fingerprint, and each of these only invites
+    # a Settings screen whose enrolment can never succeed.
+    'android.hardware.fingerprint',
+    'android.hardware.biometrics.face',
+    'android.software.face_unlock',
     'tablet_core_hardware_camera',
 )
 
