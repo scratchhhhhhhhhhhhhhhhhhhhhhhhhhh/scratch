@@ -639,7 +639,9 @@ impl<'a> Runtime<'a> {
         }
         // Opposite keys cancel, which is what makes W+A north-west instead of
         // two separate contacts.
-        let (mut vx, mut vy) = (0.0, 0.0);
+        // The annotation is load-bearing: `hypot` on an unannotated `{float}`
+        // is E0689, and this is the only place the accumulator's type is decided.
+        let (mut vx, mut vy) = (0.0f64, 0.0f64);
         for direction in &state.held {
             match direction {
                 Direction::Up => vy -= 1.0,
