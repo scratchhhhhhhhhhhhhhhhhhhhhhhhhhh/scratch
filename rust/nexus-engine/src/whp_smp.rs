@@ -1288,7 +1288,13 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     // ~260-450 s of guest uptime here, so a shorter cap ends the run mid-init and
     // reports nothing about system_server. Init-only probes keep the short bound
     // because they stop at second-stage init.
-    let apic_limit=if android_observe {600000} else if android_init {180000} else {30000};
+    let apic_limit=if android_observe {
+        // The same clock as timing::apic_run_deadline_seconds, and the one that
+        // actually bounds the run: raising only the other one changed nothing,
+        // because this is the bound passed to the APIC loop. Both read
+        // NEXUS_ANDROID_RUN_SECONDS so they cannot disagree.
+        crate::timing::apic_run_deadline_seconds(true,true)*1000
+    } else if android_init {180000} else {30000};
     let result=timer_pump(partition,||bounded(partition,apic_limit,||std::thread::scope(|scope| {
         let _stop=StopApic(fabric.clone());
         let mut workers=Vec::new();let mut routes=vec![None];

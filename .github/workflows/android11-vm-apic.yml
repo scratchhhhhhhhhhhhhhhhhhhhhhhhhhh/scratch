@@ -34,6 +34,11 @@ on:
         type: string
         required: false
         default: '2'
+      run_seconds:
+        description: 'Guest run budget in seconds (600 is the agreed default; a longer run is a diagnostic, and the cold boot debt needs about 1300)'
+        type: string
+        required: false
+        default: '600'
 permissions:
   contents: read
   actions: read
@@ -54,11 +59,12 @@ jobs:
   boot:
     needs: initramfs
     runs-on: windows-2022
-    # Setup and artifact download take about three minutes, the observation
-    # window is capped at 600 s, and the reporting steps are seconds, so twenty
-    # minutes leaves headroom without approaching the forty-five minute stall
-    # this job used to sit in.
-    timeout-minutes: 20
+    # Setup and artifact download take about three minutes, the run budget is
+    # at most 3600 s (the engine clamps NEXUS_ANDROID_RUN_SECONDS to that), and
+    # the reporting steps are seconds. Twenty-five minutes covers a diagnostic
+    # run of about 1300 s with headroom, and the harness stops the moment the
+    # launcher appears, so a boot that works never costs the cap.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -109,13 +115,13 @@ jobs:
           # uptime. Two emulated vCPUs run the guest at roughly a third of real
           # time, so the remaining work needs well under 400 s of extra wall
           # clock, which the job's twenty-minute timeout still covers.
-          NEXUS_LIVE_SETTLE: '900'
+          NEXUS_LIVE_SETTLE: ${{ inputs.run_seconds || '600' }}
           # The engine's own Android deadline is a separate stopwatch, and it
-          # is the one that actually stops the guest: at 600 s it ended the last
-          # run while system_server was still inside StartPackageManagerService,
-          # before any of the 900 s window was used. A larger window alone
-          # changed nothing. This raises the engine's bound to match.
-          NEXUS_ANDROID_RUN_SECONDS: '900'
+          # is the one that actually stops the guest: at 600 s it ended runs
+          # while system_server was still inside startOtherServices, before any
+          # of the observe window was used, so raising the window alone changed
+          # nothing. Both now follow the same input.
+          NEXUS_ANDROID_RUN_SECONDS: ${{ inputs.run_seconds || '600' }}
           NEXUS_CPUS: ${{ inputs.cpus || '2' }}
         shell: python
         run: |

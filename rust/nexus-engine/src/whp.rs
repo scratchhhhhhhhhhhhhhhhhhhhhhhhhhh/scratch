@@ -530,7 +530,10 @@ mod windows {
         // cut runs while services were still initialising and said nothing about
         // the framework. Ten minutes covers a cold first boot without restoring
         // the forty-five minute stall.
-        let limit=if matches!(goal,RunGoal::AndroidHome|RunGoal::AndroidObserve) {600000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
+        let limit=if matches!(goal,RunGoal::AndroidHome|RunGoal::AndroidObserve) {
+            // Same source as the APIC loop's bound, so the two cannot disagree.
+            crate::timing::apic_run_deadline_seconds(true,true)*1000
+        } else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
         let elapsed_ms=||start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);let mut input_irq_high=false;
         timer_pump(partition,|| {
