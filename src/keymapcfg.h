@@ -39,11 +39,22 @@ struct CfgControl {
     QJsonObject extra;
 };
 
+/// The document's minimum parser version: a `.cfg` written for a newer reader
+/// than this one is refused rather than half-read.
+///
+/// The format declares two versions, not one. The player this editor's files are
+/// meant for reports both `ParserVersion` and `MinParserVersion`, and a document
+/// whose floor is above the reader's ceiling must not be loaded -- the fields it
+/// depends on are precisely the ones this reader cannot see.
+constexpr int kCfgMaxParserVersion = 17;
+constexpr int kCfgMinParserVersion = 1;
+
 /// A whole `.cfg` scheme, flattened for the editor.
 struct CfgScheme {
     QString name;
     QString keyboardLayout;
     int parserVersion = 17;
+    int minParserVersion = 1;
     QList<CfgControl> controls;
     QJsonArray images;         // Passed through untouched.
     QJsonObject strings;       // locale -> key -> value.

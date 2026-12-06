@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -286,9 +287,14 @@ int main(int argc, char **argv) {
     // Every control kind the fixture carries is recognised, so none is dropped.
     if (fixtureSchemes.first().controls.size() != 7) TEST_FAIL(93);
     const KeymapProfile fixtureProfile = cfgToKeymapProfile(fixtureSchemes.first());
-    // A Pan becomes the profile's aim config, not a list entry, so a profile
-    // with one Pan and three taps has three taps.
-    if (fixtureProfile.taps.size() != 3) TEST_FAIL(98);
+    // A Pan becomes the profile's aim config, not a list entry. The rest of the
+    // fixture is three Tap controls and one TapRepeat, and a TapRepeat is a Tap
+    // with a flag, so the count is four. This is the third time that distinction
+    // was miscounted in this file -- 3+1 is not 3 -- so the composition is
+    // asserted too, not just the total.
+    if (fixtureProfile.taps.size() != 4) TEST_FAIL(98);
+    if (std::count_if(fixtureProfile.taps.begin(), fixtureProfile.taps.end(),
+                      [](const KeyBinding &b) { return b.repeat; }) != 1) TEST_FAIL(114);
     if (!fixtureProfile.aim.enabled) TEST_FAIL(99);
     const CfgScheme fixtureRound =
         keymapProfileToCfg(fixtureProfile, fixtureSchemes.first().controls);
@@ -365,6 +371,23 @@ int main(int argc, char **argv) {
             TEST_FAIL(106);
         }
     }
+
+    // 17. The format declares a version floor as well as a ceiling, and a file
+    //     that asks for more than this build knows is refused rather than read
+    //     with the fields it cares about missing.
+    const QString tooNew = tmp.filePath("too-new.cfg");
+    const char *future = R"({"MetaData":{"ParserVersion":"40","MinParserVersion":"40"},
+      "ControlSchemes":[{"Name":"Future","GameControls":[
+        {"$type":"Tap, Bluestacks","X":10,"Y":10,"Key":"1"}]}]})";
+    if (!write(tooNew, future)) TEST_FAIL(109);
+    QList<CfgScheme> futureSchemes;
+    QString futureError;
+    if (loadCfg(tooNew, &futureSchemes, &futureError)) TEST_FAIL(110);
+    if (!futureError.contains(QStringLiteral("40"))) TEST_FAIL(111);
+    // The current fixture is still readable, and its floor is carried through.
+    if (fixtureSchemes.first().minParserVersion > kCfgMaxParserVersion) TEST_FAIL(112);
+    const QString roundText = read(roundPath);
+    if (!roundText.contains(QStringLiteral("MinParserVersion"))) TEST_FAIL(113);
 
     std::cout << "keymap_cfg_tests ok\n";
     return 0;

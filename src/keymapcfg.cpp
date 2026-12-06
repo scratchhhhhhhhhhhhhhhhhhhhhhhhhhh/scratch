@@ -315,8 +315,21 @@ bool loadCfg(const QString &path, QList<CfgScheme> *schemes, QString *error) {
         if (error) *error = QStringLiteral("That file has no control schemes.");
         return false;
     }
-    const int version = root.value(QStringLiteral("MetaData")).toObject()
-                            .value(QStringLiteral("ParserVersion")).toString().toInt();
+    const auto metaData = root.value(QStringLiteral("MetaData")).toObject();
+    const int version = metaData.value(QStringLiteral("ParserVersion")).toString().toInt();
+    // `MinParserVersion`, when present, is the version below which this document
+    // must not be read at all. A file that asks for more than this build knows is
+    // refused by name, rather than loaded with the fields it cares about silently
+    // missing -- which is the failure mode that shows up later as a lost binding.
+    const int minVersion = metaData.value(QStringLiteral("MinParserVersion")).toString().toInt();
+    if (minVersion > kCfgMaxParserVersion) {
+        if (error) {
+            *error = QStringLiteral("This keymap needs parser version %1; this build reads up to %2.")
+                         .arg(minVersion)
+                         .arg(kCfgMaxParserVersion);
+        }
+        return false;
+    }
     QList<CfgScheme> loaded;
     for (const auto &entry : list.toArray()) {
         if (!entry.isObject()) continue;
@@ -324,7 +337,8 @@ bool loadCfg(const QString &path, QList<CfgScheme> *schemes, QString *error) {
         CfgScheme scheme;
         scheme.name = readString(o, "Name", QStringLiteral("Imported"));
         scheme.keyboardLayout = readString(o, "KeyboardLayout");
-        scheme.parserVersion = version > 0 ? version : 17;
+        scheme.parserVersion = version > 0 ? version : kCfgMaxParserVersion;
+        scheme.minParserVersion = minVersion > 0 ? minVersion : kCfgMinParserVersion;
         scheme.images = o.value(QStringLiteral("Images")).toArray();
         const auto controls = o.value(QStringLiteral("GameControls")).toArray();
         for (const auto &c : controls) {
@@ -430,7 +444,10 @@ bool saveCfg(const QString &path, const CfgScheme &scheme, QString *error) {
     };
     QJsonObject root{
         {QStringLiteral("MetaData"),
-         QJsonObject{{QStringLiteral("ParserVersion"), QString::number(scheme.parserVersion)}}},
+         QJsonObject{{QStringLiteral("ParserVersion"), QString::number(scheme.parserVersion)},
+                    // Written together: a reader that only honours the floor would
+                    // otherwise treat this document as readable by anything at all.
+                    {QStringLiteral("MinParserVersion"), QString::number(scheme.minParserVersion)}}},
         {QStringLiteral("ControlSchemes"), QJsonArray{schemeObj}},
         {QStringLiteral("Strings"), scheme.strings.isEmpty()
                                         ? QJsonObject{{QStringLiteral("en-US"), QJsonObject{}}}
@@ -530,7 +547,7 @@ CfgScheme keymapProfileToCfg(const KeymapProfile &profile, const QList<CfgContro
     // 1.2" is perfectly valid inside the document.
     scheme.name = profile.name.trimmed();
     if (scheme.name.isEmpty()) scheme.name = QStringLiteral("Default");
-    scheme.parserVersion = 17;
+    scheme.parserVersion = kCfgMaxParserVersion;
 
     // Controls are paired by kind and position: the i-th tap of the profile
     // updates the i-th tap of the imported document, so an edit in the studio
