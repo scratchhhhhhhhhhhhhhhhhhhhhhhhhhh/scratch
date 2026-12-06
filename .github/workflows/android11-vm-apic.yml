@@ -2,7 +2,10 @@ name: Experimental Android 11 APIC VM boot
 on:
   push:
     paths:
-      - '.github/workflows/android11-vm-apic.yml'
+      # Only real changes to the guest's entry point belong here. Listing this
+      # workflow in its own trigger made every push that touched the observe
+      # window start two boots at once, and the second one raced the first for
+      # the disk artifact and failed without booting anything.
       - 'guest-os/tools/vm_init.c'
       - 'guest-os/tools/build_vm_initramfs.py'
       - 'tests/native_waydroid_vm_checkpoint.py'
