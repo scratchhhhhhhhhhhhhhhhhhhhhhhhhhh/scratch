@@ -238,6 +238,9 @@ while [ $i -lt 90 ]; do
         echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$sp" > /dev/kmsg
         if [ -n "$sp" ] && [ "$sp" != "$pinned_sp" ]; then
             pinned_sp=$sp
+            # When the framework appeared, so the stack dumps can be scheduled
+            # against its own age rather than the diary's tick count.
+            date +%s > /data/nexus-ssborn 2>/dev/null
             # init puts each service in a cgroup, and a cgroup's cpuset overrides
             # a per-task affinity: `taskset` on system_server is refused (it
             # returned EPERM on the last three boots). Widening the framework's
@@ -397,8 +400,21 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
     # dump is expensive and perturbs what it measures, so twice is the budget.
     sp_dump=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
     if [ -n "$sp_dump" ]; then
-        for when in 7 13; do
-            if [ "$i" -eq "$when" ] && [ ! -e /data/nexus-dump-$when.done ]; then
+        # Ticks are counted from the diary starting, but what matters is how long
+        # system_server has been alive: the busy window is 18-30 s after it
+        # appears, and every fixed tick number missed it by 8-9 ticks because the
+        # diary starts before init reaches the framework. Measured: zygote64 at
+        # 54.7% CPU and no dex2oat at all at tick 15, with the phase counter
+        # stopped at StartInstaller.
+        for when in 2 5 9; do
+            if [ ! -e /data/nexus-ssborn ]; then
+                date +%s > /data/nexus-ssborn 2>/dev/null
+            fi
+            born=$(cat /data/nexus-ssborn 2>/dev/null)
+            age=$(( $(date +%s) - ${born:-0} ))
+            # 18, 30 and 60 s into the framework's life.
+            need=$(( when == 2 ? 18 : (when == 5 ? 30 : 60) ))
+            if [ "$age" -ge "$need" ] && [ ! -e /data/nexus-dump-$when.done ]; then
                 touch /data/nexus-dump-$when.done
                 rm -f /data/anr/traces.txt 2>/dev/null
                 kill -3 "$sp_dump" 2>/dev/null
@@ -645,6 +661,15 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
             timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
                 | grep -E 'SystemServerTiming|Start[A-Z][A-Za-z]+(Service|Manager)|Watchdog|Blocked in|SystemServer: ' \
                 | cut -c1-150 | tail -12 | sed 's/^/NEXUS_SS_PHASE /' > /dev/kmsg
+            # The phase sample above is behind the once-a-minute gate, and an
+            # early boot spends its whole budget inside two minutes: the phases
+            # that matter were never printed because the gate opened at 60 s.
+            # `-t 400` over the same buffer is a small fraction of that cost and
+            # runs on every tick while the framework is alive.
+            timeout 15 logcat -d -v brief -t 400 2>/dev/null \
+                | grep -oE 'SystemServerTiming\([^)]*\): [A-Za-z_0-9]+' \
+                | sed 's/.*: //' | tail -6 | tr '\n' ' ' \
+                | sed 's/^/NEXUS_SS_STEP /' > /dev/kmsg
             # A watchdog warning names the one subsystem that blocks the
             # framework, and it is cheap to ask for by name. WAITED_HALF means
             # half of the (multiplied) timeout has already gone by, so this line
