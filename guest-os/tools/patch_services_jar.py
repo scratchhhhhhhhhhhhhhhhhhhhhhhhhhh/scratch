@@ -321,6 +321,64 @@ def _fix_dex_checksum(data):
     return bytes(updated)
 
 
+def validate_jar(jar_bytes, dexdump=None):
+    """Validate root DEX entries, integrity and the SystemServer class definition.
+
+    Structural checks are not a substitute for ART verification. If provided,
+    dexdump is also run on the primary DEX as an independent parser.
+    """
+    with zipfile.ZipFile(io.BytesIO(jar_bytes)) as jar:
+        entries = jar.infolist()
+        names = [entry.filename for entry in entries]
+        if len(names) != len(set(names)):
+            raise ValueError('services.jar has duplicate entries')
+        if 'classes.dex' not in names:
+            raise ValueError('services.jar is missing root classes.dex')
+        dex_entries = []
+        for entry in entries:
+            if not entry.filename.endswith('.dex'):
+                continue
+            if not re.fullmatch(r'classes(?:[2-9]|[1-9][0-9]+)?\.dex', entry.filename):
+                raise ValueError('unexpected or nested DEX entry: ' + entry.filename)
+            if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError('unsupported DEX compression: ' + entry.filename)
+            data = jar.read(entry)  # also verifies the ZIP CRC
+            if data[12:32] != hashlib.sha1(data[32:]).digest() or \
+                    data[8:12] != struct.pack('<I', zlib.adler32(data[12:])):
+                raise ValueError('DEX checksum mismatch: ' + entry.filename)
+            _, types, count, offset, _ = _load_dex(data, ())
+            definitions = []
+            for item in _class_defs(data, count, offset):
+                if item[0] >= len(types):
+                    raise ValueError('class definition index outside type table')
+                definitions.append(types[item[0]])
+            if entry.filename == 'classes.dex':
+                if b'Lcom/android/server/SystemServer;' not in definitions:
+                    raise ValueError('SystemServer is not defined in root classes.dex')
+                if dexdump:
+                    with tempfile.TemporaryDirectory(prefix='services-dexdump-') as directory:
+                        dex = Path(directory) / 'classes.dex'
+                        dex.write_bytes(data)
+                        result = subprocess.run([str(dexdump), str(dex)], capture_output=True,
+                                                text=True, timeout=300)
+                        if result.returncode or 'Lcom/android/server/SystemServer;' not in result.stdout:
+                            raise ValueError('dexdump did not confirm SystemServer: ' + result.stderr[-2000:])
+            # Uncompressed DEX must be aligned for Android's direct mmap.
+            if entry.compress_type == zipfile.ZIP_STORED:
+                offset = entry.header_offset
+                if jar_bytes[offset:offset + 4] != b'PK\x03\x04':
+                    raise ValueError('invalid ZIP local header')
+                name_len, extra_len = struct.unpack_from('<HH', jar_bytes, offset + 26)
+                if (offset + 30 + name_len + extra_len) % 4:
+                    raise ValueError('unaligned stored DEX: ' + entry.filename)
+            dex_entries.append(entry.filename)
+        numbers = sorted(1 if name == 'classes.dex' else int(name[7:-4]) for name in dex_entries)
+        if numbers != list(range(1, len(numbers) + 1)):
+            raise ValueError('services.jar has a multidex numbering gap')
+        return {'dex_entries': dex_entries, 'system_server': 'classes.dex',
+                'dexdump_verified': bool(dexdump)}
+
+
 def patch_jar(jar_bytes):
     with zipfile.ZipFile(io.BytesIO(jar_bytes)) as source:
         entries = source.infolist()
@@ -366,6 +424,13 @@ def patch_jar(jar_bytes):
             info.internal_attr = original.internal_attr
             info.external_attr = original.external_attr
             info.extra = original.extra
+            if re.fullmatch(r'classes(?:\d+)?\.dex', name) and info.compress_type == zipfile.ZIP_STORED:
+                # zipfile rewrites local headers; the original alignment is no
+                # longer guaranteed. Add a valid padding extra field.
+                base = out.tell() + 30 + len(name.encode('utf-8')) + len(info.extra)
+                padding = (-base) % 4
+                if padding:
+                    info.extra += struct.pack('<HH', 0xd935, padding) + bytes(padding)
             info.comment = original.comment
             dest.writestr(info, payloads[name])
     return out.getvalue(), patched
@@ -435,14 +500,22 @@ def install_on_image(image, scratch=None):
         _run_debugfs(image, f'rm {path}', True)
         _run_debugfs(image, f'write {payload} {path}', True)
         _run_debugfs(image, f'set_inode_field {path} mode 0100644', True)
+        _run_debugfs(image, f'set_inode_field {path} uid 0', True)
+        _run_debugfs(image, f'set_inode_field {path} gid 0', True)
         _run_debugfs(image, f'ea_set -f {label} {path} security.selinux', True)
         readback = scratch / 'services-readback.jar'
         _run_debugfs(image, f'dump {path} {readback}')
         if readback.read_bytes() != patched_bytes:
             raise ValueError('services.jar readback differs')
+        verified_label = scratch / 'services-readback.label'
+        _run_debugfs(image, f'ea_get -f {verified_label} {path} security.selinux')
+        if not verified_label.is_file() or verified_label.read_bytes() != label.read_bytes():
+            raise ValueError('services.jar SELinux label readback differs')
         info = _run_debugfs(image, 'stat ' + path)
         if not re.search(r'Mode:\s*0?644\b', info):
             raise ValueError('services.jar mode is not 0644')
+        if not re.search(r'User:\s*0\b', info) or not re.search(r'Group:\s*0\b', info):
+            raise ValueError('services.jar owner/group is not root:root')
         return {'target': path, 'patched': patched,
                 'original_sha256': hashlib.sha256(original_bytes).hexdigest(),
                 'patched_sha256': hashlib.sha256(patched_bytes).hexdigest(),

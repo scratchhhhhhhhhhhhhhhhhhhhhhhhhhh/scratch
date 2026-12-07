@@ -150,7 +150,11 @@ jobs:
           # those two land on the system image here. The guest's own navigator
           # (Back/Home/Recents) is the host player's buttons, so the on-screen
           # one is redundant and would be a black bar over the desktop.
-          python3 guest-os/tools/stage_zygote64.py --source candidate/system-branded.img \
+          # Hosted runners provide Android SDK build-tools; require an independent
+          # parser in addition to the in-process ZIP/DEX checks.
+          dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
+          test -x "$dexdump" || { echo "::error::Android dexdump unavailable"; exit 1; }
+          python3 guest-os/tools/stage_zygote64.py --dexdump "$dexdump" --source candidate/system-branded.img \
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \

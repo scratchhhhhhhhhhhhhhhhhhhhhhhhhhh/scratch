@@ -65,8 +65,14 @@ class StageTests(unittest.TestCase):
             (tree / 'system/etc/init/hw/init.zygote64_32.rc').write_bytes(DUAL)
             (tree / 'system/etc/init').mkdir(parents=True, exist_ok=True)
             (tree / 'system/framework').mkdir(parents=True, exist_ok=True)
+            (tree / 'system/build.prop').write_text('ro.test=true\n')
             (tree / 'system/framework/services.jar').write_bytes(
                 services_jar_fixture.build_services_jar())
+            oat = tree / 'system/framework/oat/x86_64'
+            oat.mkdir(parents=True)
+            for suffix in ('odex', 'vdex', 'art'):
+                (oat / ('services.' + suffix)).write_text('stale')
+            (oat / 'other.odex').write_text('keep')
             (tree / 'system/etc/init/vendor.waydroid.task@1.0-service.rc').write_bytes(
                 b'service task-hal-1-0 /vendor/bin/hw/vendor.waydroid.task@1.0-service\n'
                 b'    class hal\n    user system\n')
@@ -104,6 +110,12 @@ class StageTests(unittest.TestCase):
             self.assertEqual(result['services_jar']['target'],
                              '/system/framework/services.jar')
             self.assertEqual(len(result['services_jar']['patched']), 2)
+            self.assertEqual(len(result['services_jar']['removed_preopt']), 3)
+            self.assertEqual(result['services_jar']['validation']['system_server'], 'classes.dex')
+            self.assertIn('dalvik.vm.systemservercompilerfilter=verify', result['set_properties'])
+            stat = subprocess.run([debugfs, '-R', 'stat /system/framework/oat/x86_64/other.odex',
+                                   str(root / 'derived.img')], capture_output=True, text=True)
+            self.assertIn('Inode:', stat.stdout)
             dumped_services = root / 'services.jar'
             subprocess.run([debugfs, '-R', 'dump /system/framework/services.jar ' + str(dumped_services),
                             str(root / 'derived.img')], check=True, capture_output=True)
@@ -147,6 +159,7 @@ class StageTests(unittest.TestCase):
                 (tree / path).mkdir(parents=True)
             (tree / 'system/etc/init/hw/init.zygote64_32.rc').write_bytes(DUAL)
             (tree / 'system/framework').mkdir(parents=True, exist_ok=True)
+            (tree / 'system/build.prop').write_text('ro.test=true\n')
             (tree / 'system/framework/services.jar').write_bytes(
                 services_jar_fixture.build_services_jar())
             (tree / 'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
@@ -297,6 +310,6 @@ class PropertyWriteTests(unittest.TestCase):
         self.assertIn('set_properties', inspect.signature(m.stage).parameters)
         source = inspect.getsource(m.stage)
         self.assertIn("'set_properties': applied_properties", source)
-        self.assertIn('write_properties(output, set_properties)', source)
+        self.assertIn('write_properties(output, properties)', source)
         # The CLI exposes it repeatably, so each setting is one flag.
         self.assertIn("'--set-property'", inspect.getsource(m.main))

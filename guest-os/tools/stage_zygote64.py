@@ -189,7 +189,7 @@ def write_properties(image, settings):
     return applied
 
 
-def stage(source, output, manifest, source_hash, set_properties=None):
+def stage(source, output, manifest, source_hash, set_properties=None, dexdump=None):
     """Add the derived init.zygote64.rc to a copy of the system image.
 
     `set_properties` are `key=value` strings written into the image's own
@@ -364,9 +364,38 @@ def stage(source, output, manifest, source_hash, set_properties=None):
         # main thread. Patch them after the debloat so the manifest reports
         # one image that has been through every offline edit.
         services_patched = _services_patch.install_on_image(output, tmp)
-    applied_properties = []
-    if set_properties:
-        applied_properties = write_properties(output, set_properties)
+        jar_readback = tmp / 'services-readback.jar'
+        services_patched['validation'] = _services_patch.validate_jar(
+            jar_readback.read_bytes(), dexdump=dexdump)
+        zipinfo = shutil.which('zipinfo')
+        if zipinfo:
+            listing = subprocess.run([zipinfo, '-l', str(jar_readback)],
+                                     capture_output=True, text=True, timeout=300)
+            if listing.returncode:
+                raise ValueError('zipinfo cannot read services.jar: ' + listing.stderr)
+            services_patched['zipinfo_listing'] = listing.stdout
+        # Check both common mount layouts. Never silently delete directories.
+        removed_oat = []
+        for directory in ('/system/framework/oat/x86_64', '/framework/oat/x86_64'):
+            for suffix in ('odex', 'vdex', 'art'):
+                path = f'{directory}/services.{suffix}'
+                existing = kind(path)
+                if existing == 'absent':
+                    continue
+                if existing not in ('regular', 'symlink'):
+                    raise ValueError('unexpected services preopt type: ' + path)
+                run('rm ' + path, True)
+                if kind(path) != 'absent':
+                    raise ValueError('services preopt removal failed: ' + path)
+                removed_oat.append(path)
+        services_patched['removed_preopt'] = removed_oat
+    properties = list(set_properties or [])
+    for setting in properties:
+        if setting.startswith('dalvik.vm.systemservercompilerfilter=') and setting != 'dalvik.vm.systemservercompilerfilter=verify':
+            raise ValueError('systemserver compiler filter must be verify')
+    if 'dalvik.vm.systemservercompilerfilter=verify' not in properties:
+        properties.append('dalvik.vm.systemservercompilerfilter=verify')
+    applied_properties = write_properties(output, properties)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
               'set_properties': applied_properties, 'services_jar': services_patched,
               'removed_feature_xmls': removed_features, 'removed_apps': removed_apps,
@@ -388,10 +417,11 @@ def main():
         parser.add_argument('--' + flag, required=True)
     parser.add_argument('--set-property', action='append', default=[], metavar='KEY=VALUE',
                         help='write KEY=VALUE into the image property file (repeatable)')
+    parser.add_argument('--dexdump', help='independent Android dexdump executable')
     args = parser.parse_args()
     try:
         result = stage(args.source, args.output, args.manifest, args.source_sha256,
-                       args.set_property)
+                       args.set_property, args.dexdump)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

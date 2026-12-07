@@ -99,6 +99,30 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(source.read('classes.dex'), unrelated)
             self.assertIn('classes2.dex', source.namelist())
 
+    def test_validate_detects_missing_systemserver_and_bad_checksum(self):
+        dex = services_jar_fixture.build_dex()
+        patch.validate_jar(services_jar_fixture.build_services_jar())
+        def jar_for(name, content, compression=zipfile.ZIP_DEFLATED):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w', compression=compression) as jar:
+                jar.writestr(name, content)
+            return out.getvalue()
+        with self.assertRaisesRegex(ValueError, 'missing root'):
+            patch.validate_jar(jar_for('nested/classes.dex', dex))
+        bad = dex.replace(b'Lcom/android/server/SystemServer;', b'Xcom/android/server/SystemServer;')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            patch.validate_jar(jar_for('classes.dex', bad))
+        with self.assertRaisesRegex(ValueError, 'not defined'):
+            patch.validate_jar(jar_for('classes.dex', patch._fix_dex_checksum(bad)))
+
+    def test_stored_dex_is_aligned_after_repack(self):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as jar:
+            jar.writestr('x', b'odd')
+            jar.writestr('classes.dex', services_jar_fixture.build_dex())
+        patched, _ = patch.patch_jar(out.getvalue())
+        self.assertEqual(patch.validate_jar(patched)['system_server'], 'classes.dex')
+
     def test_a_jar_without_the_target_methods_is_refused(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as jar:

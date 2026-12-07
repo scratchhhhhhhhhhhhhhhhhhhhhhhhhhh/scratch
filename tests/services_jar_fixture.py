@@ -52,6 +52,7 @@ def build_dex():
         'Lcom/android/server/rollback/RollbackManagerServiceImpl;',
         'snapshotAndMonitorLegacyStorageAppOp',
         'registerUserCallbacks',
+        'Lcom/android/server/SystemServer;',
     ]
     string_index = {s: i for i, s in enumerate(strings)}
     types = [
@@ -59,12 +60,14 @@ def build_dex():
         string_index['Landroid/os/UserHandle;'],
         string_index['V'],
         string_index['Lcom/android/server/rollback/RollbackManagerServiceImpl;'],
+        string_index['Lcom/android/server/SystemServer;'],
     ]
     type_index = {descriptor: i for i, descriptor in enumerate((
         'Lcom/android/server/StorageManagerService;',
         'Landroid/os/UserHandle;',
         'V',
         'Lcom/android/server/rollback/RollbackManagerServiceImpl;',
+        'Lcom/android/server/SystemServer;',
     ))}
     header_size = 112
     string_ids_off = header_size
@@ -76,7 +79,7 @@ def build_dex():
     method_ids_off = proto_ids_off + proto_ids_size * 12
     method_ids_size = 2
     class_defs_off = method_ids_off + method_ids_size * 8
-    class_defs_size = 2
+    class_defs_size = 3
     data_off = class_defs_off + class_defs_size * 32
     data_off = _align4(data_off)
 
@@ -179,6 +182,9 @@ def build_dex():
         put(class_data_off, payload)
         put(code_offsets[i], _encode_code())
 
+    put(class_defs_off + 2 * 32,
+        struct.pack('<IIIIIIII', type_index['Lcom/android/server/SystemServer;'],
+                    1, type_index['V'], 0, 0, 0, 0, 0))
     raw = bytes(data)
     raw = bytearray(raw)
     raw[12:32] = hashlib.sha1(raw[32:]).digest()
