@@ -158,7 +158,12 @@ jobs:
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
-            --set-property qemu.hw.mainkeys=1
+            --set-property qemu.hw.mainkeys=1 \
+            --set-property pm.dexopt.boot=verify \
+            --set-property pm.dexopt.first-boot=verify \
+            --set-property pm.dexopt.install=verify \
+            --set-property dalvik.vm.dex2oat-cpu-set=0,1,2,3 \
+            --set-property dalvik.vm.boot-dex2oat-cpu-set=0,1,2,3
           e2fsck -fn candidate/system-runtime.img
           # Layers 2 and 3 of the debloat run on the system image too, so the
           # removals it made are published separately from the long manifest.
@@ -273,6 +278,14 @@ jobs:
           except Exception as error:
               print('::notice::DISK_SERVICES_JAR=unavailable: ' +
                     escape(f'{type(error).__name__}: {error}'), flush=True)
+          for name, path in (('SYSTEM_APP_AUDIT', 'evidence/zygote64.json'),
+                             ('VENDOR_APP_AUDIT', 'evidence/derived-vendor.json')):
+              try:
+                  audit = json.loads(pathlib.Path(path).read_text()).get('app_inventory_after_debloat', {})
+                  for directory, entries in audit.items():
+                      print('::notice::' + name + '=' + escape(json.dumps({'directory': directory, 'entries': entries})), flush=True)
+              except Exception as error:
+                  print('::notice::' + name + '=unavailable: ' + escape(str(error)), flush=True)
           show('DISK_WARM_DATA', 'evidence/warm-data.json', 900)
           show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
           zlag = pathlib.Path('evidence/zlag-sha256.txt')

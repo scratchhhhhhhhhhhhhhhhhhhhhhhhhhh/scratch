@@ -363,6 +363,7 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
         # The two in-process binder calls above block SystemServer on the
         # main thread. Patch them after the debloat so the manifest reports
         # one image that has been through every offline edit.
+        app_inventory = _debloat.inventory_apps(output, probe)
         services_patched = _services_patch.install_on_image(output, tmp)
         jar_readback = tmp / 'services-readback.jar'
         services_patched['validation'] = _services_patch.validate_jar(
@@ -399,6 +400,7 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
               'set_properties': applied_properties, 'services_jar': services_patched,
               'removed_feature_xmls': removed_features, 'removed_apps': removed_apps,
+              'app_inventory_after_debloat': app_inventory,
               'source_rc': source_rc, 'created': target,
               'created_sha256': hashlib.sha256(payload).hexdigest(),
               'mode': '0o644', 'disabled_services': disabled,

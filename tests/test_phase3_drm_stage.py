@@ -545,13 +545,14 @@ class StageTests(unittest.TestCase):
         if not debugfs or not mkfs: self.skipTest('ext4 tooling unavailable')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);tree=root/'tree'
-            for path in ('etc/permissions','app','priv-app','system/priv-app'): (tree/path).mkdir(parents=True)
+            for path in ('etc/permissions','app','priv-app','system/priv-app','vendor/app'): (tree/path).mkdir(parents=True)
             # Advertised-and-unservable, and advertised-and-served.
             (tree/'etc/permissions/android.hardware.camera.xml').write_text('<permissions/>')
             (tree/'etc/permissions/android.hardware.sensor.xml').write_text('<permissions/>')
             (tree/'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
             # An APK that goes and two that stay.
             (tree/'app/Camera2').mkdir();(tree/'app/Camera2/Camera2.apk').write_text('x')
+            (tree/'vendor/app/Camera2').mkdir();(tree/'vendor/app/Camera2/Camera2.apk').write_text('x')
             (tree/'app/WebView').mkdir();(tree/'app/WebView/WebView.apk').write_text('x')
             (tree/'system/priv-app/ContactsProvider').mkdir()
             (tree/'system/priv-app/ContactsProvider/ContactsProvider.apk').write_text('x')
@@ -567,7 +568,10 @@ class StageTests(unittest.TestCase):
                 features,apps=m.find_removals(image,debug)
                 self.assertEqual(sorted(features),['/etc/permissions/android.hardware.camera.xml',
                                                    '/etc/permissions/android.hardware.sensor.xml'])
-                self.assertEqual(apps,['/app/Camera2'])
+                self.assertEqual(apps,['/app/Camera2', '/vendor/app/Camera2'])
+                inventory = m._debloat.inventory_apps(image, debug)
+                self.assertIn('Camera2', inventory['/vendor/app'])
+                self.assertIn('WebView', inventory['/app'])
                 # The wifi file and the two kept APKs are still there.
                 self.assertEqual(m.kind(image,'/etc/permissions/android.hardware.wifi.xml'),'regular')
                 self.assertEqual(m.kind(image,'/app/WebView'),'directory')

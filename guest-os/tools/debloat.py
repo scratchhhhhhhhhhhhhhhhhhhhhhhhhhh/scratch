@@ -66,6 +66,8 @@ APP_DIRS = (
     '/priv-app',
     '/system/app',
     '/system/priv-app',
+    '/vendor/app',
+    '/vendor/priv-app',
     '/system_ext/app',
     '/system_ext/priv-app',
     '/product/app',
@@ -227,6 +229,12 @@ def unwanted_app_dir(name):
     if stem in KEPT_APPS:
         return False
     return stem in UNWANTED_APPS
+
+
+def inventory_apps(image, debug, app_dirs=APP_DIRS):
+    """Report directory entries, not package identities or dependency safety."""
+    return {directory: sorted(list_dir(image, directory, debug))
+            for directory in app_dirs if kind(debug, directory) == 'directory'}
 
 
 def find_removals(image, debug, feature_dirs=PERMISSION_DIRS, app_dirs=APP_DIRS):

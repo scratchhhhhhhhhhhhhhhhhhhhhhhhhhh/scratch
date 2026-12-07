@@ -375,3 +375,32 @@ This is an offline filesystem/DEX result, not boot evidence. It does not show a
 Home screen, `sys.boot_completed=1`, Launcher3, or Phase 3 certification; the
 900 s diagnostic `47788081228` on the previously-authorized warm image still
 did not validate the new deterministic disk.
+
+## 47822863331: available progression and fast-boot experiment
+
+Run 47822863331 used disk 47821952551, 2 vCPUs and a 600 s budget. Its
+serial annotations report a system_server PID first observed at guest uptime
+468.73 s and still observed at 477.61 s. These are process observations, **not**
+evidence that SystemServer.main entered, that PackageManager scanned packages,
+or that RollbackManagerService completed. The workflow milestone parser reports
+`system_server_enter=false`, `launcher3_start=false` and `home_ready=false`.
+The available serialized handoff excerpt has no SystemServerTiming/phase log
+and no package-scan timings; it does not establish where the remaining time was
+spent or that a prior deadlock was bypassed. The engine reported an LAPIC CPU0
+run deadline, `gralloc_ready=false`, a black framebuffer and
+`guest_input_verified=false`. Log/artifact downloads were inaccessible from
+this sandbox, so absence in the excerpt is not proof of absence in all logs.
+
+LineageOS 18.1's `PackageManagerServiceCompilerMapping` checks these
+`pm.dexopt.*` values through `DexFile.isValidCompilerFilter`; its ART
+`CompilerFilter::ParseCompilerFilter` does not accept `skip`. Consequently
+this experiment retains `verify`, not `skip`, for boot, first-boot, and install,
+and explicitly writes those values to system as well as vendor. Four-CPU ART
+affinity is an experiment, not a demonstrated speedup. Its boot must use at
+least four vCPUs. The inventory records app directory names after the existing
+conservative removals on both system and vendor images; directory names are not
+package identity, dependency, Google Login, WebView, or boot-function proof.
+No additional unclassified components were removed on the basis of names alone.
+References (source-family references, not a byte-for-byte proof of image code):
+https://github.com/LineageOS/android_frameworks_base/blob/lineage-18.1/services/core/java/com/android/server/pm/PackageManagerServiceCompilerMapping.java
+https://github.com/LineageOS/android_art/blob/lineage-18.1/runtime/compiler_filter.cc

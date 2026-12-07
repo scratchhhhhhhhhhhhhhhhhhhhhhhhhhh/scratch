@@ -90,10 +90,10 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'dalvik.vm.boot-dex2oat-threads': '1',
               'dalvik.vm.image-dex2oat-threads': '1',
               # installd maps these to --cpu-set (comma-separated cpu ids).
-              # Pinning every compiler to cpu 1 leaves cpu 0 entirely to the
-              # framework, which is what the hardcoded 60 s watchdog needs.
-              'dalvik.vm.dex2oat-cpu-set': '0',
-              'dalvik.vm.boot-dex2oat-cpu-set': '0',
+              # Four-vCPU diagnostic: allow ART processes to run on any guest
+              # core. Keep one thread per process; runtime performance is unproven.
+              'dalvik.vm.dex2oat-cpu-set': '0,1,2,3',
+              'dalvik.vm.boot-dex2oat-cpu-set': '0,1,2,3',
               'dalvik.vm.image-dex2oat-cpu-set': '0',
               # Heap sizes are per-process limits in the guest's own RAM, which
               # has well over a gigabyte free; the ART defaults are tuned for
@@ -1398,6 +1398,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         for path in removed_features + removed_apps:
             if kind(output, path) != 'absent':
                 raise ValueError('removal did not take effect: ' + path)
+        app_inventory = _debloat.inventory_apps(output, debug)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
@@ -1406,6 +1407,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
             'removed_feature_xmls':removed_features,'removed_apps':removed_apps,
+            'app_inventory_after_debloat':app_inventory,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
