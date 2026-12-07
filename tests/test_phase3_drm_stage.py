@@ -452,6 +452,7 @@ class StageTests(unittest.TestCase):
         self.assertIn('activity users', capture)
         self.assertIn('activity activities', capture)
         self.assertIn('window windows', capture)
+        self.assertIn('ls -lZ /dev/dri /dev/graphics', capture)
         self.assertIn('resolve-activity --brief --user 0', capture)
         self.assertIn(') &', capture)
         self.assertNotIn('am unlock-user', capture)
@@ -649,7 +650,13 @@ class StageTests(unittest.TestCase):
             finally: os.environ['PATH']=old_path
 
     def test_requested_device_rules(self):
+        self.assertIn(b'/dev/graphics/* 0660 system graphics',m.UEVENTD)
+        self.assertIn(b'/dev/dri/* 0660 system graphics',m.UEVENTD)
         self.assertIn(b'/dev/dri/card0 0666 system graphics',m.UEVENTD)
+        self.assertIn(b'/dev/dri/renderD128 0666 system graphics',m.UEVENTD)
+        # Android 11 searches device permission rules in reverse order.
+        self.assertLess(m.UEVENTD.index(b'/dev/dri/*'), m.UEVENTD.index(b'/dev/dri/card0'))
+        self.assertLess(m.UEVENTD.index(b'/dev/dri/*'), m.UEVENTD.index(b'/dev/dri/renderD128'))
         self.assertIn(b'/dev/binder 0666 root root',m.UEVENTD)
         self.assertIn(b'/dev/input/event* 0660 system input',m.UEVENTD)
 

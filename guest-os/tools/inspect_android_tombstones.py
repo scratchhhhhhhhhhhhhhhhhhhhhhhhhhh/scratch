@@ -146,7 +146,7 @@ def inspect(source, output, allow_journal_replay=False):
         pattern = re.compile(r'(?i)NEXUS_|user.*(?:state|unlock|running|started)|'
                              r'keyguard|mCurrentFocus|mFocusedApp|mResumedActivity|'
                              r'FallbackHome|com\.android\.launcher3|mCurrentUser|'
-                             r'crypto|screen_state|mPowerState')
+                             r'crypto|screen_state|mPowerState|card[0-9]+|renderD[0-9]+|graphics')
         evidence = '\n'.join(line for line in lines if pattern.search(line))[:14000]
         for index in range(0, len(evidence), 3500):
             emit_notice('USER_HOME_RUNTIME_' + name.replace('.', '_') + '_' + str(index // 3500),
