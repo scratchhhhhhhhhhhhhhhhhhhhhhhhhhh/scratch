@@ -67,6 +67,23 @@ def _uleb128(data, offset):
             raise ValueError('uleb128 exceeds five bytes in DEX')
 
 
+def _sleb128(data, offset):
+    result = 0
+    shift = 0
+    for _ in range(5):
+        if offset >= len(data):
+            raise ValueError('unterminated sleb128 in DEX')
+        byte = data[offset]
+        offset += 1
+        result |= (byte & 0x7f) << shift
+        shift += 7
+        if not byte & 0x80:
+            if byte & 0x40:
+                result -= 1 << shift
+            return result, offset
+    raise ValueError('sleb128 exceeds five bytes in DEX')
+
+
 def _load_dex(data, targets=TARGETS):
     targets = _target_keys(targets)
     if len(data) < DEX_HEADER_SIZE:
@@ -233,12 +250,32 @@ def _patch_code(data, code_off):
     if end > len(data):
         raise ValueError('insns are outside the DEX')
     updated = bytearray(data)
-    # The try table is not executed; leaving it would describe ranges over
-    # zeroed instructions, and the verifier rejects that. Debug info is ignored
-    # once the code is a single return.
-    struct.pack_into('<HHHH', updated, code_off, registers_size, ins_size, outs_size, 0)
-    struct.pack_into('<II', updated, code_off + 8, 0, insns_size)
+    # Preserve the complete code_item footprint, including try/catch data and
+    # debug metadata: the DEX map describes a packed sequence of code items.
+    # Clearing tries_size would make ART misparse the next item's header.
+    # Keep move-exception opcodes at handler entries so the verifier still sees
+    # valid handlers even though execution returns before entering the try block.
+    handlers = []
+    if tries_size:
+        table = end + (2 if insns_size & 1 else 0)
+        cursor = table + tries_size * 8
+        count, cursor = _uleb128(data, cursor)
+        for _ in range(count):
+            size, cursor = _sleb128(data, cursor)
+            for _ in range(abs(size)):
+                _, cursor = _uleb128(data, cursor)
+                addr, cursor = _uleb128(data, cursor)
+                handlers.append(addr)
+            if size <= 0:
+                addr, cursor = _uleb128(data, cursor)
+                handlers.append(addr)
     updated[start:end] = b'\x00' * (end - start)
+    for addr in handlers:
+        if addr >= insns_size:
+            raise ValueError('catch handler is outside the instruction stream')
+        pos = start + addr * 2
+        if data[pos] == 0x0d:  # move-exception, including its destination register
+            updated[pos:pos + 2] = data[pos:pos + 2]
     updated[start:start + 2] = RET_VOID
     return bytes(updated), {'code_off': code_off, 'insns_size': insns_size,
                             'tries_size': tries_size, 'debug_info_off': debug_info_off}

@@ -37,7 +37,7 @@ def _string_data(text):
     return _uleb128(utf16_length) + raw + b'\x00'
 
 
-def _encode_code(registers_size=1, ins_size=1, outs_size=0, tries_size=1,
+def _encode_code(registers_size=1, ins_size=1, outs_size=0, tries_size=0,
                  debug_info_off=0, insns=b'\x1f\x00\x0e\x00'):
     header = struct.pack('<HHHHII', registers_size, ins_size, outs_size,
                          tries_size, debug_info_off, len(insns) // 2)

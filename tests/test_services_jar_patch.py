@@ -66,6 +66,18 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(patched[insns_off:insns_off + 2], b'\x0e\x00')
             self.assertTrue(all(byte == 0 for byte in patched[insns_off + 2:insns_off + 4]))
 
+    def test_patch_preserves_code_item_try_layout_and_handler(self):
+        # Two instructions and one try with one typed handler at address 1.
+        code = (struct.pack('<HHHHII', 2, 1, 0, 1, 0, 2)
+                + b'\x12\x00\x0d\x01' + struct.pack('<IHH', 0, 2, 1)
+                + b'\x01\x01\x00\x01')
+        data = b'\x00' * 4 + code + b'next-code-item'
+        result, report = patch._patch_code(data, 4)
+        self.assertEqual(result[4:20], data[4:20])
+        self.assertEqual(result[20:24], b'\x0e\x00\x0d\x01')
+        self.assertEqual(result[24:], data[24:])
+        self.assertEqual(report['tries_size'], 1)
+
     def test_patch_jar_replaces_only_dex_and_keeps_other_entries(self):
         jar = services_jar_fixture.build_services_jar()
         patched, report = patch.patch_jar(jar)
