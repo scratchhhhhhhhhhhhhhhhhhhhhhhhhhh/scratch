@@ -282,6 +282,9 @@ jobs:
             except ValueError:
               print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
+          show('HOME_INTENT_AUDIT', 'evidence/home-intents.json', 2000)
+          zlag = pathlib.Path('evidence/zlag-sha256.txt')
+          if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
           show('DISK_BRANDING_SOURCE', 'evidence/branding-source.json', 2000)
           show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
           show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
@@ -301,11 +304,8 @@ jobs:
                       print('::notice::' + name + '=' + escape(json.dumps({'directory': directory, 'entries': entries})), flush=True)
               except Exception as error:
                   print('::notice::' + name + '=unavailable: ' + escape(str(error)), flush=True)
-          show('HOME_INTENT_AUDIT', 'evidence/home-intents.json', 2000)
           show('DISK_WARM_DATA', 'evidence/warm-data.json', 900)
           show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
-          zlag = pathlib.Path('evidence/zlag-sha256.txt')
-          if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
       - uses: actions/upload-artifact@v4
         if: success()
         with:
