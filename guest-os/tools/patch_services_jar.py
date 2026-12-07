@@ -397,7 +397,7 @@ def validate_jar(jar_bytes, dexdump=None):
                         dex = Path(directory) / 'classes.dex'
                         dex.write_bytes(data)
                         result = subprocess.run([str(dexdump), str(dex)], capture_output=True,
-                                                text=True, timeout=300)
+                                                text=True, errors='replace', timeout=300)
                         if result.returncode or 'Lcom/android/server/SystemServer;' not in result.stdout:
                             raise ValueError('dexdump did not confirm SystemServer: ' + result.stderr[-2000:])
             # Uncompressed DEX must be aligned for Android's direct mmap.
