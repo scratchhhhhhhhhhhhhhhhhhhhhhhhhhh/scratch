@@ -91,6 +91,16 @@ def extract_crash_blocks(text):
     return '\n---\n'.join(blocks)[:2800]
 
 
+def extract_user_home_evidence(text):
+    """Select explicit user-unlock and launcher lifecycle observations only."""
+    pattern = re.compile(
+        r'(?i)USER_UNLOCKED|user[_ ]?(?:0|0? unlocked)|unlock(?:ing|ed)? user|'
+        r'usercontroller|finishUserUnlock|isUserUnlocked|unlockUserKey|'
+        r'FallbackHome|com\.android\.launcher3|am_focused|am_resume_activity|'
+        r'am_finish_activity|am_activity_launch_time|mCurrentFocus|mResumedActivity')
+    return '\n'.join(line for line in text.splitlines() if pattern.search(line))[:7000]
+
+
 def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
@@ -105,6 +115,20 @@ def inspect(source, output, allow_journal_replay=False):
         f.seek(1080)
         if f.read(2) != b'\x53\xef':
             raise ValueError('snapshot is not ext filesystem')
+    replayed_note = 'no journal replay'
+    if allow_journal_replay:
+        info = replay_journal(image)
+        replayed_note = f'userspace journal_only replay ({info[:240]})'
+    for name in ('nexus-events.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+                 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('user-home-' + name)
+        command(image, f'dump /{name} {dest}')
+        if dest.is_file() and dest.stat().st_size <= MAX_FILE:
+            evidence = extract_user_home_evidence(dest.read_text(encoding='utf-8', errors='replace'))
+            if evidence:
+                for index in range(0, len(evidence), 3500):
+                    emit_notice('USER_HOME_' + name.replace('.', '_') + '_' + str(index // 3500),
+                                evidence[index:index + 3500])
     # Focused lines name the process/component and any ActivityManager exit or
     # low-memory event; a disconnect by itself does not establish its cause.
     for name in ('nexus-events.buf', 'nexus-events.kills', 'nexus-sysserver.log',
@@ -128,10 +152,6 @@ def inspect(source, output, allow_journal_replay=False):
             evidence = extract_crash_blocks(dest.read_text(encoding='utf-8', errors='replace'))
             if evidence:
                 emit_notice('CRASH_CONTEXT_' + name.replace('.', '_'), evidence)
-    replayed_note = 'no journal replay'
-    if allow_journal_replay:
-        info = replay_journal(image)
-        replayed_note = f'userspace journal_only replay ({info[:240]})'
     # Inspect the process-specific ANR trace, not just the event naming a service.
     anr_listing = command(image, 'ls -p /anr').stdout
     emit_notice('ANR_LISTING', anr_listing[-2500:])

@@ -37,6 +37,17 @@ class ListingTests(unittest.TestCase):
         self.assertNotIn('Displayed com.android.launcher3', out)
         self.assertIn('com.android.networkstack.process', mod.extract_crash_blocks(text))
 
+    def test_user_home_evidence_is_observation_not_inference(self):
+        lines = ('unrelated line\nI UserController: unlock user 0\n'
+                 'I WindowManager: FallbackHome\nI ActivityTaskManager: '
+                 'Displayed com.android.launcher3/.uioverrides.QuickstepLauncher\n')
+        selected = mod.extract_user_home_evidence(lines)
+        self.assertNotIn('unrelated', selected)
+        self.assertIn('unlock user 0', selected)
+        self.assertIn('FallbackHome', selected)
+        self.assertIn('QuickstepLauncher', selected)
+        self.assertNotIn('USER_UNLOCKED', selected)
+
     def test_inspects_synthetic_gzipped_ext4_with_and_without_journal_replay(self):
         mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
         if not mkfs:
