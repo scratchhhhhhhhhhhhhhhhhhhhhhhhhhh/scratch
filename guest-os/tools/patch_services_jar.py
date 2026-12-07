@@ -197,6 +197,41 @@ def _diagnostic_candidates(data, targets):
     return details[:24]
 
 
+def _display_bytes(value):
+    return value.decode('ascii', 'replace') if isinstance(value, bytes) else str(value)
+
+
+def _diagnose_targets(data, targets):
+    """Return compact structural facts about target methods in one DEX."""
+    wanted_targets = _target_keys(targets)
+    out = []
+    try:
+        _, type_descriptors, class_defs_size, class_defs_off, target_methods = \
+            _load_dex(data, wanted_targets)
+    except Exception as error:
+        return [f'parse:{type(error).__name__}:{error}']
+    for key, indexes in sorted(target_methods.items(), key=lambda item: _display_target(item[0])):
+        class_name, method_name, proto_name = _display_target(key)
+        out.append(f'target ids={indexes} {class_name}.{method_name}{proto_name}')
+    target_classes = {key[0] for key in wanted_targets}
+    for class_def in _class_defs(data, class_defs_size, class_defs_off):
+        class_idx = class_def[0]
+        if class_idx >= len(type_descriptors):
+            out.append(f'bad-class-idx={class_idx}')
+            continue
+        descriptor = type_descriptors[class_idx]
+        if descriptor not in target_classes:
+            continue
+        try:
+            methods = list(_class_methods(data, class_def, class_defs_size, class_defs_off))
+        except Exception as error:
+            out.append(f'class={_display_bytes(descriptor)} error={type(error).__name__}:{error}')
+            continue
+        compact = ','.join(f'{method}:{code_off}' for method, code_off in methods)
+        out.append(f'class={_display_bytes(descriptor)} data={class_def[6]} methods={compact or "none"}')
+    return out[:24]
+
+
 def _class_defs(data, class_defs_size, class_defs_off):
     for i in range(class_defs_size):
         base = class_defs_off + i * 32
@@ -356,17 +391,16 @@ def patch_jar(jar_bytes):
     found = {(p['class'], p['method'], p['proto']) for p in patched}
     missing = wanted - found
     if missing:
-        candidates = []
+        diagnostics = []
         for name in dex_names:
             try:
-                candidates.extend(_diagnostic_candidates(original_dexs[name], TARGETS))
-            except Exception:
-                # A malformed unrelated DEX has already been tolerated by the
-                # file-level parse; diagnostics must not mask the real miss.
-                continue
+                details = _diagnose_targets(original_dexs[name], TARGETS)
+            except Exception as error:
+                details = [f'diagnostic:{type(error).__name__}:{error}']
+            if details:
+                diagnostics.append(f'{name}[' + '; '.join(details) + ']')
         raise ValueError('patch did not find: ' + ', '.join('.'.join(item) for item in sorted(missing))
-                         + '; candidates with those method names: '
-                         + (', '.join(candidates[:24]) or 'none'))
+                         + '; ' + (' | '.join(diagnostics) or 'no diagnostics'))
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment
