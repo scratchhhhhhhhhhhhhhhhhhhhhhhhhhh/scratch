@@ -25,6 +25,17 @@ class ListingTests(unittest.TestCase):
 '''
         self.assertEqual(mod.parse_listing(listing), ['tombstone_00', 'tombstone_03.txt'])
 
+    def test_crash_context_identifies_process_and_home_without_claiming_launch(self):
+        text = ('I/ActivityManager: other\nE/AndroidRuntime: FATAL EXCEPTION: main\n'
+                'E/AndroidRuntime: Process: com.android.networkstack.process, PID: 1030\n'
+                'E/AndroidRuntime: java.lang.IllegalStateException: example\n'
+                'I/WindowManager: com.android.settings.FallbackHome\n')
+        out = mod.extract_log_evidence(text)
+        self.assertIn('com.android.networkstack.process', out)
+        self.assertIn('IllegalStateException', out)
+        self.assertIn('FallbackHome', out)
+        self.assertNotIn('Displayed com.android.launcher3', out)
+
     def test_inspects_synthetic_gzipped_ext4_with_and_without_journal_replay(self):
         mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
         if not mkfs:

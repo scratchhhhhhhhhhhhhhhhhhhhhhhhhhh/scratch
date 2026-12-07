@@ -64,6 +64,20 @@ def emit_notice(label, text):
     print(f'::notice::{label}={escaped}', flush=True)
 
 
+def extract_log_evidence(text):
+    """Keep bounded crash contexts and Home/network events without inferring cause."""
+    lines = text.splitlines()
+    selected = set()
+    for i, line in enumerate(lines):
+        if re.search(r'FATAL EXCEPTION|Fatal signal|Lost network stack', line, re.I):
+            selected.update(range(max(0, i - 3), min(len(lines), i + 24)))
+        elif re.search(r'com\.android\.networkstack|NetworkStack|'
+                       r'Displayed com\.android\.launcher3|FallbackHome|'
+                       r'com\.android\.launcher3.*(died|Process|START)', line, re.I):
+            selected.add(i)
+    return '\n'.join(lines[i] for i in sorted(selected))[:30000]
+
+
 def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
@@ -128,6 +142,22 @@ def inspect(source, output, allow_journal_replay=False):
         if diag.exists():
             diag.unlink()
         emit_notice('GUEST_DIAG_UNAVAILABLE', f'missing or empty ({replayed_note})')
+    # Earlier snapshots can contain additional unfiltered buffers beyond the
+    # selective serial and graphics annotations. Keep each bounded independently.
+    for name in ('nexus-graphics-diag.log', 'nexus-sysserver.log',
+                 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-crash.buf'):
+        dest = output / name
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file():
+            continue
+        if dest.stat().st_size > MAX_FILE:
+            raise ValueError('oversized guest log: ' + name)
+        evidence = extract_log_evidence(dest.read_text(encoding='utf-8', errors='replace'))
+        if evidence:
+            # Print chunks below GitHub's per-annotation cap.
+            for index in range(0, min(len(evidence), 24000), 3000):
+                emit_notice('NETWORK_HOME_' + name.replace('.', '_') + '_' + str(index // 3000),
+                            evidence[index:index + 3000])
     image.unlink()
     return names
 
