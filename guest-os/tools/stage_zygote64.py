@@ -450,7 +450,10 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
         if setting.startswith('dalvik.vm.systemservercompilerfilter=') and setting != 'dalvik.vm.systemservercompilerfilter=verify':
             raise ValueError('systemserver compiler filter must be verify')
     for key, value in (('ro.crypto.state', 'unencrypted'), ('ro.crypto.type', 'none'),
-                       ('vold.has_adoptable', '0')):
+                       ('vold.has_adoptable', '0'),
+                       ('net.tethering.noprovider', 'true'),
+                       ('config.disable_tethering', 'true'),
+                       ('tether_dun_required', '0')):
         if any(item.startswith(key + '=') and item != key + '=' + value for item in properties):
             raise ValueError('diagnostic image requires ' + key + '=' + value)
         if key + '=' + value not in properties:

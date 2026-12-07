@@ -132,6 +132,26 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    # Inspect the process-specific ANR trace, not just the event naming a service.
+    anr_listing = command(image, 'ls -p /anr').stdout
+    emit_notice('ANR_LISTING', anr_listing[-2500:])
+    for line in anr_listing.splitlines():
+        parts = line.split('/')
+        if len(parts) < 7 or not re.fullmatch(r'100[0-7]{3}', parts[2]):
+            continue
+        name, size = parts[5], parts[6]
+        if not re.fullmatch(r'(?:anr_[A-Za-z0-9_.-]+|traces\.txt)', name) or not size.isdigit() or int(size) > MAX_FILE:
+            continue
+        dest = output / ('captured-' + name)
+        command(image, f'dump /anr/{name} {dest}')
+        if not dest.is_file():
+            continue
+        text = dest.read_text(encoding='utf-8', errors='replace')
+        for block in re.split(r'(?=----- pid \d+ at )', text):
+            if re.search(r'Cmd line: com\.android\.networkstack\.process', block):
+                main = re.search(r'(?ms)^"main".*?(?=^"[^"\n]+"|^----- end|\Z)', block)
+                emit_notice('NETWORKSTACK_ANR_' + name.replace('.', '_'),
+                            (block[:800] + '\n' + (main.group(0) if main else 'main thread absent'))[:7000])
     root_listing = command(image, 'ls -p /')
     listing = command(image, 'ls -p /tombstones')
     names = parse_listing(listing.stdout)

@@ -128,6 +128,9 @@ class StageTests(unittest.TestCase):
             self.assertEqual(len(result['services_jar']['removed_preopt']), 3)
             self.assertEqual(result['services_jar']['validation']['system_server'], 'classes.dex')
             self.assertIn('dalvik.vm.systemservercompilerfilter=verify', result['set_properties'])
+            for prop in ('net.tethering.noprovider=true', 'config.disable_tethering=true',
+                         'tether_dun_required=0'):
+                self.assertIn(prop, result['set_properties'])
             stat = subprocess.run([debugfs, '-R', 'stat /system/framework/oat/x86_64/other.odex',
                                    str(root / 'derived.img')], capture_output=True, text=True)
             self.assertIn('Inode:', stat.stdout)

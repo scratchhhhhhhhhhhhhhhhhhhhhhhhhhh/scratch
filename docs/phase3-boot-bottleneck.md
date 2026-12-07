@@ -426,3 +426,22 @@ specify `ro.crypto.state=unencrypted`, `ro.crypto.type=none`, and
 its absence is reported rather than inventing a file or asserting init reads it.
 The runtime crypto properties, bypass effectiveness, Home, input, and display
 remain unverified until measured on the patched image.
+
+### NetworkStack background ANR follow-up
+
+The retained event buffer from boot 47839524886 records an ANR executing
+`com.android.networkstack.tethering/.TetheringService` in PID 1260, followed by
+`am_kill ... bg anr`, restart, and the SystemServer `Lost network stack` fatal.
+This establishes the disconnect sequence, not the blocked thread's cause; USB,
+cellular, or netlink waits have not been demonstrated. The real-image audit in
+build 47846024127 found a CRC-valid NetworkStack APK and NetworkStack entries in
+`privapp-permissions-platform.xml`; the separately named networkstack XML was
+absent. Offline inspection does not establish effective runtime grants.
+
+The requested `net.tethering.noprovider`, `config.disable_tethering`, and
+`tether_dun_required` system properties are staged as an experiment. There is no
+verified Android 11 consumer for these names and they must not be represented as
+disabling tethering or fixing the ANR without further evidence. In particular,
+`tether_dun_required` is commonly an Android global setting rather than a system
+property. Do not suppress the ConnectivityModuleConnector failure solely to hide
+the disconnect. A process-specific ANR trace and a new diagnostic boot are needed.
