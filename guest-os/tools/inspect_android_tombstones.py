@@ -105,6 +105,19 @@ def inspect(source, output, allow_journal_replay=False):
         f.seek(1080)
         if f.read(2) != b'\x53\xef':
             raise ValueError('snapshot is not ext filesystem')
+    # Focused lines name the process/component and any ActivityManager exit or
+    # low-memory event; a disconnect by itself does not establish its cause.
+    for name in ('nexus-events.buf', 'nexus-events.kills', 'nexus-sysserver.log',
+                 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('network-focus-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+            continue
+        lines = dest.read_text(encoding='utf-8', errors='replace').splitlines()
+        matches = [line for line in lines if re.search(
+            r'(?i)networkstack|network stack|am_proc_died|am_kill|lowmemorykiller', line)]
+        if matches:
+            emit_notice('NETWORK_FOCUS_' + name.replace('.', '_'), '\n'.join(matches[-20:])[-2800:])
     # Crash blocks must be emitted before broad inventories, or Actions' limit
     # on annotations per step can discard the relevant lines.
     for name in ('nexus-crash.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
