@@ -293,3 +293,62 @@ log, against a run whose death was inside `C2AllocatorIon::setUsageMapper`.
 | No dex2oat while stalled (2 vCPU) | `NEXUS_PS`, run `47625730147` |
 | Boot reaching `StartPackageManagerService` at 308 s | `APIC_HANDOFF_FACTS`, run `47691459604` |
 | Watchdog half-timeouts, no early kill | `NEXUS_WATCHDOG`, all runs |
+
+## Correction: the warm-`/data` route works, and the first boot completed
+
+The migration spin turned out to be the whole blocker. On a blank `/data` the
+framework's main thread spins inside `SettingsProvider`'s one-time legacy
+migration (`migrateAllLegacySettingsIfNeeded` →
+`migrateLegacySettingsForUserLocked` → `DatabaseHelper.dropDatabase()` →
+`SQLiteConnectionPool.dispose` → `PreparedStatementCache.evictAll` →
+`LruCache.trimToSize` → `java.util.HashMap$Node.getKey`), runnable at 100 % CPU
+(`wchan=0`, `state=R`), so no property can express the fix and the Watchdog
+kills the process because the handler never returns.
+
+On Android 11 the migration takes a documented early return:
+`migrateAllLegacySettingsIfNeeded()` returns as soon as
+`/data/system/users/<u>/settings_global.xml` exists (`AtomicFile.exists()`,
+file **or** `.bak`), and the per-user pass returns as soon as
+`settings_secure.xml` exists. A seeded file is honoured as real state, not as a
+marker, because the settings are parsed from the same `AtomicFile`.
+
+`guest-os/tools/seed_user_state.py` (with `tests/test_seed_user_state.py`)
+writes those three files into the `data` image with the `version` attribute and
+attribute layout `SettingsState` parses, owned `system:system` mode `0600`, and
+seeds exactly one value — `Settings.Secure.ANDROID_ID`, which the framework
+treats as an error to generate twice. The pre-provisioned-`/data` exception is
+in effect and is recorded in the build manifest as such.
+
+### Two failure modes the seed itself had to fix
+
+* A directory `debugfs` creates is `root:root` `0755`. SettingsProvider runs as
+  uid 1000, so the seed now sets the ownership Android gives those directories.
+  `debugfs set_inode_field mode` writes the whole mode word, so the file-type
+  bits are part of the value (`040771`, not `01771`); passing only the
+  permission bits turns the inode into "bad type" and the next `mkdir` fails.
+* `set_inode_field` on a file sets the file-mode bits only, which is what the
+  `0600` seed relies on.
+
+### Measured result
+
+Run `47741655522` (fresh disk `47741032019`, 4 vCPU, `ccodec=0`, seeded
+`/data`): **`sys.boot_completed=1` at 140.2 s, zero Watchdog kills,
+`com.android.launcher3` launched and ran.** The framebuffer was written
+(P6 800×600) but is essentially black (16 non-black pixels), and the Launcher
+crash-loops with `FATAL EXCEPTION: main` — its stack is not yet captured; the
+`NEXUS_EXCEPTION` drain added to `stage_drm_vendor.py` (grep `-A14 'FATAL
+EXCEPTION'` from the logcat dump at tick ≥ 15) is meant to name it on the next
+run that reaches the Launcher.
+
+Run `47745348243` (identical content plus that drain) died earlier, before the
+Launcher stage: the framework's main thread was still inside
+`ThermalManagerService.onActivityManagerReady()` → `HwBinder.getService` for
+`thermal@1.1` — an undeclared, unserviced HAL — when the Watchdog fired. The
+annotated stack shows the thread in `binder_ioctl` waiting on
+`hwservicemanager`, not blocked on a monitor; run `47741655522` passed through
+the same call without incident. This is vCPU contention (load 11 on 4 vCPUs),
+not a deadlock: `ThermalManagerService` is on `PHASE_ACTIVITY_MANAGER_READY`,
+and the thermal declaration was already dropped from the device manifest
+(`UNSERVICEABLE_NAMES`), so the wait is the HIDL `getService(true)` block that
+depends on the hwservicemanager answering. Tracking it as flaky-under-load, not
+as a code patch target yet.
