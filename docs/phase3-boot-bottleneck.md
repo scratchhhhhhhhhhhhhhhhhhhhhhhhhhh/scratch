@@ -445,3 +445,14 @@ disabling tethering or fixing the ANR without further evidence. In particular,
 `tether_dun_required` is commonly an Android global setting rather than a system
 property. Do not suppress the ConnectivityModuleConnector failure solely to hide
 the disconnect. A process-specific ANR trace and a new diagnostic boot are needed.
+
+The recovered ANR trace for PID 1260 (`anr_2026-12-07-14-21-56-287`)
+shows the main thread runnable in `Reference.get` → `ThreadLocalMap.getEntry` →
+`AppOpsManager.pauseNotedAppOpsCollection` → `BinderProxy.transact`, called
+from `INetd.registerUnsolicitedEventListener` during TetheringService creation.
+This is a sampled stack before the Binder transaction, not evidence that netlink
+or a hardware interface blocked it. Diagnostic boot 47849552877 on commit
+c4762c9 with the requested properties timed out at 600 seconds: phase 500 was
+observed, no Home-ready marker, framebuffer had only 16 non-black pixels, and
+guest input was unverified. It does not establish that the properties fixed the
+ANR, nor certify the desktop. Its disposable snapshot is retained for inspection.
