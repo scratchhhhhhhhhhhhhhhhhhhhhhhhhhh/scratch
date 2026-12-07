@@ -434,6 +434,14 @@ class StageTests(unittest.TestCase):
         self.assertLess(close, watch, 'the pid watch must run on every tick')
         self.assertLess(close, sh.index('NEXUS_SS_ALIVE'))
 
+    def test_watchdog_main_capture_filters_system_log_and_searches_all_anrs(self):
+        sh = _diag_shell()
+        self.assertIn('logcat -b system -d -v brief -t 12000', sh)
+        self.assertIn('NEXUS_WATCHDOG_MAIN', sh)
+        self.assertIn('main (annotated )?stack trace:', sh)
+        self.assertIn('for trace in $(ls -t /data/anr/anr_*', sh)
+        self.assertIn('NEXUS_WATCHDOG_ANR_MAIN', sh)
+
     def test_keyguard_is_disabled_by_property_not_by_patching_framework(self):
         # Part 2 of the mission: no lock screen, keyguard swipe, PIN/pattern or
         # biometric prompt. Every one of these is a property a framework class

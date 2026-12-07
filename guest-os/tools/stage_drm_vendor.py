@@ -699,6 +699,30 @@ newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
             timeout 25 logcat -d -v brief -t 6000 2>/dev/null \
                 | grep -E 'FATAL|Fatal signal|WATCHDOG|Abort message|SystemServer|died|has terminated|Exit zygote|Sending signal' \
                 | cut -c1-190 | tail -25 | sed 's/^/NEXUS_SS_LAST /' > /dev/kmsg
+            # WatchdogDiagnostics writes the annotated frames to logcat's
+            # system buffer one line at a time. The generic -A14 capture above
+            # mixes unrelated tags and cuts off the actual stack. Filter by the
+            # Watchdog tag first, then capture the main trace and its frames.
+            timeout 25 logcat -b system -d -v brief -t 12000 2>/dev/null \
+                | grep -E '^[A-Z]/Watchdog[[:space:]]*\(' \
+                > /data/nexus-watchdog-system.log || true
+            awk '/main (annotated )?stack trace:/{capture=1; count=0} \
+                 capture {print; count++} \
+                 capture && (/\*\*\* GOODBYE/ || count>=65){capture=0}' \
+                /data/nexus-watchdog-system.log \
+                | cut -c1-220 | sed 's/^/NEXUS_WATCHDOG_MAIN /' > /dev/kmsg
+            # Android 11 creates multiple anr_* files: the newest can be only
+            # waiting channels, so look in every recent file for a Java main.
+            # A missing stack remains missing evidence, not a guessed blocker.
+            for trace in $(ls -t /data/anr/anr_* 2>/dev/null | head -8); do
+                if grep -q '^"main"' "$trace"; then
+                    echo "NEXUS_WATCHDOG_ANR_SOURCE $trace" > /dev/kmsg
+                    awk '/^"main"/{capture=1; count=0} capture {print; count++} \
+                         capture && (count>=45 || /^$/){exit}' "$trace" \
+                        | cut -c1-220 | sed 's/^/NEXUS_WATCHDOG_ANR_MAIN /' > /dev/kmsg
+                    break
+                fi
+            done
             touch /data/nexus-ss-died.done
             ss_seen=
         fi
