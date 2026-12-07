@@ -68,14 +68,8 @@ def _uleb128(data, offset):
             raise ValueError('uleb128 exceeds five bytes in DEX')
 
 
-def _utf8(raw):
-    # DEX strings are modified UTF-8. The descriptors patched here are ASCII;
-    # validating them as UTF-8 is enough for lookup and avoids accepting a
-    # corrupt string table as a match.
-    return raw.decode('utf-8')
-
-
-def _load_dex(data):
+def _load_dex(data, targets=TARGETS):
+    targets = _target_keys(targets)
     if len(data) < DEX_HEADER_SIZE:
         raise ValueError('DEX is shorter than its header')
     if data[:8] not in (b'dex\n035\x00', b'dex\n036\x00', b'dex\n037\x00',
@@ -103,13 +97,16 @@ def _load_dex(data):
 
     string_offsets = [struct.unpack_from('<I', data, string_ids_off + i * 4)[0]
                       for i in range(string_ids_size)]
+    # Keep MUTF-8 strings as bytes. The table can contain surrogate and overlong
+    # encodings Python's strict UTF-8 decoder rejects, and the patch only needs
+    # to compare the ASCII target identifiers.
     strings = []
     for offset in string_offsets:
         if offset >= len(data):
             raise ValueError('string offset is outside the DEX')
         _, start = _uleb128(data, offset)
         end = data.index(b'\x00', start)
-        strings.append(_utf8(data[start:end]))
+        strings.append(data[start:end])
 
     type_descriptors = []
     for i in range(type_ids_size):
@@ -134,8 +131,9 @@ def _load_dex(data):
                 if tidx >= len(type_descriptors):
                     raise ValueError('proto parameter type is outside the type table')
                 parameters.append(type_descriptors[tidx])
-        proto_descriptors.append(f"({''.join(parameters)}){return_descriptor}")
+        proto_descriptors.append(b'(' + b''.join(parameters) + b')' + return_descriptor)
 
+    wanted = set(targets)
     target_methods = {}
     for i in range(method_ids_size):
         base = method_ids_off + i * 8
@@ -146,7 +144,7 @@ def _load_dex(data):
             raise ValueError('method name index is outside the string table')
         descriptor = (type_descriptors[class_idx], strings[name_idx],
                       proto_descriptors[proto_idx])
-        if descriptor in {(c, n, p) for c, n, p in TARGETS}:
+        if descriptor in set(targets):
             target_methods.setdefault(descriptor, []).append(i)
 
     return (string_ids_size, type_descriptors, class_defs_size,
@@ -213,14 +211,32 @@ def _patch_code(data, code_off):
                             'tries_size': tries_size, 'debug_info_off': debug_info_off}
 
 
+def _target_keys(targets):
+    normalized = []
+    for descriptor, method, proto in targets:
+        def one(value):
+            return value if isinstance(value, bytes) else value.encode('ascii')
+        normalized.append((one(descriptor), one(method), one(proto)))
+    return tuple(normalized)
+
+
+def _display_target(item):
+    result = []
+    for value in item:
+        result.append(value.decode('ascii', 'replace') if isinstance(value, bytes)
+                      else str(value))
+    return tuple(result)
+
+
 def patch_dex(data, targets=TARGETS):
+    wanted_targets = _target_keys(targets)
     (_, type_descriptors, class_defs_size, class_defs_off,
-     target_methods) = _load_dex(data)
+     target_methods) = _load_dex(data, wanted_targets)
     original = data
     if not target_methods:
         raise ValueError('none of the target methods exist in this DEX')
     # Map class descriptor -> class_def entries index.
-    target_descriptors = {c for c, _, _ in targets}
+    target_descriptors = {c for c, _, _ in wanted_targets}
     patched = []
     work = bytearray(data)
     for class_def in _class_defs(original, class_defs_size, class_defs_off):
@@ -245,13 +261,14 @@ def patch_dex(data, targets=TARGETS):
             if method_class != descriptor:
                 continue
             work, info = _patch_code(bytes(work), code_off)
-            patched.append({'class': descriptor, 'method': target[1],
-                            'proto': target[2], **info})
+            class_name, method_name, proto_name = _display_target(target)
+            patched.append({'class': class_name, 'method': method_name,
+                            'proto': proto_name, **info})
     found = {(p['class'], p['method'], p['proto']) for p in patched}
-    wanted = set(targets)
+    wanted = {_display_target(item) for item in wanted_targets}
     missing = wanted - found
     if missing:
-        raise ValueError('patch did not find: ' + ', '.join(repr(item) for item in sorted(missing)))
+        raise ValueError('patch did not find: ' + ', '.join('.'.join(item) for item in sorted(missing)))
     updated = _fix_dex_checksum(bytes(work))
     return updated, patched
 
@@ -279,11 +296,11 @@ def patch_jar(jar_bytes):
     for name in dex_names:
         payloads[name], found = patch_dex(payloads[name], TARGETS)
         patched.extend(found)
-    wanted = set(TARGETS)
+    wanted = {_display_target(item) for item in _target_keys(TARGETS)}
     found = {(p['class'], p['method'], p['proto']) for p in patched}
     missing = wanted - found
     if missing:
-        raise ValueError('patch did not find: ' + ', '.join(repr(item) for item in sorted(missing)))
+        raise ValueError('patch did not find: ' + ', '.join('.'.join(item) for item in sorted(missing)))
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment

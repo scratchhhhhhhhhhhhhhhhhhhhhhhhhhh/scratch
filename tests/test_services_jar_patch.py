@@ -23,10 +23,11 @@ import services_jar_fixture
 
 
 def _find_code_offset(dex, descriptor, method_name):
+    descriptor = descriptor.encode('ascii')
     _, types, class_defs_size, class_defs_off, target_methods = patch._load_dex(dex)
     target = None
     for key, indexes in target_methods.items():
-        if key[0] == descriptor and key[1] == method_name:
+        if key[0] == descriptor and key[1] == method_name.encode('ascii'):
             target = indexes[0]
             target_key = key
             break
