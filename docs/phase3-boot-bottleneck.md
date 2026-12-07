@@ -404,3 +404,25 @@ No additional unclassified components were removed on the basis of names alone.
 References (source-family references, not a byte-for-byte proof of image code):
 https://github.com/LineageOS/android_frameworks_base/blob/lineage-18.1/services/core/java/com/android/server/pm/PackageManagerServiceCompilerMapping.java
 https://github.com/LineageOS/android_art/blob/lineage-18.1/runtime/compiler_filter.cc
+
+## Experimental fallback-wallpaper bind bypass
+
+The watchdog stack in diagnostic 47833033766 (not the older 47827442005) shows
+`WallpaperManagerService.initializeFallbackWallpaper()` attempting to bind the
+image wallpaper service; the main thread was in `ServiceManager.getService`
+through `StorageManager.isUserKeyUnlocked`. This does not prove why Binder was
+stalled or that the earlier run had the same stack. A separate earlier ANR
+snapshot in the same run shows a package-installer `fsync`, not this stack.
+
+For the disposable unencrypted diagnostic disk only, staging now rewrites one
+unused-result invoke in `initializeFallbackWallpaper()` to NOPs. It does **not**
+force user keys unlocked or claim a secure/FBE-capable image. It leaves the
+fallback WallpaperData object intact but can leave its wallpaper connection null,
+so wallpaper rendering and secondary-display behavior are not certified. The
+patch fails closed unless exactly one matching method and invoke are found, and
+both DEX entries undergo dexdump verification. System and vendor build properties
+specify `ro.crypto.state=unencrypted`, `ro.crypto.type=none`, and
+`vold.has_adoptable=0`. An existing vendor `default.prop` is updated if present;
+its absence is reported rather than inventing a file or asserting init reads it.
+The runtime crypto properties, bypass effectiveness, Home, input, and display
+remain unverified until measured on the patched image.

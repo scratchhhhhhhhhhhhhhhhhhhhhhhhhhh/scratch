@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 import zlib
 
@@ -77,6 +78,35 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(result[20:24], b'\x0e\x00\x0d\x01')
         self.assertEqual(result[24:], data[24:])
         self.assertEqual(report['tries_size'], 1)
+
+    def test_wallpaper_patch_only_removes_unused_bind_in_initializer(self):
+        data = bytearray(128)
+        code = 48
+        struct.pack_into('<HHHHII', data, code, 6, 1, 5, 0, 0, 5)
+        start = code + 16
+        # const, invoke-direct method 7, return-void
+        data[start:start + 10] = b'\x12\x00\x70\x10\x07\x00\x00\x00\x0e\x00'
+        keys = patch._target_keys((patch.WALLPAPER_INIT, patch.WALLPAPER_BIND))
+        parsed = (0, [keys[0][0]], 1, 0, {keys[0]: [3], keys[1]: [7]})
+        with mock.patch.object(patch, '_load_dex', return_value=parsed), \
+             mock.patch.object(patch, '_class_defs', return_value=[(0,)]), \
+             mock.patch.object(patch, '_class_methods', return_value=[(3, code)]):
+            result, report = patch.patch_wallpaper_fallback(bytes(data))
+            self.assertEqual(result[start:start + 2], data[start:start + 2])
+            self.assertEqual(result[start + 2:start + 8], bytes(6))
+            self.assertEqual(result[start + 8:start + 10], b'\x0e\x00')
+            self.assertEqual(report[0]['operation'], 'nop_unused_fallback_bind')
+            self.assertEqual(result[12:32], hashlib.sha1(result[32:]).digest())
+            data[start + 8] = 0x0a  # consumed boolean return is unsafe to remove
+            with self.assertRaisesRegex(ValueError, 'consumed'):
+                patch.patch_wallpaper_fallback(bytes(data))
+
+    def test_direct_and_virtual_method_indexes_are_independent(self):
+        # one direct method idx 3 and one virtual method idx 2
+        data = bytes([0, 0, 1, 1, 3, 0, 16, 2, 0, 32])
+        cls = (0, 0, 0, 0, 0, 0, 1, 0)
+        self.assertEqual(list(patch._class_methods(b'X' + data, cls, 0, 0)),
+                         [(3, 16), (2, 32)])
 
     def test_patch_jar_replaces_only_dex_and_keeps_other_entries(self):
         jar = services_jar_fixture.build_services_jar()

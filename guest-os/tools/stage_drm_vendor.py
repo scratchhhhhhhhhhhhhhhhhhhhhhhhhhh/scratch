@@ -207,6 +207,7 @@ KEYGUARD_PROPERTIES = {
     # `vold.decrypt` gate from holding the boot at the keyguard.
     'ro.crypto.state': 'unencrypted',
     'ro.crypto.type': 'none',
+    'vold.has_adoptable': '0',
     # Let the screen come up already awake: no power key exists to wake it, and
     # a dozing display is rendered as a blank frame.
     'ro.boot.wakeup_keys_only': 'false',
@@ -1316,6 +1317,28 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             install(updated,replaced,0o600 if replaced==prop_path else 0o644,
                     {prop_path:label_prop,'/etc/vintf/manifest.xml':label_vintf,
                      waydroid_rc_path:label_waydroid_rc}[replaced])
+        # Vendor image root is /vendor in the guest. If default.prop exists,
+        # preserve its label and replace only the three requested crypto keys.
+        default_prop=resolve(output,'/default.prop',('/default.prop','/vendor/default.prop'))
+        if default_prop and default_prop[0] != prop_path:
+            path=default_prop[0]
+            original=tmp/'vendor-default-original'
+            debug(f'dump {path} {original}')
+            if not original.is_file(): raise ValueError('cannot read vendor default.prop')
+            values={'ro.crypto.state':'unencrypted','ro.crypto.type':'none','vold.has_adoptable':'0'}
+            lines=original.read_text(encoding='utf-8').splitlines()
+            seen=set(); rewritten=[]
+            for line in lines:
+                key=line.split('=',1)[0].strip() if '=' in line and not line.lstrip().startswith('#') else ''
+                if key in values:
+                    if key in seen: raise ValueError('duplicate vendor default property: '+key)
+                    seen.add(key); rewritten.append(key+'='+values[key])
+                else: rewritten.append(line)
+            rewritten.extend(k+'='+v for k,v in values.items() if k not in seen)
+            label_default=get_label(path,'default-prop-label')
+            install(('\n'.join(rewritten)+'\n').encode(),path,0o644,label_default,replace=True)
+        elif not default_prop:
+            skipped.append({'path':'/vendor/default.prop','reason':'absent; values are set in vendor build.prop'})
         # Waydroid's HAL services are not all in init.waydroid.rc: the task HAL
         # has its own file under /system/etc/init, so every init directory is
         # scanned and each script that still starts a waydroid service has that

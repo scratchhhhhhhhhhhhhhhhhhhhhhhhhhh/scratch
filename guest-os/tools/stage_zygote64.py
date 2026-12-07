@@ -189,7 +189,8 @@ def write_properties(image, settings):
     return applied
 
 
-def stage(source, output, manifest, source_hash, set_properties=None, dexdump=None):
+def stage(source, output, manifest, source_hash, set_properties=None, dexdump=None,
+          diagnostic_wallpaper_bypass=False):
     """Add the derived init.zygote64.rc to a copy of the system image.
 
     `set_properties` are `key=value` strings written into the image's own
@@ -364,7 +365,8 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
         # main thread. Patch them after the debloat so the manifest reports
         # one image that has been through every offline edit.
         app_inventory = _debloat.inventory_apps(output, probe)
-        services_patched = _services_patch.install_on_image(output, tmp)
+        services_patched = _services_patch.install_on_image(
+            output, tmp, wallpaper_fallback=diagnostic_wallpaper_bypass)
         jar_readback = tmp / 'services-readback.jar'
         services_patched['validation'] = _services_patch.validate_jar(
             jar_readback.read_bytes(), dexdump=dexdump)
@@ -394,6 +396,12 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
     for setting in properties:
         if setting.startswith('dalvik.vm.systemservercompilerfilter=') and setting != 'dalvik.vm.systemservercompilerfilter=verify':
             raise ValueError('systemserver compiler filter must be verify')
+    for key, value in (('ro.crypto.state', 'unencrypted'), ('ro.crypto.type', 'none'),
+                       ('vold.has_adoptable', '0')):
+        if any(item.startswith(key + '=') and item != key + '=' + value for item in properties):
+            raise ValueError('diagnostic image requires ' + key + '=' + value)
+        if key + '=' + value not in properties:
+            properties.append(key + '=' + value)
     if 'dalvik.vm.systemservercompilerfilter=verify' not in properties:
         properties.append('dalvik.vm.systemservercompilerfilter=verify')
     applied_properties = write_properties(output, properties)
@@ -420,10 +428,12 @@ def main():
     parser.add_argument('--set-property', action='append', default=[], metavar='KEY=VALUE',
                         help='write KEY=VALUE into the image property file (repeatable)')
     parser.add_argument('--dexdump', help='independent Android dexdump executable')
+    parser.add_argument('--diagnostic-wallpaper-bypass', action='store_true',
+                        help='experimental: skip early fallback wallpaper bind only')
     args = parser.parse_args()
     try:
         result = stage(args.source, args.output, args.manifest, args.source_sha256,
-                       args.set_property, args.dexdump)
+                       args.set_property, args.dexdump, args.diagnostic_wallpaper_bypass)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

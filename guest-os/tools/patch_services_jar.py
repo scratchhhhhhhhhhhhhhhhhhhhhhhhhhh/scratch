@@ -225,8 +225,8 @@ def _class_methods(data, class_def, class_defs_size, class_defs_off):
     for _ in range(static_fields_size + instance_fields_size):
         _, offset = _uleb128(data, offset)   # field_idx_diff
         _, offset = _uleb128(data, offset)   # access_flags
-    method_idx = 0
     for size in (direct_methods_size, virtual_methods_size):
+        method_idx = 0  # encoded method indices restart for each list
         for _ in range(size):
             diff, offset = _uleb128(data, offset)
             _, offset = _uleb128(data, offset)  # access_flags
@@ -362,7 +362,7 @@ def validate_jar(jar_bytes, dexdump=None):
     """Validate root DEX entries, integrity and the SystemServer class definition.
 
     Structural checks are not a substitute for ART verification. If provided,
-    dexdump is also run on the primary DEX as an independent parser.
+    dexdump is also run on every DEX as an independent parser.
     """
     with zipfile.ZipFile(io.BytesIO(jar_bytes)) as jar:
         entries = jar.infolist()
@@ -392,14 +392,16 @@ def validate_jar(jar_bytes, dexdump=None):
             if entry.filename == 'classes.dex':
                 if b'Lcom/android/server/SystemServer;' not in definitions:
                     raise ValueError('SystemServer is not defined in root classes.dex')
-                if dexdump:
-                    with tempfile.TemporaryDirectory(prefix='services-dexdump-') as directory:
-                        dex = Path(directory) / 'classes.dex'
-                        dex.write_bytes(data)
-                        result = subprocess.run([str(dexdump), str(dex)], capture_output=True,
-                                                text=True, errors='replace', timeout=300)
-                        if result.returncode or 'Lcom/android/server/SystemServer;' not in result.stdout:
-                            raise ValueError('dexdump did not confirm SystemServer: ' + result.stderr[-2000:])
+            if dexdump:
+                with tempfile.TemporaryDirectory(prefix='services-dexdump-') as directory:
+                    dex = Path(directory) / entry.filename
+                    dex.write_bytes(data)
+                    result = subprocess.run([str(dexdump), str(dex)], capture_output=True,
+                                            text=True, errors='replace', timeout=300)
+                    if result.returncode:
+                        raise ValueError('dexdump failed for ' + entry.filename + ': ' + result.stderr[-2000:])
+                    if entry.filename == 'classes.dex' and 'Lcom/android/server/SystemServer;' not in result.stdout:
+                        raise ValueError('dexdump did not confirm SystemServer')
             # Uncompressed DEX must be aligned for Android's direct mmap.
             if entry.compress_type == zipfile.ZIP_STORED:
                 offset = entry.header_offset
@@ -416,7 +418,64 @@ def validate_jar(jar_bytes, dexdump=None):
                 'dexdump_verified': bool(dexdump)}
 
 
-def patch_jar(jar_bytes):
+# Diagnostic-only: avoid the early fallback wallpaper bind, while retaining
+# creation of the WallpaperData object. It may leave fallback connection null;
+# multi-display wallpaper behavior is not certified.
+WALLPAPER_INIT = ('Lcom/android/server/wallpaper/WallpaperManagerService;',
+                  'initializeFallbackWallpaper', '()V')
+WALLPAPER_BIND = ('Lcom/android/server/wallpaper/WallpaperManagerService;',
+                  'bindWallpaperComponentLocked',
+                  '(Landroid/content/ComponentName;ZZLcom/android/server/wallpaper/'
+                  'WallpaperManagerService$WallpaperData;Landroid/os/IRemoteCallback;)Z')
+
+
+def patch_wallpaper_fallback(data):
+    """NOP only the unused-result fallback bind call in its defining method."""
+    targets = (WALLPAPER_INIT, WALLPAPER_BIND)
+    _, types, count, class_off, ids = _load_dex(data, targets)
+    keys = _target_keys(targets)
+    if not all(key in ids for key in keys):
+        return data, []
+    if any(len(ids[key]) != 1 for key in keys):
+        raise ValueError('ambiguous wallpaper method ids')
+    init_id, bind_id = (ids[key][0] for key in keys)
+    code_offsets = []
+    for cls in _class_defs(data, count, class_off):
+        if cls[0] >= len(types):
+            raise ValueError('wallpaper class index outside type table')
+        if types[cls[0]] == keys[0][0]:
+            code_offsets.extend(off for method, off in _class_methods(data, cls, count, class_off)
+                                if method == init_id)
+    if len(code_offsets) != 1 or not code_offsets[0]:
+        raise ValueError('wallpaper initializer is missing or ambiguous')
+    code = code_offsets[0]
+    if code + 16 > len(data):
+        raise ValueError('wallpaper code header outside DEX')
+    count_insns = struct.unpack_from('<I', data, code + 12)[0]
+    start, end = code + 16, code + 16 + count_insns * 2
+    if end > len(data):
+        raise ValueError('wallpaper instructions outside DEX')
+    # Both invoke-direct and invoke-virtual forms have a 16-bit method id as
+    # the second of three code units. Require exactly one matching call site.
+    # Refuse if the result is consumed; source-family code ignores the result.
+    calls = []
+    for off in range(start, end - 5, 2):
+        if data[off] in (0x6e, 0x70, 0x74, 0x76) and struct.unpack_from('<H', data, off + 2)[0] == bind_id:
+            calls.append(off)
+    if len(calls) != 1:
+        raise ValueError('expected one fallback wallpaper bind invocation; found ' + str(len(calls)))
+    off = calls[0]
+    if off + 6 < end and data[off + 6] in (0x0a, 0x0b, 0x0c):
+        raise ValueError('fallback bind return value is consumed')
+    work = bytearray(data)
+    work[off:off + 6] = b'\x00' * 6
+    return _fix_dex_checksum(bytes(work)), [{'class': WALLPAPER_INIT[0],
+            'method': WALLPAPER_INIT[1], 'proto': WALLPAPER_INIT[2],
+            'operation': 'nop_unused_fallback_bind', 'code_off': code,
+            'invoke_off': off, 'bind_method_idx': bind_id}]
+
+
+def patch_jar(jar_bytes, wallpaper_fallback=False):
     with zipfile.ZipFile(io.BytesIO(jar_bytes)) as source:
         entries = source.infolist()
         names = [e.filename for e in entries]
@@ -447,6 +506,14 @@ def patch_jar(jar_bytes):
                 diagnostics.append(f'{name}[' + '; '.join(details) + ']')
         raise ValueError('patch did not find: ' + ', '.join('.'.join(item) for item in sorted(missing))
                          + '; ' + (' | '.join(diagnostics) or 'no diagnostics'))
+    if wallpaper_fallback:
+        wallpaper_report = []
+        for name in dex_names:
+            payloads[name], found_wallpaper = patch_wallpaper_fallback(payloads[name])
+            wallpaper_report.extend(found_wallpaper)
+        if len(wallpaper_report) != 1:
+            raise ValueError('expected exactly one fallback wallpaper initializer; found ' + str(len(wallpaper_report)))
+        patched.extend(wallpaper_report)
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment
@@ -512,7 +579,7 @@ def locate(image):
     raise ValueError('system image has no services.jar at a known path')
 
 
-def install_on_image(image, scratch=None):
+def install_on_image(image, scratch=None, wallpaper_fallback=False):
     image = Path(image)
     if scratch is None:
         scratch = Path(tempfile.mkdtemp(prefix='nexus-services-jar-'))
@@ -527,7 +594,7 @@ def install_on_image(image, scratch=None):
         if not original.is_file() or not original.read_bytes():
             raise ValueError('cannot read ' + path)
         original_bytes = original.read_bytes()
-        patched_bytes, patched = patch_jar(original_bytes)
+        patched_bytes, patched = patch_jar(original_bytes, wallpaper_fallback=wallpaper_fallback)
         label = scratch / 'services.jar.label'
         _run_debugfs(image, f'ea_get -f {label} {path} security.selinux')
         if not label.is_file() or not label.read_bytes():
