@@ -6,12 +6,14 @@ on:
       - 'guest-os/tools/stage_drm_vendor.py'
       - 'guest-os/tools/install_branding.py'
       - 'guest-os/tools/stage_zygote64.py'
+      - 'guest-os/tools/seed_user_state.py'
       - 'guest-os/branding/stage.py'
       - 'guest-tools/brand_profile.py'
       - 'guest-tools/brand-profile.example.json'
       - 'guest-tools/make_boot_animation.py'
       - 'tests/test_phase3_drm_stage.py'
       - 'tests/test_phase3_zygote_stage.py'
+      - 'tests/test_seed_user_state.py'
       - 'tests/test_phase3_branding.py'
       - 'tests/test_phase3_brand_install.py'
       - 'guest-os/tools/extract_branding_source.py'
@@ -42,6 +44,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core
           python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
           python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
+          python3 -m unittest discover -s tests -p test_seed_user_state.py
           python3 -m unittest discover -s tests -p test_phase3_branding.py
           python3 -m unittest discover -s tests -p test_phase3_brand_install.py
           python3 -m unittest discover -s tests -p test_phase3_branding_source.py
@@ -159,6 +162,16 @@ jobs:
           PY
           truncate -s 1G candidate/data.img
           mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
+          # The mission allowed pre-provisioning /data as a sanctioned exception,
+          # and this is the measured reason: on a blank /data the framework's main
+          # thread spins in SettingsProvider's one-time migration
+          # (DatabaseHelper.dropDatabase -> PreparedStatementCache.evictAll ->
+          # LruCache trim over a HashMap), runnable at 100% CPU with the Watchdog
+          # counting down, and no property or HAL fix reaches it. Seeding the
+          # state files that the migration produces makes it take its documented
+          # early return instead.
+          python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
+            --manifest evidence/seeded-user-state.json
           python3 guest-os/tools/assemble_disk.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
           cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
           rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
