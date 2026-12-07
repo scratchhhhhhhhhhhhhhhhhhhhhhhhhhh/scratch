@@ -23,7 +23,6 @@ import argparse
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -149,52 +148,6 @@ def _load_dex(data, targets=TARGETS):
 
     return (string_ids_size, type_descriptors, class_defs_size,
             class_defs_off, target_methods)
-
-
-def _diagnostic_candidates(data, targets):
-    """List method ids with a target method name, for failure reports."""
-    wanted = _target_keys(targets)
-    # Reuse the normal parser; a failure to parse is not useful for diagnostics.
-    _, type_descriptors, _, _, _ = _load_dex(data, targets)
-    names = {method for _, method, _ in wanted}
-    # _load_dex does not retain all method ids, so scan the method id table
-    # directly here. Offsets are already validated by _load_dex.
-    strings = []
-    string_ids_off = struct.unpack_from('<I', data, 60)[0]
-    string_ids_size = struct.unpack_from('<I', data, 56)[0]
-    for i in range(string_ids_size):
-        offset = struct.unpack_from('<I', data, string_ids_off + i * 4)[0]
-        _, start = _uleb128(data, offset)
-        end = data.index(b'\x00', start)
-        strings.append(data[start:end])
-    details = []
-    method_ids_off = struct.unpack_from('<I', data, 92)[0]
-    method_ids_size = struct.unpack_from('<I', data, 88)[0]
-    proto_ids_off = struct.unpack_from('<I', data, 76)[0]
-    type_ids_size = struct.unpack_from('<I', data, 64)[0]
-    type_ids_off = struct.unpack_from('<I', data, 68)[0]
-    types = [strings[struct.unpack_from('<I', data, type_ids_off + i * 4)[0]]
-             for i in range(type_ids_size)]
-    protos = []
-    for i in range(struct.unpack_from('<I', data, 72)[0]):
-        base = proto_ids_off + i * 12
-        _, return_type_idx, parameters_off = struct.unpack_from('<III', data, base)
-        parameters = []
-        if parameters_off:
-            size = struct.unpack_from('<I', data, parameters_off)[0]
-            parameters_off += 4
-            for p in range(size):
-                tidx = struct.unpack_from('<H', data, parameters_off + p * 2)[0]
-                parameters.append(types[tidx])
-        protos.append(b'(' + b''.join(parameters) + b')' + types[return_type_idx])
-    for i in range(method_ids_size):
-        base = method_ids_off + i * 8
-        class_idx, proto_idx, name_idx = struct.unpack_from('<HHI', data, base)
-        if strings[name_idx] not in names:
-            continue
-        item = (types[class_idx], strings[name_idx], protos[proto_idx])
-        details.append('.'.join(_display_target(item)))
-    return details[:24]
 
 
 def _display_bytes(value):
@@ -352,10 +305,9 @@ def patch_dex(data, targets=TARGETS, require=True):
     wanted = {_display_target(item) for item in wanted_targets}
     missing = wanted - found
     if missing and require:
-        candidates = _diagnostic_candidates(original, targets)
+        candidates = _diagnose_targets(original, targets)
         raise ValueError('patch did not find: ' + ', '.join('.'.join(item) for item in sorted(missing))
-                         + '; candidates with those method names: '
-                         + (', '.join(candidates) or 'none'))
+                         + '; ' + (' | '.join(candidates) or 'no diagnostics'))
     if not patched:
         return data, []
     updated = _fix_dex_checksum(bytes(work))

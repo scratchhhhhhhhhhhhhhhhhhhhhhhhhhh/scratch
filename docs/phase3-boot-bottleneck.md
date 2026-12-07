@@ -352,3 +352,26 @@ and the thermal declaration was already dropped from the device manifest
 (`UNSERVICEABLE_NAMES`), so the wait is the HIDL `getService(true)` block that
 depends on the hwservicemanager answering. Tracking it as flaky-under-load, not
 as a code patch target yet.
+## Correction: the deterministic disk now carries the services.jar patch
+
+`guest-os/tools/patch_services_jar.py` rewrites the two confirmed self-deadlock
+methods to `return-void`:
+
+* `StorageManagerService.snapshotAndMonitorLegacyStorageAppOp(Landroid/os/UserHandle;)V`
+* `RollbackManagerServiceImpl.registerUserCallbacks(Landroid/os/UserHandle;)V`
+
+The synthetic unit tests cover DEX integrity fields, jar replacement of only
+`classes*.dex`, multidex handling, refusal of a jar without the targets, and an
+ext4 install/readback with the SELinux label preserved. The first real-image
+stage failed because the parser misread `encoded_field` as carrying a third
+`annotation_off` value; DEX `encoded_field` is only `field_idx_diff` and
+`access_flags`. Fixing that made the stage find and patch both methods.
+
+Disk build `47792589402` (`a5a1f57`) succeeded deterministically: evidence
+reports `/system/framework/services.jar` patched at code offsets `3622072` and
+`3864176`, source `DISK_ZYGOTE64` derived system `6dc67338...`, and
+`DISK_ZLAG_SHA256=87b4664361191de2cf988da4821a542027cc6e450043a6abbeb42da4d9e8f694`.
+This is an offline filesystem/DEX result, not boot evidence. It does not show a
+Home screen, `sys.boot_completed=1`, Launcher3, or Phase 3 certification; the
+900 s diagnostic `47788081228` on the previously-authorized warm image still
+did not validate the new deterministic disk.
