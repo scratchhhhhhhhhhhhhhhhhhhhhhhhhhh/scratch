@@ -456,3 +456,26 @@ c4762c9 with the requested properties timed out at 600 seconds: phase 500 was
 observed, no Home-ready marker, framebuffer had only 16 non-black pixels, and
 guest input was unverified. It does not establish that the properties fixed the
 ANR, nor certify the desktop. Its disposable snapshot is retained for inspection.
+
+### User unlock, launcher crash, and DRM access experiment
+
+On diagnostic boot 47855661141 (c0f18de), user 0 reached
+`RUNNING_UNLOCKED`, and events recorded `uc_send_user_broadcast` for
+`android.intent.action.USER_UNLOCKED`, followed by FallbackHome requesting
+finish and being destroyed. `cmd package resolve-activity` resolved HOME to
+`com.android.launcher3/.uioverrides.QuickstepLauncher`; ActivityTaskManager
+reported it resumed, but the window was a splash screen. Trebuchet repeatedly
+crashed in `DotRenderer.java:60` dereferencing a null bitmap. The same process
+logged `GRALLOC-GBM ... /dev/dri/card0 ... Permission denied` and failed 16×16
+graphic-buffer allocation. Correlation strongly implicates device access, but
+the full causal chain remains to be verified by another boot.
+
+The experimental vendor uevent rule changes card0 from 0660 to 0666 to test
+whether app-side GBM allocations recover. This gives all guest apps access to
+the DRM primary node: it is a diagnostic security relaxation, not an acceptable
+production isolation policy. The existing disk workflow is already marked
+NOT-A-RELEASE; do not certify or release this relaxation without separately
+resolving and reviewing DRM access isolation. SELinux or other restrictions may
+still deny access. An Android 11 reference implementation creates the dot
+shadow using a hardware bitmap; it is not independently verified against the
+image's exact APK bytecode.

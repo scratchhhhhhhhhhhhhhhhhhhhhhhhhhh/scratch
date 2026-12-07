@@ -649,7 +649,7 @@ class StageTests(unittest.TestCase):
             finally: os.environ['PATH']=old_path
 
     def test_requested_device_rules(self):
-        self.assertIn(b'/dev/dri/card0 0660 system graphics',m.UEVENTD)
+        self.assertIn(b'/dev/dri/card0 0666 system graphics',m.UEVENTD)
         self.assertIn(b'/dev/binder 0666 root root',m.UEVENTD)
         self.assertIn(b'/dev/input/event* 0660 system input',m.UEVENTD)
 

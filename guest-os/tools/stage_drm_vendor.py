@@ -230,7 +230,7 @@ COMPOSER_SERVICE = (
     b'    capabilities SYS_NICE\n    onrestart restart surfaceflinger\n'
     b'    writepid /dev/cpuset/system-background/tasks\n')
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
-UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/dri/card0 0660 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
+UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
 DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
 DIAG_SH = b'''#!/system/bin/sh
 # The full capture goes to /data, which the tombstone workflow captures and reads.
