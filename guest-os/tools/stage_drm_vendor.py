@@ -523,6 +523,13 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
             | cut -c1-165 | head -26 | sed 's/^/NEXUS_DEATH /' > /dev/kmsg
         grep -E 'SystemServerTiming|PackageManager' /data/nexus-sysserver3.log \
             | cut -c1-140 | tail -14 | sed 's/^/NEXUS_SYSSERVER3 /' > /dev/kmsg
+        # Why an app that mattered died, in full. The previous drain emitted only
+        # the `FATAL EXCEPTION` header line, which names the failure without
+        # naming the cause; the frames that follow it are the whole answer.
+        grep -A14 -E 'FATAL EXCEPTION' /data/nexus-sysserver3.log \
+            | cut -c1-190 | head -60 | sed 's/^/NEXUS_EXCEPTION /' > /dev/kmsg
+        grep -E 'Displayed |Starting phase 1000' /data/nexus-sysserver3.log \
+            | cut -c1-170 | head -8 | sed 's/^/NEXUS_MILESTONE /' > /dev/kmsg
         # A `verify` filter never creates a compiler thread, so the crash means
         # some caller passes its own filter. installd logs the real command line.
         grep -oE -- '--compiler-filter=[a-z-]+' /data/nexus-sysserver3.log | sort -u \
