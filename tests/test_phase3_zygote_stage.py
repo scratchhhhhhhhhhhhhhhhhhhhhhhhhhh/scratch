@@ -6,6 +6,7 @@ import sys
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 spec = importlib.util.spec_from_file_location(
     'stage_zygote', Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_zygote64.py')
@@ -68,6 +69,16 @@ class StageTests(unittest.TestCase):
             (tree / 'system/build.prop').write_text('ro.test=true\n')
             (tree / 'system/framework/services.jar').write_bytes(
                 services_jar_fixture.build_services_jar())
+            network = tree / 'system/priv-app/NetworkStack'
+            network.mkdir(parents=True)
+            with zipfile.ZipFile(network / 'NetworkStack.apk', 'w') as apk:
+                apk.writestr('AndroidManifest.xml', b'synthetic binary manifest')
+            permissions = tree / 'system/etc/permissions'
+            permissions.mkdir(parents=True)
+            (permissions / 'privapp-permissions-networkstack.xml').write_text(
+                '<permissions><privapp-permissions package="com.android.networkstack">'
+                '<permission name="android.permission.NETWORK_STACK"/>'
+                '</privapp-permissions></permissions>')
             oat = tree / 'system/framework/oat/x86_64'
             oat.mkdir(parents=True)
             for suffix in ('odex', 'vdex', 'art'):
@@ -110,6 +121,10 @@ class StageTests(unittest.TestCase):
             self.assertEqual(result['services_jar']['target'],
                              '/system/framework/services.jar')
             self.assertEqual(len(result['services_jar']['patched']), 2)
+            audit = result['networkstack_audit']
+            self.assertEqual(audit['apk']['path'], '/system/priv-app/NetworkStack/NetworkStack.apk')
+            self.assertTrue(audit['requested_xml_present'])
+            self.assertIn('android.permission.NETWORK_STACK', audit['permission_xml'][0]['permissions'])
             self.assertEqual(len(result['services_jar']['removed_preopt']), 3)
             self.assertEqual(result['services_jar']['validation']['system_server'], 'classes.dex')
             self.assertIn('dalvik.vm.systemservercompilerfilter=verify', result['set_properties'])

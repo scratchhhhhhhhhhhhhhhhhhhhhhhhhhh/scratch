@@ -21,6 +21,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
+import xml.etree.ElementTree as ET
 
 DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
 # The service rewriter is shared with the vendor staging step so both images
@@ -189,8 +191,56 @@ def write_properties(image, settings):
     return applied
 
 
+def audit_networkstack(image, run, kind, scratch):
+    """Inventory the APK and applicable privapp XML, without claiming runtime grants."""
+    apk = next((p for p in ('/system/priv-app/NetworkStack/NetworkStack.apk',
+                            '/priv-app/NetworkStack/NetworkStack.apk')
+                if kind(p) == 'regular'), None)
+    report = {'apk': None, 'permission_xml': [], 'requested_xml_present': False,
+              'scope': 'offline inventory only; process health and permission grants unverified'}
+    if apk:
+        target = scratch / 'audit-networkstack.apk'
+        run(f'dump {apk} {target}')
+        if not target.is_file() or not target.stat().st_size:
+            raise ValueError('cannot read NetworkStack APK: ' + apk)
+        with zipfile.ZipFile(target) as archive:
+            if 'AndroidManifest.xml' not in archive.namelist():
+                raise ValueError('NetworkStack APK has no root AndroidManifest.xml')
+            bad = archive.testzip()
+            if bad:
+                raise ValueError('NetworkStack APK CRC mismatch: ' + bad)
+        report['apk'] = {'path': apk, 'sha256': sha(target), 'bytes': target.stat().st_size}
+    permission_dirs = ('/system/etc/permissions', '/etc/permissions',
+                       '/system_ext/etc/permissions', '/product/etc/permissions')
+    for directory in permission_dirs:
+        for name in _debloat.list_dir(image, directory, run):
+            if not name.startswith('privapp-permissions') or not name.endswith('.xml'):
+                continue
+            path = directory + '/' + name
+            if kind(path) != 'regular':
+                continue
+            target = scratch / 'audit-networkstack-permissions.xml'
+            target.unlink(missing_ok=True)
+            run(f'dump {path} {target}')
+            if not target.is_file() or target.stat().st_size > 2 * 1024 * 1024:
+                raise ValueError('unreadable/oversized privapp XML: ' + path)
+            if path == '/system/etc/permissions/privapp-permissions-networkstack.xml':
+                report['requested_xml_present'] = True
+            try:
+                root = ET.fromstring(target.read_bytes())
+            except ET.ParseError as error:
+                raise ValueError('invalid privapp XML: ' + path) from error
+            names = sorted({item.get('name') for group in root.iter('privapp-permissions')
+                            if group.get('package') == 'com.android.networkstack'
+                            for item in group if item.tag == 'permission' and item.get('name')})
+            if names:
+                report['permission_xml'].append({'path': path, 'sha256': sha(target),
+                                                 'permissions': names})
+    return report
+
+
 def stage(source, output, manifest, source_hash, set_properties=None, dexdump=None,
-          diagnostic_wallpaper_bypass=False):
+          diagnostic_wallpaper_bypass=False, require_networkstack=False):
     """Add the derived init.zygote64.rc to a copy of the system image.
 
     `set_properties` are `key=value` strings written into the image's own
@@ -365,6 +415,9 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
         # main thread. Patch them after the debloat so the manifest reports
         # one image that has been through every offline edit.
         app_inventory = _debloat.inventory_apps(output, probe)
+        network_audit = audit_networkstack(output, run, kind, tmp)
+        if require_networkstack and not network_audit['apk']:
+            raise ValueError('NetworkStack APK is missing from system image')
         services_patched = _services_patch.install_on_image(
             output, tmp, wallpaper_fallback=diagnostic_wallpaper_bypass)
         jar_readback = tmp / 'services-readback.jar'
@@ -409,6 +462,7 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
               'set_properties': applied_properties, 'services_jar': services_patched,
               'removed_feature_xmls': removed_features, 'removed_apps': removed_apps,
               'app_inventory_after_debloat': app_inventory,
+              'networkstack_audit': network_audit,
               'source_rc': source_rc, 'created': target,
               'created_sha256': hashlib.sha256(payload).hexdigest(),
               'mode': '0o644', 'disabled_services': disabled,
@@ -430,10 +484,13 @@ def main():
     parser.add_argument('--dexdump', help='independent Android dexdump executable')
     parser.add_argument('--diagnostic-wallpaper-bypass', action='store_true',
                         help='experimental: skip early fallback wallpaper bind only')
+    parser.add_argument('--require-networkstack', action='store_true',
+                        help='fail if the NetworkStack APK is absent')
     args = parser.parse_args()
     try:
         result = stage(args.source, args.output, args.manifest, args.source_sha256,
-                       args.set_property, args.dexdump, args.diagnostic_wallpaper_bypass)
+                       args.set_property, args.dexdump, args.diagnostic_wallpaper_bypass,
+                       args.require_networkstack)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

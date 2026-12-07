@@ -157,7 +157,7 @@ jobs:
           # parser in addition to the in-process ZIP/DEX checks.
           dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
           test -x "$dexdump" || { echo "::error::Android dexdump unavailable"; exit 1; }
-          python3 guest-os/tools/stage_zygote64.py --diagnostic-wallpaper-bypass --dexdump "$dexdump" --source candidate/system-branded.img \
+          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-wallpaper-bypass --dexdump "$dexdump" --source candidate/system-branded.img \
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
@@ -283,6 +283,11 @@ jobs:
               print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
           show('HOME_INTENT_AUDIT', 'evidence/home-intents.json', 2000)
+          try:
+              network = json.loads(pathlib.Path('evidence/zygote64.json').read_text())['networkstack_audit']
+              print('::notice::NETWORKSTACK_AUDIT=' + escape(json.dumps(network)[:3000]), flush=True)
+          except Exception as error:
+              print('::notice::NETWORKSTACK_AUDIT=unavailable: ' + escape(str(error)), flush=True)
           zlag = pathlib.Path('evidence/zlag-sha256.txt')
           if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
           show('DISK_BRANDING_SOURCE', 'evidence/branding-source.json', 2000)
