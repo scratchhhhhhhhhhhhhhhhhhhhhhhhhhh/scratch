@@ -119,6 +119,24 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    # Correlate launcher crashes with HW bitmap/renderer errors in retained buffers.
+    for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
+                 'nexus-graphics-diag.log', 'nexus-crash.buf'):
+        dest = output / ('launcher-graphics-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+            continue
+        lines = dest.read_text(encoding='utf-8', errors='replace').splitlines()
+        chosen = set()
+        for i, line in enumerate(lines):
+            if re.search(r'(?i)DotRenderer|createHardwareBitmap|hardware bitmap|'
+                         r'BitmapRenderer|GraphicBuffer|gralloc|RenderThread|hwui|'
+                         r'FATAL EXCEPTION|Failed to allocate|EGL_BAD', line):
+                chosen.update(range(max(0, i - 1), min(len(lines), i + 4)))
+        evidence = '\n'.join(lines[i] for i in sorted(chosen))[:9000]
+        for index in range(0, len(evidence), 3000):
+            emit_notice('LAUNCHER_GRAPHICS_' + name.replace('.', '_') + '_' + str(index // 3000),
+                        evidence[index:index + 3000])
     for name in ('nexus-user-home-0.log', 'nexus-user-home-30.log'):
         dest = output / name
         command(image, f'dump /{name} {dest}')
