@@ -80,8 +80,116 @@ def split_zygote64_rc(data):
     return body
 
 
-def stage(source, output, manifest, source_hash):
-    """Add the derived init.zygote64.rc to a copy of the system image."""
+# An Android property file is read as `key=value` lines; anything else is a
+# comment. A key that is already present is replaced in place so the file keeps
+# its original order and no duplicate definition is introduced.
+_PROPERTY_LINE = re.compile(r'^([A-Za-z0-9_.]+)=(.*)$')
+
+
+def write_properties(image, settings):
+    """Apply `key=value` settings to the image's own property file.
+
+    The target is whichever of the platform's property paths the image really
+    has, resolved through one in-image symlink, in the order init reads them;
+    `/build.prop` on these images is the compatibility symlink. Returns the list
+    of applied settings so the manifest can record them, and refuses a setting
+    whose value did not survive a readback.
+    """
+    wanted = {}
+    for item in settings:
+        if '=' not in item:
+            raise ValueError('property must be key=value: ' + item)
+        key, value = item.split('=', 1)
+        if not key or _PROPERTY_LINE.match(key + '=x') is None:
+            raise ValueError('invalid property key: ' + key)
+        if value != value.strip() or '\n' in value:
+            raise ValueError('invalid property value: ' + value)
+        wanted[key] = value
+
+    def run(command, write=False):
+        proc = subprocess.run([DEBUGFS, *(['-w'] if write else []), '-R', command,
+                               str(image)], capture_output=True, text=True,
+                              timeout=300, stdin=subprocess.DEVNULL)
+        if write and proc.returncode != 0:
+            raise ValueError(f'debugfs failed for {command!r}: ' +
+                             (proc.stdout + proc.stderr).strip())
+        text = proc.stdout
+        if any(token in text.lower() for token in
+               ('filesystem full', 'not enough space', 'allocation failed')):
+            raise ValueError(f'debugfs failed for {command!r}: ' + text.strip())
+        return text
+
+    def kind_path(path):
+        text = run('stat ' + path)
+        if 'Inode:' not in text:
+            return 'absent'
+        match = re.search(r'Type:\s*(\w+)', text)
+        return match.group(1) if match else 'other'
+
+    target = None
+    for candidate in ('/build.prop', '/system/build.prop', '/vendor/build.prop'):
+        found = kind_path(candidate)
+        if found == 'regular':
+            target = candidate
+            break
+        if found == 'symlink':
+            match = re.search(r'Fast link dest:\s*"([^"]+)"', run('stat ' + candidate))
+            dest = match.group(1) if match else ''
+            if not dest.startswith('/'):
+                dest = str(Path(candidate).parent / dest)
+            if kind_path(dest) == 'regular':
+                target = dest
+                break
+    if target is None:
+        raise ValueError('no property file at /build.prop, /system/build.prop or /vendor/build.prop')
+
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        original = scratch / 'original.prop'
+        run(f'dump {target} {original}')
+        if not original.is_file() or not original.read_bytes():
+            raise ValueError('cannot read property file: ' + target)
+        lines = original.read_text(encoding='utf-8').splitlines()
+        seen = set()
+        result = []
+        for line in lines:
+            match = _PROPERTY_LINE.match(line.strip())
+            if match and match.group(1) in wanted:
+                key = match.group(1)
+                if key in seen:
+                    raise ValueError('duplicate property in image: ' + key)
+                seen.add(key)
+                result.append(f'{key}={wanted[key]}')
+            else:
+                result.append(line)
+        for key, value in wanted.items():
+            if key not in seen:
+                result.append(f'{key}={value}')
+        payload = ('\n'.join(result) + '\n').encode('utf-8')
+        staged = scratch / 'updated.prop'
+        staged.write_bytes(payload)
+        run(f'rm {target}', True)
+        run(f'write {staged} {target}', True)
+        check = scratch / 'readback.prop'
+        run(f'dump {target} {check}')
+        if check.read_bytes() != payload:
+            raise ValueError('property readback differs: ' + target)
+
+    applied = []
+    for key, value in wanted.items():
+        applied.append(f'{key}={value}')
+    return applied
+
+
+def stage(source, output, manifest, source_hash, set_properties=None):
+    """Add the derived init.zygote64.rc to a copy of the system image.
+
+    `set_properties` are `key=value` strings written into the image's own
+    property file. Two settings that system_server reads -- the codec gate and
+    the emulator navigation-bar override -- live on the system partition, and
+    the vendor staging step only writes the vendor file, so they are applied
+    here instead of being assumed global.
+    """
     source, output, manifest = Path(source), Path(output), Path(manifest)
     if source.is_symlink() or not source.is_file():
         raise ValueError('source must be a regular image file, not a symlink')
@@ -243,7 +351,11 @@ def stage(source, output, manifest, source_hash):
         for path in removed_features + removed_apps:
             if kind(path) != 'absent':
                 raise ValueError('removal did not take effect: ' + path)
+    applied_properties = []
+    if set_properties:
+        applied_properties = write_properties(output, set_properties)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
+              'set_properties': applied_properties,
               'removed_feature_xmls': removed_features, 'removed_apps': removed_apps,
               'source_rc': source_rc, 'created': target,
               'created_sha256': hashlib.sha256(payload).hexdigest(),
@@ -261,9 +373,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ('source', 'output', 'manifest', 'source-sha256'):
         parser.add_argument('--' + flag, required=True)
+    parser.add_argument('--set-property', action='append', default=[], metavar='KEY=VALUE',
+                        help='write KEY=VALUE into the image property file (repeatable)')
     args = parser.parse_args()
     try:
-        result = stage(args.source, args.output, args.manifest, args.source_sha256)
+        result = stage(args.source, args.output, args.manifest, args.source_sha256,
+                       args.set_property)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

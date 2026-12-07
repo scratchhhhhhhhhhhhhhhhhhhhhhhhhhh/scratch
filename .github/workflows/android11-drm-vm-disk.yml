@@ -106,9 +106,18 @@ jobs:
           # list init imports init.zygote64.rc and finds no zygote service to
           # start: the 64-bit half of the image's own script is installed.
           branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
+          # PROPERTIES in the vendor staging tool is the vendor file. The
+          # framework reads /system/build.prop for the codec gate
+          # (Codec2InfoBuilder) and for the emulator navigation-bar override
+          # (DisplayPolicy), and both are consumed inside system_server, so
+          # those two land on the system image here. The guest's own navigator
+          # (Back/Home/Recents) is the host player's buttons, so the on-screen
+          # one is redundant and would be a black bar over the desktop.
           python3 guest-os/tools/stage_zygote64.py --source candidate/system-branded.img \
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
-            --source-sha256 "$branded_system"
+            --source-sha256 "$branded_system" \
+            --set-property debug.stagefright.ccodec=0 \
+            --set-property qemu.hw.mainkeys=1
           e2fsck -fn candidate/system-runtime.img
           # Layers 2 and 3 of the debloat run on the system image too, so the
           # removals it made are published separately from the long manifest.

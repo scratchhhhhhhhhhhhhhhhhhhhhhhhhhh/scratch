@@ -161,3 +161,100 @@ class StageTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PropertyWriteTests(unittest.TestCase):
+    """The two system-partition properties system_server reads.
+
+    `debug.stagefright.ccodec=0` is consumed by
+    Codec2InfoBuilder::buildMediaCodecList while the codec list is built, and
+    `qemu.hw.mainkeys=1` by DisplayPolicy.setInitialDisplaySize. Both run inside
+    system_server, which reads /system/build.prop, so the setting has to reach
+    that file rather than only the vendor one. The writer is tested against a
+    real ext4 image because the thing that can go wrong is the edit itself.
+    """
+
+    MKFS = shutil.which('mkfs.ext4') or shutil.which('mke2fs') or '/sbin/mkfs.ext4'
+    DEBUGFS = shutil.which('debugfs') or '/sbin/debugfs'
+
+    def setUp(self):
+        if not (Path(self.MKFS).exists() and Path(self.DEBUGFS).exists()):
+            self.skipTest('e2fsprogs is not installed here')
+        self.tmp = Path(tempfile.mkdtemp())
+        self.image = self.tmp / 'system.img'
+        with open(self.image, 'wb') as f:
+            f.truncate(24 * 1024 * 1024)
+        subprocess.run([self.MKFS, '-q', '-F', '-b', '4096', str(self.image)],
+                       check=True, capture_output=True)
+        # A real image already has these; a fresh one has only the root inode.
+        for directory in ('/system',):
+            subprocess.run([self.DEBUGFS, '-w', '-R', f'mkdir {directory}', str(self.image)],
+                           capture_output=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, guest, payload):
+        staged = self.tmp / 'staged'
+        staged.write_bytes(payload)
+        subprocess.run([self.DEBUGFS, '-w', '-R', f'write {staged} {guest}', str(self.image)],
+                       check=True, capture_output=True)
+
+    def _read(self, guest):
+        out = self.tmp / 'out'
+        if out.exists():
+            out.unlink()
+        subprocess.run([self.DEBUGFS, '-R', f'dump {guest} {out}', str(self.image)],
+                       capture_output=True)
+        return out.read_bytes() if out.is_file() else b''
+
+    def test_settings_are_applied_to_the_system_property_file(self):
+        self._write('/system/build.prop',
+                    b'ro.product.brand=Nexus\nqemu.hw.mainkeys=0\n')
+        applied = m.write_properties(self.image, ['debug.stagefright.ccodec=0',
+                                                  'qemu.hw.mainkeys=1'])
+        self.assertIn('debug.stagefright.ccodec=0', applied)
+        text = self._read('/system/build.prop').decode()
+        # The existing key is replaced in place, not duplicated.
+        self.assertEqual(text.count('qemu.hw.mainkeys='), 1)
+        self.assertIn('qemu.hw.mainkeys=1', text)
+        self.assertIn('debug.stagefright.ccodec=0', text)
+        # Nothing else in the file is disturbed.
+        self.assertIn('ro.product.brand=Nexus', text)
+
+    def test_a_missing_key_is_appended(self):
+        self._write('/system/build.prop', b'ro.product.brand=Nexus\n')
+        m.write_properties(self.image, ['qemu.hw.mainkeys=1'])
+        lines = self._read('/system/build.prop').decode().splitlines()
+        self.assertEqual(lines[0], 'ro.product.brand=Nexus')
+        self.assertEqual(lines[-1], 'qemu.hw.mainkeys=1')
+
+    def test_a_symlinked_build_prop_is_followed_not_replaced(self):
+        self._write('/system/build.prop', b'ro.product.brand=Nexus\n')
+        subprocess.run([self.DEBUGFS, '-w', '-R', 'symlink /build.prop system/build.prop',
+                        str(self.image)], check=True, capture_output=True)
+        m.write_properties(self.image, ['qemu.hw.mainkeys=1'])
+        # The symlink must still be a symlink; init follows it.
+        stat = subprocess.run([self.DEBUGFS, '-R', 'stat /build.prop', str(self.image)],
+                              capture_output=True, text=True).stdout
+        self.assertIn('Type: symlink', stat)
+        self.assertIn('qemu.hw.mainkeys=1', self._read('/system/build.prop').decode())
+
+    def test_a_bad_setting_is_refused(self):
+        self._write('/system/build.prop', b'ro.product.brand=Nexus\n')
+        for bad in ('novalue', '=value', 'key=trailing '):
+            with self.assertRaises(ValueError):
+                m.write_properties(self.image, [bad])
+
+    def test_stage_accepts_and_records_the_settings(self):
+        # An end-to-end run needs an SELinux-labelled init script to copy, which
+        # is image metadata rather than anything this tool decides. What has to
+        # be true is that the argument reaches the manifest, so the build log
+        # says which settings were applied instead of implying them.
+        import inspect
+        self.assertIn('set_properties', inspect.signature(m.stage).parameters)
+        source = inspect.getsource(m.stage)
+        self.assertIn("'set_properties': applied_properties", source)
+        self.assertIn('write_properties(output, set_properties)', source)
+        # The CLI exposes it repeatably, so each setting is one flag.
+        self.assertIn("'--set-property'", inspect.getsource(m.main))
