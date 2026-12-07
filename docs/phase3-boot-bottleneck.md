@@ -212,6 +212,59 @@ user, and `sys.boot_completed=1` plus Home require user 0 to come up. What it
 buys is a decision point: either the guest is defined as needing a single-user
 boot path we do not have, or the image is the wrong base.
 
+## Correction: on a fresh `/data` the main thread is spinning, not waiting
+
+Run `47732498555` (4 vCPU, `debug.stagefright.ccodec=0`) was sampled every tick
+with the kernel's own view of the framework's main thread, and it overturns the
+"blocked on a monitor" reading of the earlier Watchdog dumps:
+
+```
+NEXUS_MAIN wchan=0 syscall=running state=R          (twice, on consecutive samples)
+NEXUS_THREAD  6 |                      (threads with no wait channel)
+NEXUS_THREAD  4 ActivityManager|do_epoll_wait
+NEXUS_THREAD  1 watchdog|futex_wait_queue
+```
+
+`wchan=0` with `state=R` means the main thread is **runnable, burning CPU, not
+waiting on anything**. The `futex_wait_queue` entries in the histogram are the
+*other* threads. So the Watchdog's "Blocked in handler on main thread" is
+literally true — the handler has not returned — but the cause is a loop, not a
+lock. Any fix aimed at a contended monitor cannot help, because there is no
+monitor to release.
+
+What the loop is, from the same run's annotated stack:
+
+```
+SettingsProvider$SettingsRegistry.migrateAllLegacySettingsIfNeeded
+  -> migrateLegacySettingsForUserLocked
+    -> DatabaseHelper.dropDatabase() -> close()
+      -> SQLiteConnectionPool.close() -> dispose()
+        -> SQLiteConnection.close() -> dispose()
+          -> PreparedStatementCache.evictAll() -> LruCache.trimToSize()
+            -> java.util.HashMap$Node.getKey(HashMap.java:291)
+```
+
+`evictAll()` walks the cache's `HashMap`; a walk of a `HashMap` does not
+terminate when the map has been corrupted (a cycle in a bin), and the thread is
+observed spinning there. `DatabaseHelper.dropDatabase()` calls `close()` and
+then `SQLiteDatabase.deleteDatabase()`; the close is what spins, so the delete
+never runs. `migrateAllLegacySettingsIfNeeded` returns early when
+`/data/system/users/0/settings_global.xml` exists, which makes this **a
+first-boot-on-a-fresh-`/data` cost**, not a cost of every boot: the framework
+persists the migrated settings to XML before it drops the database.
+
+Two things follow, and they point the same way. A resumed overlay that has
+already been through the migration skips this path entirely, and a `/data` whose
+settings are already migrated never enters it. That is why the next run resumes
+the overlay from `47732498555` instead of rebooting a blank one — and why the
+warm-`/data` avenue the mission already sanctioned is the shortest route to Home,
+rather than a framework patch for a spin that the platform does not hit on a
+device that is only ever set up once.
+
+Also measured on this run: `debug.stagefright.ccodec=0` removed the codec crash.
+Zero `SIGSEGV`, zero `C2AllocatorIon`, zero `NDK MediaCodec` threads in the whole
+log, against a run whose death was inside `C2AllocatorIon::setUsageMapper`.
+
 ## What follows from this, in order
 
 1. **This is a code obstruction, and the sanctioned levers are limited.** The
