@@ -325,6 +325,18 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
         if ! cmp -s /data/nexus-events.kills /data/nexus-kills.last; then
             cp /data/nexus-events.kills /data/nexus-kills.last
             cut -c1-150 /data/nexus-events.kills | tail -6 | sed 's/^/NEXUS_KILL /' > /dev/kmsg
+            # A launcher crash does not kill system_server, so the death-side
+            # drain above can never run for it. Capture the framework's own
+            # AndroidRuntime dump at the moment the event buffer records the
+            # launcher going down; the stack is the whole difference between
+            # a resource fault and a code fault.
+            if grep -qE 'am_kill.*com.android.launcher3.*crash' /data/nexus-events.kills \
+                    && [ ! -e /data/nexus-app-exception.done ]; then
+                touch /data/nexus-app-exception.done
+                timeout 15 logcat -d -v brief -s AndroidRuntime 2>/dev/null \
+                    | grep -A46 -E 'FATAL EXCEPTION' | cut -c1-190 | head -52 \
+                    | sed 's/^/NEXUS_APP_EXCEPTION /' > /dev/kmsg
+            fi
         fi
     fi
     # The kernel's own record: an OOM kill is printed here with the task and the
