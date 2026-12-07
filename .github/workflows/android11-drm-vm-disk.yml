@@ -19,14 +19,44 @@ on:
       - 'guest-os/tools/extract_branding_source.py'
       - 'tests/test_phase3_branding_source.py'
   workflow_dispatch:
+    inputs:
+      warm_overlay_run:
+        description: 'Optional APIC boot run whose kept overlay should be baked into /data (e.g. 47741655522)'
+        type: string
+        required: false
+      warm_base_run:
+        description: 'Disk build run that produced the base the overlay was written against (e.g. 47741032019)'
+        type: string
+        required: false
+      warm_base_sha256:
+        description: 'SHA-256 of that base phase3-guest.zlag, as printed by the disk build'
+        type: string
+        required: false
 permissions:
   contents: read
+  actions: read
 jobs:
   disk:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Download the warm /data overlay, only when requested
+        if: ${{ inputs.warm_overlay_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-overlay
+          path: warm-overlay
+          run-id: ${{ inputs.warm_overlay_run }}
+          github-token: ${{ github.token }}
+      - name: Download the base disk the overlay was written against
+        if: ${{ inputs.warm_overlay_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: warm-base
+          run-id: ${{ inputs.warm_base_run }}
+          github-token: ${{ github.token }}
       - uses: actions/cache/restore@v4
         with:
           path: android11.iso
@@ -160,8 +190,37 @@ jobs:
                   found[guest] += ' -> ' + proc.stdout.split('"')[1]
           print('::notice::DISK_ZYGOTE_PROBE=' + str(found), flush=True)
           PY
-          truncate -s 1G candidate/data.img
-          mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
+          if [ -n "${{ inputs.warm_overlay_run }}" ]; then
+            test -n "${{ inputs.warm_base_run }}"
+            test -n "${{ inputs.warm_base_sha256 }}"
+            python3 guest-os/tools/export_cow_partition.py warm-base/phase3-guest.zlag \
+              warm-overlay/waydroid-handoff.cow candidate/data.img.gz \
+              --base-sha256 "${{ inputs.warm_base_sha256 }}" --partition 3
+            gzip -dc candidate/data.img.gz > candidate/data.img
+            rm candidate/data.img.gz
+            debugfs -R 'stats' candidate/data.img > evidence/warm-data-stats.txt
+            python3 - > evidence/warm-data.json <<'PYW'
+import hashlib, json, pathlib
+p = pathlib.Path('candidate/data.img')
+h = hashlib.sha256()
+with p.open('rb') as f:
+    for block in iter(lambda: f.read(1024*1024), b''):
+        h.update(block)
+print(json.dumps({'schema': 1,
+                  'source_overlay_run': '${{ inputs.warm_overlay_run }}',
+                  'base_run': '${{ inputs.warm_base_run }}',
+                  'base_sha256': '${{ inputs.warm_base_sha256 }}',
+                  'partition': 3,
+                  'data_sha256': h.hexdigest(),
+                  'bytes': p.stat().st_size,
+                  'note': ('warm /data baked from a completed first-boot overlay; a sanctioned '
+                           'pre-provisioning exception, not host state and not a release artifact')},
+                 indent=2))
+PYW
+          else
+            truncate -s 1G candidate/data.img
+            mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
+          fi
           # The mission allowed pre-provisioning /data as a sanctioned exception,
           # and this is the measured reason: on a blank /data the framework's main
           # thread spins in SettingsProvider's one-time migration
@@ -170,8 +229,10 @@ jobs:
           # counting down, and no property or HAL fix reaches it. Seeding the
           # state files that the migration produces makes it take its documented
           # early return instead.
-          python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
-            --manifest evidence/seeded-user-state.json
+          if [ -z "${{ inputs.warm_overlay_run }}" ]; then
+            python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
+              --manifest evidence/seeded-user-state.json
+          fi
           python3 guest-os/tools/assemble_disk.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
           cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
           rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
@@ -197,6 +258,7 @@ jobs:
           show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
           show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
           show('DISK_ZYGOTE64', 'evidence/zygote64.json', 600)
+          show('DISK_WARM_DATA', 'evidence/warm-data.json', 900)
           show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
           zlag = pathlib.Path('evidence/zlag-sha256.txt')
           if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
