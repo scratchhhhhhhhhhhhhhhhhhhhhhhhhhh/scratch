@@ -274,13 +274,17 @@ def _display_target(item):
     return tuple(result)
 
 
-def patch_dex(data, targets=TARGETS):
+def patch_dex(data, targets=TARGETS, require=True):
     wanted_targets = _target_keys(targets)
     (_, type_descriptors, class_defs_size, class_defs_off,
      target_methods) = _load_dex(data, wanted_targets)
     original = data
     if not target_methods:
-        raise ValueError('none of the target methods exist in this DEX')
+        if require:
+            raise ValueError('none of the target methods exist in this DEX')
+        # A multidex jar can contain a large unrelated classes.dex; the caller
+        # aggregates the multidex jar as a whole.
+        return data, []
     # Map class descriptor -> class_def entries index.
     target_descriptors = {c for c, _, _ in wanted_targets}
     patched = []
@@ -313,11 +317,13 @@ def patch_dex(data, targets=TARGETS):
     found = {(p['class'], p['method'], p['proto']) for p in patched}
     wanted = {_display_target(item) for item in wanted_targets}
     missing = wanted - found
-    if missing:
+    if missing and require:
         candidates = _diagnostic_candidates(original, targets)
         raise ValueError('patch did not find: ' + ', '.join('.'.join(item) for item in sorted(missing))
                          + '; candidates with those method names: '
                          + (', '.join(candidates) or 'none'))
+    if not patched:
+        return data, []
     updated = _fix_dex_checksum(bytes(work))
     return updated, patched
 
@@ -341,15 +347,26 @@ def patch_jar(jar_bytes):
         payloads = {e.filename: source.read(e) for e in entries}
         infos = {e.filename: e for e in entries}
         source_comment = source.comment
+    original_dexs = {name: payloads[name] for name in dex_names}
     patched = []
     for name in dex_names:
-        payloads[name], found = patch_dex(payloads[name], TARGETS)
+        payloads[name], found = patch_dex(payloads[name], TARGETS, require=False)
         patched.extend(found)
     wanted = {_display_target(item) for item in _target_keys(TARGETS)}
     found = {(p['class'], p['method'], p['proto']) for p in patched}
     missing = wanted - found
     if missing:
-        raise ValueError('patch did not find: ' + ', '.join('.'.join(item) for item in sorted(missing)))
+        candidates = []
+        for name in dex_names:
+            try:
+                candidates.extend(_diagnostic_candidates(original_dexs[name], TARGETS))
+            except Exception:
+                # A malformed unrelated DEX has already been tolerated by the
+                # file-level parse; diagnostics must not mask the real miss.
+                continue
+        raise ValueError('patch did not find: ' + ', '.join('.'.join(item) for item in sorted(missing))
+                         + '; candidates with those method names: '
+                         + (', '.join(candidates[:24]) or 'none'))
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment

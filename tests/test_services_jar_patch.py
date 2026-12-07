@@ -77,6 +77,28 @@ class PatchTests(unittest.TestCase):
             patched_dex = source.read('classes.dex')
         self.assertNotEqual(patched_dex, services_jar_fixture.build_dex())
 
+    def test_multidex_jar_skips_an_unrelated_first_dex(self):
+        original = services_jar_fixture.build_dex()
+        unrelated = original
+        for text in ('Lcom/android/server/StorageManagerService;',
+                     'snapshotAndMonitorLegacyStorageAppOp',
+                     'Lcom/android/server/rollback/RollbackManagerServiceImpl;',
+                     'registerUserCallbacks'):
+            raw = text.encode('ascii')
+            unrelated = unrelated.replace(raw, b'A' * len(raw))
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as jar:
+            for name, payload in (('classes.dex', unrelated),
+                                  ('classes2.dex', original)):
+                info = zipfile.ZipInfo(name, date_time=(2021, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                jar.writestr(info, payload)
+        patched, report = patch.patch_jar(buffer.getvalue())
+        self.assertEqual(len(report), 2)
+        with zipfile.ZipFile(io.BytesIO(patched)) as source:
+            self.assertEqual(source.read('classes.dex'), unrelated)
+            self.assertIn('classes2.dex', source.namelist())
+
     def test_a_jar_without_the_target_methods_is_refused(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as jar:
