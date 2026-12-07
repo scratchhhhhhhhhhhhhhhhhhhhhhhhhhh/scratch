@@ -200,13 +200,13 @@ jobs:
             rm candidate/data.img.gz
             debugfs -R 'stats' candidate/data.img > evidence/warm-data-stats.txt
             python3 - > evidence/warm-data.json <<'PYW'
-import hashlib, json, pathlib
-p = pathlib.Path('candidate/data.img')
-h = hashlib.sha256()
-with p.open('rb') as f:
-    for block in iter(lambda: f.read(1024*1024), b''):
-        h.update(block)
-print(json.dumps({'schema': 1,
+          import hashlib, json, pathlib
+          p = pathlib.Path('candidate/data.img')
+          h = hashlib.sha256()
+          with p.open('rb') as f:
+              for block in iter(lambda: f.read(1024*1024), b''):
+                  h.update(block)
+          print(json.dumps({'schema': 1,
                   'source_overlay_run': '${{ inputs.warm_overlay_run }}',
                   'base_run': '${{ inputs.warm_base_run }}',
                   'base_sha256': '${{ inputs.warm_base_sha256 }}',
@@ -216,7 +216,7 @@ print(json.dumps({'schema': 1,
                   'note': ('warm /data baked from a completed first-boot overlay; a sanctioned '
                            'pre-provisioning exception, not host state and not a release artifact')},
                  indent=2))
-PYW
+          PYW
           else
             truncate -s 1G candidate/data.img
             mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
