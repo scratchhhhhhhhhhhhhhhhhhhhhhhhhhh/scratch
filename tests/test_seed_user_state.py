@@ -128,6 +128,17 @@ class SeedImageTests(unittest.TestCase):
                               capture_output=True, text=True).stdout
         self.assertIn('Type: directory', stat)
 
+    def test_the_directories_the_framework_writes_into_are_owned_by_system(self):
+        # SettingsProvider runs as uid 1000 and writes under the per-user
+        # directory. debugfs creates a directory root:root, which is why the
+        # seed sets ownership explicitly instead of inheriting it.
+        m.seed(self.image)
+        for directory in (m.USER_DIR, '/data/system', '/data/system/users'):
+            stat = subprocess.run([DEBUGFS, '-R', f'stat {directory}', str(self.image)],
+                                  capture_output=True, text=True).stdout
+            self.assertIn('User:  1000', stat, directory)
+            self.assertIn('Group:  1000', stat, directory)
+
 
 if __name__ == '__main__':
     unittest.main()

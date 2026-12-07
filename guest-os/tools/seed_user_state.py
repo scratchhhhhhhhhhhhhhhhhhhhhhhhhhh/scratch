@@ -120,13 +120,34 @@ def seed(image, debug=None):
     def exists(path):
         return 'Inode:' in run('stat ' + path)
 
-    # The directory the framework writes into has to exist and be a directory.
-    for directory in ('/data', '/data/system', '/data/system/users', USER_DIR):
+    # The directory the framework writes into has to exist, be a directory, and
+    # carry the ownership Android gives it. A directory debugfs creates is
+    # root:root 0755, and SettingsProvider runs as uid 1000: on a real device
+    # /data/system is 0775 system:system, /data/system/users is the same, and the
+    # per-user directory is 0771 system:system (UserManagerService sets that
+    # explicitly). A mis-owned directory in a partition the framework writes to
+    # is exactly the kind of thing that turns into an I/O wait rather than an
+    # error, so the seed sets them rather than inheriting debugfs defaults.
+    ownership = {
+        # `set_inode_field mode` writes the whole mode word, so the file-type
+        # bits (040000 for a directory) have to be in the value; passing only
+        # the permission bits turns the inode into "bad type".
+        '/data': (0, 1000, '040771'),
+        '/data/system': (1000, 1000, '040775'),
+        '/data/system/users': (1000, 1000, '040775'),
+        USER_DIR: (1000, 1000, '040771'),
+    }
+    for directory, (uid, gid, mode) in ownership.items():
         text = run('stat ' + directory)
         if 'Inode:' not in text:
             run('mkdir ' + directory, True)
-        elif 'Type: directory' not in text:
+            text = run('stat ' + directory)
+        if 'Type: directory' not in text:
             raise ValueError('not a directory in the image: ' + directory)
+        for command in (f'set_inode_field {directory} uid {uid}',
+                        f'set_inode_field {directory} gid {gid}',
+                        f'set_inode_field {directory} mode {mode}'):
+            run(command, True)
 
     payloads = {
         'settings_secure.xml': render(secure_seed()),
@@ -157,13 +178,26 @@ def seed(image, debug=None):
                 raise ValueError('readback differs: ' + guest)
             written.append({'path': guest, 'bytes': len(data),
                             'sha256': hashlib.sha256(data).hexdigest()})
+    directories = {}
+    for directory, (uid, gid, mode) in ownership.items():
+        directories[directory] = {'uid': uid, 'gid': gid, 'mode': mode,
+                                  'stat': _mode_line(run('stat ' + directory))}
     return {'schema': 1, 'image_sha256': _sha(image), 'files': written,
+            'directories': directories,
             'android_id': secure_seed()['android_id'],
             'skips': 'SettingsProvider migrateAllLegacySettingsIfNeeded / '
                      'migrateLegacySettingsForUserIfNeededLocked',
             'scope': 'offline seed of user-0 settings state; it does not establish '
                      'that the framework boots, only that the one-time migration '
                      'it would otherwise run is skipped'}
+
+
+def _mode_line(text):
+    """The mode/owner line from `debugfs stat`, for the manifest."""
+    for line in text.splitlines():
+        if 'Mode:' in line and 'User:' in line:
+            return ' '.join(line.split())
+    return ''
 
 
 def _sha(path):
