@@ -116,6 +116,12 @@ jobs:
           # those two land on the system image here. The guest's own navigator
           # (Back/Home/Recents) is the host player's buttons, so the on-screen
           # one is redundant and would be a black bar over the desktop.
+          # pm.dexopt.first-boot=extract replaces `verify` for the one-time
+          # first-boot package pass (PackageManagerServiceCompilerMapping reads
+          # this property verbatim). ART still verifies at first use, so
+          # correctness is unchanged; the full verification of every system
+          # package on a 4-vCPU guest is what pushed system_server past its
+          # 60-second Watchdog budget on three consecutive boots.
           python3 guest-os/tools/stage_zygote64.py --source candidate/system-branded.img \
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
