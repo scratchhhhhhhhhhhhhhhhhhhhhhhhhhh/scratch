@@ -159,6 +159,22 @@ class StageTests(unittest.TestCase):
                          '/system/app/WebView/WebView.apk'):
                 self.assertNotIn(kept, result['removed_feature_xmls'] + result['removed_apps'])
 
+class PropertyKeyGrammarTests(unittest.TestCase):
+    """pm.dexopt.first-boot is a legal property key and must survive staging."""
+
+    def test_keys_with_hyphens_are_legal(self):
+        key = 'pm.dexopt.first-boot'
+        self.assertTrue(m._PROPERTY_LINE.match(key + '=x'))
+
+    def test_other_platform_keys_with_hyphens_are_legal(self):
+        for key in ('dalvik.vm.dex2oat-filter', 'pm.dexopt.bg-dexopt', 'ro.build.version.incremental'):
+            self.assertTrue(m._PROPERTY_LINE.match(key + '=x'), key)
+
+    def test_illegal_keys_are_still_rejected(self):
+        for key in ('with space', 'semi;colon', 'quote"', 'a/b', 'a(b)'):
+            self.assertIsNone(m._PROPERTY_LINE.match(key + '=x'), key)
+
+
 if __name__ == '__main__':
     unittest.main()
 

@@ -83,7 +83,9 @@ def split_zygote64_rc(data):
 # An Android property file is read as `key=value` lines; anything else is a
 # comment. A key that is already present is replaced in place so the file keeps
 # its original order and no duplicate definition is introduced.
-_PROPERTY_LINE = re.compile(r'^([A-Za-z0-9_.]+)=(.*)$')
+# Keys use the platform's own property grammar: letters, digits, '.', '_' and
+# '-' (for example pm.dexopt.first-boot and dalvik.vm.dex2oat-filter).
+_PROPERTY_LINE = re.compile(r'^([A-Za-z0-9_.-]+)=(.*)$')
 
 
 def write_properties(image, settings):
