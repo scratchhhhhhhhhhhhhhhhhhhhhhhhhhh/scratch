@@ -120,7 +120,8 @@ jobs:
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
-            --set-property qemu.hw.mainkeys=1
+            --set-property qemu.hw.mainkeys=1 \
+            --set-property pm.dexopt.first-boot=extract
           e2fsck -fn candidate/system-runtime.img
           # Layers 2 and 3 of the debloat run on the system image too, so the
           # removals it made are published separately from the long manifest.
