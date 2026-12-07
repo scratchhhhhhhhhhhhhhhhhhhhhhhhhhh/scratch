@@ -152,6 +152,30 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'config.disable_cameraservice': 'true',
               'config.disable_bluetooth': 'true',
               'config.disable_consumerir': 'true',
+              # Nothing on this VM can allocate the codec2 Ion memory that the
+              # software codecs ask for, and the framework dies when a codec
+              # thread asks for it. Measured on run 47686693691: system_server
+              # took a SIGSEGV (fault addr 0x0) in a thread named
+              # 'NDK MediaCodec_', in
+              # C2AllocatorIon::setUsageMapper ->
+              # UseComponentStoreForIonAllocator -> fetchIonAllocator, reached
+              # from CCodec::start(). Nothing in a bare boot needs a codec, so
+              # Codec2 components are removed from the codec list instead of
+              # being offered and failing:
+              # `debug.stagefright.ccodec=0` is documented in
+              # Codec2InfoBuilder::buildMediaCodecList as "No Codec 2.0
+              # components are available", and it is read while the list is
+              # built, before any component can be created.
+              #
+              # OMX is left in place on purpose. The same function's ladder
+              # shows OMX entries are only removed when Codec2 is enabled, so
+              # the VM falls back to the OMX software codecs -- which run in
+              # mediaserver, not in system_server -- rather than losing media
+              # playback. The variant properties are also not set: they are
+              # only consulted for files under /vendor/etc (see
+              # MediaCodecsXmlParser::getDefaultXmlNames), so an empty value
+              # such as `_empty` would name a file that does not exist.
+              'debug.stagefright.ccodec': '0',
               # PackageManagerService enforces privileged permissions at boot.
               # In enforce mode a `priv-app` whose permission it cannot grant --
               # or a permission XML this debloat removed while a remaining APK
@@ -236,6 +260,31 @@ while [ $i -lt 90 ]; do
         # consecutive ticks with an empty value and the boot has already died.
         sp=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
         echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$sp" > /dev/kmsg
+        # What is the framework's own main thread blocked on, right now? Two
+        # runs were ended by a Watchdog kill that named a stack
+        # (PackageInstallerService$Callbacks.register) while the same buffer
+        # said `StartRollbackManagerService took to complete: 2703ms` -- i.e.
+        # the call had returned, so the annotated stack may describe an earlier
+        # moment than the kill. A blocked *monitor* and a blocked *binder reply*
+        # look identical from outside, and they need opposite fixes: a futex
+        # wait is a lock held by someone in this process, an ioctl wait is a
+        # reply owed by another process. The kernel answers that for free:
+        # `wchan` and `syscall` are a read each, need no logcat, and cost
+        # nothing next to the 35 s a full drain was measured to cost.
+        if [ -n "$sp" ]; then
+            echo "NEXUS_MAIN wchan=$(cat /proc/$sp/task/$sp/wchan 2>/dev/null) \
+syscall=$(cut -c1-80 /proc/$sp/task/$sp/syscall 2>/dev/null) \
+state=$(cut -d' ' -f3 /proc/$sp/task/$sp/stat 2>/dev/null)" > /dev/kmsg
+            # Every thread in the framework, by the kernel function it is
+            # parked in. A thread waiting on another process shows as
+            # binder_ioctl/unix_stream_read; one waiting on a lock shows as
+            # futex_wait; one doing the boot shows its own syscalls.
+            for tid in $(ls /proc/$sp/task 2>/dev/null | head -60); do
+                echo "$(cat /proc/$sp/task/$tid/comm 2>/dev/null)|\
+$(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
+            done | sort | uniq -c | sort -rn | head -8 \
+                | sed 's/^/NEXUS_THREAD /' > /dev/kmsg
+        fi
         if [ -n "$sp" ] && [ "$sp" != "$pinned_sp" ]; then
             pinned_sp=$sp
             # When the framework appeared, so the stack dumps can be scheduled
