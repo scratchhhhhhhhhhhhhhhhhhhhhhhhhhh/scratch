@@ -255,7 +255,6 @@ def _class_methods(data, class_def, class_defs_size, class_defs_off):
     for _ in range(static_fields_size + instance_fields_size):
         _, offset = _uleb128(data, offset)   # field_idx_diff
         _, offset = _uleb128(data, offset)   # access_flags
-        _, offset = _uleb128(data, offset)   # annotation_off
     method_idx = 0
     for size in (direct_methods_size, virtual_methods_size):
         for _ in range(size):

@@ -108,9 +108,12 @@ def build_dex():
     for method_index, code_off in enumerate(code_offsets):
         offset = _align4(cursor)
         cursor = offset
+        field_payload = _uleb128(0) + _uleb128(0)  # field_idx_diff, access_flags
         payload = _uleb128(method_index) + _uleb128(0x10000) + _uleb128(code_off)
         class_data_offsets.append(offset)
-        cursor += len(_uleb128(0) + _uleb128(0) + _uleb128(1) + _uleb128(0) + payload)
+        # One synthetic instance field guards the two-value encoded_field parse.
+        cursor += len(_uleb128(0) + _uleb128(1) + _uleb128(1) + _uleb128(0)
+                      + field_payload + payload)
 
     file_size = cursor
     data = bytearray(file_size)
@@ -170,7 +173,8 @@ def build_dex():
         put(class_defs_off + i * 32,
             struct.pack('<IIIIIIII', class_idx, 0x00010008, type_index['V'],
                         0, 0, 0, class_data_off, 0))
-        payload = _uleb128(0) + _uleb128(0) + _uleb128(1) + _uleb128(0) \
+        payload = _uleb128(0) + _uleb128(1) + _uleb128(1) + _uleb128(0) \
+            + _uleb128(0) + _uleb128(0) \
             + _uleb128(i) + _uleb128(0x10000) + _uleb128(code_off)
         put(class_data_off, payload)
         put(code_offsets[i], _encode_code())
