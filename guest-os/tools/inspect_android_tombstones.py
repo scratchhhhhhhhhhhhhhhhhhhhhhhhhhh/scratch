@@ -78,6 +78,19 @@ def extract_log_evidence(text):
     return '\n'.join(lines[i] for i in sorted(selected))[:30000]
 
 
+def extract_crash_blocks(text):
+    """Collect short fatal blocks with process names before noisy boot messages."""
+    lines = text.splitlines()
+    blocks = []
+    for i, line in enumerate(lines):
+        if re.search(r'FATAL EXCEPTION|Fatal signal|Lost network stack', line, re.I):
+            block = '\n'.join(lines[max(0, i - 2):min(len(lines), i + 18)])
+            if block not in blocks:
+                blocks.append(block)
+    # A bounded prefix lets each source contribute before annotation limits.
+    return '\n---\n'.join(blocks)[:2800]
+
+
 def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
@@ -92,6 +105,16 @@ def inspect(source, output, allow_journal_replay=False):
         f.seek(1080)
         if f.read(2) != b'\x53\xef':
             raise ValueError('snapshot is not ext filesystem')
+    # Crash blocks must be emitted before broad inventories, or Actions' limit
+    # on annotations per step can discard the relevant lines.
+    for name in ('nexus-crash.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+                 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('crash-context-' + name)
+        command(image, f'dump /{name} {dest}')
+        if dest.is_file() and dest.stat().st_size <= MAX_FILE:
+            evidence = extract_crash_blocks(dest.read_text(encoding='utf-8', errors='replace'))
+            if evidence:
+                emit_notice('CRASH_CONTEXT_' + name.replace('.', '_'), evidence)
     replayed_note = 'no journal replay'
     if allow_journal_replay:
         info = replay_journal(image)

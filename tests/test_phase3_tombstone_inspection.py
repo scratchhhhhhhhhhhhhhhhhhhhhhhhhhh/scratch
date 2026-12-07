@@ -35,6 +35,7 @@ class ListingTests(unittest.TestCase):
         self.assertIn('IllegalStateException', out)
         self.assertIn('FallbackHome', out)
         self.assertNotIn('Displayed com.android.launcher3', out)
+        self.assertIn('com.android.networkstack.process', mod.extract_crash_blocks(text))
 
     def test_inspects_synthetic_gzipped_ext4_with_and_without_journal_replay(self):
         mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
