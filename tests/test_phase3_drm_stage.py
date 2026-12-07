@@ -442,6 +442,23 @@ class StageTests(unittest.TestCase):
         self.assertIn('for trace in $(ls -t /data/anr/anr_*', sh)
         self.assertIn('NEXUS_WATCHDOG_ANR_MAIN', sh)
 
+    def test_post_boot_user_home_samples_are_bounded_and_observational(self):
+        sh = _diag_shell()
+        start = sh.index('NEXUS_HOME_READY >/dev/kmsg')
+        end = sh.index('            continue', start)
+        capture = sh[start:end]
+        self.assertIn('for delay in 0 30', capture)
+        self.assertIn('timeout 15 dumpsys $cmd', capture)
+        self.assertIn('activity users', capture)
+        self.assertIn('activity activities', capture)
+        self.assertIn('window windows', capture)
+        self.assertIn('resolve-activity --brief --user 0', capture)
+        self.assertIn(') &', capture)
+        self.assertNotIn('am unlock-user', capture)
+        self.assertNotIn('am start', capture)
+        proc = subprocess.run(['sh', '-n'], input=sh, text=True, capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_keyguard_is_disabled_by_property_not_by_patching_framework(self):
         # Part 2 of the mission: no lock screen, keyguard swipe, PIN/pattern or
         # biometric prompt. Every one of these is a property a framework class

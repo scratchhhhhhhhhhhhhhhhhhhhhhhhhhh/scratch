@@ -643,6 +643,27 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             booted=1
             echo NEXUS_HOME_READY
             echo NEXUS_HOME_READY >/dev/kmsg
+            # This marker is only sys.boot_completed, not a launcher assertion.
+            # Collect bounded independent framework observations in the background
+            # so an unresponsive binder cannot block this diagnostic loop. These
+            # commands observe state; they do not force unlock or start an activity.
+            (
+                for delay in 0 30; do
+                    sleep "$delay"
+                    f=/data/nexus-user-home-$delay.log
+                    {
+                        echo "NEXUS_USER_HOME_SAMPLE delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) sys_boot_completed=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
+                        for cmd in 'activity users' 'user' 'activity activities' 'window windows' 'mount'; do
+                            echo "NEXUS_DUMPSYS_BEGIN $cmd"
+                            timeout 15 dumpsys $cmd 2>&1
+                            echo "NEXUS_DUMPSYS_END $cmd rc=$?"
+                        done
+                        echo 'NEXUS_RESOLVE_HOME_BEGIN'
+                        timeout 15 cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
+                        echo "NEXUS_RESOLVE_HOME_END rc=$?"
+                    } > "$f" 2>&1
+                done
+            ) &
             continue
         fi
         # Until now every diagnostic lived behind the in-loop `if`, so a boot

@@ -119,6 +119,20 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    for name in ('nexus-user-home-0.log', 'nexus-user-home-30.log'):
+        dest = output / name
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+            continue
+        lines = dest.read_text(encoding='utf-8', errors='replace').splitlines()
+        pattern = re.compile(r'(?i)NEXUS_|user.*(?:state|unlock|running|started)|'
+                             r'keyguard|mCurrentFocus|mFocusedApp|mResumedActivity|'
+                             r'FallbackHome|com\.android\.launcher3|mCurrentUser|'
+                             r'crypto|screen_state|mPowerState')
+        evidence = '\n'.join(line for line in lines if pattern.search(line))[:14000]
+        for index in range(0, len(evidence), 3500):
+            emit_notice('USER_HOME_RUNTIME_' + name.replace('.', '_') + '_' + str(index // 3500),
+                        evidence[index:index + 3500])
     for name in ('nexus-events.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
                  'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
         dest = output / ('user-home-' + name)
