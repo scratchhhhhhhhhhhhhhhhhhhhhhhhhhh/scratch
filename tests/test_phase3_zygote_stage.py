@@ -2,6 +2,7 @@ import importlib.util
 import os
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,8 @@ spec = importlib.util.spec_from_file_location(
     'stage_zygote', Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_zygote64.py')
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import services_jar_fixture
 
 DUAL = (b'service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote'
         b' --start-system-server\\\n    --socket-name=zygote\n    class main\n'
@@ -61,6 +64,9 @@ class StageTests(unittest.TestCase):
             (tree / 'system/etc/init/hw').mkdir(parents=True)
             (tree / 'system/etc/init/hw/init.zygote64_32.rc').write_bytes(DUAL)
             (tree / 'system/etc/init').mkdir(parents=True, exist_ok=True)
+            (tree / 'system/framework').mkdir(parents=True, exist_ok=True)
+            (tree / 'system/framework/services.jar').write_bytes(
+                services_jar_fixture.build_services_jar())
             (tree / 'system/etc/init/vendor.waydroid.task@1.0-service.rc').write_bytes(
                 b'service task-hal-1-0 /vendor/bin/hw/vendor.waydroid.task@1.0-service\n'
                 b'    class hal\n    user system\n')
@@ -69,7 +75,8 @@ class StageTests(unittest.TestCase):
             subprocess.run([mkfs, '-q', '-F', '-d', str(tree), str(source)],
                            check=True, capture_output=True)
             for guest in ('/system/etc/init/hw/init.zygote64_32.rc',
-                          '/system/etc/init/vendor.waydroid.task@1.0-service.rc'):
+                          '/system/etc/init/vendor.waydroid.task@1.0-service.rc',
+                          '/system/framework/services.jar'):
                 subprocess.run([debugfs, '-w', '-R', f'ea_set {guest} security.selinux '
                                 'u:object_r:system_file:s0', str(source)],
                                check=True, capture_output=True)
@@ -94,6 +101,18 @@ class StageTests(unittest.TestCase):
                             str(root / 'derived.img')], check=True, capture_output=True)
             self.assertIn(b'    disabled\n', dumped_task.read_bytes())
             self.assertIn(b'vendor.waydroid.task@1.0-service\n', dumped_task.read_bytes())
+            self.assertEqual(result['services_jar']['target'],
+                             '/system/framework/services.jar')
+            self.assertEqual(len(result['services_jar']['patched']), 2)
+            dumped_services = root / 'services.jar'
+            subprocess.run([debugfs, '-R', 'dump /system/framework/services.jar ' + str(dumped_services),
+                            str(root / 'derived.img')], check=True, capture_output=True)
+            patch_spec = importlib.util.spec_from_file_location(
+                'patch_services_jar', Path(__file__).resolve().parents[1] / 'guest-os/tools/patch_services_jar.py')
+            patch_module = importlib.util.module_from_spec(patch_spec)
+            patch_spec.loader.exec_module(patch_module)
+            expected_services, _ = patch_module.patch_jar(services_jar_fixture.build_services_jar())
+            self.assertEqual(dumped_services.read_bytes(), expected_services)
             self.assertEqual(result['mode'], '0o644')
             # The installed file is exactly the 64-bit half, with the source's label.
             dumped = root / 'installed.rc'
@@ -127,6 +146,9 @@ class StageTests(unittest.TestCase):
                          'app', 'system/app'):
                 (tree / path).mkdir(parents=True)
             (tree / 'system/etc/init/hw/init.zygote64_32.rc').write_bytes(DUAL)
+            (tree / 'system/framework').mkdir(parents=True, exist_ok=True)
+            (tree / 'system/framework/services.jar').write_bytes(
+                services_jar_fixture.build_services_jar())
             (tree / 'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
             (tree / 'etc/permissions/android.hardware.telephony.gsm.xml').write_text('<permissions/>')
             for app in ('Dialer', 'ContactsProvider'):
@@ -142,6 +164,10 @@ class StageTests(unittest.TestCase):
                            check=True, capture_output=True)
             subprocess.run([debugfs, '-w', '-R',
                             'ea_set /system/etc/init/hw/init.zygote64_32.rc '
+                            'security.selinux u:object_r:system_file:s0', str(image)],
+                           check=True, capture_output=True)
+            subprocess.run([debugfs, '-w', '-R',
+                            'ea_set /system/framework/services.jar '
                             'security.selinux u:object_r:system_file:s0', str(image)],
                            check=True, capture_output=True)
             old = os.environ.get('PATH', '')

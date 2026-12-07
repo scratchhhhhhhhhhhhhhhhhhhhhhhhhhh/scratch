@@ -1,0 +1,127 @@
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+import zlib
+
+TOOLS = Path(__file__).resolve().parents[1] / 'guest-os/tools'
+spec = importlib.util.spec_from_file_location('services_jar_patch', TOOLS / 'patch_services_jar.py')
+patch = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(patch)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import services_jar_fixture
+
+
+def _find_code_offset(dex, descriptor, method_name):
+    _, types, class_defs_size, class_defs_off, target_methods = patch._load_dex(dex)
+    target = None
+    for key, indexes in target_methods.items():
+        if key[0] == descriptor and key[1] == method_name:
+            target = indexes[0]
+            target_key = key
+            break
+    if target is None:
+        raise AssertionError('target not found: ' + descriptor + ' ' + method_name)
+    for class_def in patch._class_defs(dex, class_defs_size, class_defs_off):
+        if types[class_def[0]] != descriptor:
+            continue
+        for method_idx, code_off in patch._class_methods(dex, class_def, class_defs_size,
+                                                         class_defs_off):
+            if method_idx == target:
+                return code_off
+    raise AssertionError('method code not found: ' + target_key[1])
+
+
+class PatchTests(unittest.TestCase):
+    def test_patch_dex_rewrites_both_target_methods_and_fixes_integrity(self):
+        original = services_jar_fixture.build_dex()
+        patched, report = patch.patch_dex(original)
+        self.assertEqual([item['method'] for item in report],
+                         ['snapshotAndMonitorLegacyStorageAppOp', 'registerUserCallbacks'])
+        # The DEX integrity fields are recomputed from the patched bytes.
+        self.assertEqual(struct.unpack_from('<I', patched, 8)[0],
+                         zlib.adler32(patched[12:]))
+        self.assertEqual(patched[12:32], hashlib.sha1(patched[32:]).digest())
+        for descriptor, method_name in ((
+                'Lcom/android/server/StorageManagerService;',
+                'snapshotAndMonitorLegacyStorageAppOp'),
+                ('Lcom/android/server/rollback/RollbackManagerServiceImpl;',
+                 'registerUserCallbacks')):
+            code_off = _find_code_offset(patched, descriptor, method_name)
+            self.assertEqual(patched[code_off:code_off + 8],
+                             struct.pack('<HHHH', 1, 1, 0, 0))
+            insns_off = code_off + 16
+            # The whole instruction stream is gone except a leading return-void.
+            self.assertEqual(patched[insns_off:insns_off + 2], b'\x0e\x00')
+            self.assertTrue(all(byte == 0 for byte in patched[insns_off + 2:insns_off + 4]))
+
+    def test_patch_jar_replaces_only_dex_and_keeps_other_entries(self):
+        jar = services_jar_fixture.build_services_jar()
+        patched, report = patch.patch_jar(jar)
+        self.assertEqual(len(report), 2)
+        with zipfile.ZipFile(io.BytesIO(patched)) as source:
+            self.assertIn('META-INF/MANIFEST.MF', source.namelist())
+            self.assertEqual(source.read('META-INF/MANIFEST.MF'), b'Manifest-Version: 1.0\n')
+            self.assertIn('classes.dex', source.namelist())
+            patched_dex = source.read('classes.dex')
+        self.assertNotEqual(patched_dex, services_jar_fixture.build_dex())
+
+    def test_a_jar_without_the_target_methods_is_refused(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as jar:
+            jar.writestr('classes.dex', b'not a dex')
+        with self.assertRaises(ValueError):
+            patch.patch_jar(buffer.getvalue())
+
+
+class InstallTests(unittest.TestCase):
+    def test_services_jar_is_written_and_label_survives(self):
+        debugfs = shutil.which('debugfs') or ('/usr/sbin/debugfs'
+                                              if Path('/usr/sbin/debugfs').exists() else None)
+        mkfs = shutil.which('mkfs.ext4') or shutil.which('mke2fs') or ('/usr/sbin/mke2fs'
+                                              if Path('/usr/sbin/mke2fs').exists() else None)
+        if not debugfs or not mkfs:
+            self.skipTest('ext4 tooling unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = root / 'tree'
+            (tree / 'system/framework').mkdir(parents=True)
+            (tree / 'system/framework/services.jar').write_bytes(
+                services_jar_fixture.build_services_jar())
+            image = root / 'system.img'
+            image.write_bytes(bytes(32 * 1024 * 1024))
+            subprocess.run([mkfs, '-q', '-F', '-d', str(tree), str(image)],
+                           check=True, capture_output=True)
+            subprocess.run([debugfs, '-w', '-R',
+                            'ea_set /system/framework/services.jar security.selinux '
+                            'u:object_r:system_file:s0', str(image)],
+                           check=True, capture_output=True)
+            with tempfile.TemporaryDirectory() as scratch:
+                result = patch.install_on_image(image, scratch)
+            self.assertEqual(result['target'], '/system/framework/services.jar')
+            self.assertEqual(len(result['patched']), 2)
+            dumped = root / 'readback.jar'
+            subprocess.run([debugfs, '-R',
+                            'dump /system/framework/services.jar ' + str(dumped),
+                            str(image)], check=True, capture_output=True)
+            expected, _ = patch.patch_jar(services_jar_fixture.build_services_jar())
+            self.assertEqual(dumped.read_bytes(), expected)
+            label = root / 'label'
+            subprocess.run([debugfs, '-R',
+                            'ea_get -f ' + str(label) + ' /system/framework/services.jar '
+                            'security.selinux', str(image)], check=True, capture_output=True)
+            self.assertEqual(label.read_bytes().rstrip(b'\x00'), b'u:object_r:system_file:s0')
+
+
+if __name__ == '__main__':
+    unittest.main()

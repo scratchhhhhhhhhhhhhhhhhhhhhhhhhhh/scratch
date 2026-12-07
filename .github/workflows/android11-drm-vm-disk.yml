@@ -6,6 +6,7 @@ on:
       - 'guest-os/tools/stage_drm_vendor.py'
       - 'guest-os/tools/install_branding.py'
       - 'guest-os/tools/stage_zygote64.py'
+      - 'guest-os/tools/patch_services_jar.py'
       - 'guest-os/tools/seed_user_state.py'
       - 'guest-os/branding/stage.py'
       - 'guest-tools/brand_profile.py'
@@ -13,6 +14,8 @@ on:
       - 'guest-tools/make_boot_animation.py'
       - 'tests/test_phase3_drm_stage.py'
       - 'tests/test_phase3_zygote_stage.py'
+      - 'tests/test_services_jar_patch.py'
+      - 'tests/services_jar_fixture.py'
       - 'tests/test_seed_user_state.py'
       - 'tests/test_phase3_branding.py'
       - 'tests/test_phase3_brand_install.py'
@@ -74,6 +77,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core
           python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
           python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
+          python3 -m unittest discover -s tests -p test_services_jar_patch.py
           python3 -m unittest discover -s tests -p test_seed_user_state.py
           python3 -m unittest discover -s tests -p test_phase3_branding.py
           python3 -m unittest discover -s tests -p test_phase3_brand_install.py
@@ -258,6 +262,13 @@ jobs:
           show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
           show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
           show('DISK_ZYGOTE64', 'evidence/zygote64.json', 600)
+          try:
+              zygote = json.loads(pathlib.Path('evidence/zygote64.json').read_text())
+              print('::notice::DISK_SERVICES_JAR=' +
+                    escape(json.dumps(zygote.get('services_jar', {}))[:1600]), flush=True)
+          except Exception as error:
+              print('::notice::DISK_SERVICES_JAR=unavailable: ' +
+                    escape(f'{type(error).__name__}: {error}'), flush=True)
           show('DISK_WARM_DATA', 'evidence/warm-data.json', 900)
           show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
           zlag = pathlib.Path('evidence/zlag-sha256.txt')

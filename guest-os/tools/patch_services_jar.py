@@ -1,0 +1,413 @@
+"""Patch the two in-process binder callbacks that block framework bring-up.
+
+Android 11's `services.jar` starts `StorageManagerService` and
+`RollbackManagerService` on the main thread.  Both call back into their own
+process before returning:
+
+* `StorageManagerService.snapshotAndMonitorLegacyStorageAppOp` registers a
+  `PackageMonitor`, which reaches `ActivityManagerService.
+  registerReceiverWithFeature` -- a method of the service it is calling from.
+* `RollbackManagerServiceImpl.registerUserCallbacks` registers a session
+  callback with `PackageInstaller`, which reaches
+  `PackageInstallerService$Callbacks.register` in the same process.
+
+Neither call is on a property, dexopt filter or timeout path.  They are the
+two self-deadlock shapes seen in the Watchdog dumps; the sanctioned fix is to
+skip the callbacks entirely in this disposable guest.
+
+This rewrites the two method bodies to a bare `return-void`, keeping the rest
+of the jar byte-for-byte.  It does not decompile or recompile Java, and it
+does not touch the framework image format beyond the one file it installs.
+"""
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+import zlib
+
+DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
+SERVICE_CANDIDATES = ('/system/framework/services.jar', '/framework/services.jar')
+
+# descriptor, method name, proto descriptor.
+TARGETS = (
+    ('Lcom/android/server/StorageManagerService;',
+     'snapshotAndMonitorLegacyStorageAppOp',
+     '(Landroid/os/UserHandle;)V'),
+    ('Lcom/android/server/rollback/RollbackManagerServiceImpl;',
+     'registerUserCallbacks',
+     '(Landroid/os/UserHandle;)V'),
+)
+DEX_HEADER_SIZE = 112
+DEX_ENDIAN_TAG = 0x12345678
+RET_VOID = b'\x0e\x00'
+
+
+def _uleb128(data, offset):
+    result = 0
+    shift = 0
+    read = 0
+    while True:
+        if offset + read >= len(data):
+            raise ValueError('unterminated uleb128 in DEX')
+        byte = data[offset + read]
+        read += 1
+        result |= (byte & 0x7f) << shift
+        if byte & 0x80 == 0:
+            return result, offset + read
+        shift += 7
+        if shift > 35:
+            raise ValueError('uleb128 exceeds five bytes in DEX')
+
+
+def _utf8(raw):
+    # DEX strings are modified UTF-8. The descriptors patched here are ASCII;
+    # validating them as UTF-8 is enough for lookup and avoids accepting a
+    # corrupt string table as a match.
+    return raw.decode('utf-8')
+
+
+def _load_dex(data):
+    if len(data) < DEX_HEADER_SIZE:
+        raise ValueError('DEX is shorter than its header')
+    if data[:8] not in (b'dex\n035\x00', b'dex\n036\x00', b'dex\n037\x00',
+                        b'dex\n038\x00', b'dex\n039\x00'):
+        raise ValueError('not a DEX file: bad magic')
+    def u32(offset):
+        return struct.unpack_from('<I', data, offset)[0]
+
+    file_size, header_size, endian_tag = u32(32), u32(36), u32(40)
+    string_ids_size, string_ids_off = u32(56), u32(60)
+    type_ids_size, type_ids_off = u32(64), u32(68)
+    proto_ids_size, proto_ids_off = u32(72), u32(76)
+    method_ids_size, method_ids_off = u32(88), u32(92)
+    class_defs_size, class_defs_off = u32(96), u32(100)
+    if endian_tag != DEX_ENDIAN_TAG:
+        raise ValueError('DEX endian tag is not little-endian')
+    if file_size != len(data):
+        raise ValueError('DEX file size header does not match the buffer')
+    if header_size != DEX_HEADER_SIZE:
+        raise ValueError('unexpected DEX header size')
+    if not string_ids_size or not type_ids_size or not proto_ids_size:
+        raise ValueError('DEX is missing required string/type/proto tables')
+    if not method_ids_size or not class_defs_size:
+        raise ValueError('DEX has no methods or class definitions')
+
+    string_offsets = [struct.unpack_from('<I', data, string_ids_off + i * 4)[0]
+                      for i in range(string_ids_size)]
+    strings = []
+    for offset in string_offsets:
+        if offset >= len(data):
+            raise ValueError('string offset is outside the DEX')
+        _, start = _uleb128(data, offset)
+        end = data.index(b'\x00', start)
+        strings.append(_utf8(data[start:end]))
+
+    type_descriptors = []
+    for i in range(type_ids_size):
+        idx = struct.unpack_from('<I', data, type_ids_off + i * 4)[0]
+        if idx >= len(strings):
+            raise ValueError('type descriptor index is outside the string table')
+        type_descriptors.append(strings[idx])
+
+    proto_descriptors = []
+    for i in range(proto_ids_size):
+        base = proto_ids_off + i * 12
+        shorty_idx, return_type_idx, parameters_off = struct.unpack_from('<III', data, base)
+        if shorty_idx >= len(strings) or return_type_idx >= len(type_descriptors):
+            raise ValueError('proto id is outside its table')
+        return_descriptor = type_descriptors[return_type_idx]
+        parameters = []
+        if parameters_off:
+            size = struct.unpack_from('<I', data, parameters_off)[0]
+            parameters_off += 4
+            for p in range(size):
+                tidx = struct.unpack_from('<H', data, parameters_off + p * 2)[0]
+                if tidx >= len(type_descriptors):
+                    raise ValueError('proto parameter type is outside the type table')
+                parameters.append(type_descriptors[tidx])
+        proto_descriptors.append(f"({''.join(parameters)}){return_descriptor}")
+
+    target_methods = {}
+    for i in range(method_ids_size):
+        base = method_ids_off + i * 8
+        class_idx, proto_idx, name_idx = struct.unpack_from('<HHI', data, base)
+        if class_idx >= len(type_descriptors) or proto_idx >= len(proto_descriptors):
+            raise ValueError('method id is outside its table')
+        if name_idx >= len(strings):
+            raise ValueError('method name index is outside the string table')
+        descriptor = (type_descriptors[class_idx], strings[name_idx],
+                      proto_descriptors[proto_idx])
+        if descriptor in {(c, n, p) for c, n, p in TARGETS}:
+            target_methods.setdefault(descriptor, []).append(i)
+
+    return (string_ids_size, type_descriptors, class_defs_size,
+            class_defs_off, target_methods)
+
+
+def _class_defs(data, class_defs_size, class_defs_off):
+    for i in range(class_defs_size):
+        base = class_defs_off + i * 32
+        values = struct.unpack_from('<IIIIIIII', data, base)
+        yield values
+
+
+def _class_methods(data, class_def, class_defs_size, class_defs_off):
+    """Yield (method_idx, code_off) for direct and virtual methods."""
+    class_idx, access_flags, superclass_idx, interfaces_off, source_file_idx, \
+        annotations_off, class_data_off, static_values_off = class_def
+    if class_data_off == 0:
+        return
+    if class_data_off >= len(data):
+        raise ValueError('class data offset is outside the DEX')
+    offset = class_data_off
+    static_fields_size, offset = _uleb128(data, offset)
+    instance_fields_size, offset = _uleb128(data, offset)
+    direct_methods_size, offset = _uleb128(data, offset)
+    virtual_methods_size, offset = _uleb128(data, offset)
+    for _ in range(static_fields_size + instance_fields_size):
+        _, offset = _uleb128(data, offset)   # field_idx_diff
+        _, offset = _uleb128(data, offset)   # access_flags
+        _, offset = _uleb128(data, offset)   # annotation_off
+    method_idx = 0
+    for size in (direct_methods_size, virtual_methods_size):
+        for _ in range(size):
+            diff, offset = _uleb128(data, offset)
+            _, offset = _uleb128(data, offset)  # access_flags
+            code_off, offset = _uleb128(data, offset)
+            method_idx += diff
+            yield method_idx, code_off
+
+
+def _patch_code(data, code_off):
+    if code_off == 0:
+        raise ValueError('target method has no code')
+    if code_off + 16 > len(data):
+        raise ValueError('code item is outside the DEX')
+    registers_size, ins_size, outs_size, tries_size = struct.unpack_from('<HHHH', data, code_off)
+    debug_info_off, insns_size = struct.unpack_from('<II', data, code_off + 8)
+    insns_size = int(insns_size)
+    if registers_size == 0 and ins_size == 0:
+        raise ValueError('code item has no registers')
+    start = code_off + 16
+    end = start + insns_size * 2
+    if end > len(data):
+        raise ValueError('insns are outside the DEX')
+    updated = bytearray(data)
+    # The try table is not executed; leaving it would describe ranges over
+    # zeroed instructions, and the verifier rejects that. Debug info is ignored
+    # once the code is a single return.
+    struct.pack_into('<HHHH', updated, code_off, registers_size, ins_size, outs_size, 0)
+    struct.pack_into('<II', updated, code_off + 8, 0, insns_size)
+    updated[start:end] = b'\x00' * (end - start)
+    updated[start:start + 2] = RET_VOID
+    return bytes(updated), {'code_off': code_off, 'insns_size': insns_size,
+                            'tries_size': tries_size, 'debug_info_off': debug_info_off}
+
+
+def patch_dex(data, targets=TARGETS):
+    (_, type_descriptors, class_defs_size, class_defs_off,
+     target_methods) = _load_dex(data)
+    original = data
+    if not target_methods:
+        raise ValueError('none of the target methods exist in this DEX')
+    # Map class descriptor -> class_def entries index.
+    target_descriptors = {c for c, _, _ in targets}
+    patched = []
+    work = bytearray(data)
+    for class_def in _class_defs(original, class_defs_size, class_defs_off):
+        class_idx = class_def[0]
+        if class_idx >= len(type_descriptors):
+            raise ValueError('class definition is outside the type table')
+        descriptor = type_descriptors[class_idx]
+        if descriptor not in target_descriptors:
+            continue
+        for method_idx, code_off in _class_methods(original, class_def, class_defs_size,
+                                                     class_defs_off):
+            # Resolve the exact target for this method index.
+            target = None
+            for descriptor_key, methods in target_methods.items():
+                if method_idx in methods:
+                    target = descriptor_key
+                    break
+            if target is None:
+                continue
+            # Only patch a method whose class matches its method id's class.
+            method_class = target[0]
+            if method_class != descriptor:
+                continue
+            work, info = _patch_code(bytes(work), code_off)
+            patched.append({'class': descriptor, 'method': target[1],
+                            'proto': target[2], **info})
+    found = {(p['class'], p['method'], p['proto']) for p in patched}
+    wanted = set(targets)
+    missing = wanted - found
+    if missing:
+        raise ValueError('patch did not find: ' + ', '.join(repr(item) for item in sorted(missing)))
+    updated = _fix_dex_checksum(bytes(work))
+    return updated, patched
+
+
+def _fix_dex_checksum(data):
+    updated = bytearray(data)
+    updated[12:32] = hashlib.sha1(updated[32:]).digest()
+    updated[8:12] = struct.pack('<I', zlib.adler32(updated[12:]))
+    return bytes(updated)
+
+
+def patch_jar(jar_bytes):
+    with zipfile.ZipFile(io.BytesIO(jar_bytes)) as source:
+        entries = source.infolist()
+        names = [e.filename for e in entries]
+        if len(names) != len(set(names)):
+            raise ValueError('services.jar has duplicate entries')
+        dex_names = [n for n in names if re.fullmatch(r'classes(?:\d+)?\.dex', n)]
+        if not dex_names:
+            raise ValueError('services.jar has no classes*.dex entries')
+        payloads = {e.filename: source.read(e) for e in entries}
+        infos = {e.filename: e for e in entries}
+        source_comment = source.comment
+    patched = []
+    for name in dex_names:
+        payloads[name], found = patch_dex(payloads[name], TARGETS)
+        patched.extend(found)
+    wanted = set(TARGETS)
+    found = {(p['class'], p['method'], p['proto']) for p in patched}
+    missing = wanted - found
+    if missing:
+        raise ValueError('patch did not find: ' + ', '.join(repr(item) for item in sorted(missing)))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as dest:
+        dest.comment = source_comment
+        for name in names:
+            original = infos[name]
+            info = zipfile.ZipInfo(name, date_time=original.date_time)
+            info.compress_type = original.compress_type
+            info.create_system = original.create_system
+            info.create_version = original.create_version
+            info.extract_version = original.extract_version
+            info.flag_bits = original.flag_bits
+            info.internal_attr = original.internal_attr
+            info.external_attr = original.external_attr
+            info.extra = original.extra
+            info.comment = original.comment
+            dest.writestr(info, payloads[name])
+    return out.getvalue(), patched
+
+
+def _run_debugfs(image, command, write=False):
+    proc = subprocess.run([DEBUGFS, *(['-w'] if write else []), '-R', command, str(image)],
+                          capture_output=True, text=True, timeout=300,
+                          stdin=subprocess.DEVNULL)
+    if write and proc.returncode != 0:
+        raise ValueError(f'debugfs failed for {command!r}: ' +
+                         (proc.stdout + proc.stderr).strip())
+    text = proc.stdout
+    if any(token in text.lower() for token in
+           ('filesystem full', 'not enough space', 'allocation failed')):
+        raise ValueError(f'debugfs failed for {command!r}: ' + text.strip())
+    return text
+
+
+def _kind(image, guest):
+    text = _run_debugfs(image, 'stat ' + guest)
+    if 'Inode:' not in text:
+        return 'absent'
+    match = re.search(r'Type:\s*(\w+)', text)
+    return match.group(1) if match else 'other'
+
+
+def locate(image):
+    for guest in SERVICE_CANDIDATES:
+        kind = _kind(image, guest)
+        if kind == 'regular':
+            return guest
+        if kind == 'symlink':
+            match = re.search(r'Fast link dest:\s*"([^"]+)"',
+                              _run_debugfs(image, 'stat ' + guest))
+            if match:
+                dest = match.group(1)
+                if not dest.startswith('/'):
+                    dest = str(Path(guest).parent / dest)
+                if _kind(image, dest) == 'regular':
+                    return dest
+    raise ValueError('system image has no services.jar at a known path')
+
+
+def install_on_image(image, scratch=None):
+    image = Path(image)
+    if scratch is None:
+        scratch = Path(tempfile.mkdtemp(prefix='nexus-services-jar-'))
+        cleanup = True
+    else:
+        scratch = Path(scratch)
+        cleanup = False
+    try:
+        path = locate(image)
+        original = scratch / 'services.jar'
+        _run_debugfs(image, f'dump {path} {original}')
+        if not original.is_file() or not original.read_bytes():
+            raise ValueError('cannot read ' + path)
+        original_bytes = original.read_bytes()
+        patched_bytes, patched = patch_jar(original_bytes)
+        label = scratch / 'services.jar.label'
+        _run_debugfs(image, f'ea_get -f {label} {path} security.selinux')
+        if not label.is_file() or not label.read_bytes():
+            raise ValueError('missing SELinux label on ' + path)
+        payload = scratch / 'services-patched.jar'
+        payload.write_bytes(patched_bytes)
+        _run_debugfs(image, f'rm {path}', True)
+        _run_debugfs(image, f'write {payload} {path}', True)
+        _run_debugfs(image, f'set_inode_field {path} mode 0100644', True)
+        _run_debugfs(image, f'ea_set -f {label} {path} security.selinux', True)
+        readback = scratch / 'services-readback.jar'
+        _run_debugfs(image, f'dump {path} {readback}')
+        if readback.read_bytes() != patched_bytes:
+            raise ValueError('services.jar readback differs')
+        info = _run_debugfs(image, 'stat ' + path)
+        if not re.search(r'Mode:\s*0?644\b', info):
+            raise ValueError('services.jar mode is not 0644')
+        return {'target': path, 'patched': patched,
+                'original_sha256': hashlib.sha256(original_bytes).hexdigest(),
+                'patched_sha256': hashlib.sha256(patched_bytes).hexdigest(),
+                'bytes': len(patched_bytes)}
+    finally:
+        if cleanup:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--image', required=True, help='system image to inspect or patch')
+    parser.add_argument('--verify-only', action='store_true',
+                        help='patch in memory and report, without changing the image')
+    args = parser.parse_args()
+    scratch = Path(tempfile.mkdtemp(prefix='nexus-services-jar-'))
+    try:
+        if args.verify_only:
+            path = locate(args.image)
+            original = scratch / 'services.jar'
+            _run_debugfs(args.image, f'dump {path} {original}')
+            patched, report = patch_jar(original.read_bytes())
+            print(json.dumps({'target': path, 'patched': report,
+                              'patched_bytes': len(patched)}, indent=2))
+        else:
+            print(json.dumps(install_on_image(args.image, scratch), indent=2))
+    except Exception as error:
+        print(f'::error::SERVICES_PATCH_FAILURE={type(error).__name__}: {error}',
+              file=sys.stderr)
+        raise
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    main()

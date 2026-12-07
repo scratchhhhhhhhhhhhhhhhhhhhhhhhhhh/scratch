@@ -35,6 +35,12 @@ _DEBLOAT = Path(__file__).resolve().parent / 'debloat.py'
 _dspec = importlib.util.spec_from_file_location('nexus_debloat_shared', _DEBLOAT)
 _debloat = importlib.util.module_from_spec(_dspec)
 _dspec.loader.exec_module(_debloat)
+# The Android system server boots from services.jar; the two self-deadlock
+# methods are patched in place on this disposable image.
+_PATCH = Path(__file__).resolve().parent / 'patch_services_jar.py'
+_pspec = importlib.util.spec_from_file_location('nexus_services_patch', _PATCH)
+_services_patch = importlib.util.module_from_spec(_pspec)
+_pspec.loader.exec_module(_services_patch)
 
 # The source file init imports when ro.zygote is zygote64_32, in probe order.
 SOURCES = ('/system/etc/init/hw/init.zygote64_32.rc', '/etc/init/hw/init.zygote64_32.rc')
@@ -190,7 +196,8 @@ def stage(source, output, manifest, source_hash, set_properties=None):
     property file. Two settings that system_server reads -- the codec gate and
     the emulator navigation-bar override -- live on the system partition, and
     the vendor staging step only writes the vendor file, so they are applied
-    here instead of being assumed global.
+    here instead of being assumed global. The two services.jar methods that
+    trigger the framework's in-process self-deadlock are also rewritten here.
     """
     source, output, manifest = Path(source), Path(output), Path(manifest)
     if source.is_symlink() or not source.is_file():
@@ -353,11 +360,15 @@ def stage(source, output, manifest, source_hash, set_properties=None):
         for path in removed_features + removed_apps:
             if kind(path) != 'absent':
                 raise ValueError('removal did not take effect: ' + path)
+        # The two in-process binder calls above block SystemServer on the
+        # main thread. Patch them after the debloat so the manifest reports
+        # one image that has been through every offline edit.
+        services_patched = _services_patch.install_on_image(output, tmp)
     applied_properties = []
     if set_properties:
         applied_properties = write_properties(output, set_properties)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
-              'set_properties': applied_properties,
+              'set_properties': applied_properties, 'services_jar': services_patched,
               'removed_feature_xmls': removed_features, 'removed_apps': removed_apps,
               'source_rc': source_rc, 'created': target,
               'created_sha256': hashlib.sha256(payload).hexdigest(),
