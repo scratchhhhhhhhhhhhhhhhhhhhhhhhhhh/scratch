@@ -28,6 +28,8 @@ class StageTests(unittest.TestCase):
         self.assertEqual(cleaned.count(line),3)
         self.assertIn(b'    class hal animation\n    user system',cleaned)
         self.assertEqual(m.deduplicate_allocator_interface(cleaned),cleaned)
+        repeated=rc+b'service vendor.gralloc-2-0 /vendor/bin/hw/other\n'+line+line
+        self.assertEqual(m.deduplicate_allocator_interface(repeated).count(line),4)
 
     def test_gralloc_is_staged_with_the_foreign_composer(self):
         debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)

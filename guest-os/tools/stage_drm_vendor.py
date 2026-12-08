@@ -1352,6 +1352,7 @@ def deduplicate_allocator_interface(data):
         stripped = line.strip()
         if stripped and not line[:1].isspace() and not stripped.startswith(b'#'):
             active = stripped.split()[:2] == [b'service', b'vendor.gralloc-2-0']
+            seen = False
         if active and stripped == b'interface android.hardware.graphics.allocator@2.0::IAllocator default':
             if seen:
                 continue
