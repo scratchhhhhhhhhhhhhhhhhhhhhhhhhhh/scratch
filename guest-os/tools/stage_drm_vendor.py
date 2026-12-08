@@ -16,6 +16,9 @@ import tempfile
 
 PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160',
+              # Diagnostic mode filter: string found in the exact hashed HAL;
+              # runtime selection and KMS commit must still be observed.
+              'debug.drm.mode.force': '800x600',
               # 32-bit dex2oat faults at an address just below 4 GiB every time
               # the optimizing compiler runs here, so a `speed-profile` boot
               # spends its whole budget restarting dexopt. Every package-manager
@@ -272,7 +275,7 @@ echo "NEXUS_HOME_START_END rc=$?"
 (
     {
         echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
-        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.sf.hw debug.sf.enable_gl_backpressure; do
+        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force debug.sf.hw debug.sf.enable_gl_backpressure; do
             echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
         done
         echo NEXUS_SF_DUMP_BEGIN

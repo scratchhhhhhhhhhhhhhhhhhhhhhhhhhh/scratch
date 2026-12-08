@@ -615,3 +615,13 @@ or a particular app produced the displayed content. The build additionally
 audits property-like strings from the exact hashed HAL binary; a string match
 alone does not prove that a property is supported or operational. No
 unverified `debug.drm.mode.force` property is asserted as a fix.
+
+The exact fingerprinted Bliss HAL in disk run 47988975091 contains the string
+`debug.drm.mode.force`. A related drm_hwcomposer patch at
+https://github.com/tesla-android/android-raspberry-pi/blob/7104721dd81f4a4e2d639d0cd7a10ae075ca33bd/patches-aosp/glodroid/vendor/drm_hwcomposer/0002-drm_hwcomposer-allow-to-force-mode-by-a-property.patch
+parses `WIDTHxHEIGHT[@REFRESH]` and filters connector modes. It is not proven
+to be the source of this exact binary. The isolated guest now sets
+`debug.drm.mode.force=800x600` before the HAL starts and records its runtime
+value. This is an experiment, not evidence that a connector is active or that a
+buffer has been presented; a mode absent from the HAL's available list might
+leave no usable mode. The already-bounded scanout contract is unchanged.

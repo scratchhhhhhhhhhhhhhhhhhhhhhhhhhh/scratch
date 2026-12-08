@@ -95,6 +95,7 @@ class StageTests(unittest.TestCase):
         self.assertIn('other=1\n',out)
         self.assertEqual(out.count('ro.hardware.gralloc=gbm'),1)
         self.assertEqual(out.count('ro.hardware.egl=swiftshader'),1)
+        self.assertEqual(out.count('debug.drm.mode.force=800x600'),1)
         with self.assertRaises(ValueError): m.properties(b'ro.hardware.egl=a\nro.hardware.egl=b\n')
         with self.assertRaises(ValueError): m.properties(b'bad\0text')
     def test_stages_synthetic_ext4_without_touching_source(self):
@@ -443,6 +444,7 @@ class StageTests(unittest.TestCase):
         self.assertNotIn(b'am broadcast', m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_HOME_START_END rc=$?', m.HOME_DIAG_SH)
         self.assertIn(b'timeout 20 dumpsys SurfaceFlinger', m.HOME_DIAG_SH)
+        self.assertIn(b'debug.drm.mode.force', m.HOME_DIAG_SH)
         self.assertIn(b'/sys/kernel/debug/dri/0/state', m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_SF_DUMP_END rc=$?', m.HOME_DIAG_SH)
         self.assertIn(b'ro.build.display.id ro.product.brand ro.custom.version', m.HOME_DIAG_SH)
