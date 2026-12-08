@@ -29,7 +29,7 @@ impl Rect {
 struct Entry {addr:u64,len:usize}
 struct Resource {width:u32,height:u32,format:u32,pixels:Vec<u8>,backing:Vec<Entry>}
 #[derive(Default,Debug)]
-struct Diagnostics {set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
+struct Diagnostics {resets:u64,display_info:u64,display_info_errors:u64,set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
 #[derive(Default)]
 pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool,diagnostics:Diagnostics}
 
@@ -39,7 +39,11 @@ fn rect(b:&[u8],n:usize)->Rect {Rect{x:u32_at(b,n),y:u32_at(b,n+4),w:u32_at(b,n+
 fn put32(b:&mut [u8],n:usize,v:u32) {b[n..n+4].copy_from_slice(&v.to_le_bytes());}
 
 impl Device {
-    pub fn reset(&mut self) {*self=Self::default();}
+    pub fn reset(&mut self) {
+        let mut diagnostics=std::mem::take(&mut self.diagnostics);
+        diagnostics.resets=diagnostics.resets.saturating_add(1);
+        *self=Self::default();self.diagnostics=diagnostics;
+    }
     pub fn take_frame_changed(&mut self)->bool {std::mem::take(&mut self.frame_changed)}
     pub fn diagnostic(&self)->String {format!("{:?}",self.diagnostics)}
 
@@ -87,6 +91,7 @@ impl Device {
         let failed=result.is_err();
         let d=&mut self.diagnostics;
         match u32_at(b,0) {
+            0x100=>{d.display_info=d.display_info.saturating_add(1);if failed {d.display_info_errors=d.display_info_errors.saturating_add(1);}}
             0x103=>{d.set=d.set.saturating_add(1);if failed {d.set_errors=d.set_errors.saturating_add(1);}
                 if b.len()>=48 {d.last_set=Some((u32_at(b,32),u32_at(b,36),u32_at(b,44),result.as_ref().map_or_else(|code|*code,|v|v.0)));}}
             0x104=>{d.flush=d.flush.saturating_add(1);if failed {d.flush_errors=d.flush_errors.saturating_add(1);}}
@@ -266,6 +271,7 @@ mod tests {
         assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&command(0x200,24)).1,0),ERR_UNSPEC);
         assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&command(0x101,24)).1,0),ERR_PARAMETER);
         let (len,r)=dispatch(&mut dev,&mut m,&mut gpu,&command(0x100,24));assert_eq!(len,408);assert_eq!(u32_at(&r,0),OK_DISPLAY);assert_eq!(u32_at(&r,32),800);assert_eq!(u32_at(&r,36),600);assert_eq!(u32_at(&r,40),1);
-        dev.reset();assert!(dev.resources.is_empty());
+        assert_eq!(dev.diagnostics.display_info,1);assert_eq!(dev.diagnostics.display_info_errors,0);
+        dev.reset();assert!(dev.resources.is_empty());assert_eq!(dev.diagnostics.display_info,1);assert_eq!(dev.diagnostics.resets,1);
     }
 }

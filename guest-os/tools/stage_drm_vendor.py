@@ -254,30 +254,24 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
 for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc; do
     echo "NEXUS_PROPERTY $p=$(getprop $p)"
 done
-# The shell command is a request to the real user controller, not a synthetic
-# USER_UNLOCKED broadcast. Start-user may report success without proving an
-# unlock; record the actual state independently before and after the request.
-echo NEXUS_USER_BEFORE_BEGIN
-timeout 15 dumpsys activity users > /data/nexus-user-before.log 2>&1
-user_rc=$?
-cat /data/nexus-user-before.log
-echo "NEXUS_USER_BEFORE_END rc=$user_rc"
-if [ "$user_rc" = 0 ] && grep -qE 'User #0: state=RUNNING_LOCKED' /data/nexus-user-before.log; then
-    echo NEXUS_USER_START_BEGIN
-    timeout 15 am start-user -w 0
-    echo "NEXUS_USER_START_END rc=$?"
-fi
-echo NEXUS_HOME_START_BEGIN
-timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
-echo "NEXUS_HOME_START_END rc=$?"
 # A bounded, read-only snapshot: unsupported HWC metadata calls alone do not
 # establish whether layers were client-composed or a KMS commit succeeded.
 (
     {
-        echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
         for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force debug.sf.hw debug.sf.enable_gl_backpressure; do
             echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
         done
+        echo NEXUS_DMESG_BEGIN
+        timeout 10 dmesg > /data/nexus-drm-dmesg.tmp 2>&1
+        rc=$?
+        grep -iE 'virtio_gpu|\[drm\]|drm_hwcomposer' /data/nexus-drm-dmesg.tmp | tail -150
+        echo "NEXUS_DMESG_END rc=$rc"
+        echo NEXUS_HWC_LOG_BEGIN
+        timeout 15 logcat -d -v brief -t 4000 > /data/nexus-drm-logcat.tmp 2>&1
+        rc=$?
+        grep -iE 'hwcomposer|drm.?hwc|drm.?composer|drm.?connector|drm.?crtc|drm.?plane|drm.?atomic|drmMode|GRALLOC-GBM' /data/nexus-drm-logcat.tmp | tail -150
+        echo "NEXUS_HWC_LOG_END rc=$rc"
         echo NEXUS_SF_DUMP_BEGIN
         timeout 20 dumpsys SurfaceFlinger 2>&1
         echo "NEXUS_SF_DUMP_END rc=$?"
@@ -296,6 +290,22 @@ echo "NEXUS_HOME_START_END rc=$?"
         echo NEXUS_COMPOSITION_END
     } > /data/nexus-composition.log 2>&1
 ) &
+# The shell command is a request to the real user controller, not a synthetic
+# USER_UNLOCKED broadcast. Start-user may report success without proving an
+# unlock; record the actual state independently before and after the request.
+echo NEXUS_USER_BEFORE_BEGIN
+timeout 15 dumpsys activity users > /data/nexus-user-before.log 2>&1
+user_rc=$?
+cat /data/nexus-user-before.log
+echo "NEXUS_USER_BEFORE_END rc=$user_rc"
+if [ "$user_rc" = 0 ] && grep -qE 'User #0: state=RUNNING_LOCKED' /data/nexus-user-before.log; then
+    echo NEXUS_USER_START_BEGIN
+    timeout 15 am start-user -w 0
+    echo "NEXUS_USER_START_END rc=$?"
+fi
+echo NEXUS_HOME_START_BEGIN
+timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
+echo "NEXUS_HOME_START_END rc=$?"
 for service in 'activity users' 'activity activities' 'window windows'; do
     echo "NEXUS_HOME_DUMPSYS_BEGIN $service"
     timeout 15 dumpsys $service

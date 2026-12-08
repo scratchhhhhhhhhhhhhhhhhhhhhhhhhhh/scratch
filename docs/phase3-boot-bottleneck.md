@@ -625,3 +625,21 @@ to be the source of this exact binary. The isolated guest now sets
 value. This is an experiment, not evidence that a connector is active or that a
 buffer has been presented; a mode absent from the HAL's available list might
 leave no usable mode. The already-bounded scanout contract is unchanged.
+
+### Guest KMS and display-info observation
+
+Run 47990155727 on 7286040 recorded GET-independent GPU counters of zero
+SET_SCANOUT, TRANSFER_TO_HOST_2D and RESOURCE_FLUSH, with 27 control queue
+completions. These counters were reset by a device reset, so they described
+only the period since the last reset, not necessarily the entire run. The
+new counters include successful/error GET_DISPLAY_INFO requests and preserve
+cumulative counters across device resets, reporting the reset count. Existing
+GET_DISPLAY_INFO tests assert enabled=1 and 800x600; a successful response
+being sent is not proof the kernel or HWC used that mode.
+
+The post-boot composition snapshot now starts independently of potentially
+slow user/start/HOME commands and records bounded dmesg DRM messages, HWC
+logcat, SurfaceFlinger dump, connector status/modes and readable DRM debugfs
+state. A snapshot does not prove a flip was attempted if the log is silent;
+missing debugfs and timeouts are explicitly not success. These commands do not
+set a CRTC or pretend to draw a desktop.
