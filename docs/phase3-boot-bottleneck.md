@@ -740,3 +740,22 @@ included: absence of a string is not proof of non-support, and presence is not
 proof the property was read. Neither staged properties nor evdev events alone
 constitute display or app-level input verification. InputDispatcher logging
 may be compiled out, filtered, truncated, or absent even when events occur.
+
+### Per-file DRM resource diagnostic
+
+This disposable build adds a bounded static DRM UAPI probe. It opens card0,
+sets UNIVERSAL_PLANES and ATOMIC client capabilities on **its own file
+handle**, and enumerates CRTC, connector, encoder and plane IDs, compatibility
+masks and plane type properties. It does not take DRM master or set a mode.
+Success on this separate file descriptor is not proof that the composer's own
+capability calls or resource binding succeeded; likewise, a connected connector
+or requested kernel parameter is not evidence of an active CRTC.
+
+The related (not independently matched to our staged binary) `r-x86` source
+at `supremegamers/drm_hwcomposer` calls both capability setters, attempts DRM
+master, and can reject a pipeline when it finds no primary plane. It also
+recognizes virtual connectors. None of those source observations identifies
+which branch our exact binary took. The kernel command now includes requested
+`drm.modeset=1` and `virtio-gpu.modeset=1`; readback and kernel logs are needed
+to determine whether each parameter is actually recognized. The broad card0 and
+raw input permissions and SYS_ADMIN remain non-production-safe diagnostics.

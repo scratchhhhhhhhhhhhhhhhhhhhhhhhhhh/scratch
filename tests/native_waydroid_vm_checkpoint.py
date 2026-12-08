@@ -37,7 +37,7 @@ LIVE_KEYS = (0x28, 0x0D, 0x1B)
 # Virtual-1 for the first device. Ask DRM for the engine's 800x600 advertised
 # mode; this is a preference, not evidence that HWC selected or presented it.
 # Do not force the connector connected or change the mount-only probe.
-HANDOFF_DRM_MODE = 'video=Virtual-1:800x600@60'
+HANDOFF_DRM_MODE = 'video=Virtual-1:800x600@60 drm.modeset=1 virtio-gpu.modeset=1'
 
 
 def ppm_facts(path):

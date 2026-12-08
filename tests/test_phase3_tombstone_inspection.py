@@ -100,6 +100,7 @@ class ListingTests(unittest.TestCase):
         result = mod.extract_hotplug_evidence(source)
         self.assertIn('connected', result)
         self.assertIn('permission denied', result)
+        self.assertIn('possible_crtcs=0x1', mod.extract_hotplug_evidence('NEXUS_DRM_PROBE_PLANE id=3 possible_crtcs=0x1'))
         self.assertNotIn('noise', result)
         self.assertNotIn('onHotplug CONNECTED', result)
 

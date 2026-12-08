@@ -64,7 +64,7 @@ class HomeMilestoneTests(unittest.TestCase):
         assignments = [node for node in tree.body if isinstance(node, ast.Assign)
                        and any(isinstance(t, ast.Name) and t.id == 'HANDOFF_DRM_MODE'
                                for t in node.targets)]
-        self.assertEqual(ast.literal_eval(assignments[0].value), 'video=Virtual-1:800x600@60')
+        self.assertEqual(ast.literal_eval(assignments[0].value), 'video=Virtual-1:800x600@60 drm.modeset=1 virtio-gpu.modeset=1')
         framebuffer = (CHECKPOINT.parent.parent / 'rust/nexus-engine/src/framebuffer.rs').read_text()
         self.assertIn('pub const WIDTH:usize=800;', framebuffer)
         self.assertIn('pub const HEIGHT:usize=600;', framebuffer)

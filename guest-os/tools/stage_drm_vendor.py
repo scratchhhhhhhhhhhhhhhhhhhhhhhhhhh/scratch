@@ -21,6 +21,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'debug.drm.mode.force': '800x600@60',
               # User-requested connector hint: exact HAL support is unverified.
               'drm.hwc.display_primary': 'Virtual-1',
+              'debug.sf.hw': '1',
+              'debug.sf.enable_gl_backpressure': '1',
               # Experimental logging only; Android may compile dispatch tracing out.
               'log.tag.InputDispatcher': 'VERBOSE',
               'vendor.hwc.drm.device': '/dev/dri/card0',
@@ -295,16 +297,23 @@ done
     {
         echo "NEXUS_HOTPLUG_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
         echo "NEXUS_HOTPLUG_COMPOSER_STATE $(getprop init.svc.vendor.hwcomposer-2-1)"
+        echo "NEXUS_HOTPLUG_CMDLINE $(cat /proc/cmdline)"
+        echo NEXUS_HOTPLUG_MODESET_PARAMETER_BEGIN
+        cat /sys/module/virtio_gpu/parameters/modeset /sys/module/drm/parameters/modeset 2>&1
+        echo NEXUS_HOTPLUG_MODESET_PARAMETER_END
         ls -lZ /dev/dri 2>&1
         for f in /sys/class/drm/card*-*/status /sys/class/drm/card*-*/enabled /sys/class/drm/card*-*/modes /sys/kernel/debug/dri/0/state /sys/kernel/debug/dri/0/clients; do
             [ -f "$f" ] || continue
             echo "NEXUS_DRM_FILE $f"
             timeout 5 head -c 16384 "$f" 2>&1
         done
+        echo NEXUS_HOTPLUG_RESOURCE_PROBE_BEGIN
+        timeout 15 /vendor/bin/nexus-drm-probe 2>&1
+        echo "NEXUS_HOTPLUG_RESOURCE_PROBE_END rc=$?"
         echo NEXUS_HOTPLUG_LOG_BEGIN
         timeout 10 logcat -d -v brief -t 3000 > /data/nexus-hotplug-logcat.tmp 2>&1
         echo "NEXUS_HOTPLUG_LOG_RC $?"
-        grep -iE 'hotplug|hwcomposer|DrmConnector|DrmCrtc|drmMode|PresentDisplay|CommitFrame|display.*(disconnected|connected)' /data/nexus-hotplug-logcat.tmp | tail -100
+        grep -iE 'hotplug|hwcomposer|hwc-drm|DrmDevice|DrmConnector|DrmCrtc|drmMode|drmSet|pipeline|primary plane|plane resources|universal plane|atomic cap|master access|PresentDisplay|CommitFrame|display.*(disconnected|connected)' /data/nexus-hotplug-logcat.tmp | tail -100
         echo NEXUS_HOTPLUG_SF_BEGIN
         timeout 15 dumpsys SurfaceFlinger 2>&1
         echo "NEXUS_HOTPLUG_SF_END rc=$?"
@@ -1421,11 +1430,12 @@ def deduplicate_allocator_interface(data):
 
 
 def stage(source, composer, output, manifest, source_hash, composer_hash,
-          gralloc=None, gralloc_hash=None):
+          gralloc=None, gralloc_hash=None, drm_probe=None, drm_probe_hash=None):
     source,composer,output,manifest=map(Path,(source,composer,output,manifest))
     # Paths arrive from argparse as strings.
     gralloc=Path(gralloc) if gralloc is not None else None
-    inputs=[source,composer]+([gralloc] if gralloc is not None else [])
+    drm_probe=Path(drm_probe) if drm_probe is not None else None
+    inputs=[source,composer]+([gralloc] if gralloc is not None else [])+([drm_probe] if drm_probe is not None else [])
     if any(p.is_symlink() or not p.is_file() for p in inputs):
         raise ValueError('source, composer and gralloc must be regular files, not symlinks')
     if len({p.resolve() for p in inputs}|{output.resolve(),manifest.resolve()})!=len(inputs)+2:
@@ -1435,8 +1445,11 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
     if gralloc is not None:
         if not gralloc_hash or sha(gralloc)!=gralloc_hash:
             raise ValueError('gralloc fingerprint mismatch')
+    if drm_probe is not None and (not drm_probe_hash or sha(drm_probe)!=drm_probe_hash):
+        raise ValueError('DRM probe fingerprint mismatch')
     check_hal(composer)
     if gralloc is not None: check_hal(gralloc)
+    if drm_probe is not None: check_hal(drm_probe)
     with source.open('rb') as src, output.open('xb') as dst: shutil.copyfileobj(src,dst,1024*1024)
     def debug(cmd,write=False):
         p=subprocess.run([DEBUGFS,*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
@@ -1718,8 +1731,11 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
         install(HOME_DIAG_RC,'/etc/init/nexus-home-trigger.rc',0o644,label_rc)
         install(HOME_DIAG_SH,'/bin/nexus-home-trigger.sh',0o755,label_script)
+        if drm_probe is not None:
+            install(drm_probe.read_bytes(),'/bin/nexus-drm-probe',0o755,label_script)
     if sha(source)!=source_hash or sha(composer)!=composer_hash or (
-            gralloc is not None and sha(gralloc)!=gralloc_hash):
+            gralloc is not None and sha(gralloc)!=gralloc_hash) or (
+            drm_probe is not None and sha(drm_probe)!=drm_probe_hash):
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
             'removed_feature_xmls':removed_features,'removed_apps':removed_apps,
@@ -1736,12 +1752,16 @@ def main():
     for flag in ('source','composer','output','manifest','source-sha256','composer-sha256'): p.add_argument('--'+flag,required=True)
     p.add_argument('--gralloc',help='optional matching gralloc HAL to stage with the composer')
     p.add_argument('--gralloc-sha256')
+    p.add_argument('--drm-probe')
+    p.add_argument('--drm-probe-sha256')
     a=p.parse_args()
     if bool(a.gralloc)!=bool(a.gralloc_sha256):
         p.error('--gralloc and --gralloc-sha256 must be given together')
+    if bool(a.drm_probe)!=bool(a.drm_probe_sha256):
+        p.error('--drm-probe and --drm-probe-sha256 must be given together')
     try:
         result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
-                     a.gralloc,a.gralloc_sha256)
+                     a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256)
     except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
         print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
         raise

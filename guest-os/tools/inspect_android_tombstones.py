@@ -194,7 +194,7 @@ def extract_hotplug_evidence(text):
     lines = text.splitlines()
     pattern = re.compile(r'(?i)NEXUS_HOTPLUG_|NEXUS_COMPOSER_|NEXUS_DRM_|NEXUS_HWC_LOG_|'
                          r'hotplug|onHotplug|Virtual-1|drmMode|drmSet|'
-                         r'DrmHwcTwo|CommitFrame|PresentDisplay|NULL-DISPLAY|'
+                         r'DrmHwcTwo|hwc-drm|pipeline|primary plane|plane resources|universal plane|atomic cap|master access|CommitFrame|PresentDisplay|NULL-DISPLAY|'
                          r'display.*(?:disconnected|connected)|CRTC|ACTIVE[=:]')
     selected = set()
     for i, line in enumerate(lines):

@@ -34,9 +34,13 @@ class StageTests(unittest.TestCase):
     def test_input_and_boot_observation_remain_diagnostic(self):
         self.assertEqual(m.PROPERTIES['ro.surface_flinger.has_HDR_display'], 'false')
         self.assertEqual(m.PROPERTIES['debug.sf.nobootanimation'], '1')
+        self.assertEqual(m.PROPERTIES['debug.sf.hw'], '1')
+        self.assertEqual(m.PROPERTIES['debug.sf.enable_gl_backpressure'], '1')
+        self.assertIn(b'NEXUS_HOTPLUG_MODESET_PARAMETER_BEGIN',m.HOME_DIAG_SH)
         self.assertIn(b'getevent -lt',m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_INPUT_CAPTURE_READY',m.HOME_DIAG_SH)
         self.assertIn(b'/data/nexus-hotplug.log',m.HOME_DIAG_SH)
+        self.assertIn(b'timeout 15 /vendor/bin/nexus-drm-probe',m.HOME_DIAG_SH)
         self.assertEqual(m.PROPERTIES['ro.surface_flinger.primary_display_orientation'],'ORIENTATION_0')
         self.assertIn(b'dumpsys input',m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_INPUT_DISPATCH_LOG_BEGIN',m.HOME_DIAG_SH)
@@ -83,10 +87,11 @@ class StageTests(unittest.TestCase):
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
             try:
                 result=m.stage(source,composer,root/'derived.img',root/'manifest.json',
-                               m.sha(source),m.sha(composer),str(gralloc),m.sha(gralloc))
+                               m.sha(source),m.sha(composer),str(gralloc),m.sha(gralloc),binary,m.sha(binary))
                 targets=[f['target'] for f in result['files']]
                 self.assertIn('/lib64/hw/hwcomposer.drm.so',targets)
                 self.assertIn('/lib64/hw/gralloc.gbm.so',targets)
+                self.assertIn('/bin/nexus-drm-probe',targets)
                 allocator=root/'allocator.rc'
                 subprocess.run([debugfs,'-R',f'dump /etc/init/android.hardware.graphics.allocator@2.0-service.rc {allocator}',str(root/'derived.img')],check=True,capture_output=True)
                 self.assertEqual(allocator.read_bytes().count(b'interface android.hardware.graphics.allocator@2.0::IAllocator default'),1)
