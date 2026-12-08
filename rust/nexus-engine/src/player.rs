@@ -240,7 +240,7 @@ impl Session {
         self.presented_crc32.store(crc,Ordering::Release);
         Ok(())
     }
-    fn touch_at(&self,x:i32,y:i32,width:i32,height:i32,clamp:bool)->Option<(u32,u32)> {
+    pub fn touch_at(&self,x:i32,y:i32,width:i32,height:i32,clamp:bool)->Option<(u32,u32)> {
         let frame=self.frame.lock().ok()?;
         touch_coordinates_for_scanout(x,y,width,height,clamp,frame.width,frame.height)
     }
