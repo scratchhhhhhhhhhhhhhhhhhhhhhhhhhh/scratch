@@ -48,6 +48,23 @@ class ListingTests(unittest.TestCase):
         self.assertIn('QuickstepLauncher', selected)
         self.assertNotIn('USER_UNLOCKED', selected)
 
+    def test_resolver_lock_ownership_comes_from_same_process_dump(self):
+        data = ('----- pid 42 at time -----\nCmd line: system_server\n'
+                '"main" prio=5 tid=1 Blocked\n'
+                '  at com.android.server.pm.ComponentResolver.queryProvider(ComponentResolver.java:355)\n'
+                '  - waiting to lock <0x123> (a java.lang.Object)\n'
+                '"worker" prio=5 tid=8 Runnable\n'
+                '  at example.Worker.run(Worker.java:5)\n'
+                '  - locked <0x123> (a java.lang.Object)\n'
+                '----- end 42 -----\n')
+        out = mod.extract_resolver_lock_threads(data)
+        self.assertIn('"main"', out)
+        self.assertIn('"worker"', out)
+        self.assertIn('Worker.java:5', out)
+        self.assertNotIn('No owning thread', out)
+        self.assertIn('No owning thread', mod.extract_resolver_lock_threads(data.replace('- locked <0x123>', '- locked <0x456>')))
+        self.assertEqual('', mod.extract_resolver_lock_threads(data.replace('Cmd line: system_server', 'Cmd line: other')))
+
     def test_inspects_synthetic_gzipped_ext4_with_and_without_journal_replay(self):
         mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
         if not mkfs:

@@ -101,6 +101,29 @@ def extract_user_home_evidence(text):
     return '\n'.join(line for line in text.splitlines() if pattern.search(line))[:7000]
 
 
+def extract_resolver_lock_threads(text):
+    """Return same-snapshot system_server main and any owning Java threads."""
+    out = []
+    for process in re.split(r'(?=----- pid \d+ at )', text):
+        if not re.search(r'^Cmd line: system_server\s*$', process, re.M):
+            continue
+        threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
+        main = next((t for t in threads if t.startswith('"main"')), '')
+        if not main or 'ComponentResolver' not in main:
+            continue
+        out.append(main[:5000])
+        # ART object IDs are meaningful only within one dump, never compare to
+        # an ID from the watchdog's separate annotated-stack capture.
+        locks = re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', main)
+        for lock in locks:
+            owners = [t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t)]
+            if not owners:
+                out.append('No owning thread recorded for ' + lock)
+            else:
+                out.extend(t[:5000] for t in owners[:3])
+    return '\n--- THREAD ---\n'.join(out)[:15000]
+
+
 def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
@@ -119,6 +142,25 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    # Emit lock-holder evidence first: Actions limits notices per step, and a
+    # watchdog's main-only stack cannot identify the thread owning the monitor.
+    anr_dir = command(image, 'ls -p /anr').stdout
+    emit_notice('LOCK_TRACE_LISTING', anr_dir[-1800:])
+    for entry in anr_dir.splitlines():
+        parts = entry.split('/')
+        if len(parts) < 7 or not re.fullmatch(r'100[0-7]{3}', parts[2]):
+            continue
+        name, size = parts[5], parts[6]
+        if (not re.fullmatch(r'(?:anr_[A-Za-z0-9_.-]+|traces\.txt|trace_[0-9]+)', name)
+                or not size.isdigit() or int(size) > MAX_FILE):
+            continue
+        dest = output / ('locktrace-' + name)
+        command(image, f'dump /anr/{name} {dest}')
+        if dest.is_file():
+            evidence = extract_resolver_lock_threads(dest.read_text(encoding='utf-8', errors='replace'))
+            for index in range(0, len(evidence), 3000):
+                emit_notice('RESOLVER_LOCK_' + name.replace('.', '_') + '_' + str(index // 3000),
+                            evidence[index:index + 3000])
     # Correlate launcher crashes with HW bitmap/renderer errors in retained buffers.
     for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
                  'nexus-graphics-diag.log', 'nexus-crash.buf'):
