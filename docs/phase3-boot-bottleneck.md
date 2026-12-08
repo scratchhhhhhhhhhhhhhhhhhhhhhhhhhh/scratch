@@ -554,3 +554,24 @@ The diagnostic post-boot service records the real user state, requests
 HOME and records state again. All commands are time-bounded and output and exit
 status are captured. No `USER_UNLOCKED` broadcast is fabricated, and a shell
 success code is not interpreted as proof of unlock.
+
+### 900-second graphics observation
+
+Diagnostic 47978765721 on 69ac353 reached boot-completed at 262.2 host
+seconds. A later user dump recorded User 0 RUNNING_UNLOCKED, the framework
+recorded `uc_finish_user_unlocked_completed`, FallbackHome was destroyed, and
+QuickstepLauncher was resumed and reported as the focused app. The explicit
+`start-user -w 0` timed out (rc 124); causation is not established. The
+captured 800x600 framebuffer was entirely black, host-reported gralloc
+readiness was false, and guest input was not verified. The Android home-ready
+marker is not evidence of a rendered desktop. SurfaceFlinger reported
+unsupported layer-name and buffer-info metadata operations; those messages by
+themselves do not show that composition or display presentation failed.
+
+A subsequent diagnostic adds a time-bounded read-only SurfaceFlinger dump,
+DRM connector status and, if already accessible, kernel DRM state/clients. It
+also extracts composition and graphics errors separately from optional layer
+metadata noise. Missing or inaccessible debugfs files do not prove absence of
+commits; a client-composition declaration is not proof of a successful page
+flip. No SurfaceFlinger, pixel-format, KMS or security policy was changed on
+this evidence. The 600-second workflow default remains unchanged.

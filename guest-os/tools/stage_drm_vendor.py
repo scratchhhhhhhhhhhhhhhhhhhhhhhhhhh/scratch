@@ -267,6 +267,32 @@ fi
 echo NEXUS_HOME_START_BEGIN
 timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
 echo "NEXUS_HOME_START_END rc=$?"
+# A bounded, read-only snapshot: unsupported HWC metadata calls alone do not
+# establish whether layers were client-composed or a KMS commit succeeded.
+(
+    {
+        echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.sf.hw debug.sf.enable_gl_backpressure; do
+            echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
+        done
+        echo NEXUS_SF_DUMP_BEGIN
+        timeout 20 dumpsys SurfaceFlinger 2>&1
+        echo "NEXUS_SF_DUMP_END rc=$?"
+        echo NEXUS_DRM_NODES_BEGIN
+        ls -lZ /dev/dri 2>&1
+        for f in /sys/class/drm/card*-*/status /sys/class/drm/card*-*/enabled /sys/class/drm/card*-*/modes; do
+            [ -f "$f" ] || continue
+            echo "NEXUS_DRM_FILE $f"
+            cat "$f" 2>&1
+        done
+        for f in /sys/kernel/debug/dri/0/state /sys/kernel/debug/dri/0/clients; do
+            [ -r "$f" ] || continue
+            echo "NEXUS_DRM_FILE $f"
+            timeout 10 head -c 32768 "$f" 2>&1
+        done
+        echo NEXUS_COMPOSITION_END
+    } > /data/nexus-composition.log 2>&1
+) &
 for service in 'activity users' 'activity activities' 'window windows'; do
     echo "NEXUS_HOME_DUMPSYS_BEGIN $service"
     timeout 15 dumpsys $service

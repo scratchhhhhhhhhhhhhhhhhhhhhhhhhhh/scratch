@@ -161,6 +161,18 @@ def extract_deadline_evidence(text):
     return '\n'.join(lines[-30:])[-6500:]
 
 
+def extract_composition_evidence(text):
+    """Separate presentation failures from noisy unsupported layer metadata."""
+    pattern = re.compile(
+        r'(?i)NEXUS_COMPOSITION|NEXUS_SF_DUMP|NEXUS_DRM_|'
+        r'client composition|composition type|client target|present(?:Display|AndCommit)?|'
+        r'page.?flip|atomic commit|drmMode|drm.?hwcomposer|hwcomposer|'
+        r'GRALLOC-GBM|GraphicBuffer|EGL_BAD|RenderEngine|'
+        r'virtio.?gpu|/dev/dri|permission denied|EACCES|'
+        r'connector|crtc|framebuffer|pixel format|display device|active config')
+    return '\n'.join(line for line in text.splitlines() if pattern.search(line))[:12000]
+
+
 def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
@@ -204,6 +216,18 @@ def inspect(source, output, allow_journal_replay=False):
         selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
         if selected:
             emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
+    # Give graphics diagnosis a separate bounded budget before stack traces;
+    # do not label optional metadata UNSUPPORTED as a failed presentation.
+    for name in ('nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+                 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('composition-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+            continue
+        selected = extract_composition_evidence(dest.read_text(encoding='utf-8', errors='replace'))
+        for index in range(0, len(selected), 3000):
+            emit_notice('COMPOSITION_' + name.replace('.', '_') + '_' + str(index // 3000),
+                        selected[index:index + 3000])
     # Emit lock-holder evidence first: Actions limits notices per step, and a
     # watchdog's main-only stack cannot identify the thread owning the monitor.
     anr_dir = command(image, 'ls -p /anr').stdout

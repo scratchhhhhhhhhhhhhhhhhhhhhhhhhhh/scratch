@@ -77,6 +77,15 @@ class ListingTests(unittest.TestCase):
         self.assertEqual('', mod.extract_system_server_mains(mixed))
         self.assertEqual('', mod.extract_resolver_lock_threads(mixed))
 
+    def test_composition_evidence_keeps_real_failure_not_metadata_noise(self):
+        text = ('NEXUS_SF_DUMP_BEGIN\nclient composition\n'
+                'drmModeAtomicCommit: permission denied\n'
+                'CompositionEngine: Failed to set layer name: Unsupported (8)\n')
+        evidence = mod.extract_composition_evidence(text)
+        self.assertIn('client composition', evidence)
+        self.assertIn('drmModeAtomicCommit: permission denied', evidence)
+        self.assertNotIn('Failed to set layer name', evidence)
+
     def test_deadline_evidence_preserves_observations_not_assumptions(self):
         source = ('noise\nSystemServer: Entered the Android system server!\n'
                   'init: starting service surfaceflinger\n'
