@@ -91,6 +91,15 @@ def extract_crash_blocks(text):
     return '\n---\n'.join(blocks)[:2800]
 
 
+def extract_networkstack_lifecycle(text):
+    """Collect bounded lifecycle records, not broad NetworkSecurityConfig noise."""
+    pattern = re.compile(r'(?i)com\.android\.networkstack|networkstackconnector|'
+                         r'network stack|networkstack.*(?:die|died|dead|kill|disconnect|crash)|'
+                         r'(?:am_proc_died|am_kill|am_proc_start).*networkstack')
+    lines = [line[:500] for line in text.splitlines() if pattern.search(line)]
+    return '\n'.join(lines[-50:])[-9000:]
+
+
 def extract_zygote_death_context(text):
     """Keep neighboring log records around a zygote death, without assigning cause."""
     lines = text.splitlines()
@@ -284,6 +293,16 @@ def inspect(source, output, allow_journal_replay=False):
             selected = extract_zygote_death_context(dest.read_text(encoding='utf-8', errors='replace'))
             for index in range(0, len(selected), 3000):
                 emit_notice('ZYGOTE_CONTEXT_' + name.replace('.', '_') + '_' + str(index // 3000),
+                            selected[index:index + 3000])
+    for name in ('nexus-events.buf', 'nexus-events.kills', 'nexus-crash.buf',
+                 'nexus-crash2.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+                 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('network-lifecycle-' + name)
+        command(image, f'dump /{name} {dest}')
+        if dest.is_file() and dest.stat().st_size <= MAX_FILE:
+            selected = extract_networkstack_lifecycle(dest.read_text(encoding='utf-8', errors='replace'))
+            for index in range(0, len(selected), 3000):
+                emit_notice('NETWORK_LIFECYCLE_' + name.replace('.', '_') + '_' + str(index // 3000),
                             selected[index:index + 3000])
     # Snapshot evidence is not a live dumpsys at the deadline: emit both
     # missing-file status and last observed records rather than infer state.

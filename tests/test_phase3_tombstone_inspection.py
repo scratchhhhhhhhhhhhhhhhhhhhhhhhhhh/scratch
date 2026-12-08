@@ -37,6 +37,15 @@ class ListingTests(unittest.TestCase):
         self.assertNotIn('Displayed com.android.launcher3', out)
         self.assertIn('com.android.networkstack.process', mod.extract_crash_blocks(text))
 
+    def test_networkstack_lifecycle_is_not_a_guessed_root_cause(self):
+        text = ('D NetworkSecurityConfig: default config\n'
+                'I am_proc_start: com.android.networkstack.process\n'
+                'I am_proc_died: com.android.networkstack.process\n')
+        evidence = mod.extract_networkstack_lifecycle(text)
+        self.assertIn('am_proc_died', evidence)
+        self.assertNotIn('NetworkSecurityConfig', evidence)
+        self.assertNotIn('out of memory', evidence)
+
     def test_zygote_context_preserves_exception_without_inference(self):
         text = ('before\nE Zygote: System zygote died with exception\n'
                 'E Zygote: java.lang.RuntimeException: sample\nafter\n')
