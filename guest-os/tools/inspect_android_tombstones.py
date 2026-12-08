@@ -192,7 +192,7 @@ def extract_input_evidence(text):
 def extract_hotplug_evidence(text):
     """Report connector and compositor observations, without inferring callbacks."""
     lines = text.splitlines()
-    pattern = re.compile(r'(?i)NEXUS_COMPOSER_|NEXUS_DRM_|NEXUS_HWC_LOG_|'
+    pattern = re.compile(r'(?i)NEXUS_HOTPLUG_|NEXUS_COMPOSER_|NEXUS_DRM_|NEXUS_HWC_LOG_|'
                          r'hotplug|onHotplug|Virtual-1|drmMode|drmSet|'
                          r'DrmHwcTwo|CommitFrame|PresentDisplay|NULL-DISPLAY|'
                          r'display.*(?:disconnected|connected)|CRTC|ACTIVE[=:]')
@@ -297,7 +297,7 @@ def inspect(source, output, allow_journal_replay=False):
     else:
         emit_notice('INPUT_EVIDENCE', 'not captured')
     # Connector evidence must not be crowded out by mapper library maps.
-    for name in ('nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+    for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
                  'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
         dest = output / ('hotplug-' + name)
         command(image, f'dump /{name} {dest}')

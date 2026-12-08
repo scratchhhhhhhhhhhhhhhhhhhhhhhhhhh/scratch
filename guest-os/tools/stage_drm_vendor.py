@@ -280,6 +280,28 @@ done
         echo NEXUS_INPUT_END
     } > /data/nexus-input-diag.log 2>&1
 ) &
+# Run connector evidence independently of allocator/lshal, so a slow binder
+# query cannot suppress the device and KMS state observations.
+(
+    {
+        echo "NEXUS_HOTPLUG_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        echo "NEXUS_HOTPLUG_COMPOSER_STATE $(getprop init.svc.vendor.hwcomposer-2-1)"
+        ls -lZ /dev/dri 2>&1
+        for f in /sys/class/drm/card*-*/status /sys/class/drm/card*-*/enabled /sys/class/drm/card*-*/modes /sys/kernel/debug/dri/0/state /sys/kernel/debug/dri/0/clients; do
+            [ -f "$f" ] || continue
+            echo "NEXUS_DRM_FILE $f"
+            timeout 5 head -c 16384 "$f" 2>&1
+        done
+        echo NEXUS_HOTPLUG_LOG_BEGIN
+        timeout 10 logcat -d -v brief -t 3000 > /data/nexus-hotplug-logcat.tmp 2>&1
+        echo "NEXUS_HOTPLUG_LOG_RC $?"
+        grep -iE 'hotplug|hwcomposer|DrmConnector|DrmCrtc|drmMode|PresentDisplay|CommitFrame|display.*(disconnected|connected)' /data/nexus-hotplug-logcat.tmp | tail -100
+        echo NEXUS_HOTPLUG_SF_BEGIN
+        timeout 15 dumpsys SurfaceFlinger 2>&1
+        echo "NEXUS_HOTPLUG_SF_END rc=$?"
+        echo NEXUS_HOTPLUG_END
+    } > /data/nexus-hotplug.log 2>&1
+) &
 # A bounded, read-only snapshot: unsupported HWC metadata calls alone do not
 # establish whether layers were client-composed or a KMS commit succeeded.
 (
