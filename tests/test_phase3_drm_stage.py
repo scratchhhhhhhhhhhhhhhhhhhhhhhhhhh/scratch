@@ -19,6 +19,16 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_allocator_interface_deduplication_is_scoped_and_idempotent(self):
+        line=b'    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
+        rc=(b'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'+line+
+            b'    class hal animation\n'+line+b'    user system\n\n'
+            b'service vendor.other /vendor/bin/other\n'+line+line)
+        cleaned=m.deduplicate_allocator_interface(rc)
+        self.assertEqual(cleaned.count(line),3)
+        self.assertIn(b'    class hal animation\n    user system',cleaned)
+        self.assertEqual(m.deduplicate_allocator_interface(cleaned),cleaned)
+
     def test_gralloc_is_staged_with_the_foreign_composer(self):
         debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
         mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
@@ -33,6 +43,10 @@ class StageTests(unittest.TestCase):
             (tree/'lib64/hw/gralloc.gbm.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+                'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
             # A Waydroid HAL defined in its own script, not in init.waydroid.rc:
             # this is the shape that kept restarting on the real image.
             (tree/'system/etc/init').mkdir(parents=True)
@@ -46,6 +60,7 @@ class StageTests(unittest.TestCase):
                           '/lib64/hw/gralloc.gbm.so','/bin/sh',
                           '/system/etc/init/vendor.waydroid.task@1.0-service.rc',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
                           '/etc/vintf/manifest.xml'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             composer=root/'hwcomposer.drm.so'; composer.write_bytes(binary.read_bytes())
@@ -58,6 +73,9 @@ class StageTests(unittest.TestCase):
                 targets=[f['target'] for f in result['files']]
                 self.assertIn('/lib64/hw/hwcomposer.drm.so',targets)
                 self.assertIn('/lib64/hw/gralloc.gbm.so',targets)
+                allocator=root/'allocator.rc'
+                subprocess.run([debugfs,'-R',f'dump /etc/init/android.hardware.graphics.allocator@2.0-service.rc {allocator}',str(root/'derived.img')],check=True,capture_output=True)
+                self.assertEqual(allocator.read_bytes().count(b'interface android.hardware.graphics.allocator@2.0::IAllocator default'),1)
                 self.assertEqual(result['foreign_gralloc_sha256'],m.sha(gralloc))
                 self.assertIn('task-hal-1-0',result['disabled_services'])
                 dumped=root/'task.rc'
@@ -265,6 +283,10 @@ class StageTests(unittest.TestCase):
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+                'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
             (tree/'etc/vintf/manifest.xml').write_text('<manifest>'+''.join(
                 f'<hal><name>vendor.waydroid.{n}</name></hal>' for n in ('display','task','window','clipboard'))+'</manifest>\n')
             (tree/'etc/init/init.waydroid.rc').write_text(
@@ -276,6 +298,7 @@ class StageTests(unittest.TestCase):
             subprocess.run([debugfs,'-w','-R','symlink /build.prop /system-build.prop',str(source)],check=True,capture_output=True)
             for guest in ('/system-build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
                           '/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             subprocess.run([debugfs,'-w','-R','ea_set /build.prop security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
@@ -308,6 +331,10 @@ class StageTests(unittest.TestCase):
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+                'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
             (tree/'etc/vintf/manifest.xml').write_text('<manifest>'+''.join(
                 f'<hal><name>vendor.waydroid.{n}</name></hal>' for n in ('display','task','window','clipboard'))+'</manifest>\n')
             (tree/'vendor/etc/init/hw/init.waydroid.rc').write_text(
@@ -319,7 +346,8 @@ class StageTests(unittest.TestCase):
             subprocess.run([debugfs,'-w','-R','symlink /etc/init/init.waydroid.rc /vendor/etc/init/hw/init.waydroid.rc',
                             str(source)],check=True,capture_output=True)
             for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
-                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc','/etc/vintf/manifest.xml',
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc','/etc/vintf/manifest.xml',
                           '/vendor/etc/init/hw/init.waydroid.rc','/etc/init/init.waydroid.rc'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             old=os.environ.get('PATH','')
@@ -350,12 +378,17 @@ class StageTests(unittest.TestCase):
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+                'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
             (tree/'etc/vintf/manifest.xml').write_text('<manifest>'+''.join(
                 f'<hal><name>vendor.waydroid.{n}</name></hal>' for n in ('display','task','window','clipboard'))+'</manifest>\n')
             source=root/'source.img';source.write_bytes(bytes(16*1024*1024))
             subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
             for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
-                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc','/etc/vintf/manifest.xml'):
+                          '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc','/etc/vintf/manifest.xml'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             old=os.environ.get('PATH','')
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
@@ -669,6 +702,10 @@ class StageTests(unittest.TestCase):
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
+            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+                'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
+                '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
             (tree/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>vendor.waydroid.display</name></hal></manifest>\n')
             # One file each layer should keep and one each it should remove.
             (tree/'etc/permissions/android.hardware.wifi.xml').write_text('<permissions/>')
@@ -679,6 +716,7 @@ class StageTests(unittest.TestCase):
             subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
             for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
+                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
                           '/etc/vintf/manifest.xml','/etc/permissions/android.hardware.camera.xml',
                           '/etc/permissions/android.hardware.wifi.xml'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)

@@ -1342,6 +1342,24 @@ def check_hal(path):
         raise ValueError(f'{Path(path).name} must be a 64-bit little-endian x86-64 ELF')
 
 
+def deduplicate_allocator_interface(data):
+    """Remove repeated allocator interface options only within its service block."""
+    lines = data.splitlines(keepends=True)
+    active = False
+    seen = False
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not line[:1].isspace() and not stripped.startswith(b'#'):
+            active = stripped.split()[:2] == [b'service', b'vendor.gralloc-2-0']
+        if active and stripped == b'interface android.hardware.graphics.allocator@2.0::IAllocator default':
+            if seen:
+                continue
+            seen = True
+        out.append(line)
+    return b''.join(out)
+
+
 def stage(source, composer, output, manifest, source_hash, composer_hash,
           gralloc=None, gralloc_hash=None):
     source,composer,output,manifest=map(Path,(source,composer,output,manifest))
@@ -1600,6 +1618,17 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         debug(f'dump {composer_rc} {source_rc}')
         if not source_rc.is_file(): raise ValueError('cannot read composer service rc')
         install(override_composer_service(source_rc.read_bytes()),composer_rc,0o644,label_rc,replace=True)
+        allocator_rc='/etc/init/android.hardware.graphics.allocator@2.0-service.rc'
+        if kind(output,allocator_rc)=='regular':
+            original_allocator=tmp/'allocator-service-original'
+            debug(f'dump {allocator_rc} {original_allocator}')
+            allocator_data=original_allocator.read_bytes()
+            cleaned=deduplicate_allocator_interface(allocator_data)
+            if cleaned!=allocator_data:
+                label_allocator=get_label(allocator_rc,'allocator-rc-label')
+                install(cleaned,allocator_rc,0o644,label_allocator,replace=True)
+        else:
+            skipped.append({'path':allocator_rc,'reason':'allocator rc absent or not a regular file'})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
         # The foreign composer imports client handles through the gralloc module
         # the *same* build ships: pairing it with Waydroid's gralloc.gbm segfaults
