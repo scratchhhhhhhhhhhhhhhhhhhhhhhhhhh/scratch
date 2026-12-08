@@ -55,6 +55,9 @@ impl Surface {
 /// The backend a VirtIO GPU device rasterizes onto. Kept behind a trait so a
 /// future display-controller backend can replace the built-in scanout surface.
 pub trait GpuBackend {
+    /// Opt in only when the presenter and capture path carry active geometry.
+    /// Legacy mapped-framebuffer consumers must retain the fixed 800x600 limit.
+    fn dynamic_scanout(&self)->bool {false}
     fn scanout(&self)->&Surface;
     fn scanout_mut(&mut self)->&mut Surface;
     /// Bytes copied from the scanout surface to a caller-supplied buffer.

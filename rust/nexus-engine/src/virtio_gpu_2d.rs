@@ -125,11 +125,13 @@ impl Device {
                 if scanout!=0 {return Err(ERR_SCANOUT);}
                 if id==0 {self.scanout=None;return ok();}
                 let res=self.resources.get(&id).ok_or(ERR_RESOURCE)?;
-                if !r.fits(res.width,res.height)||r.w>crate::framebuffer::WIDTH as u32||r.h>crate::framebuffer::HEIGHT as u32 {return Err(ERR_PARAMETER);}
-                if backend.scanout().width<r.w||backend.scanout().height<r.h {
+                let dynamic=backend.dynamic_scanout();
+                let (limit_w,limit_h)=if dynamic {(1920,1080)} else {(crate::framebuffer::WIDTH as u32,crate::framebuffer::HEIGHT as u32)};
+                if !r.fits(res.width,res.height)||r.w>limit_w||r.h>limit_h {return Err(ERR_PARAMETER);}
+                let (width,height)=if dynamic {(r.w,r.h)} else {(limit_w,limit_h)};
+                if backend.scanout().width!=width||backend.scanout().height!=height {
                     *backend.scanout_mut()=crate::virtio_gpu::Surface::allocate(
-                        crate::framebuffer::WIDTH as u32,crate::framebuffer::HEIGHT as u32,
-                        crate::virtio_gpu::FORMAT_XRGB8888,crate::framebuffer::STRIDE as u32).map_err(|_|ERR_OUT_OF_MEMORY)?;
+                        width,height,crate::virtio_gpu::FORMAT_XRGB8888,width*4).map_err(|_|ERR_OUT_OF_MEMORY)?;
                 }
                 self.scanout=Some((id,r));ok()
             }
@@ -252,6 +254,38 @@ mod tests {
         assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),ERR_PARAMETER);
         let mut c=command(0x102,32);put32(&mut c,24,4);assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),OK_NODATA);
         assert_eq!(dev.allocated,0);assert!(dev.scanout.is_none());
+    }
+    struct DynamicBackend(ScanoutBackend);
+    impl GpuBackend for DynamicBackend {
+        fn dynamic_scanout(&self)->bool {true}
+        fn scanout(&self)->&Surface {self.0.scanout()}
+        fn scanout_mut(&mut self)->&mut Surface {self.0.scanout_mut()}
+        fn readback(&self,x:u32,y:u32,w:u32,h:u32,out:&mut Vec<u8>)->Result<(),String> {self.0.readback(x,y,w,h,out)}
+        fn blit_to_scanout(&mut self,x:u32,y:u32,w:u32,h:u32,data:&[u8])->Result<(),String> {self.0.blit_to_scanout(x,y,w,h,data)}
+    }
+    #[test] fn opt_in_dynamic_scanout_transfer_and_flush() {
+        let mut ram=vec![0;0x10000];let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();
+        let mut dev=Device::default();let mut gpu=DynamicBackend(backend());
+        for (id,w,h) in [(1,800,600),(2,1024,768),(3,1280,720),(4,1920,1080),(5,1921,1)] {
+            let mut create=command(0x101,40);put32(&mut create,24,id);put32(&mut create,28,2);put32(&mut create,32,w);put32(&mut create,36,h);
+            assert_eq!(dev.execute(&m,&mut gpu,&create).0,OK_NODATA);
+            let mut set=command(0x103,48);put32(&mut set,32,w);put32(&mut set,36,h);put32(&mut set,44,id);
+            assert_eq!(dev.execute(&m,&mut gpu,&set).0,if id==5 {ERR_PARAMETER} else {OK_NODATA});
+            if id!=5 {assert_eq!((gpu.0.surface.width,gpu.0.surface.height),(w,h));}
+        }
+        // An SG-backed single pixel is transferred then made visible by flush.
+        m.write(0x3000,&[4,5,6,0]).unwrap();
+        // Supply backing for the last valid resource in one guest-memory segment.
+        // The full backing must exist, so instead create and select a tiny resource.
+        let mut create=command(0x101,40);put32(&mut create,24,6);put32(&mut create,28,2);put32(&mut create,32,1);put32(&mut create,36,1);
+        assert_eq!(dev.execute(&m,&mut gpu,&create).0,OK_NODATA);
+        let mut attach=command(0x106,48);put32(&mut attach,24,6);put32(&mut attach,28,1);attach[32..40].copy_from_slice(&0x3000u64.to_le_bytes());put32(&mut attach,40,4);
+        assert_eq!(dev.execute(&m,&mut gpu,&attach).0,OK_NODATA);
+        let mut set=command(0x103,48);put32(&mut set,32,1);put32(&mut set,36,1);put32(&mut set,44,6);assert_eq!(dev.execute(&m,&mut gpu,&set).0,OK_NODATA);
+        let mut transfer=command(0x105,56);put32(&mut transfer,32,1);put32(&mut transfer,36,1);put32(&mut transfer,48,6);assert_eq!(dev.execute(&m,&mut gpu,&transfer).0,OK_NODATA);
+        assert!(!dev.take_frame_changed());
+        let mut flush=command(0x104,48);put32(&mut flush,32,1);put32(&mut flush,36,1);put32(&mut flush,40,6);assert_eq!(dev.execute(&m,&mut gpu,&flush).0,OK_NODATA);
+        assert!(dev.take_frame_changed());assert_eq!(&gpu.0.surface.data,&[4,5,6,0]);
     }
     #[test] fn oversized_scanout_is_rejected_and_reported_not_clipped() {
         let mut ram=vec![0;0x10000];let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();
