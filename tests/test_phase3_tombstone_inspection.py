@@ -77,6 +77,12 @@ class ListingTests(unittest.TestCase):
         self.assertEqual('', mod.extract_system_server_mains(mixed))
         self.assertEqual('', mod.extract_resolver_lock_threads(mixed))
 
+    def test_hwc_initialization_does_not_assert_success(self):
+        evidence = mod.extract_hwc_initialization('noise\nDrmDevice: Failed to get resources\n')
+        self.assertIn('Failed to get resources', evidence)
+        self.assertNotIn('noise', evidence)
+        self.assertNotIn('master acquired', evidence)
+
     def test_composition_evidence_keeps_real_failure_not_metadata_noise(self):
         text = ('NEXUS_SF_DUMP_BEGIN\nclient composition\n'
                 'drmModeAtomicCommit: permission denied\n'

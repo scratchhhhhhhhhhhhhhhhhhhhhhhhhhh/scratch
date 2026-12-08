@@ -161,6 +161,17 @@ def extract_deadline_evidence(text):
     return '\n'.join(lines[-30:])[-6500:]
 
 
+def extract_hwc_initialization(text):
+    """Select HAL initialization lines, without inferring a cause from silence."""
+    pattern = re.compile(
+        r'(?i)drm.?hwc|DrmDevice|DrmConnector|DrmCrtc|DrmPlane|'
+        r'hwcomposer|graphics[.]composer|libhardware|hwservicemanager|'
+        r'gralloc|drmSetMaster|drmSetClientCap|drmMode|'
+        r'failed to (?:initialize|open|get resources|import)|'
+        r'linker.*(?:error|cannot|could not)|avc:.*(?:drm|composer)')
+    return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[:16000]
+
+
 def extract_composition_evidence(text):
     """Separate presentation failures from noisy unsupported layer metadata."""
     pattern = re.compile(
@@ -231,6 +242,16 @@ def inspect(source, output, allow_journal_replay=False):
         selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
         if selected:
             emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
+    # Early startup records may have scrolled out of post-boot logcat.
+    for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('hwc-init-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+            continue
+        selected = extract_hwc_initialization(dest.read_text(encoding='utf-8', errors='replace'))
+        for index in range(0, len(selected), 3000):
+            emit_notice('HWC_INIT_' + name.replace('.', '_') + '_' + str(index // 3000),
+                        selected[index:index + 3000])
     # Give graphics diagnosis a separate bounded budget before stack traces;
     # do not label optional metadata UNSUPPORTED as a failed presentation.
     for name in ('nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
