@@ -165,11 +165,13 @@ pub fn vk_to_linux(vk:u32)->Option<u16> {
         0xc0=>41,0xdb=>26,0xdc=>43,0xdd=>27,0xde=>40,_=>return None})
 }
 
+#[derive(Clone,Debug)]
+struct Frame {pixels:Vec<u8>,width:u32,height:u32}
 #[derive(Debug)]
 pub struct Session {
     pub stop:AtomicBool,
     hwnd:AtomicUsize,
-    frame:Mutex<Vec<u8>>,
+    frame:Mutex<Frame>,
     input:Mutex<VecDeque<u8>>,
     pub presents:AtomicU64,
     pub presented_crc32:AtomicU64,
@@ -198,7 +200,7 @@ impl Default for Session {
             stop:AtomicBool::new(false),
             hwnd:AtomicUsize::new(0),
             input:Mutex::new(VecDeque::new()),
-            frame:Mutex::new(vec![0;crate::framebuffer::PIXEL_BYTES]),
+            frame:Mutex::new(Frame{pixels:vec![0;crate::framebuffer::PIXEL_BYTES],width:800,height:600}),
             presents:AtomicU64::new(0),
             presented_crc32:AtomicU64::new(0),
             commands:Mutex::new(VecDeque::new()),
@@ -216,12 +218,31 @@ impl Session {
     pub fn publish(&self,pixels:&[u8])->Result<(),String> {
         if pixels.len()!=crate::framebuffer::MAPPED_BYTES {return Err("Invalid live scanout length".into());}
         let mut f=self.frame.lock().map_err(|_|"Player snapshot lock poisoned")?;
-        f.copy_from_slice(&pixels[..crate::framebuffer::PIXEL_BYTES]);
+        f.width=800;f.height=600;
+        f.pixels.clear();f.pixels.extend_from_slice(&pixels[..crate::framebuffer::PIXEL_BYTES]);
         // Directly set presented_crc32 so the value is correct regardless of
         // whether the render thread processes a WM_PAINT before the test reads it.
-        let crc=u64::from(!crate::image::crc32(&f[..crate::framebuffer::PIXEL_BYTES],!0));
+        let crc=u64::from(!crate::image::crc32(&f.pixels,!0));
         self.presented_crc32.store(crc,std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+    /// Publish geometry and pixels as one owned snapshot, discarding row padding.
+    pub fn publish_gpu(&self,surface:&crate::virtio_gpu::Surface)->Result<(),String> {
+        let (width,height,pitch)=(surface.width as usize,surface.height as usize,surface.pitch as usize);
+        if width==0||height==0||width>1920||height>1080 ||
+            !matches!(surface.format,crate::virtio_gpu::FORMAT_XRGB8888|crate::virtio_gpu::FORMAT_ARGB8888) ||
+            pitch<width*4||pitch.checked_mul(height)!=Some(surface.data.len()) {return Err("Invalid player GPU surface".into());}
+        let mut pixels=Vec::with_capacity(width*height*4);
+        for row in surface.data.chunks_exact(pitch) {pixels.extend_from_slice(&row[..width*4]);}
+        let crc=u64::from(!crate::image::crc32(&pixels,!0));
+        let mut frame=self.frame.lock().map_err(|_|"Player snapshot lock poisoned")?;
+        *frame=Frame{pixels,width:surface.width,height:surface.height};
+        self.presented_crc32.store(crc,Ordering::Release);
+        Ok(())
+    }
+    fn touch_at(&self,x:i32,y:i32,width:i32,height:i32,clamp:bool)->Option<(u32,u32)> {
+        let frame=self.frame.lock().ok()?;
+        touch_coordinates_for_scanout(x,y,width,height,clamp,frame.width,frame.height)
     }
     pub fn type_byte(&self,byte:u8)->Result<(),String> {
         if !(byte.is_ascii_graphic()||matches!(byte,b' '|b'\r'|b'\n'|8|127|9)) {return Err("Console input supports ASCII text only".into());}
@@ -464,7 +485,7 @@ mod native {
             let x=(l as i16) as i32;let y=((l>>16) as i16) as i32;
             shared_live_motion(x,y);
             let mut rect=Rect{left:0,top:0,right:0,bottom:0};
-            if GetClientRect(h,&mut rect)!=0 {if let Some((x,y))=touch_coordinates(x,y,rect.right,rect.bottom,true) {shared_live_touch_move(x,y);}}
+            if GetClientRect(h,&mut rect)!=0 {if let Some((x,y))=shared_touch_coordinates(x,y,rect.right,rect.bottom,true) {shared_live_touch_move(x,y);}}
             return 0;
         }
         let button=match m {0x201|0x202=>Some(272),0x204|0x205=>Some(273),0x207|0x208=>Some(274),_=>None};
@@ -475,7 +496,7 @@ mod native {
                 if m==0x201 {
                     let x=(l as i16) as i32;let mut rect=Rect{left:0,top:0,right:0,bottom:0};
                     if GetClientRect(h,&mut rect)!=0 {
-                        if let Some((x,y))=touch_coordinates(x,y,rect.right,rect.bottom,false) {
+                        if let Some((x,y))=shared_touch_coordinates(x,y,rect.right,rect.bottom,false) {
                             SetCapture(h);if GetCapture()==h {shared_live_touch_start(x,y);}
                         }
                     }
@@ -501,6 +522,9 @@ mod native {
     static SESSION:std::sync::Mutex<Option<Arc<Session>>>=std::sync::Mutex::new(None);
     fn shared_push(cmd:&str) {if let Ok(guard)=SESSION.lock() {if let Some(s)=&*guard {let _=s.push_command(cmd);}}}
     fn shared_translate_key(vk:u32)->Option<String> {SESSION.lock().ok()?.as_ref().and_then(|s|s.translate_key(vk))}
+    fn shared_touch_coordinates(x:i32,y:i32,w:i32,h:i32,clamp:bool)->Option<(u32,u32)> {
+        SESSION.lock().ok()?.as_ref()?.touch_at(x,y,w,h,clamp)
+    }
     fn shared_live_key(code:u16,down:bool,repeat:bool) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_key(code,down,repeat);}}}
     fn shared_live_motion(x:i32,y:i32) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_motion(x,y);}}}
     fn shared_live_touch_start(x:u32,y:u32) {if let Ok(g)=SESSION.lock() {if let Some(s)=&*g {s.live_touch_start(x,y);}}}
@@ -561,12 +585,12 @@ mod native {
                             }
                         }
                         // Draw scanout viewport below the titlebar.
-                        let (x,y,w,height)=viewport(rect.right,rect.bottom-TITLEBAR_HEIGHT);
-                        let fy=y+TITLEBAR_HEIGHT;
                         let frame=match shared.frame.lock() {Ok(f)=>f.clone(),Err(_)=>{error=Some("Player snapshot lock poisoned".into());DestroyWindow(h);break;}};
+                        let (x,y,w,height)=viewport_for_scanout(rect.right,rect.bottom-TITLEBAR_HEIGHT,frame.width,frame.height);
+                        let fy=y+TITLEBAR_HEIGHT;
                         FillRect(dc,&Rect{left:0,top:TITLEBAR_HEIGHT,right:rect.right,bottom:rect.bottom},GetStockObject(4));
-                        let info=Bitmap{size:40,width:800,height:-600,planes:1,bits:32,compression:0,image:0,x:0,y:0,used:0,important:0};
-                        if w>0&&height>0&&StretchDIBits(dc,x,fy,w,height,0,0,800,600,frame.as_ptr().cast(),&info,0,0x00cc0020)>0 {shared.presents.fetch_add(1,Ordering::Release);}
+                        let info=Bitmap{size:40,width:frame.width as i32,height:-(frame.height as i32),planes:1,bits:32,compression:0,image:0,x:0,y:0,used:0,important:0};
+                        if w>0&&height>0&&StretchDIBits(dc,x,fy,w,height,0,0,frame.width as i32,frame.height as i32,frame.pixels.as_ptr().cast(),&info,0,0x00cc0020)>0 {shared.presents.fetch_add(1,Ordering::Release);}
                         ReleaseDC(h,dc);
                     }
                 }
@@ -651,7 +675,7 @@ mod native {
         for _ in 0..256 {assert_eq!(s.next_byte(),Some(b'x'));}assert_eq!(s.next_byte(),None);
         for b in b"logcat\r" {s.type_byte(*b).unwrap();}for b in b"logcat\r" {assert_eq!(s.next_byte(),Some(*b));}
     }
-    #[test] fn snapshots_are_owned_and_bounded() {let s=Session::default();let mut p=vec![17;crate::framebuffer::MAPPED_BYTES];s.publish(&p).unwrap();p[0]=99;assert_eq!(s.frame.lock().unwrap()[0],17);assert!(s.publish(&p[..10]).is_err());assert!(!s.stopped());s.stop.store(true,Ordering::Release);assert!(s.stopped());}
+    #[test] fn snapshots_are_owned_and_bounded() {let s=Session::default();let mut p=vec![17;crate::framebuffer::MAPPED_BYTES];s.publish(&p).unwrap();p[0]=99;assert_eq!(s.frame.lock().unwrap().pixels[0],17);assert!(s.publish(&p[..10]).is_err());assert!(!s.stopped());s.stop.store(true,Ordering::Release);assert!(s.stopped());}
     #[test] fn command_queue_is_bounded_ordered_and_drains() {
         let s=Session::default();
         s.push_command("NEXUS 1 BACK").unwrap();
@@ -686,6 +710,15 @@ mod native {
         assert_eq!(k.translate("com.foo.app",0x42),Some("NEXUS 1 HOME".to_string()));
         assert_eq!(k.translate("com.other.app",0x41),Some("NEXUS 1 BACK".to_string()));
         assert_eq!(k.translate("com.other.app",0x42),None);
+    }
+    #[test] fn gpu_snapshots_pair_geometry_pixels_and_touch() {
+        let s=Session::default();let mut surface=crate::virtio_gpu::Surface::allocate(1280,720,crate::virtio_gpu::FORMAT_XRGB8888,5124).unwrap();
+        surface.data[0]=42;s.publish_gpu(&surface).unwrap();surface.data[0]=99;
+        {let frame=s.frame.lock().unwrap();assert_eq!((frame.width,frame.height),(1280,720));assert_eq!(frame.pixels.len(),1280*720*4);assert_eq!(frame.pixels[0],42);}
+        assert_eq!(s.touch_at(0,247,1000,1028,false),Some((0,0)));
+        surface.width=1921;assert!(s.publish_gpu(&surface).is_err());
+        let legacy=vec![0;crate::framebuffer::MAPPED_BYTES];s.publish(&legacy).unwrap();
+        let frame=s.frame.lock().unwrap();assert_eq!((frame.width,frame.height),(800,600));
     }
     #[test] fn session_translate_key_uses_active_app() {
         let s=Session::default();
