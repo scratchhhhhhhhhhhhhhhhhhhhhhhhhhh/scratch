@@ -320,15 +320,24 @@ pub fn vk_to_scancode(vk:u32)->Option<u8> {
 
 /// Aspect-preserving destination. Coordinates outside this rectangle are letterbox.
 pub fn viewport(width:i32,height:i32)->(i32,i32,i32,i32) {
-    if width<=0||height<=0 {return (0,0,0,0);}
-    let w=i64::from(width).min(i64::from(height)*4/3) as i32;
-    let h=(i64::from(w)*3/4) as i32;((width-w)/2,(height-h)/2,w,h)
+    viewport_for_scanout(width,height,800,600)
+}
+/// Compute the destination rectangle for an arbitrary scanout aspect ratio.
+pub fn viewport_for_scanout(width:i32,height:i32,source_width:u32,source_height:u32)->(i32,i32,i32,i32) {
+    if width<=0||height<=0||source_width==0||source_height==0 {return (0,0,0,0);}
+    let sw=i64::from(source_width);let sh=i64::from(source_height);
+    let w=i64::from(width).min(i64::from(height)*sw/sh) as i32;
+    let h=(i64::from(w)*sh/sw) as i32;((width-w)/2,(height-h)/2,w,h)
 }
 /// Map the same client-coordinate viewport used for rendering into the
 /// advertised guest axis range. Clamping is for an already captured drag;
 /// starting in the toolbar or letterbox must not generate a guest touch.
 pub fn touch_coordinates(x:i32,y:i32,width:i32,height:i32,clamp:bool)->Option<(u32,u32)> {
-    let (left,top,w,h)=viewport(width,height.saturating_sub(TITLEBAR_HEIGHT));
+    touch_coordinates_for_scanout(x,y,width,height,clamp,800,600)
+}
+/// Map a touch through the same aspect-preserving rectangle as a scanout.
+pub fn touch_coordinates_for_scanout(x:i32,y:i32,width:i32,height:i32,clamp:bool,source_width:u32,source_height:u32)->Option<(u32,u32)> {
+    let (left,top,w,h)=viewport_for_scanout(width,height.saturating_sub(TITLEBAR_HEIGHT),source_width,source_height);
     if w<2||h<2 {return None;}
     let top=top+TITLEBAR_HEIGHT;
     if !clamp&&(x<left||x>=left+w||y<top||y>=top+h) {return None;}
@@ -605,6 +614,13 @@ mod native {
         assert_eq!(touch_coordinates(100,28,1000,628,false),Some((0,0)));
         assert_eq!(touch_coordinates(-100,10000,800,628,true),Some((0,32767)));
         assert_eq!(touch_coordinates(0,0,0,0,true),None);
+    }
+    #[test] fn dynamic_viewport_and_touch_share_letterbox() {
+        assert_eq!(viewport_for_scanout(1000,1000,1280,720),(0,219,1000,562));
+        assert_eq!(touch_coordinates_for_scanout(0,246,1000,1028,false,1280,720),None);
+        assert_eq!(touch_coordinates_for_scanout(0,247,1000,1028,false,1280,720),Some((0,0)));
+        assert_eq!(touch_coordinates_for_scanout(999,808,1000,1028,false,1280,720),Some((32767,32767)));
+        assert_eq!(viewport_for_scanout(1000,1000,0,720),(0,0,0,0));
     }
     #[test] fn touch_release_and_focus_loss_are_complete_and_idempotent() {
         let s=Session::default();s.live_touch_start(4511,3665);s.live_touch_end();s.live_touch_end();
