@@ -487,10 +487,13 @@ WATCHDOG_TARGETS = (
 def patch_watchdog_timeout(data):
     keys = _target_keys(WATCHDOG_TARGETS)
     _, types, count, class_off, ids = _load_dex(data, WATCHDOG_TARGETS)
-    present = [key for key in keys if key in ids]
-    if not present:
+    definitions = [cls for cls in _class_defs(data, count, class_off)
+                   if cls[0] < len(types) and types[cls[0]] == keys[0][0]]
+    # Other DEX files may contain references to only one Watchdog method but
+    # not define the class. They must not be mistaken for a partial definition.
+    if not definitions:
         return data, []
-    if len(present) != len(keys) or any(len(ids[key]) != 1 for key in keys):
+    if len(definitions) != 1 or any(key not in ids or len(ids[key]) != 1 for key in keys):
         raise ValueError('Watchdog target methods missing or ambiguous')
     work = bytearray(data)
     report = []
