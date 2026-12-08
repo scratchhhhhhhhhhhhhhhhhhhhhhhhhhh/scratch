@@ -200,7 +200,7 @@ def extract_input_evidence(text):
         if line.startswith('NEXUS_INPUT_EVENTS_BEGIN'):
             in_events = True
         if (in_events or re.search(r'(?i)NEXUS_INPUT_|virtio|event[0-9]+|'
-                                  r'InputReader|InputDispatcher|Nexus Input|touchscreen|keyboard|'
+                                  r'InputReader|InputDispatcher|FocusedWindow|FocusedApplication|Nexus Input|touchscreen|keyboard|'
                                   r'Generic[.]kl|[.]idc|permission denied', line)):
             selected.append(line[:400])
         if line.startswith('NEXUS_INPUT_EVENTS_END'):

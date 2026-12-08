@@ -109,6 +109,7 @@ class ListingTests(unittest.TestCase):
         self.assertIn('virtio_input', result)
         self.assertNotIn('unrelated', result)
         self.assertNotIn('guest_input_verified=true', result)
+        self.assertIn('FocusedWindow: launcher', mod.extract_input_evidence('FocusedWindow: launcher\n'))
 
     def test_hotplug_selection_reports_observations_without_inference(self):
         source = ('noise\nNEXUS_DRM_FILE /sys/class/drm/card0-Virtual-1/status\n'
