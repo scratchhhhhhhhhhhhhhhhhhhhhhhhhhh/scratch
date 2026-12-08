@@ -201,27 +201,28 @@ jobs:
           echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
           python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642
           e2fsck -fn candidate/vendor-runtime.img
-          # Read-only audit of the actual staged vendor filesystem. Missing paths
-          # and existing init definitions are observations, not a service fix.
+          # Retain a bounded offline audit for the separate annotation step.
           python3 - <<'PY'
-          import subprocess
+          import json, subprocess, re
+          from pathlib import Path
           image='candidate/vendor-runtime.img'
-          for path in ('/bin/hw/android.hardware.graphics.allocator@2.0-service',
-                       '/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so',
-                       '/lib64/hw/gralloc.gbm.so',
-                       '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
-                       '/etc/vintf/manifest.xml'):
+          paths=('/bin/hw/android.hardware.graphics.allocator@2.0-service',
+                 '/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so',
+                 '/lib64/hw/gralloc.gbm.so',
+                 '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
+                 '/etc/vintf/manifest.xml')
+          audit={}
+          for path in paths:
               result=subprocess.run(['debugfs','-R','stat '+path,image],capture_output=True,text=True)
-              text=(result.stdout+' '+result.stderr).strip()[:1800]
-              print('::notice::ALLOCATOR_OFFLINE_STAT '+path+'='+text.replace('%','%25').replace('\n','%0A'))
-          for path in ('/etc/init/android.hardware.graphics.allocator@2.0-service.rc','/etc/vintf/manifest.xml'):
+              audit[path]={'stat': (result.stdout+' '+result.stderr).strip()[:1200]}
+          for path in paths[-2:]:
               result=subprocess.run(['debugfs','-R','cat '+path,image],capture_output=True,text=True)
               text=result.stdout
               if path.endswith('manifest.xml'):
-                  import re
                   text='\n'.join(block for block in re.findall(r'<hal\b[^>]*>.*?</hal>',text,re.S)
                                  if 'android.hardware.graphics.allocator' in block or 'android.hardware.graphics.mapper' in block)
-              print('::notice::ALLOCATOR_OFFLINE_CONTENT '+path+'='+text[:3500].replace('%','%25').replace('\n','%0A'))
+              audit[path]['content']=text[:2500]
+          Path('evidence/allocator-offline.json').write_text(json.dumps(audit,indent=2))
           PY
           # Which zygote runtime the image can actually start decides whether
           # ro.zygote=zygote64 is honest or has to be reverted.
@@ -309,6 +310,7 @@ jobs:
             except ValueError:
               print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
+          show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
           show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 3000)
           show('HOME_INTENT_AUDIT', 'evidence/home-intents.json', 2000)
           try:
