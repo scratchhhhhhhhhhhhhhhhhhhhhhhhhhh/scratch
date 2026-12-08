@@ -7,14 +7,18 @@ on:
     inputs:
       boot_run:
         description: 'Diagnostic run with collect_data enabled'
-        required: true
+        required: false
+        type: string
+      audit_run:
+        description: 'Optional disk run containing networkstack-dex-audit.json'
+        required: false
         type: string
 permissions:
   contents: read
   actions: read
 jobs:
   inspect:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -41,3 +45,34 @@ jobs:
             crash-report/graphics-diag.log
           if-no-files-found: warn
           retention-days: 7
+
+  inspect-networkstack-dex:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish bounded class and method evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          paths = list(pathlib.Path('evidence').rglob('networkstack-dex-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one networkstack DEX audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, text):
+              print('::notice::' + tag + '=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('NETWORKSTACK_DEX_JARS', json.dumps(report['jars'])[:2000])
+          emit('NETWORKSTACK_DEX_MISSING', json.dumps(report['missing_classes'])[:2000])
+          for item in report['classes']:
+              emit('NETWORKSTACK_DEX_CLASS', item['jar'] + ':' + item['dex'] + ':' + item['class'] + ' truncated=' + str(item['truncated']))
+              lines = item['disassembly'].splitlines()
+              for i, line in enumerate(lines):
+                  if re.search(r"name\s*:\s*'(?:onServiceDisconnected|onServiceConnected|maybeCrashWithTerribleFailure|startModuleService|registerNetworkStackService)'", line):
+                      emit('NETWORKSTACK_DEX_METHOD', (item['class'] + '\n' + '\n'.join(lines[i:i+50]))[:2800])
+          PY
