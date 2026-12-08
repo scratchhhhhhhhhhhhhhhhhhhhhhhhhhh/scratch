@@ -485,11 +485,12 @@ image's exact APK bytecode.
 In 900-second boot 47938214043, watchdog killed system_server PID 393 while
 its main thread waited for the PackageManager lock in ComponentResolver's
 `queryProvider`. An earlier, separate ANR dump of the same process, at
-22:58:41, shows the main thread waiting on the same monitor during permission
+22:58:41, shows the main thread waiting on a PackageManager lock during permission
 synchronization, held by Binder thread 99 while `getInstalledPackages` generated
-package information. This identifies one contention path; the earlier sample
-does not prove that thread 99 was still the owner at watchdog kill, nor establish
-a permanent deadlock or the Binder caller's identity.
+package information. The earlier sample shows the same displayed monitor ID as
+the watchdog log, but IDs from separate dumps are not sufficient proof of
+identity. It does not prove thread 99 was the owner at watchdog kill, nor
+establish a permanent deadlock or the Binder caller's identity.
 
 The diagnostic collector had attempted to pin all system_server threads to CPU 1
 and limited several cpusets to 0–1 even when the VM exposed four vCPUs. The
