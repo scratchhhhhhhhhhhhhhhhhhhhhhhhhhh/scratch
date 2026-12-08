@@ -176,7 +176,7 @@ def inspect(source, output, allow_journal_replay=False):
     if trigger.is_file() and trigger.stat().st_size <= MAX_FILE:
         text = trigger.read_text(encoding='utf-8', errors='replace')
         matches = [line for line in text.splitlines() if re.search(
-            r'(?i)NEXUS_|RUNNING_UNLOCKED|mCurrentFocus|mFocusedApp|mResumedActivity|'
+            r'(?i)NEXUS_|User #\d+|state=RUNNING_[A-Z_]+|mCurrentFocus|mFocusedApp|mResumedActivity|'
             r'QuickstepLauncher|FallbackHome|Error:|Exception', line)]
         emit_notice('HOME_TRIGGER_EVIDENCE', '\n'.join(matches)[:3000])
     else:
