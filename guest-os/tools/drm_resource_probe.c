@@ -59,19 +59,29 @@ int main(void) {
         printf("NEXUS_DRM_PROBE_ENCODER id=%u rc=%d errno=%d type=%u crtc=%u possible_crtcs=0x%x\n",encoders[i],rc,rc<0?errno:0,e.encoder_type,e.crtc_id,e.possible_crtcs);
     }
     for (uint32_t i=0;i<res.count_connectors && i<MAX_OBJECTS;i++) {
-        uint32_t ce[MAX_OBJECTS]={0};struct drm_mode_get_connector c={.connector_id=connectors[i],.encoders_ptr=PTR(ce),.count_encoders=MAX_OBJECTS};
+        uint32_t ce[MAX_OBJECTS]={0};struct drm_mode_modeinfo modes[MAX_OBJECTS]={0};
+        struct drm_mode_get_connector c={.connector_id=connectors[i],.encoders_ptr=PTR(ce),.count_encoders=MAX_OBJECTS,
+            .modes_ptr=PTR(modes),.count_modes=MAX_OBJECTS};
         int rc=ioctl(fd,DRM_IOCTL_MODE_GETCONNECTOR,&c);
         printf("NEXUS_DRM_PROBE_CONNECTOR id=%u rc=%d errno=%d type=%u type_id=%u connection=%u encoder=%u encoders=%u modes=%u\n",connectors[i],rc,rc<0?errno:0,c.connector_type,c.connector_type_id,c.connection,c.encoder_id,c.count_encoders,c.count_modes);
         for (uint32_t j=0;rc==0 && j<c.count_encoders && j<MAX_OBJECTS;j++) printf("NEXUS_DRM_PROBE_CONNECTOR_ENCODER connector=%u index=%u id=%u\n",connectors[i],j,ce[j]);
+        for (uint32_t j=0;rc==0 && j<c.count_modes && j<MAX_OBJECTS;j++)
+            printf("NEXUS_DRM_PROBE_MODE connector=%u index=%u name=%.32s size=%ux%u refresh=%u type=0x%x\n",connectors[i],j,modes[j].name,modes[j].hdisplay,modes[j].vdisplay,modes[j].vrefresh,modes[j].type);
     }
     uint32_t planes[MAX_OBJECTS]={0};struct drm_mode_get_plane_res pr={.plane_id_ptr=PTR(planes),.count_planes=MAX_OBJECTS};
     if (ioctl(fd,DRM_IOCTL_MODE_GETPLANERESOURCES,&pr)<0) printf("NEXUS_DRM_PROBE_PLANES errno=%d\n",errno);
     else {
         printf("NEXUS_DRM_PROBE_PLANES count=%u\n",pr.count_planes);
         for (uint32_t i=0;i<pr.count_planes && i<MAX_OBJECTS;i++) {
-            struct drm_mode_get_plane p={.plane_id=planes[i]};int rc=ioctl(fd,DRM_IOCTL_MODE_GETPLANE,&p);
+            uint32_t formats[MAX_OBJECTS]={0};
+            struct drm_mode_get_plane p={.plane_id=planes[i],.format_type_ptr=PTR(formats),.count_format_types=MAX_OBJECTS};int rc=ioctl(fd,DRM_IOCTL_MODE_GETPLANE,&p);
             printf("NEXUS_DRM_PROBE_PLANE id=%u rc=%d errno=%d crtc=%u possible_crtcs=0x%x formats=%u\n",planes[i],rc,rc<0?errno:0,p.crtc_id,p.possible_crtcs,p.count_format_types);
-            if (rc==0) plane_type(fd,planes[i]);
+            if (rc==0) {
+                plane_type(fd,planes[i]);
+                for (uint32_t j=0;j<p.count_format_types && j<MAX_OBJECTS;j++)
+                    printf("NEXUS_DRM_PROBE_FORMAT plane=%u index=%u fourcc=0x%08x chars=%c%c%c%c\n",planes[i],j,formats[j],
+                        (int)(formats[j]&255),(int)((formats[j]>>8)&255),(int)((formats[j]>>16)&255),(int)((formats[j]>>24)&127));
+            }
         }
     }
     close(fd);return 0;

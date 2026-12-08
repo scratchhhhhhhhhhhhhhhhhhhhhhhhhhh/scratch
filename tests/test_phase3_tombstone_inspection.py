@@ -102,6 +102,7 @@ class ListingTests(unittest.TestCase):
         self.assertIn('permission denied', result)
         self.assertIn('possible_crtcs=0x1', mod.extract_hotplug_evidence('NEXUS_DRM_PROBE_PLANE id=3 possible_crtcs=0x1'))
         self.assertNotIn('noise', result)
+        self.assertIn('Y', mod.extract_hotplug_evidence('NEXUS_DRM_EARLY_PARAMETER /sys/module/virtio_gpu/parameters/modeset\nY\n'))
         self.assertNotIn('onHotplug CONNECTED', result)
 
     def test_allocator_evidence_is_bounded_and_reports_observations(self):

@@ -202,6 +202,8 @@ def extract_hotplug_evidence(text):
             selected.add(i)
         if line.startswith('NEXUS_DRM_FILE '):
             selected.update(range(i, min(len(lines), i+12)))
+        if line.startswith('NEXUS_DRM_EARLY_PARAMETER '):
+            selected.update(range(i, min(len(lines), i+2)))
         if line.startswith('NEXUS_COMPOSER_PID '):
             selected.update(range(i, min(len(lines), i+25)))
     return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]

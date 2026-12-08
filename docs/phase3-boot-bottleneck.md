@@ -759,3 +759,29 @@ which branch our exact binary took. The kernel command now includes requested
 `drm.modeset=1` and `virtio-gpu.modeset=1`; readback and kernel logs are needed
 to determine whether each parameter is actually recognized. The broad card0 and
 raw input permissions and SYS_ADMIN remain non-production-safe diagnostics.
+
+#### Early resource observation on 65f9756
+
+Disposable disk 48059436147 and 600-second boot 48061548106, inspected in
+48063871582, showed a different outcome from prior null-display boots. At
+19.7 seconds the probe's independent fd successfully enabled universal planes
+and atomic client capabilities. It saw one connected Virtual-1 connector (ID
+34, 35 modes), one encoder (35, possible CRTCs 0x1), one CRTC (index 0, ID
+33), and two planes (primary ID 31 and cursor ID 32, each possible CRTCs
+0x1 and one format). Initially the CRTC had no mode or framebuffer. At 403
+seconds Virtual-1 was enabled, encoder 35 and primary plane 31 were bound to
+CRTC 33, and its mode was valid with framebuffer ID 36. The host recorded two
+SET_SCANOUT requests, one transfer, one flush, and one scanout commit. These
+observations establish an active KMS arrangement in this run, not which process
+committed it, the exact commit API, an onHotplug callback, or desktop rendering.
+They do not establish why other runs reported no pipelines. The earlier probe
+only counted formats and modes; it did not print their values.
+
+The host's 800x600 capture remained entirely black; there was no Home milestone
+within 600 seconds. Injected KEY_HOMEPAGE and touch were observed on guest
+/dev/input/event0, but not dispatched to QuickstepLauncher. The recorded focus
+was FallbackHome or null, not the target app. Do not set guest_input_verified or
+claim certification on this evidence. A follow-up probe now lists mode details
+and plane fourccs, and preserves the next line after early module parameters;
+its output requires a new diagnostic run. This does not prove format intersection
+with a compositor buffer or client capability success on the composer's fd.
