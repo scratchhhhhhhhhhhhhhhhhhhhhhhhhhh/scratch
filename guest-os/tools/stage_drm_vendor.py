@@ -435,6 +435,28 @@ DIAG_SH = b'''#!/system/bin/sh
 LOG=/data/nexus-graphics-diag.log
 exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
+# Capture resource availability without waiting for Android boot complete.
+# This probe opens its own fd, never requests DRM master, and does not modeset.
+(
+    {
+        echo "NEXUS_DRM_EARLY_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        count=0
+        while [ ! -e /dev/dri/card0 ] && [ "$count" -lt 120 ]; do
+            sleep 1
+            count=$((count + 1))
+        done
+        echo "NEXUS_DRM_EARLY_READY uptime=$(cut -d' ' -f1 /proc/uptime)"
+        echo "NEXUS_DRM_EARLY_CMDLINE $(cat /proc/cmdline)"
+        ls -lZ /dev/dri 2>&1
+        for f in /sys/module/virtio_gpu/parameters/modeset /sys/module/drm/parameters/modeset; do
+            echo "NEXUS_DRM_EARLY_PARAMETER $f"
+            cat "$f" 2>&1
+        done
+        timeout 15 /vendor/bin/nexus-drm-probe 2>&1
+        echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
+        echo NEXUS_DRM_EARLY_END
+    } > /data/nexus-drm-early.log 2>&1
+) &
 # This collector competes with the boot it is watching. A full `logcat -d` dump
 # every ten seconds starves two emulated vCPUs badly enough that zygote starts
 # and system_server never arrives, so during the boot the diary only mirrors

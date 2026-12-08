@@ -531,6 +531,8 @@ class StageTests(unittest.TestCase):
 
     def test_diagnostic_does_not_pin_system_server_to_one_cpu(self):
         sh = _diag_shell()
+        self.assertIn('/data/nexus-drm-early.log', sh)
+        self.assertIn('timeout 15 /vendor/bin/nexus-drm-probe', sh)
         self.assertIn('/sys/devices/system/cpu/online', sh)
         self.assertIn('echo "$online" > "$f"', sh)
         self.assertNotIn('taskset -a -p 0x2 "$sp"', sh)

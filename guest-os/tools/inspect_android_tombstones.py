@@ -297,7 +297,7 @@ def inspect(source, output, allow_journal_replay=False):
     else:
         emit_notice('INPUT_EVIDENCE', 'not captured')
     # Connector evidence must not be crowded out by mapper library maps.
-    for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+    for name in ('nexus-drm-early.log', 'nexus-hotplug.log', 'nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
                  'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
         dest = output / ('hotplug-' + name)
         command(image, f'dump /{name} {dest}')
