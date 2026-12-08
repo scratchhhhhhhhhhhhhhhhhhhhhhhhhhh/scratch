@@ -170,7 +170,16 @@ def extract_composition_evidence(text):
         r'GRALLOC-GBM|GraphicBuffer|EGL_BAD|RenderEngine|'
         r'virtio.?gpu|/dev/dri|permission denied|EACCES|'
         r'connector|crtc|framebuffer|pixel format|display device|active config')
-    return '\n'.join(line for line in text.splitlines() if pattern.search(line))[:12000]
+    lines = text.splitlines()
+    selected = set()
+    for i, line in enumerate(lines):
+        if pattern.search(line):
+            selected.add(i)
+        # The sysfs value appears on a separate line after its path. Preserve
+        # it and the adjacent mode list, without interpreting it as a commit.
+        if line.startswith('NEXUS_DRM_FILE '):
+            selected.update(range(i, min(len(lines), i + 10)))
+    return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
 
 
 def inspect(source, output, allow_journal_replay=False):

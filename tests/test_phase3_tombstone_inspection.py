@@ -85,6 +85,7 @@ class ListingTests(unittest.TestCase):
         self.assertIn('client composition', evidence)
         self.assertIn('drmModeAtomicCommit: permission denied', evidence)
         self.assertNotIn('Failed to set layer name', evidence)
+        self.assertIn('connected', mod.extract_composition_evidence('NEXUS_DRM_FILE /sys/class/drm/card0-Virtual-1/status\nconnected\n'))
 
     def test_deadline_evidence_preserves_observations_not_assumptions(self):
         source = ('noise\nSystemServer: Entered the Android system server!\n'
