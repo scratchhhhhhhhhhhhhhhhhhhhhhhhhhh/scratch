@@ -175,7 +175,7 @@ def extract_hwc_initialization(text):
 def extract_composition_evidence(text):
     """Separate presentation failures from noisy unsupported layer metadata."""
     pattern = re.compile(
-        r'(?i)NEXUS_COMPOSITION|NEXUS_COMPOSER_|NEXUS_SF_DUMP|NEXUS_DRM_|NEXUS_DMESG_|NEXUS_HWC_LOG_|'
+        r'(?i)NEXUS_COMPOSITION|NEXUS_ALLOCATOR_|NEXUS_COMPOSER_|NEXUS_SF_DUMP|NEXUS_DRM_|NEXUS_DMESG_|NEXUS_HWC_LOG_|'
         r'client composition|composition type|client target|present(?:Display|AndCommit)?|'
         r'page.?flip|atomic commit|drmMode|drm.?hwcomposer|hwcomposer|'
         r'GRALLOC-GBM|GraphicBuffer|EGL_BAD|RenderEngine|'
@@ -192,6 +192,8 @@ def extract_composition_evidence(text):
             selected.update(range(i, min(len(lines), i + 10)))
         if line.startswith('NEXUS_COMPOSER_PID '):
             selected.update(range(i, min(len(lines), i + 60)))
+        if line.startswith('NEXUS_ALLOCATOR_MANIFEST_BEGIN') or line.startswith('NEXUS_ALLOCATOR_PID '):
+            selected.update(range(i, min(len(lines), i + 45)))
         if line.startswith('NEXUS_COMPOSER_MANIFEST_BEGIN'):
             selected.update(range(i, min(len(lines), i + 40)))
         if line.strip() == '-- drm_hwcomposer --':

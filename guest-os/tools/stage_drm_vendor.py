@@ -264,6 +264,29 @@ done
         for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure; do
             echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
         done
+        echo NEXUS_ALLOCATOR_SERVICE_BEGIN
+        echo "NEXUS_ALLOCATOR_INIT_STATE $(getprop init.svc.vendor.gralloc-2-0)"
+        timeout 10 ps -A -o USER,PID,PPID,ARGS 2>&1 | grep -iE 'PID|allocator|gralloc|hwservicemanager'
+        for f in /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service /vendor/lib64/hw/gralloc.gbm.so /vendor/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc; do
+            ls -lZ "$f" 2>&1
+        done
+        for pid in $(pidof android.hardware.graphics.allocator@2.0-service 2>/dev/null); do
+            echo "NEXUS_ALLOCATOR_PID $pid"
+            grep -E '^(Uid|Gid|Groups|Cap(Inh|Prm|Eff|Bnd|Amb)):' /proc/$pid/status 2>&1
+            grep -iE 'allocator|mapper|gralloc|libdrm|libgbm|linker' /proc/$pid/maps 2>&1 | head -40
+        done
+        echo NEXUS_ALLOCATOR_LSHAL_BEGIN
+        timeout 15 lshal > /data/nexus-allocator-lshal.tmp 2>&1
+        rc=$?
+        grep -iE 'graphics.(allocator|mapper|composer)' /data/nexus-allocator-lshal.tmp
+        echo "NEXUS_ALLOCATOR_LSHAL_END rc=$rc"
+        echo NEXUS_ALLOCATOR_MANIFEST_BEGIN
+        for f in /vendor/etc/vintf/manifest.xml /vendor/etc/vintf/manifest/*.xml; do
+            [ -f "$f" ] || continue
+            grep -i -B 2 -A 12 'android.hardware.graphics.allocator' "$f" | head -60
+        done
+        echo NEXUS_ALLOCATOR_MANIFEST_END
+        echo NEXUS_ALLOCATOR_SERVICE_END
         echo NEXUS_COMPOSER_SERVICE_BEGIN
         echo "NEXUS_COMPOSER_INIT_STATE $(getprop init.svc.vendor.hwcomposer-2-1)"
         timeout 10 ps -A -o USER,PID,PPID,ARGS 2>&1 | grep -iE 'PID|composer|hwservicemanager|surfaceflinger'

@@ -693,3 +693,19 @@ SELinux label. This avoids depending on a vendor `init.waydroid.rc` that is
 absent in this image. Actual init ordering, effective capability bits and
 mastership remain to be verified by a new boot. This remains an explicitly
 privileged disposable experiment, not a production configuration.
+
+### Allocator investigation
+
+The retained boot log for 48007799181 shows init starting
+`vendor.gralloc-2-0` and repeated hwservicemanager messages that the 2.0
+allocator was not registered during the sampled interval. It does not prove
+that allocator failure caused `NULL-DISPLAY`, nor whether the allocator later
+registered or why it was missing. The matching composer and GBM modules are
+staged together; previous dumps show framebuffer allocations but not a
+successful scanout.
+
+The next disk build audits the actual vendor allocator binary, mapper and GBM
+module file metadata, init rc, and allocator/mapper VINTF declarations. A
+bounded post-boot collector records service state, process maps and `lshal`
+result. This is diagnostic only: no allocator declaration or service is
+fabricated, and missing evidence does not mean successful registration.
