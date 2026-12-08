@@ -61,6 +61,7 @@ class ListingTests(unittest.TestCase):
         self.assertIn('"main"', out)
         self.assertIn('"worker"', out)
         self.assertIn('Worker.java:5', out)
+        self.assertIn('ComponentResolver.queryProvider', mod.extract_system_server_mains(data))
         self.assertNotIn('No owning thread', out)
         self.assertIn('No owning thread', mod.extract_resolver_lock_threads(data.replace('- locked <0x123>', '- locked <0x456>')))
         self.assertEqual('', mod.extract_resolver_lock_threads(data.replace('Cmd line: system_server', 'Cmd line: other')))

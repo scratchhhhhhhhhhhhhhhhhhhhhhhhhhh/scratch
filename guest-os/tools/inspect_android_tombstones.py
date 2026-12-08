@@ -124,6 +124,18 @@ def extract_resolver_lock_threads(text):
     return '\n--- THREAD ---\n'.join(out)[:15000]
 
 
+def extract_system_server_mains(text):
+    """Report system_server main stacks, even if sampled before the watchdog kill."""
+    results = []
+    for process in re.split(r'(?=----- pid \d+ at )', text):
+        if not re.search(r'^Cmd line: system_server\s*$', process, re.M):
+            continue
+        main = re.search(r'(?ms)^"main".*?(?=^"[^"\n]+"|^----- end|\Z)', process)
+        if main:
+            results.append(process.splitlines()[0] + '\n' + main.group(0)[:3500])
+    return '\n--- PROCESS ---\n'.join(results)[:7000]
+
+
 def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
@@ -157,7 +169,11 @@ def inspect(source, output, allow_journal_replay=False):
         dest = output / ('locktrace-' + name)
         command(image, f'dump /anr/{name} {dest}')
         if dest.is_file():
-            evidence = extract_resolver_lock_threads(dest.read_text(encoding='utf-8', errors='replace'))
+            text = dest.read_text(encoding='utf-8', errors='replace')
+            main = extract_system_server_mains(text)
+            if main:
+                emit_notice('SYSTEM_SERVER_MAIN_' + name.replace('.', '_'), main[:3500])
+            evidence = extract_resolver_lock_threads(text)
             for index in range(0, len(evidence), 3000):
                 emit_notice('RESOLVER_LOCK_' + name.replace('.', '_') + '_' + str(index // 3000),
                             evidence[index:index + 3000])
