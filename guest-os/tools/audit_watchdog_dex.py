@@ -35,11 +35,14 @@ def audit(image, dexdump):
                     if "Class descriptor  : 'Lcom/android/server/Watchdog;'" not in section:
                         continue
                     matches = []
+                    current_method = ''
                     for line in section.splitlines():
-                        if re.search(r'const-wide(?:/16|/32)? .*#(?:long )?(?:60000|30000)|'
-                                     r'const-wide(?:/16|/32)? .*#(?:long )?0x(?:ea60|7530)', line, re.I):
-                            matches.append(line.strip())
-                    classes.append({'dex': name, 'literal_sites': matches,
+                        m = re.search(r"name\s*:\s*'([^']+)'", line)
+                        if m:
+                            current_method = m.group(1)
+                        if ('const-wide' in line or re.search(r'(?i)ea60|7530|60000|30000', line)):
+                            matches.append(current_method + ': ' + line.strip())
+                    classes.append({'dex': name, 'literal_sites': matches[:45],
                                     'class_size': len(section)})
         if len(classes) != 1:
             raise ValueError('expected one Watchdog class; found ' + str(len(classes)))
