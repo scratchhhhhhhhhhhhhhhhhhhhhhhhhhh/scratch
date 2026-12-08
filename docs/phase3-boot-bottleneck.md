@@ -867,3 +867,17 @@ and cannot by itself certify uninterrupted system service health. The original
 NetworkStack ANR remains unresolved. Runtime evidence must demonstrate both
 reconnection and functional clients, in addition to the separate display, input,
 zero-restart and three-run certification gates.
+
+#### Explicit real unlock request experiment
+
+For disposable diagnostics only, when a bounded user-state dump reports user 0
+RUNNING_LOCKED and both crypto properties explicitly say `unencrypted` and
+`none`, the home collector requests `am unlock-user 0 ! !`, with a timeout,
+then records a fresh user-state dump. This calls the actual UserController and
+uses null token and secret; no broadcast or user-state value is forged. It can
+alter unlock behavior and is not a credential/security guarantee. The shell's
+return code is not proof of unlock: the Android 11 shell can return zero even
+when the API reports failure. Require independent RUNNING_UNLOCKED and actual
+lifecycle observations, and do not use this on production or user disks. The
+staged disconnect callback bypass and other permissive diagnostic settings also
+remain release blockers.

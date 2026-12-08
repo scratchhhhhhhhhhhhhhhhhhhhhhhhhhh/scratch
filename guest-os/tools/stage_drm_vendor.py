@@ -416,9 +416,22 @@ user_rc=$?
 cat /data/nexus-user-before.log
 echo "NEXUS_USER_BEFORE_END rc=$user_rc"
 if [ "$user_rc" = 0 ] && grep -qE 'User #0: state=RUNNING_LOCKED' /data/nexus-user-before.log; then
-    echo NEXUS_USER_START_BEGIN
-    timeout 15 am start-user -w 0
-    echo "NEXUS_USER_START_END rc=$?"
+    # Disposable unencrypted guest only: ask the real UserController to unlock.
+    # Null token/secret are a diagnostic request, not a security guarantee;
+    # rc=0 is not evidence of an unlocked state or completed broadcast.
+    if [ "$(getprop ro.crypto.state)" = unencrypted ] && [ "$(getprop ro.crypto.type)" = none ]; then
+        echo "NEXUS_USER_UNLOCK_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        timeout 15 am unlock-user 0 '!' '!'
+        echo "NEXUS_USER_UNLOCK_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+        echo NEXUS_USER_UNLOCK_STATE_BEGIN
+        timeout 15 dumpsys activity users
+        echo "NEXUS_USER_UNLOCK_STATE_END rc=$?"
+    else
+        echo NEXUS_USER_UNLOCK_SKIPPED_CRYPTO
+        echo NEXUS_USER_START_BEGIN
+        timeout 15 am start-user -w 0
+        echo "NEXUS_USER_START_END rc=$?"
+    fi
 fi
 echo NEXUS_HOME_START_BEGIN
 timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME

@@ -47,6 +47,10 @@ class StageTests(unittest.TestCase):
         self.assertEqual(m.PROPERTIES['ro.surface_flinger.primary_display_orientation'],'ORIENTATION_0')
         self.assertIn(b'dumpsys input',m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_INPUT_DISPATCH_LOG_BEGIN',m.HOME_DIAG_SH)
+        self.assertIn(b'timeout 15 am unlock-user 0', m.HOME_DIAG_SH)
+        self.assertIn(b'getprop ro.crypto.state', m.HOME_DIAG_SH)
+        self.assertIn(b'getprop ro.crypto.type', m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_USER_UNLOCK_STATE_BEGIN', m.HOME_DIAG_SH)
         self.assertIn(b'init.svc.bootanim',m.HOME_DIAG_SH)
         self.assertNotIn(b'input keyevent',m.HOME_DIAG_SH)
 
