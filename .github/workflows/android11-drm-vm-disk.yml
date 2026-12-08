@@ -164,6 +164,9 @@ jobs:
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
+            --set-property debug.sf.nobootanimation=1 \
+            --set-property ro.surface_flinger.has_HDR_display=false \
+            --set-property ro.surface_flinger.use_color_management=false \
             --set-property qemu.hw.mainkeys=1 \
             --set-property pm.dexopt.boot=verify \
             --set-property pm.dexopt.first-boot=verify \

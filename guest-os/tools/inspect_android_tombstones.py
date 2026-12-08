@@ -172,6 +172,23 @@ def extract_hwc_initialization(text):
     return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[:16000]
 
 
+def extract_input_evidence(text):
+    """Preserve bounded device, dispatcher and raw-event observations verbatim."""
+    lines = text.splitlines()
+    selected = []
+    in_events = False
+    for line in lines:
+        if line.startswith('NEXUS_INPUT_EVENTS_BEGIN'):
+            in_events = True
+        if (in_events or re.search(r'(?i)NEXUS_INPUT_|virtio|event[0-9]+|'
+                                  r'InputReader|InputDispatcher|touchscreen|keyboard|'
+                                  r'Generic[.]kl|[.]idc|permission denied', line)):
+            selected.append(line[:400])
+        if line.startswith('NEXUS_INPUT_EVENTS_END'):
+            in_events = False
+    return '\n'.join(selected)[:12000]
+
+
 def extract_allocator_evidence(text):
     """Select allocator and mapper lifecycle observations, not inferred success."""
     pattern = re.compile(r'(?i)NEXUS_ALLOCATOR_|graphics[.]allocator|graphics[.]mapper|'
@@ -253,6 +270,14 @@ def inspect(source, output, allow_journal_replay=False):
         selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
         if selected:
             emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
+    input_log = output / 'input-diagnostic.log'
+    command(image, f'dump /nexus-input-diag.log {input_log}')
+    if input_log.is_file() and input_log.stat().st_size <= MAX_FILE:
+        selected = extract_input_evidence(input_log.read_text(encoding='utf-8', errors='replace'))
+        for index in range(0, len(selected), 3000):
+            emit_notice('INPUT_EVIDENCE_' + str(index // 3000), selected[index:index + 3000])
+    else:
+        emit_notice('INPUT_EVIDENCE', 'not captured')
     # Publish allocator observations separately, ahead of broad noisy HWC logs.
     for name in ('nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
                  'nexus-sysserver3.log', 'nexus-graphics-diag.log'):

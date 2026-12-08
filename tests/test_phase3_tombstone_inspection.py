@@ -83,6 +83,16 @@ class ListingTests(unittest.TestCase):
         self.assertNotIn('noise', evidence)
         self.assertNotIn('master acquired', evidence)
 
+    def test_input_evidence_preserves_raw_events_without_claiming_delivery(self):
+        text = ('unrelated\nNEXUS_INPUT_DEVICES_BEGIN\nadd device 1: /dev/input/event0\n'
+                'name: virtio_input\nNEXUS_INPUT_EVENTS_BEGIN\n'
+                '[ 1.0] /dev/input/event0: EV_KEY KEY_A DOWN\nNEXUS_INPUT_EVENTS_END rc=124\n')
+        result = mod.extract_input_evidence(text)
+        self.assertIn('EV_KEY KEY_A DOWN', result)
+        self.assertIn('virtio_input', result)
+        self.assertNotIn('unrelated', result)
+        self.assertNotIn('guest_input_verified=true', result)
+
     def test_allocator_evidence_is_bounded_and_reports_observations(self):
         source = ('noise\ninit: starting service vendor.gralloc-2-0\n'
                   'hwservicemanager: android.hardware.graphics.allocator@2.0::IAllocator/default not registered\n'

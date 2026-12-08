@@ -108,6 +108,8 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
     user.SendMessageW.restype = ctypes.c_ssize_t
     user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user.PostMessageW.restype = wintypes.BOOL
+    user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.GetClientRect.restype = wintypes.BOOL
     user.IsWindow.argtypes = [wintypes.HWND]
     user.IsWindow.restype = wintypes.BOOL
     facts = {'opened': False, 'keys_sent': 0, 'closed': False,
@@ -193,6 +195,9 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                              ':com.android.launcher3/'),
             }
             reached = {}
+            facts['post_boot_key_sent'] = False
+            facts['post_boot_tap_sent'] = False
+            post_boot_injected_at = None
             settle_start = time.monotonic()
             settle_deadline = settle_start + settle
             while time.monotonic() < settle_deadline and process.poll() is None:
@@ -208,7 +213,23 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                         # Time since the window opened: the remaining-settle
                         # figure read like a boot duration and was misread once.
                         reached[name] = round(time.monotonic() - settle_start, 1)
-                if 'launcher' in reached:
+                # Diagnostic host messages after boot; only guest-side evdev
+                # and Android observations can prove delivery. A resumed app or
+                # SendMessage return code alone is not input verification.
+                if 'boot_completed' in reached and not facts['post_boot_key_sent'] and time.monotonic()-settle_start >= reached['boot_completed']+10:
+                    user.SendMessageW(hwnd, 0x100, 0x24, 0x000F0001)  # HOME
+                    user.SendMessageW(hwnd, 0x101, 0x24, 0xC00F0001)
+                    facts['post_boot_key_sent'] = True
+                    post_boot_injected_at = time.monotonic()
+                    rect = wintypes.RECT()
+                    if user.GetClientRect(hwnd, ctypes.byref(rect)):
+                        x = max(0, (rect.right-rect.left)//2)
+                        y = max(28, 28+(rect.bottom-rect.top-28)//2)
+                        pos = (y << 16) | (x & 0xffff)
+                        user.SendMessageW(hwnd, 0x201, 1, pos)
+                        user.SendMessageW(hwnd, 0x202, 0, pos)
+                        facts['post_boot_tap_sent'] = True
+                if 'launcher' in reached and post_boot_injected_at is not None and time.monotonic()-post_boot_injected_at >= 10:
                     break
                 time.sleep(2.0)
             facts['reached'] = reached

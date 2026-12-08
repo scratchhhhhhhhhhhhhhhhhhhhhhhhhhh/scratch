@@ -31,6 +31,14 @@ class StageTests(unittest.TestCase):
         repeated=rc+b'service vendor.gralloc-2-0 /vendor/bin/hw/other\n'+line+line
         self.assertEqual(m.deduplicate_allocator_interface(repeated).count(line),4)
 
+    def test_input_and_boot_observation_remain_diagnostic(self):
+        self.assertEqual(m.PROPERTIES['ro.surface_flinger.has_HDR_display'], 'false')
+        self.assertEqual(m.PROPERTIES['debug.sf.nobootanimation'], '1')
+        self.assertIn(b'getevent -lt',m.HOME_DIAG_SH)
+        self.assertIn(b'dumpsys input',m.HOME_DIAG_SH)
+        self.assertIn(b'init.svc.bootanim',m.HOME_DIAG_SH)
+        self.assertNotIn(b'input keyevent',m.HOME_DIAG_SH)
+
     def test_gralloc_is_staged_with_the_foreign_composer(self):
         debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
         mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
@@ -749,6 +757,7 @@ class StageTests(unittest.TestCase):
         self.assertLess(m.UEVENTD.index(b'/dev/dri/*'), m.UEVENTD.index(b'/dev/dri/card0'))
         self.assertLess(m.UEVENTD.index(b'/dev/dri/*'), m.UEVENTD.index(b'/dev/dri/renderD128'))
         self.assertIn(b'/dev/binder 0666 root root',m.UEVENTD)
-        self.assertIn(b'/dev/input/event* 0660 system input',m.UEVENTD)
+        self.assertIn(b'/dev/input/* 0666 system input',m.UEVENTD)
+        self.assertIn(b'grants every app access to raw input',m.UEVENTD)
 
 if __name__=='__main__': unittest.main()

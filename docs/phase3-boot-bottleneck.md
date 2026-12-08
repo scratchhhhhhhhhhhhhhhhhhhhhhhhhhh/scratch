@@ -709,3 +709,17 @@ module file metadata, init rc, and allocator/mapper VINTF declarations. A
 bounded post-boot collector records service state, process maps and `lshal`
 result. This is diagnostic only: no allocator declaration or service is
 fabricated, and missing evidence does not mean successful registration.
+
+### Input and boot-animation diagnostic experiment
+
+The disposable image now stages `debug.sf.nobootanimation=1` and disables HDR
+and color management in the system property file; vendor properties are also
+set. These settings and boot-animation service state must be checked at runtime,
+and do not establish why KMS is inactive. The input collector records device
+metadata, a bounded raw `getevent` stream, and `dumpsys input`. Post-boot host
+key and tap messages are attempts only, not proof of guest event delivery.
+
+The requested `/dev/input/* 0666 system input` rule permits all guest apps to
+read raw input and potentially inject events. This is an experimental security
+relaxation, **not production-safe**, and effective permissions and SELinux must
+still be verified. It must not be shipped or certified as an isolation policy.

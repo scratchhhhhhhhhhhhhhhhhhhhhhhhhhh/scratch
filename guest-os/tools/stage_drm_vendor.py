@@ -132,6 +132,7 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'debug.sf.vsync_phase_offset_ns': '0',
               'debug.cpurenderer.vsync': '1',
               'ro.surface_flinger.has_wide_color_display': 'false',
+              'ro.surface_flinger.has_HDR_display': 'false',
               'ro.surface_flinger.use_color_management': 'false',
               'ro.surface_flinger.protected_contents': 'false',
               # The only sensor HAL in this vendor image exits immediately, so
@@ -235,7 +236,7 @@ COMPOSER_SERVICE = (
     b'    capabilities SYS_ADMIN SYS_NICE\n    onrestart restart surfaceflinger\n'
     b'    writepid /dev/cpuset/system-background/tasks\n')
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
-UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
+UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n# Disposable diagnostics only: grants every app access to raw input.\n/dev/input/* 0666 system input\n'''
 DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
 # This service is started directly by init's boot-complete property trigger,
 # independently of the slower periodic collector. It is a diagnostic Home
@@ -253,9 +254,28 @@ on property:sys.boot_completed=1
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
 echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
-for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc; do
+for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management service.bootanim.exit init.svc.bootanim; do
     echo "NEXUS_PROPERTY $p=$(getprop $p)"
 done
+# Raw evdev and Android dispatcher observations are independent: a shell
+# `input` command would bypass virtio-input and is not used as proof.
+(
+    {
+        echo "NEXUS_INPUT_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        ls -lZ /dev/input /dev/input/event* 2>&1
+        ls -lZ /system/usr/keylayout/Generic.kl /system/usr/idc/virtio_input.idc /vendor/usr/idc/virtio_input.idc 2>&1
+        echo NEXUS_INPUT_DEVICES_BEGIN
+        timeout 10 getevent -lp 2>&1
+        echo "NEXUS_INPUT_DEVICES_END rc=$?"
+        echo NEXUS_INPUT_EVENTS_BEGIN
+        timeout 60 getevent -lt 2>&1
+        echo "NEXUS_INPUT_EVENTS_END rc=$?"
+        echo NEXUS_INPUT_DUMPSYS_BEGIN
+        timeout 20 dumpsys input 2>&1
+        echo "NEXUS_INPUT_DUMPSYS_END rc=$?"
+        echo NEXUS_INPUT_END
+    } > /data/nexus-input-diag.log 2>&1
+) &
 # A bounded, read-only snapshot: unsupported HWC metadata calls alone do not
 # establish whether layers were client-composed or a KMS commit succeeded.
 (
@@ -321,7 +341,7 @@ done
         echo NEXUS_HWC_LOG_BEGIN
         timeout 15 logcat -d -v brief -t 4000 > /data/nexus-drm-logcat.tmp 2>&1
         rc=$?
-        grep -iE 'hwcomposer|drm.?hwc|drm.?composer|drm.?connector|drm.?crtc|drm.?plane|drm.?atomic|drmMode|GRALLOC-GBM' /data/nexus-drm-logcat.tmp | tail -150
+        grep -iE 'hwcomposer|drm.?hwc|drm.?composer|drm.?connector|drm.?crtc|drm.?plane|drm.?atomic|drmMode|PresentDisplay|CommitFrame|GRALLOC-GBM|bootanim' /data/nexus-drm-logcat.tmp | tail -150
         echo "NEXUS_HWC_LOG_END rc=$rc"
         echo NEXUS_SF_DUMP_BEGIN
         timeout 20 dumpsys SurfaceFlinger 2>&1
