@@ -807,3 +807,23 @@ snapshot and did not establish dispatch. Branding getprop values were
 EMU_BRAND OS 1.0, EMU_BRAND, and EMU_BRAND OS 1.0 · Based on Android 11
 (API 30) · Open-source licenses. Emulator CI runs 48064117754 and 48064150116
 passed for 6b669fb. No Phase 3 certification is implied by any of these.
+
+#### Active framebuffer and fence diagnostic
+
+On aa69c99, 600-second diagnostic boot 48069700203 and inspection 48072225766
+reported active CRTC 33 at 800x600@60 with FB 36, DRM fourcc XR24 (XRGB8888),
+pitch 3200; the bound primary plane advertises XR24. The host recorded one
+scanout commit, one transfer and one flush, but the final image was all black.
+This does not identify the FB owner or show import/presentation of a drawn client
+target. The system zygote logged that it died with an exception, without its
+cause in the previously emitted bounded annotations. Emulator CI 48068885021
+passed on that SHA.
+
+The next disposable experiment stages debug.sf.latch_unsignaled=1 in both
+system and vendor properties and logs its runtime value. Related LineageOS
+18.1 BufferLayer source reads this property; the staged system binary has not
+been proved to read it. Latching unfinished buffers is a diagnostic with
+tearing and synchronization risks, not a production-safe fix or proof of a
+fence problem. Runtime egl/gralloc/backpressure values are collected alongside
+it. A static audit reports available DRM import symbols; symbol presence alone
+does not establish that composer imported or presented a client buffer.

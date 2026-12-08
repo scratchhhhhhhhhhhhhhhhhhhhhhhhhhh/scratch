@@ -91,6 +91,16 @@ def extract_crash_blocks(text):
     return '\n---\n'.join(blocks)[:2800]
 
 
+def extract_zygote_death_context(text):
+    """Keep neighboring log records around a zygote death, without assigning cause."""
+    lines = text.splitlines()
+    selected = set()
+    for i, line in enumerate(lines):
+        if re.search(r'(?i)system zygote died with exception|zygote.*(?:fatal signal|died|fatal exception)', line):
+            selected.update(range(max(0, i - 12), min(len(lines), i + 25)))
+    return '\n'.join(lines[i][:500] for i in sorted(selected))[-9000:]
+
+
 def extract_user_home_evidence(text):
     """Select explicit user-unlock and launcher lifecycle observations only."""
     pattern = re.compile(
@@ -265,6 +275,16 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    # Preserve crash context before broad, potentially noisy annotations.
+    for name in ('nexus-crash.buf', 'nexus-crash2.buf', 'nexus-sysserver.log',
+                 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('zygote-context-' + name)
+        command(image, f'dump /{name} {dest}')
+        if dest.is_file() and dest.stat().st_size <= MAX_FILE:
+            selected = extract_zygote_death_context(dest.read_text(encoding='utf-8', errors='replace'))
+            for index in range(0, len(selected), 3000):
+                emit_notice('ZYGOTE_CONTEXT_' + name.replace('.', '_') + '_' + str(index // 3000),
+                            selected[index:index + 3000])
     # Snapshot evidence is not a live dumpsys at the deadline: emit both
     # missing-file status and last observed records rather than infer state.
     trigger = output / 'nexus-home-trigger.log'

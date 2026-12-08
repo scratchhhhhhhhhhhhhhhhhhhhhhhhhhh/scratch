@@ -23,6 +23,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'drm.hwc.display_primary': 'Virtual-1',
               'debug.sf.hw': '1',
               'debug.sf.enable_gl_backpressure': '1',
+              # Disposable fence diagnostic: may latch an unfinished buffer.
+              'debug.sf.latch_unsignaled': '1',
               # Experimental logging only; Android may compile dispatch tracing out.
               'log.tag.InputDispatcher': 'VERBOSE',
               'vendor.hwc.drm.device': '/dev/dri/card0',
@@ -261,7 +263,7 @@ on property:sys.boot_completed=1
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
 echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
-for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management ro.surface_flinger.primary_display_orientation service.bootanim.exit init.svc.bootanim; do
+for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management ro.surface_flinger.primary_display_orientation service.bootanim.exit init.svc.bootanim; do
     echo "NEXUS_PROPERTY $p=$(getprop $p)"
 done
 # Raw evdev and Android dispatcher observations are independent: a shell
@@ -325,7 +327,7 @@ done
 (
     {
         echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force drm.hwc.display_primary vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure; do
+        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force drm.hwc.display_primary vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled; do
             echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
         done
         echo NEXUS_ALLOCATOR_SERVICE_BEGIN

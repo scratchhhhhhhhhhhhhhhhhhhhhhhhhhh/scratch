@@ -104,6 +104,8 @@ jobs:
           else
             echo '::notice::DRM_PRIMARY_HINT_LITERAL=not found'
           fi
+          # Static symbol evidence is not proof that the runtime import path ran.
+          readelf -Ws hwcomposer.drm.so | grep -E 'drmPrimeFDToHandle|drmModeAddFB2|drmModeAtomicCommit' | head -20 | while IFS= read -r line; do echo "::notice::DRM_HAL_IMPORT_SYMBOL=$line"; done || true
           # The same build's gralloc is the handle ABI its composer imports; the
           # Waydroid gralloc pairing segfaults inside the HAL.
           debugfs -R 'dump /system/vendor/lib64/hw/gralloc.gbm.so gralloc.gbm.so' bliss-root/system.img
@@ -175,6 +177,7 @@ jobs:
             --set-property debug.sf.nobootanimation=1 \
             --set-property debug.sf.hw=1 \
             --set-property debug.sf.enable_gl_backpressure=1 \
+            --set-property debug.sf.latch_unsignaled=1 \
             --set-property debug.drm.mode.force=800x600@60 \
             --set-property drm.hwc.display_primary=Virtual-1 \
             --set-property ro.surface_flinger.has_HDR_display=false \

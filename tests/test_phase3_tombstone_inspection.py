@@ -37,6 +37,14 @@ class ListingTests(unittest.TestCase):
         self.assertNotIn('Displayed com.android.launcher3', out)
         self.assertIn('com.android.networkstack.process', mod.extract_crash_blocks(text))
 
+    def test_zygote_context_preserves_exception_without_inference(self):
+        text = ('before\nE Zygote: System zygote died with exception\n'
+                'E Zygote: java.lang.RuntimeException: sample\nafter\n')
+        evidence = mod.extract_zygote_death_context(text)
+        self.assertIn('java.lang.RuntimeException: sample', evidence)
+        self.assertNotIn('watchdog caused death', evidence)
+        self.assertEqual('', mod.extract_zygote_death_context('zygote started\n'))
+
     def test_user_home_evidence_is_observation_not_inference(self):
         lines = ('unrelated line\nI UserController: unlock user 0\n'
                  'I WindowManager: FallbackHome\nI ActivityTaskManager: '
