@@ -500,3 +500,17 @@ it does not remove locks or change package-query semantics, and it is not proof
 that the watchdog problem or desktop rendering is fixed. Guest logs record the
 actual cpuset writes. No 900-second run is authorized for this new build by that
 previous one-run authorization; use the standard 600-second diagnostic.
+
+### Diagnostic watchdog timeout experiment
+
+The image's dexdump shows `Watchdog.<init>` and `addThread(Handler)` each use
+an inlined 60,000 ms literal, and `run()` has a separate 30,000 ms polling
+interval. The image's staged `ro.hw_timeout_multiplier=10` does not affect this
+Android 11 watchdog implementation. The optional diagnostic DEX patch changes
+those two specific inlined timeout values to 180,000 ms; it leaves the polling
+interval and the static final field's encoded 60,000 ms metadata unchanged.
+The timeout applies for the lifetime of this diagnostic image, not only on
+first boot, and slows detection of genuine stalls. The workflow requires
+`dexdump` confirmation of both modified sites and the unchanged polling interval.
+A longer timeout does not establish that contention is benign or that boot is
+stable, and this is not a release or production watchdog policy.

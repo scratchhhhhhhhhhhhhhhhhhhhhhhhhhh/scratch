@@ -101,6 +101,28 @@ class PatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'consumed'):
                 patch.patch_wallpaper_fallback(bytes(data))
 
+    def test_watchdog_patch_changes_only_two_timeout_literals(self):
+        data = bytearray(160)
+        offsets = (48, 88)
+        for code, register in zip(offsets, (5, 0)):
+            struct.pack_into('<HHHHII', data, code, 8, 1, 3, 0, 0, 4)
+            data[code + 16:code + 24] = bytes((0x17, register)) + struct.pack('<i', 60000) + b'\x0e\x00'
+        keys = patch._target_keys(patch.WATCHDOG_TARGETS)
+        parsed = (0, [keys[0][0]], 1, 0, {keys[0]: [3], keys[1]: [7]})
+        with mock.patch.object(patch, '_load_dex', return_value=parsed), \
+             mock.patch.object(patch, '_class_defs', return_value=[(0,)]), \
+             mock.patch.object(patch, '_class_methods', return_value=[(3, offsets[0]), (7, offsets[1])]):
+            result, report = patch.patch_watchdog_timeout(bytes(data))
+            self.assertEqual(len(report), 2)
+            for code in offsets:
+                self.assertEqual(struct.unpack_from('<i', result, code + 18)[0], 180000)
+                self.assertEqual(result[code + 16:code + 18], data[code + 16:code + 18])
+                self.assertEqual(result[code + 22:code + 24], b'\x0e\x00')
+            self.assertEqual(result[12:32], hashlib.sha1(result[32:]).digest())
+            struct.pack_into('<i', data, offsets[1] + 18, 59999)
+            with self.assertRaisesRegex(ValueError, 'expected one'):
+                patch.patch_watchdog_timeout(bytes(data))
+
     def test_direct_and_virtual_method_indexes_are_independent(self):
         # one direct method idx 3 and one virtual method idx 2
         data = bytes([0, 0, 1, 1, 3, 0, 16, 2, 0, 32])

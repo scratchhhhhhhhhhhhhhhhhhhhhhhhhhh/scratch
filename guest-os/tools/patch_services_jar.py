@@ -475,7 +475,56 @@ def patch_wallpaper_fallback(data):
             'invoke_off': off, 'bind_method_idx': bind_id}]
 
 
-def patch_jar(jar_bytes, wallpaper_fallback=False):
+# Diagnostic-only: extend the two inlined uses of Watchdog.DEFAULT_TIMEOUT.
+# The 30-second polling interval remains unchanged. The static final field's
+# encoded metadata remains 60000, so reflective reads are not changed.
+WATCHDOG_TARGETS = (
+    ('Lcom/android/server/Watchdog;', '<init>', '()V'),
+    ('Lcom/android/server/Watchdog;', 'addThread', '(Landroid/os/Handler;)V'),
+)
+
+
+def patch_watchdog_timeout(data):
+    keys = _target_keys(WATCHDOG_TARGETS)
+    _, types, count, class_off, ids = _load_dex(data, WATCHDOG_TARGETS)
+    present = [key for key in keys if key in ids]
+    if not present:
+        return data, []
+    if len(present) != len(keys) or any(len(ids[key]) != 1 for key in keys):
+        raise ValueError('Watchdog target methods missing or ambiguous')
+    work = bytearray(data)
+    report = []
+    for key in keys:
+        offsets = []
+        for cls in _class_defs(data, count, class_off):
+            if cls[0] >= len(types):
+                raise ValueError('Watchdog class index outside type table')
+            if types[cls[0]] == key[0]:
+                offsets.extend(off for mid, off in _class_methods(data, cls, count, class_off)
+                               if mid == ids[key][0])
+        if len(offsets) != 1 or not offsets[0] or offsets[0] + 16 > len(data):
+            raise ValueError('Watchdog method code missing or ambiguous')
+        code = offsets[0]
+        count_insns = struct.unpack_from('<I', data, code + 12)[0]
+        start, end = code + 16, code + 16 + count_insns * 2
+        if end > len(data):
+            raise ValueError('Watchdog code outside DEX')
+        # const-wide/32 vAA, 60000 is a 3-code-unit instruction. Require a
+        # single occurrence in each known method, with its exact original value.
+        matches = [off for off in range(start, end - 5, 2)
+                   if data[off] == 0x17 and data[off + 2:off + 6] == struct.pack('<i', 60000)]
+        if len(matches) != 1:
+            raise ValueError('expected one Watchdog timeout literal in ' +
+                             _display_bytes(key[1]) + '; found ' + str(len(matches)))
+        off = matches[0]
+        struct.pack_into('<i', work, off + 2, 180000)
+        report.append({'class': _display_bytes(key[0]), 'method': _display_bytes(key[1]),
+                       'proto': _display_bytes(key[2]), 'operation': 'diagnostic_watchdog_timeout',
+                       'instruction_off': off, 'from_ms': 60000, 'to_ms': 180000})
+    return _fix_dex_checksum(bytes(work)), report
+
+
+def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False):
     with zipfile.ZipFile(io.BytesIO(jar_bytes)) as source:
         entries = source.infolist()
         names = [e.filename for e in entries]
@@ -514,6 +563,14 @@ def patch_jar(jar_bytes, wallpaper_fallback=False):
         if len(wallpaper_report) != 1:
             raise ValueError('expected exactly one fallback wallpaper initializer; found ' + str(len(wallpaper_report)))
         patched.extend(wallpaper_report)
+    if watchdog_timeout:
+        watchdog_report = []
+        for name in dex_names:
+            payloads[name], found_watchdog = patch_watchdog_timeout(payloads[name])
+            watchdog_report.extend(found_watchdog)
+        if len(watchdog_report) != len(WATCHDOG_TARGETS):
+            raise ValueError('expected both Watchdog timeout sites; found ' + str(len(watchdog_report)))
+        patched.extend(watchdog_report)
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment
@@ -579,7 +636,7 @@ def locate(image):
     raise ValueError('system image has no services.jar at a known path')
 
 
-def install_on_image(image, scratch=None, wallpaper_fallback=False):
+def install_on_image(image, scratch=None, wallpaper_fallback=False, watchdog_timeout=False):
     image = Path(image)
     if scratch is None:
         scratch = Path(tempfile.mkdtemp(prefix='nexus-services-jar-'))
@@ -594,7 +651,8 @@ def install_on_image(image, scratch=None, wallpaper_fallback=False):
         if not original.is_file() or not original.read_bytes():
             raise ValueError('cannot read ' + path)
         original_bytes = original.read_bytes()
-        patched_bytes, patched = patch_jar(original_bytes, wallpaper_fallback=wallpaper_fallback)
+        patched_bytes, patched = patch_jar(original_bytes, wallpaper_fallback=wallpaper_fallback,
+                                           watchdog_timeout=watchdog_timeout)
         label = scratch / 'services.jar.label'
         _run_debugfs(image, f'ea_get -f {label} {path} security.selinux')
         if not label.is_file() or not label.read_bytes():
