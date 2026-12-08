@@ -401,7 +401,7 @@ mod windows {
         mode_fixture(crate::cpu::CpuMode::Long64,false)?;
         mode_fixture(crate::cpu::CpuMode::Long64,true)
     }
-    fn load_kernel_plan<T>(plan:&crate::kernel::KernelPlan,action:impl FnOnce(&Partition,&Mapping<'_>,Option<&Mapping<'_>>)->Result<T,String>)->Result<T,String> {
+    fn load_kernel_plan<T>(plan:&crate::kernel::KernelPlan,action:impl FnOnce(&Partition,&Mapping<'_>,Option<&Mapping<'_>>,Option<crate::virtio_gpu::SharedScanout>)->Result<T,String>)->Result<T,String> {
         use crate::kernel;
         plan.validate_regions()?;
         // Claim the capture exclusively before starting a VM or allowing disk writes.
@@ -423,7 +423,10 @@ mod windows {
                 Register::table(kernel::GDT as u64,31),Register::table(0,0),Register::scalar(plan.entry),Register::scalar(kernel::STACK),Register::scalar(2),
                 Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(kernel::BOOT_PARAMS as u64),Register::scalar(0)])?;
             let surface=if plan.framebuffer_output.is_some() {Some(allocate_at(partition,crate::framebuffer::MAPPED_BYTES,crate::framebuffer::GPA)?)} else {None};
-            let result=action(partition,memory,surface.as_ref());
+            // Android APIC uses a host-owned scanout snapshot. The legacy
+            // guest-writable simple framebuffer stays 800x600 for fallback.
+            let shared=if plan.apic_probe&&plan.android_observe&&plan.gpu_probe&&surface.is_some() {Some(std::sync::Arc::new(std::sync::Mutex::new(None)))} else {None};
+            let result=action(partition,memory,surface.as_ref(),shared.clone());
             // The vCPU has stopped before capture. Keep the existing flush only
             // for diagnostic framebuffer captures, never the live rendering path.
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
@@ -442,8 +445,10 @@ mod windows {
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
                 // WHvMapGpaRange maps the allocated host address at GPA exactly.
                 // Guest pixels are data, never an instruction to shift the base.
-                session.publish(pixels)?;
-                let expected=u64::from(!crate::image::crc32(&pixels[..crate::framebuffer::PIXEL_BYTES],!0));
+                let snapshot=shared.as_ref().map(|s|s.lock().map(|v|v.clone()).map_err(|_|"GPU snapshot lock poisoned")).transpose()?.flatten();
+                let expected=if let Some(frame)=snapshot {session.publish_gpu(&frame)?;session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)} else {
+                    session.publish(pixels)?;u64::from(!crate::image::crc32(&pixels[..crate::framebuffer::PIXEL_BYTES],!0))
+                };
                 let until=std::time::Instant::now()+std::time::Duration::from_millis(500);
                 while !session.stopped()&&session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)!=expected&&std::time::Instant::now()<until {std::thread::sleep(std::time::Duration::from_millis(5));}
             }
@@ -452,7 +457,8 @@ mod windows {
                 // XRGB's X byte and padding are guest data, not a readiness or
                 // mapping-offset protocol; ordinary frames need no sentinel.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                let capture=crate::framebuffer::write_capture(file,pixels);
+                let snapshot=shared.as_ref().map(|s|s.lock().map(|v|v.clone()).map_err(|_|"GPU snapshot lock poisoned")).transpose()?.flatten();
+                let capture=if let Some(frame)=snapshot {crate::framebuffer::write_gpu_capture(file,&frame)} else {crate::framebuffer::write_capture(file,pixels)};
                 if result.is_ok() {capture?;}
             }
             result
@@ -461,7 +467,7 @@ mod windows {
     pub fn kernel_contract_smoke()->Result<(),String> {
         use crate::kernel;
         let plan=kernel::KernelPlan::build(&kernel::contract_image(),Some(b"INIT"),"nexus",kernel::DEFAULT_RAM)?;
-        load_kernel_plan(&plan,|partition,_,_| {
+        load_kernel_plan(&plan,|partition,_,_,_| {
             run_to_halt_mode(partition,&mut crate::io::TestBus::default(),crate::cpu::CpuMode::Protected32)?;
             for (name,value) in [(0,kernel::CMDLINE as u64),(3,u32::from_le_bytes(*b"nexu") as u64),
                 (1,plan.entry),(2,u32::from_le_bytes(*b"INIT") as u64),(7,plan.initrd_address.unwrap() as u64),(5,3),(6,kernel::BOOT_PARAMS as u64)] {
@@ -699,8 +705,8 @@ mod windows {
     }
     pub fn boot_kernel(plan:&crate::kernel::KernelPlan,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant)->Result<(),String> {
         if plan.dma_failure.is_some() {return Err("DMA failure injection requires disk-create, not initramfs-only boot".into());}
-        load_kernel_plan(plan,|partition,memory,surface| {
-            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{android_init:false,android_observe:false,disk:None,bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes))});}
+        load_kernel_plan(plan,|partition,memory,surface,shared| {
+            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{android_init:false,android_observe:false,disk:None,bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes)),shared});}
 
             let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);
@@ -735,8 +741,8 @@ mod windows {
         if plan.dma_failure.is_some()&&(!create||!plan.apic_probe||plan.cpu_count<2||plan.bridge_probe) {return Err("DMA failure test requires a NEW disposable APIC SMP overlay".into());}
         if plan.apic_probe&&(plan.bridge_apk.is_some()||plan.bridge_home_check) {return Err("APIC Android APK/Home bridge is not implemented".into());}
         let backend=if create {crate::overlay::Overlay::create(base,cow)?} else {crate::overlay::Overlay::open(base,cow)?};
-        load_kernel_plan(plan,|partition,memory,surface| {
-            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{android_init:plan.android_init_probe,android_observe:plan.android_observe,disk:Some(backend),bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes))});}
+        load_kernel_plan(plan,|partition,memory,surface,shared| {
+            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{android_init:plan.android_init_probe,android_observe:plan.android_observe,disk:Some(backend),bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes)),shared});}
             let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             let capacity=backend.disk_bytes()/512;
             let mut disk=LiveBlock{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,

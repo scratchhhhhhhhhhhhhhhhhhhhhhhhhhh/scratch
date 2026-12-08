@@ -96,6 +96,17 @@ impl GpuBackend for ScanoutBackend {
     }
 }
 
+/// Host-owned dynamic presenter backend, independent of the legacy guest mapping.
+pub struct DynamicScanoutBackend(pub ScanoutBackend);
+impl GpuBackend for DynamicScanoutBackend {
+    fn dynamic_scanout(&self)->bool {true}
+    fn scanout(&self)->&Surface {self.0.scanout()}
+    fn scanout_mut(&mut self)->&mut Surface {self.0.scanout_mut()}
+    fn readback(&self,x:u32,y:u32,w:u32,h:u32,out:&mut Vec<u8>)->Result<(),String> {self.0.readback(x,y,w,h,out)}
+    fn blit_to_scanout(&mut self,x:u32,y:u32,w:u32,h:u32,data:&[u8])->Result<(),String> {self.0.blit_to_scanout(x,y,w,h,data)}
+}
+pub type SharedScanout=std::sync::Arc<std::sync::Mutex<Option<Surface>>>;
+
 /// Copy a committed standard scanout to the separately mapped display.
 /// Caller must exclude guest framebuffer writes and presenter reads.
 pub fn copy_standard_scanout(surface:&Surface,output:&mut [u8])->Result<(),String> {

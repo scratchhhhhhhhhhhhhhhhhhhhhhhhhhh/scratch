@@ -126,7 +126,7 @@ fn registers_at(partition:&Partition,index:u32,names:&[u32],values:&[Register])-
 struct ApicDisk {device:crate::virtio_mmio::BlockMmio,backend:crate::overlay::Overlay,accesses:u64,completions:u64,masked_pic_targets:[u64;8]}
 // Experimental SMP diagnostic devices. Guest RAM is accessed only while every
 // VP is outside WHP Run under the same exclusive gate as block DMA.
-struct ApicGpu {device:crate::virtio_gpu_mmio::GpuMmio,backend:crate::virtio_gpu::ScanoutBackend,surface:Option<(usize,usize)>,accesses:u64,completions:u64,scanout_commits:u64}
+struct ApicGpu {device:crate::virtio_gpu_mmio::GpuMmio,backend:crate::virtio_gpu::ScanoutBackend,dynamic:Option<crate::virtio_gpu::DynamicScanoutBackend>,shared:Option<crate::virtio_gpu::SharedScanout>,surface:Option<(usize,usize)>,accesses:u64,completions:u64,scanout_commits:u64}
 struct ApicInput {device:crate::virtio_input_mmio::InputMmio,backend:InputSource,notify:bool,next_poll:std::time::Instant,accesses:u64,completions:u64}
 type RamGate=std::sync::Arc<std::sync::RwLock<()>>;
 struct ApicState {software_tsc:bool,tsc_adjust:Vec<crate::tsc::Adjust>,dma_failure:Option<crate::kernel::DmaFailure>,started_aps:Vec<bool>,ram_gate:RamGate,dma_rendezvous:u64,disk:Option<ApicDisk>,gpu:Option<ApicGpu>,input:Option<ApicInput>,os:bool,stop:bool,timer_window_active:bool,startup_routes:Vec<Option<std::sync::mpsc::Sender<StartupEvent>>>,injections:u64,timer_injections:u64,io_accesses:u64,platform:crate::platform::EarlyPlatform,pit:crate::platform::PitRouter,epoch:std::time::Instant,cpus:Vec<crate::lapic::LocalApic>,io:crate::ioapic::IoApic}
@@ -391,13 +391,19 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
                 let ram=unsafe {std::slice::from_raw_parts_mut(ctx.ram,ctx.bytes)};
                 let mut memory=crate::guest_memory::GuestMemory::new(vec![crate::guest_memory::RamRegion{gpa:0,bytes:ram,writable:true}])?;
                 if gpu_pending {if let Some(gpu)=&mut fabric.gpu {
-                    gpu.completions+=gpu.device.service(&mut memory,&mut gpu.backend,256)?.len() as u64;
-                    if gpu.device.take_frame_changed() {if let Some((address,length))=gpu.surface {
-                        // All guest VPs are stopped under the exclusive RAM gate.
-                        let output=unsafe {std::slice::from_raw_parts_mut(address as *mut u8,length)};
-                        crate::virtio_gpu::copy_standard_scanout(&gpu.backend.surface,output)?;
-                        gpu.scanout_commits+=1;
-                    }}
+                    let backend: &mut dyn crate::virtio_gpu::GpuBackend=if let Some(dynamic)=&mut gpu.dynamic {dynamic} else {&mut gpu.backend};
+                    gpu.completions+=gpu.device.service(&mut memory,backend,256)?.len() as u64;
+                    if gpu.device.take_frame_changed() {
+                        if let (Some(dynamic),Some(shared))=(&gpu.dynamic,&gpu.shared) {
+                            *shared.lock().map_err(|_|"GPU snapshot lock poisoned")?=Some(dynamic.0.surface.clone());
+                            gpu.scanout_commits+=1;
+                        } else if let Some((address,length))=gpu.surface {
+                            // All guest VPs are stopped under the exclusive RAM gate.
+                            let output=unsafe {std::slice::from_raw_parts_mut(address as *mut u8,length)};
+                            crate::virtio_gpu::copy_standard_scanout(&gpu.backend.surface,output)?;
+                            gpu.scanout_commits+=1;
+                        }
+                    }
                 }}
                 if input_pending {if let Some(input)=&mut fabric.input {
                     input.notify=false;
@@ -1190,9 +1196,9 @@ fn trace_tsc_registers(handle:*mut c_void,cpu:u32,epoch:std::time::Instant,phase
     }
 }
 
-struct ApicDevices {android_init:bool,android_observe:bool,disk:Option<crate::overlay::Overlay>,bridge:bool,dma_failure:Option<crate::kernel::DmaFailure>,gpu:bool,input:bool,player:Option<std::sync::Arc<crate::player::Session>>,surface:Option<(usize,usize)>}
+struct ApicDevices {android_init:bool,android_observe:bool,disk:Option<crate::overlay::Overlay>,bridge:bool,dma_failure:Option<crate::kernel::DmaFailure>,gpu:bool,input:bool,player:Option<std::sync::Arc<crate::player::Session>>,surface:Option<(usize,usize)>,shared:Option<crate::virtio_gpu::SharedScanout>}
 fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:ApicDevices)->Result<(),String> {
-    let ApicDevices{android_init,android_observe,disk:backend,bridge:bridge_probe,dma_failure,gpu,input,player,surface}=devices;
+    let ApicDevices{android_init,android_observe,disk:backend,bridge:bridge_probe,dma_failure,gpu,input,player,surface,shared}=devices;
     let mut io=crate::ioapic::IoApic::new();io.write(0,0)?;io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;
     let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,gpu:None,input:None,os:true,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
     let epoch=fabric.lock().map_err(|_|"LAPIC lock poisoned")?.epoch;
@@ -1214,7 +1220,10 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
     if bridge_probe {fabric.lock().map_err(|_|"LAPIC lock poisoned")?.platform.bridge=Some(crate::bridge::Device::default());}
     {
         let mut state=fabric.lock().map_err(|_|"LAPIC lock poisoned")?;
-        if gpu {state.gpu=Some(ApicGpu{device:crate::virtio_gpu_mmio::GpuMmio::new(),backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}},surface,accesses:0,completions:0,scanout_commits:0});}
+        if gpu {
+            let empty=||crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}};
+            state.gpu=Some(ApicGpu{device:crate::virtio_gpu_mmio::GpuMmio::new(),backend:empty(),dynamic:shared.as_ref().map(|_|crate::virtio_gpu::DynamicScanoutBackend(empty())),shared:shared.clone(),surface,accesses:0,completions:0,scanout_commits:0});
+        }
         if input||player.is_some() {state.input=Some(ApicInput{device:crate::virtio_input_mmio::InputMmio::new(),backend:if let Some(session)=&player {InputSource::Player(session.clone())} else {InputSource::Script(crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script()))},notify:false,next_poll:std::time::Instant::now(),accesses:0,completions:0});}
     }
     let mut emitted=0;let mut clock_observed=[false;3];let mut timer_window_observed=[false;2];let mut last_frame=std::time::Instant::now();
@@ -1226,8 +1235,12 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
                 // The mapped framebuffer is guest-writable as well: stop every
                 // VP before borrowing it for the owned player snapshot.
                 let _exclusive=state.ram_gate.write().map_err(|_|"RAM rendezvous poisoned")?;
-                let pixels=unsafe {std::slice::from_raw_parts(address as *const u8,length)};
-                session.publish(pixels)?;last_frame=std::time::Instant::now();
+                let snapshot=shared.as_ref().map(|s|s.lock().map(|v|v.clone()).map_err(|_|"GPU snapshot lock poisoned")).transpose()?.flatten();
+                if let Some(frame)=snapshot {session.publish_gpu(&frame)?;} else {
+                    let pixels=unsafe {std::slice::from_raw_parts(address as *const u8,length)};
+                    session.publish(pixels)?;
+                }
+                last_frame=std::time::Instant::now();
             }}
             if state.platform.uart.can_receive() {if let Some(byte)=session.next_byte() {state.platform.uart.receive(byte)?;}}
             while let Some(sc)=session.next_scancode() {state.platform.i8042.inject_scancode(sc);}
