@@ -208,7 +208,13 @@ def inspect(source, output, allow_journal_replay=False):
     # watchdog's main-only stack cannot identify the thread owning the monitor.
     anr_dir = command(image, 'ls -p /anr').stdout
     emit_notice('LOCK_TRACE_LISTING', anr_dir[-1800:])
-    for entry in anr_dir.splitlines():
+    # Newer trace_N files first so nested owners survive Actions notice limits.
+    def trace_priority(entry):
+        fields = entry.split('/')
+        name = fields[5] if len(fields) > 5 else ''
+        match = re.fullmatch(r'trace_([0-9]+)', name)
+        return (1, int(match.group(1))) if match else (0, 0)
+    for entry in sorted(anr_dir.splitlines(), key=trace_priority, reverse=True):
         parts = entry.split('/')
         if len(parts) < 7 or not re.fullmatch(r'100[0-7]{3}', parts[2]):
             continue
@@ -224,7 +230,7 @@ def inspect(source, output, allow_journal_replay=False):
             if main:
                 emit_notice('SYSTEM_SERVER_MAIN_' + name.replace('.', '_'), main[:3500])
             evidence = extract_resolver_lock_threads(text)
-            for index in range(0, len(evidence), 3000):
+            for index in reversed(range(0, len(evidence), 3000)):
                 emit_notice('RESOLVER_LOCK_' + name.replace('.', '_') + '_' + str(index // 3000),
                             evidence[index:index + 3000])
     # Correlate launcher crashes with HW bitmap/renderer errors in retained buffers.
