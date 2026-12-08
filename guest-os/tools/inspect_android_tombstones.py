@@ -284,6 +284,39 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    # Snapshot evidence is not a live dumpsys at the deadline: emit both
+    # missing-file status and last observed records rather than infer state.
+    trigger = output / 'nexus-home-trigger.log'
+    command(image, f'dump /nexus-home-trigger.log {trigger}')
+    if trigger.is_file() and trigger.stat().st_size <= MAX_FILE:
+        text = trigger.read_text(encoding='utf-8', errors='replace')
+        matches = [line for line in text.splitlines() if re.search(
+            r'(?i)NEXUS_|User #\d+|state=RUNNING_[A-Z_]+|mCurrentFocus|mFocusedApp|mResumedActivity|'
+            r'QuickstepLauncher|FallbackHome|Error:|Exception', line)]
+        emit_notice('HOME_TRIGGER_EVIDENCE', '\n'.join(matches)[:3000])
+    else:
+        emit_notice('HOME_TRIGGER_EVIDENCE', 'not captured')
+    for name in ('nexus-sysserver3.log', 'nexus-events.buf', 'nexus-graphics-diag.log',
+                 'nexus-user-home-0.log', 'nexus-user-home-30.log'):
+        dest = output / ('deadline-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file():
+            if name.startswith('nexus-user-home-'):
+                emit_notice('DEADLINE_' + name.replace('.', '_'), 'not captured')
+            continue
+        if dest.stat().st_size > MAX_FILE:
+            raise ValueError('oversized deadline log: ' + name)
+        selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
+        if selected:
+            emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
+    input_log = output / 'input-diagnostic.log'
+    command(image, f'dump /nexus-input-diag.log {input_log}')
+    if input_log.is_file() and input_log.stat().st_size <= MAX_FILE:
+        selected = extract_input_evidence(input_log.read_text(encoding='utf-8', errors='replace'))
+        for index in range(0, len(selected), 3000):
+            emit_notice('INPUT_EVIDENCE_' + str(index // 3000), selected[index:index + 3000])
+    else:
+        emit_notice('INPUT_EVIDENCE', 'not captured')
     # Preserve crash context before broad, potentially noisy annotations.
     for name in ('nexus-crash.buf', 'nexus-crash2.buf', 'nexus-sysserver.log',
                  'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
@@ -324,39 +357,6 @@ def inspect(source, output, allow_journal_replay=False):
                 main = re.search(r'(?ms)^"main".*?(?=^"[^"\n]+"|^----- end|\Z)', block)
                 emit_notice('NETWORKSTACK_ANR_' + name.replace('.', '_'),
                             (block[:800] + '\n' + (main.group(0) if main else 'main thread absent'))[:7000])
-    # Snapshot evidence is not a live dumpsys at the deadline: emit both
-    # missing-file status and last observed records rather than infer state.
-    trigger = output / 'nexus-home-trigger.log'
-    command(image, f'dump /nexus-home-trigger.log {trigger}')
-    if trigger.is_file() and trigger.stat().st_size <= MAX_FILE:
-        text = trigger.read_text(encoding='utf-8', errors='replace')
-        matches = [line for line in text.splitlines() if re.search(
-            r'(?i)NEXUS_|User #\d+|state=RUNNING_[A-Z_]+|mCurrentFocus|mFocusedApp|mResumedActivity|'
-            r'QuickstepLauncher|FallbackHome|Error:|Exception', line)]
-        emit_notice('HOME_TRIGGER_EVIDENCE', '\n'.join(matches)[:3000])
-    else:
-        emit_notice('HOME_TRIGGER_EVIDENCE', 'not captured')
-    for name in ('nexus-sysserver3.log', 'nexus-events.buf', 'nexus-graphics-diag.log',
-                 'nexus-user-home-0.log', 'nexus-user-home-30.log'):
-        dest = output / ('deadline-' + name)
-        command(image, f'dump /{name} {dest}')
-        if not dest.is_file():
-            if name.startswith('nexus-user-home-'):
-                emit_notice('DEADLINE_' + name.replace('.', '_'), 'not captured')
-            continue
-        if dest.stat().st_size > MAX_FILE:
-            raise ValueError('oversized deadline log: ' + name)
-        selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
-        if selected:
-            emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
-    input_log = output / 'input-diagnostic.log'
-    command(image, f'dump /nexus-input-diag.log {input_log}')
-    if input_log.is_file() and input_log.stat().st_size <= MAX_FILE:
-        selected = extract_input_evidence(input_log.read_text(encoding='utf-8', errors='replace'))
-        for index in range(0, len(selected), 3000):
-            emit_notice('INPUT_EVIDENCE_' + str(index // 3000), selected[index:index + 3000])
-    else:
-        emit_notice('INPUT_EVIDENCE', 'not captured')
     # Connector evidence must not be crowded out by mapper library maps.
     for name in ('nexus-drm-early.log', 'nexus-hotplug.log', 'nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
                  'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
