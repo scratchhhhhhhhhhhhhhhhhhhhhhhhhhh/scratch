@@ -195,6 +195,8 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                              ':com.android.launcher3/'),
             }
             reached = {}
+            facts['launcher_input_capture_ready'] = False
+            facts['launcher_input_capture_done'] = False
             facts['post_boot_key_sent'] = False
             facts['post_boot_tap_sent'] = False
             post_boot_injected_at = None
@@ -217,8 +219,9 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 # Diagnostic host messages after boot; only guest-side evdev
                 # and Android observations can prove delivery. A resumed app or
                 # SendMessage return code alone is not input verification.
-                if 'NEXUS_INPUT_CAPTURE_READY' in text and capture_ready_at is None:
+                if 'NEXUS_LAUNCHER_INPUT_CAPTURE_READY' in text and capture_ready_at is None:
                     capture_ready_at = time.monotonic()
+                    facts['launcher_input_capture_ready'] = True
                 if capture_ready_at is not None and not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 5:
                     user.SendMessageW(hwnd, 0x100, 0xac, 0x000F0001)  # KEY_HOMEPAGE
                     user.SendMessageW(hwnd, 0x101, 0xac, 0xC00F0001)
@@ -232,7 +235,11 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                         user.SendMessageW(hwnd, 0x201, 1, pos)
                         user.SendMessageW(hwnd, 0x202, 0, pos)
                         facts['post_boot_tap_sent'] = True
-                if 'launcher' in reached and post_boot_injected_at is not None and time.monotonic()-post_boot_injected_at >= 10:
+                if 'NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' in text:
+                    facts['launcher_input_capture_done'] = True
+                if (post_boot_injected_at is not None and
+                        facts['launcher_input_capture_done'] and
+                        time.monotonic()-post_boot_injected_at >= 10):
                     break
                 time.sleep(2.0)
             facts['reached'] = reached

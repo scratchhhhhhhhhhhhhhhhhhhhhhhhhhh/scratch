@@ -23,7 +23,9 @@ CHECKPOINT = pathlib.Path(__file__).with_name('native_waydroid_vm_checkpoint.py'
 class GuestInputProbeTests(unittest.TestCase):
     def test_probe_waits_for_guest_capture_and_uses_homepage_key(self):
         source=CHECKPOINT.read_text()
-        self.assertIn('NEXUS_INPUT_CAPTURE_READY', source)
+        self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_READY', source)
+        self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_DONE', source)
+        self.assertNotIn("if 'NEXUS_INPUT_CAPTURE_READY' in text", source)
         self.assertIn('0xac, 0x000F0001', source)
         self.assertIn('post_boot_tap_sent', source)
         self.assertNotIn('guest_input_verified=true', source)

@@ -276,11 +276,44 @@ done
         echo NEXUS_INPUT_DEVICES_BEGIN
         timeout 10 getevent -lp 2>&1
         echo "NEXUS_INPUT_DEVICES_END rc=$?"
+        # Wait for both the launcher's current window focus and a framework
+        # Displayed record. Neither proves pixels appeared on the host.
+        ready=0
+        attempt=0
+        while [ "$attempt" -lt 30 ]; do
+            attempt=$((attempt + 1))
+            echo "NEXUS_LAUNCHER_GATE_SAMPLE attempt=$attempt uptime=$(cut -d' ' -f1 /proc/uptime)"
+            timeout 8 dumpsys window windows > /data/nexus-launcher-window.tmp 2>&1
+            win_rc=$?
+            timeout 8 dumpsys input > /data/nexus-launcher-input.tmp 2>&1
+            input_rc=$?
+            timeout 8 logcat -d -v brief -t 3000 > /data/nexus-launcher-displayed.tmp 2>&1
+            log_rc=$?
+            if [ "$win_rc" = 0 ] && [ "$input_rc" = 0 ] && [ "$log_rc" = 0 ] &&
+               grep -E 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-window.tmp &&
+               awk '/^[[:space:]]*FocusedWindows:/ {section=1; next} section && /^  [^ ]/ {section=0} section && /displayId=0,.*com[.]android[.]launcher3\/.*QuickstepLauncher/ {found=1} END {exit !found}' /data/nexus-launcher-input.tmp &&
+               grep -E 'Displayed com[.]android[.]launcher3/[.]uioverrides[.]QuickstepLauncher' /data/nexus-launcher-displayed.tmp; then
+                ready=1
+                break
+            fi
+            sleep 8
+        done
+        if [ "$ready" != 1 ]; then
+            echo NEXUS_LAUNCHER_GATE_NOT_REACHED
+            echo NEXUS_INPUT_END
+            exit 0
+        fi
         echo NEXUS_INPUT_EVENTS_BEGIN
         ( timeout 75 getevent -lt 2>&1; echo "NEXUS_INPUT_EVENTS_END rc=$?" ) &
         input_reader=$!
         sleep 2
-        echo '<6>NEXUS_INPUT_CAPTURE_READY' > /dev/kmsg
+        # Recheck immediately before signalling; focus can still change later.
+        timeout 8 dumpsys window windows > /data/nexus-launcher-focus-recheck.tmp 2>&1
+        if kill -0 "$input_reader" 2>/dev/null && grep -E 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-focus-recheck.tmp; then
+            echo '<6>NEXUS_LAUNCHER_INPUT_CAPTURE_READY' > /dev/kmsg
+        else
+            echo NEXUS_LAUNCHER_FOCUS_LOST_BEFORE_CAPTURE
+        fi
         wait "$input_reader"
         echo NEXUS_INPUT_DUMPSYS_BEGIN
         timeout 20 dumpsys input 2>&1
@@ -291,6 +324,7 @@ done
         grep -iE 'InputDispatcher|InputReader|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -150
         echo "NEXUS_INPUT_DISPATCH_LOG_END rc=$rc"
         echo NEXUS_INPUT_END
+        echo '<6>NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' > /dev/kmsg
     } > /data/nexus-input-diag.log 2>&1
 ) &
 # Run connector evidence independently of allocator/lshal, so a slow binder

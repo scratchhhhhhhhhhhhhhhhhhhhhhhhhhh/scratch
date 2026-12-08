@@ -41,7 +41,11 @@ class StageTests(unittest.TestCase):
         self.assertEqual(m.PROPERTIES['ro.hardware.gralloc'], 'gbm')
         self.assertIn(b'NEXUS_HOTPLUG_MODESET_PARAMETER_BEGIN',m.HOME_DIAG_SH)
         self.assertIn(b'getevent -lt',m.HOME_DIAG_SH)
-        self.assertIn(b'NEXUS_INPUT_CAPTURE_READY',m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_LAUNCHER_INPUT_CAPTURE_READY',m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_LAUNCHER_INPUT_CAPTURE_DONE',m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_LAUNCHER_GATE_NOT_REACHED',m.HOME_DIAG_SH)
+        self.assertIn(b'FocusedWindows:',m.HOME_DIAG_SH)
+        self.assertIn(b'mCurrentFocus=',m.HOME_DIAG_SH)
         self.assertIn(b'/data/nexus-hotplug.log',m.HOME_DIAG_SH)
         self.assertIn(b'timeout 15 /vendor/bin/nexus-drm-probe',m.HOME_DIAG_SH)
         self.assertEqual(m.PROPERTIES['ro.surface_flinger.primary_display_orientation'],'ORIENTATION_0')
@@ -53,6 +57,21 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'NEXUS_USER_UNLOCK_STATE_BEGIN', m.HOME_DIAG_SH)
         self.assertIn(b'init.svc.bootanim',m.HOME_DIAG_SH)
         self.assertNotIn(b'input keyevent',m.HOME_DIAG_SH)
+
+    def test_launcher_gate_requires_focused_window_section(self):
+        import re
+        script = m.HOME_DIAG_SH.decode()
+        found = re.search(r"awk '(.*?)' /data/nexus-launcher-input[.]tmp", script)
+        self.assertIsNotNone(found)
+        awk = found.group(1)
+        focused = ("  FocusedWindows:\n"
+                   "    displayId=0, name='Window{1 u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}'\n"
+                   "  TouchStates:\n")
+        not_focused = ("  FocusedWindows:\n    displayId=0, name='FallbackHome'\n"
+                       "  OtherWindows:\n    displayId=0, com.android.launcher3/QuickstepLauncher\n")
+        for text, expected in ((focused, 0), (not_focused, 1)):
+            result = subprocess.run(['awk', awk], input=text, text=True, capture_output=True)
+            self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_gralloc_is_staged_with_the_foreign_composer(self):
         debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)

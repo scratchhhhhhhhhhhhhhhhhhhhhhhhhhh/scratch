@@ -881,3 +881,20 @@ when the API reports failure. Require independent RUNNING_UNLOCKED and actual
 lifecycle observations, and do not use this on production or user disks. The
 staged disconnect callback bypass and other permissive diagnostic settings also
 remain release blockers.
+
+#### Launcher-focused virtio-input synchronization
+
+The next disposable diagnostic waits for a simultaneous `mCurrentFocus` and
+InputDispatcher `FocusedWindows` entry naming QuickstepLauncher on display 0,
+plus an Android `Displayed ...QuickstepLauncher` log record. It then starts
+`getevent`, rechecks current window focus, and only signals the host to inject
+KEY_HOMEPAGE and a center tap while the evdev collector is alive. The host
+keeps the guest running for the bounded evdev capture and subsequent input
+and log snapshots before requesting shutdown. If the gate is not reached,
+no post-boot probe is sent. Focus may change after recheck; the logs must be
+examined, and the event stream, dispatch to the intended window, framebuffer
+pixels and desktop content remain independent evidence. A Displayed record,
+focus, or host send alone is not a rendered desktop or input certification.
+Android may consume HOME as a system key rather than deliver it to an app.
+The standard 600-second deadline and fail-closed `guest_input_verified=false`
+remain unchanged.
