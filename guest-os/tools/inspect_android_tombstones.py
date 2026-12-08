@@ -109,7 +109,7 @@ def extract_resolver_lock_threads(text):
             continue
         threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
         main = next((t for t in threads if t.startswith('"main"')), '')
-        if not main or 'ComponentResolver' not in main:
+        if not main or not re.search(r'- waiting to lock <0x[0-9a-fA-F]+>', main):
             continue
         out.append(main[:5000])
         # ART object IDs are meaningful only within one dump, never compare to
