@@ -179,6 +179,8 @@ def extract_composition_evidence(text):
         # it and the adjacent mode list, without interpreting it as a commit.
         if line.startswith('NEXUS_DRM_FILE '):
             selected.update(range(i, min(len(lines), i + 10)))
+        if line.startswith('NEXUS_COMPOSER_PID '):
+            selected.update(range(i, min(len(lines), i + 60)))
         if line.startswith('NEXUS_COMPOSER_MANIFEST_BEGIN'):
             selected.update(range(i, min(len(lines), i + 40)))
         if line.strip() == '-- drm_hwcomposer --':

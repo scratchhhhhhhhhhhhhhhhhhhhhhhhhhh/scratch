@@ -659,3 +659,22 @@ readable process maps, file modes/labels, bounded `lshal` and VINTF composer
 entries in addition to DRM and SurfaceFlinger evidence. The inspector retains
 context below the `drm_hwcomposer` dump heading. Absence of output, failed
 commands, or a captured process is not proof of successful presentation.
+
+### Experimental composer privileges and explicit DRM node
+
+In run 47998403237, the service was running, the hashed `hwcomposer.drm.so`
+was mapped into its process, the vendor VINTF manifest declared composer 2.1,
+and its dump reported `NULL-DISPLAY`. That does not show whether mastership,
+atomic capabilities, node selection, or some other initialization step failed.
+User 0 was observed RUNNING_UNLOCKED and the launcher resumed in that run, but
+the framebuffer was not a desktop and GPU scanout commands were absent.
+
+The next disposable-image experiment explicitly requests card0 through both
+`vendor.hwc.drm.device` and `hwc.drm.device` and adds `readproc` plus
+`SYS_ADMIN` to the composer service's existing groups/capabilities. The exact
+HAL's property strings contain `vendor.hwc.drm.device`; actual property
+loading, device use and mastership must be measured. Runtime process status,
+DRM file descriptors, and effective caps are recorded if available.
+`CAP_SYS_ADMIN` is a very broad security relaxation, and the existing primary
+node 0666 grants access to all guest apps. Neither is an acceptable production
+policy or proof of a fix. The change is restricted to the experimental image.

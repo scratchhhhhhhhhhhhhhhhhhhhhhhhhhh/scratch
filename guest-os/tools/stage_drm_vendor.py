@@ -19,6 +19,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # Diagnostic mode filter: string found in the exact hashed HAL;
               # runtime selection and KMS commit must still be observed.
               'debug.drm.mode.force': '800x600',
+              'vendor.hwc.drm.device': '/dev/dri/card0',
+              'hwc.drm.device': '/dev/dri/card0',
               # 32-bit dex2oat faults at an address just below 4 GiB every time
               # the optimizing compiler runs here, so a `speed-profile` boot
               # spends its whole budget restarting dexopt. Every package-manager
@@ -229,8 +231,8 @@ HAL_NAME = re.compile(rb'<name>\s*vendor\.waydroid\.[A-Za-z0-9_.]*\s*</name>')
 # AOSP composer service identity: no Waydroid desktop hint, no host user.
 COMPOSER_SERVICE = (
     b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service\n'
-    b'    override\n    class hal animation\n    user system\n    group graphics drmrpc\n'
-    b'    capabilities SYS_NICE\n    onrestart restart surfaceflinger\n'
+    b'    override\n    class hal animation\n    user system\n    group graphics drmrpc readproc\n'
+    b'    capabilities SYS_ADMIN SYS_NICE\n    onrestart restart surfaceflinger\n'
     b'    writepid /dev/cpuset/system-background/tasks\n')
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
@@ -259,7 +261,7 @@ done
 (
     {
         echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force debug.sf.hw debug.sf.enable_gl_backpressure; do
+        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure; do
             echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
         done
         echo NEXUS_COMPOSER_SERVICE_BEGIN
@@ -270,6 +272,8 @@ done
         done
         for pid in $(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null); do
             echo "NEXUS_COMPOSER_PID $pid"
+            grep -E '^(Uid|Gid|Groups|Cap(Inh|Prm|Eff|Bnd|Amb)):' /proc/$pid/status 2>&1
+            ls -l /proc/$pid/fd 2>&1 | grep -E '/dev/dri| -> ' | head -50
             grep -iE 'composer|gralloc|libdrm|libgbm|libsync|linker' /proc/$pid/maps 2>&1 | head -40
         done
         echo NEXUS_COMPOSER_LSHAL_BEGIN

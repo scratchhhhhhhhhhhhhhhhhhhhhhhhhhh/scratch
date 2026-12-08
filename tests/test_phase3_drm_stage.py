@@ -96,6 +96,8 @@ class StageTests(unittest.TestCase):
         self.assertEqual(out.count('ro.hardware.gralloc=gbm'),1)
         self.assertEqual(out.count('ro.hardware.egl=swiftshader'),1)
         self.assertEqual(out.count('debug.drm.mode.force=800x600'),1)
+        self.assertEqual(out.count('vendor.hwc.drm.device=/dev/dri/card0'),1)
+        self.assertEqual(out.count('hwc.drm.device=/dev/dri/card0'),2)  # vendor key contains suffix
         with self.assertRaises(ValueError): m.properties(b'ro.hardware.egl=a\nro.hardware.egl=b\n')
         with self.assertRaises(ValueError): m.properties(b'bad\0text')
     def test_stages_synthetic_ext4_without_touching_source(self):
@@ -227,7 +229,8 @@ class StageTests(unittest.TestCase):
         out=m.rewrite_composer_service(rc)
         self.assertNotIn(b'--desktop_file_hint',out)
         self.assertIn(b'    user system\n',out)
-        self.assertIn(b'    capabilities SYS_NICE\n',out)
+        self.assertIn(b'    group graphics drmrpc readproc\n',out)
+        self.assertIn(b'    capabilities SYS_ADMIN SYS_NICE\n',out)
         self.assertIn(b'on post-fs-data\n    mkdir /data/x\n',out)
         self.assertIn(b'service other /bin/true\n    user host\n',out)
         self.assertEqual(out.count(b'service vendor.hwcomposer-2-1'),1)
@@ -320,7 +323,7 @@ class StageTests(unittest.TestCase):
                 text=dump.read_text()
                 self.assertNotIn('--desktop_file_hint',text)
                 self.assertIn('user system',text)
-                self.assertIn('capabilities SYS_NICE',text)
+                self.assertIn('capabilities SYS_ADMIN SYS_NICE',text)
             finally: os.environ['PATH']=old
 
     def test_absent_waydroid_init_rc_is_reported_not_required(self):
