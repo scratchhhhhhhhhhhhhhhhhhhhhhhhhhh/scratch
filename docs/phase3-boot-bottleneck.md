@@ -530,3 +530,27 @@ This is a diagnostic request, not a bypass of the user unlock state, a claim of
 visible launcher content, or proof of input. The existing collector and this
 new trigger may add boot load; command return codes and missing output must be
 reported rather than inferred as success.
+
+### Durable COW write batching and user start request
+
+The run 47972294305 snapshot showed `RUNNING_LOCKED` with FallbackHome focused
+at the sampled post-boot moment. A sampled system_server chain showed main
+waiting on ActivityManager, an AudioService thread waiting on a PackageManager
+lock, and the lock holder in `FileDescriptor.sync` while writing package
+restrictions. This is a snapshot, not proof of a permanent deadlock or of how
+long that sync took.
+
+The overlay previously issued `sync_data` after every individual 512-byte
+record. It now writes bounded batches and calls `sync_data` once per guest
+write request, before returning success. Flush requests continue to call
+`sync_all`; acknowledged writes retain their durability boundary, and failures
+poison the overlay. Multi-sector writes were never atomic; failed writes may
+leave complete or incomplete records and still require the existing strict
+reopen or explicit incomplete-tail recovery. This is a performance experiment,
+not evidence of a successful Android unlock or permission to relax durability.
+
+The diagnostic post-boot service records the real user state, requests
+`am start-user -w 0` only when user 0 is observed `RUNNING_LOCKED`, then requests
+HOME and records state again. All commands are time-bounded and output and exit
+status are captured. No `USER_UNLOCKED` broadcast is fabricated, and a shell
+success code is not interpreted as proof of unlock.

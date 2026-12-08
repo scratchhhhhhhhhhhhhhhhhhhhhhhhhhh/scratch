@@ -251,6 +251,19 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
 for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc; do
     echo "NEXUS_PROPERTY $p=$(getprop $p)"
 done
+# The shell command is a request to the real user controller, not a synthetic
+# USER_UNLOCKED broadcast. Start-user may report success without proving an
+# unlock; record the actual state independently before and after the request.
+echo NEXUS_USER_BEFORE_BEGIN
+timeout 15 dumpsys activity users > /data/nexus-user-before.log 2>&1
+user_rc=$?
+cat /data/nexus-user-before.log
+echo "NEXUS_USER_BEFORE_END rc=$user_rc"
+if [ "$user_rc" = 0 ] && grep -qE 'User #0: state=RUNNING_LOCKED' /data/nexus-user-before.log; then
+    echo NEXUS_USER_START_BEGIN
+    timeout 15 am start-user -w 0
+    echo "NEXUS_USER_START_END rc=$?"
+fi
 echo NEXUS_HOME_START_BEGIN
 timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
 echo "NEXUS_HOME_START_END rc=$?"
