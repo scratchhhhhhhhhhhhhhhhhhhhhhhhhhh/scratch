@@ -291,26 +291,27 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
             # When the framework appeared, so the stack dumps can be scheduled
             # against its own age rather than the diary's tick count.
             date +%s > /data/nexus-ssborn 2>/dev/null
-            # init puts each service in a cgroup, and a cgroup's cpuset overrides
-            # a per-task affinity: `taskset` on system_server is refused (it
-            # returned EPERM on the last three boots). Widening the framework's
-            # cgroup cpuset is the lever that works.
-            for cg in system foreground top-app; do
-                f=/dev/cpuset/$cg/cpus
-                if [ -w "$f" ]; then
-                    echo "NEXUS_PIN cpuset=$cg cpus=$(cat $f)" > /dev/kmsg
-                    echo 0-1 > "$f" 2>/dev/null
-                fi
-            done
-            for serv in surfaceflinger drmserver cameraserver audioserver netd wificond media; do
-                p=$(pidof $serv 2>/dev/null | cut -d' ' -f1)
-                [ -n "$p" ] && taskset -a -p 0x1 "$p" > /dev/null 2>&1
-            done
-            if taskset -a -p 0x2 "$sp" > /dev/null 2>&1; then
-                echo "NEXUS_PIN system_server=$sp cpu=1 servants=cpu0" > /dev/kmsg
-            else
-                echo "NEXUS_PIN system_server=$sp taskset-refused cpuset-widened" > /dev/kmsg
-            fi
+            # Keep Android's four-vCPU boot from being accidentally serialized by
+            # this diagnostic collector. Do not repin services or system_server:
+            # ART and Binder workers need to run concurrently with the main
+            # thread, particularly while PackageManager holds its package lock.
+            # Use the actual online set, so two-vCPU diagnostics remain valid.
+            online=$(cat /sys/devices/system/cpu/online 2>/dev/null)
+            case "$online" in
+                ''|*[!0-9,-]*) echo "NEXUS_PIN invalid-online-cpus=$online" > /dev/kmsg ;;
+                *)
+                    for cg in system foreground top-app; do
+                        f=/dev/cpuset/$cg/cpus
+                        if [ -w "$f" ]; then
+                            before=$(cat "$f" 2>/dev/null)
+                            if echo "$online" > "$f" 2>/dev/null; then
+                                echo "NEXUS_PIN cpuset=$cg before=$before after=$(cat "$f" 2>/dev/null) online=$online" > /dev/kmsg
+                            else
+                                echo "NEXUS_PIN cpuset=$cg write-failed online=$online" > /dev/kmsg
+                            fi
+                        fi
+                    done ;;
+            esac
         fi
     fi
     # Why did that process die? Three independent senders are possible: the

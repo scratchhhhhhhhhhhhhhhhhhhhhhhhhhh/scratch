@@ -479,3 +479,23 @@ resolving and reviewing DRM access isolation. SELinux or other restrictions may
 still deny access. An Android 11 reference implementation creates the dot
 shadow using a hardware bitmap; it is not independently verified against the
 image's exact APK bytecode.
+
+### Resolver-lock contention and diagnostic affinity
+
+In 900-second boot 47938214043, watchdog killed system_server PID 393 while
+its main thread waited for the PackageManager lock in ComponentResolver's
+`queryProvider`. An earlier, separate ANR dump of the same process, at
+22:58:41, shows the main thread waiting on the same monitor during permission
+synchronization, held by Binder thread 99 while `getInstalledPackages` generated
+package information. This identifies one contention path; the earlier sample
+does not prove that thread 99 was still the owner at watchdog kill, nor establish
+a permanent deadlock or the Binder caller's identity.
+
+The diagnostic collector had attempted to pin all system_server threads to CPU 1
+and limited several cpusets to 0–1 even when the VM exposed four vCPUs. The
+experimental collector now widens those cpusets to the online CPU set and no
+longer repins system_server or other services. This tests a scheduling hypothesis;
+it does not remove locks or change package-query semantics, and it is not proof
+that the watchdog problem or desktop rendering is fixed. Guest logs record the
+actual cpuset writes. No 900-second run is authorized for this new build by that
+previous one-run authorization; use the standard 600-second diagnostic.

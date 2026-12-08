@@ -434,6 +434,15 @@ class StageTests(unittest.TestCase):
         self.assertLess(close, watch, 'the pid watch must run on every tick')
         self.assertLess(close, sh.index('NEXUS_SS_ALIVE'))
 
+    def test_diagnostic_does_not_pin_system_server_to_one_cpu(self):
+        sh = _diag_shell()
+        self.assertIn('/sys/devices/system/cpu/online', sh)
+        self.assertIn('echo "$online" > "$f"', sh)
+        self.assertNotIn('taskset -a -p 0x2 "$sp"', sh)
+        self.assertNotIn('echo 0-1 > "$f"', sh)
+        proc = subprocess.run(['sh', '-n'], input=sh, text=True, capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_watchdog_main_capture_filters_system_log_and_searches_all_anrs(self):
         sh = _diag_shell()
         self.assertIn('logcat -b system -d -v brief -t 12000', sh)
