@@ -28,8 +28,10 @@ impl Rect {
 #[derive(Clone,Copy,Debug)]
 struct Entry {addr:u64,len:usize}
 struct Resource {width:u32,height:u32,format:u32,pixels:Vec<u8>,backing:Vec<Entry>}
+#[derive(Default,Debug)]
+struct Diagnostics {set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
 #[derive(Default)]
-pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool}
+pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool,diagnostics:Diagnostics}
 
 fn u32_at(b:&[u8],n:usize)->u32 {u32::from_le_bytes(b[n..n+4].try_into().unwrap())}
 fn u64_at(b:&[u8],n:usize)->u64 {u64::from_le_bytes(b[n..n+8].try_into().unwrap())}
@@ -39,6 +41,7 @@ fn put32(b:&mut [u8],n:usize,v:u32) {b[n..n+4].copy_from_slice(&v.to_le_bytes())
 impl Device {
     pub fn reset(&mut self) {*self=Self::default();}
     pub fn take_frame_changed(&mut self)->bool {std::mem::take(&mut self.frame_changed)}
+    pub fn diagnostic(&self)->String {format!("{:?}",self.diagnostics)}
 
     // Commands are gathered before dispatch, supporting a header and SG list
     // split across any number of readable descriptors. Response capacity and
@@ -81,6 +84,15 @@ impl Device {
 
     fn execute(&mut self,m:&GuestMemory<'_>,backend:&mut dyn GpuBackend,b:&[u8])->(u32,(u32,u32)) {
         let result=self.command(m,backend,b);
+        let failed=result.is_err();
+        let d=&mut self.diagnostics;
+        match u32_at(b,0) {
+            0x103=>{d.set=d.set.saturating_add(1);if failed {d.set_errors=d.set_errors.saturating_add(1);}
+                if b.len()>=48 {d.last_set=Some((u32_at(b,32),u32_at(b,36),u32_at(b,44),result.as_ref().map_or_else(|code|*code,|v|v.0)));}}
+            0x104=>{d.flush=d.flush.saturating_add(1);if failed {d.flush_errors=d.flush_errors.saturating_add(1);}}
+            0x105=>{d.transfer=d.transfer.saturating_add(1);if failed {d.transfer_errors=d.transfer_errors.saturating_add(1);}}
+            _=>{}
+        }
         match result {Ok(payload)=>payload,Err(code)=>(code,(0,0))}
     }
 
@@ -235,6 +247,16 @@ mod tests {
         assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),ERR_PARAMETER);
         let mut c=command(0x102,32);put32(&mut c,24,4);assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),OK_NODATA);
         assert_eq!(dev.allocated,0);assert!(dev.scanout.is_none());
+    }
+    #[test] fn oversized_scanout_is_rejected_and_reported_not_clipped() {
+        let mut ram=vec![0;0x10000];let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();
+        let mut dev=Device::default();let mut gpu=backend();
+        let mut c=command(0x101,40);put32(&mut c,24,5);put32(&mut c,28,2);put32(&mut c,32,1024);put32(&mut c,36,768);
+        assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),OK_NODATA);
+        let mut c=command(0x103,48);put32(&mut c,32,1024);put32(&mut c,36,768);put32(&mut c,44,5);
+        assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),ERR_PARAMETER);
+        assert!(dev.scanout.is_none());assert_eq!(dev.diagnostics.set_errors,1);
+        assert_eq!(dev.diagnostics.last_set,Some((1024,768,5,ERR_PARAMETER)));
     }
     #[test] fn malformed_commands_fail_without_fake_success_or_mutation() {
         let mut ram=vec![0;0x10000];let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();

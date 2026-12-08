@@ -362,6 +362,8 @@ def main():
             emit('WAYDROID_COW_KEPT',json.dumps({'bytes':Path(prefix+'.cow').stat().st_size,'sha256':stamp}))
         serial=log.read_text(errors='replace') if log.exists() else ''
         stderr=err.read_text(errors='replace') if err.exists() else ''
+        for line in stderr.splitlines():
+            if line.startswith('NATIVE_GPU_SNAPSHOT '): emit('WAYDROID_GPU_SNAPSHOT', line)
         checks={name:token in serial for name,token in {
             'mount_system':'NEXUS_VM_INIT_MOUNT_OK target=/newroot source=/dev/vda1',
             'mount_vendor':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/vendor source=/dev/vda2',

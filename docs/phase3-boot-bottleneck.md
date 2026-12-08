@@ -593,3 +593,25 @@ that mode, a compatible buffer was allocated, or a commit was presented. The
 mount-only probe and standard 600-second default are unchanged. SurfaceFlinger
 and DRM snapshots must establish the effective mode and presentation; no
 SurfaceFlinger flags or pixel formats are changed speculatively.
+
+### Scanout and HAL audit
+
+In run 47985908626, the requested `video=Virtual-1:800x600@60` did not
+establish end-to-end alignment: a post-boot snapshot found three 1024x768
+FramebufferSurface allocations and `card0-Virtual-1` connected but disabled.
+SystemServer and zygote had restarted by the time the snapshot was taken, so
+the disabled state is not proof of an earlier failed mode set. Boot-completed,
+branding and the prior successful unlock are independent observations, not
+proof that this run had a live launcher.
+
+The current 2D device does not support arbitrary capture dimensions:
+SET_SCANOUT rejects rectangles larger than 800x600; TRANSFER_TO_HOST_2D copies
+into a resource, and RESOURCE_FLUSH copies the intersection with the selected
+scanout to the fixed 800x600 output. It does not silently crop an oversized
+SET_SCANOUT, but smaller scanouts still use the fixed output geometry. The new
+host counters record command/error counts and the last requested scanout size
+and response at engine termination; they are not proof that a KMS page flip
+or a particular app produced the displayed content. The build additionally
+audits property-like strings from the exact hashed HAL binary; a string match
+alone does not prove that a property is supported or operational. No
+unverified `debug.drm.mode.force` property is asserted as a fix.
