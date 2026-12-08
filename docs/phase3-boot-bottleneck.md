@@ -643,3 +643,19 @@ logcat, SurfaceFlinger dump, connector status/modes and readable DRM debugfs
 state. A snapshot does not prove a flip was attempted if the log is silent;
 missing debugfs and timeouts are explicitly not success. These commands do not
 set a CRTC or pretend to draw a desktop.
+
+### Composer registration diagnosis
+
+Run 47994501239 showed one successful GET_DISPLAY_INFO and no SET_SCANOUT,
+TRANSFER_TO_HOST_2D or RESOURCE_FLUSH in counters retained across the recorded
+device reset. That establishes the observed host command sequence, not the
+reason for it. SurfaceFlinger logged that it used the default HWComposer
+service and its dump contained a `drm_hwcomposer` section; neither establishes
+HAL liveness, correct registration or a working CRTC. A 1024x768 allocation is
+not sufficient evidence that the HIDL service failed to register.
+
+The post-boot collector now records init service state, process list,
+readable process maps, file modes/labels, bounded `lshal` and VINTF composer
+entries in addition to DRM and SurfaceFlinger evidence. The inspector retains
+context below the `drm_hwcomposer` dump heading. Absence of output, failed
+commands, or a captured process is not proof of successful presentation.

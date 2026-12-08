@@ -262,6 +262,26 @@ done
         for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force debug.sf.hw debug.sf.enable_gl_backpressure; do
             echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
         done
+        echo NEXUS_COMPOSER_SERVICE_BEGIN
+        echo "NEXUS_COMPOSER_INIT_STATE $(getprop init.svc.vendor.hwcomposer-2-1)"
+        timeout 10 ps -A -o USER,PID,PPID,ARGS 2>&1 | grep -iE 'PID|composer|hwservicemanager|surfaceflinger'
+        for bin in /vendor/bin/hw/android.hardware.graphics.composer@2.1-service /vendor/bin/hw/android.hardware.graphics.composer@2.2-service /vendor/lib64/hw/hwcomposer.drm.so /vendor/lib64/hw/gralloc.gbm.so; do
+            ls -lZ "$bin" 2>&1
+        done
+        for pid in $(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null); do
+            echo "NEXUS_COMPOSER_PID $pid"
+            grep -iE 'composer|gralloc|libdrm|libgbm|libsync|linker' /proc/$pid/maps 2>&1 | head -40
+        done
+        echo NEXUS_COMPOSER_LSHAL_BEGIN
+        timeout 15 lshal 2>&1 | grep -iE 'composer|hwservicemanager'
+        echo NEXUS_COMPOSER_LSHAL_END
+        echo NEXUS_COMPOSER_MANIFEST_BEGIN
+        for f in /vendor/etc/vintf/manifest.xml /vendor/etc/vintf/manifest/*.xml; do
+            [ -f "$f" ] || continue
+            grep -i -B 2 -A 12 'android.hardware.graphics.composer' "$f" | head -60
+        done
+        echo NEXUS_COMPOSER_MANIFEST_END
+        echo NEXUS_COMPOSER_SERVICE_END
         echo NEXUS_DMESG_BEGIN
         timeout 10 dmesg > /data/nexus-drm-dmesg.tmp 2>&1
         rc=$?

@@ -164,7 +164,7 @@ def extract_deadline_evidence(text):
 def extract_composition_evidence(text):
     """Separate presentation failures from noisy unsupported layer metadata."""
     pattern = re.compile(
-        r'(?i)NEXUS_COMPOSITION|NEXUS_SF_DUMP|NEXUS_DRM_|NEXUS_DMESG_|NEXUS_HWC_LOG_|'
+        r'(?i)NEXUS_COMPOSITION|NEXUS_COMPOSER_|NEXUS_SF_DUMP|NEXUS_DRM_|NEXUS_DMESG_|NEXUS_HWC_LOG_|'
         r'client composition|composition type|client target|present(?:Display|AndCommit)?|'
         r'page.?flip|atomic commit|drmMode|drm.?hwcomposer|hwcomposer|'
         r'GRALLOC-GBM|GraphicBuffer|EGL_BAD|RenderEngine|'
@@ -179,6 +179,10 @@ def extract_composition_evidence(text):
         # it and the adjacent mode list, without interpreting it as a commit.
         if line.startswith('NEXUS_DRM_FILE '):
             selected.update(range(i, min(len(lines), i + 10)))
+        if line.startswith('NEXUS_COMPOSER_MANIFEST_BEGIN'):
+            selected.update(range(i, min(len(lines), i + 40)))
+        if line.strip() == '-- drm_hwcomposer --':
+            selected.update(range(i, min(len(lines), i + 80)))
     return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
 
 
