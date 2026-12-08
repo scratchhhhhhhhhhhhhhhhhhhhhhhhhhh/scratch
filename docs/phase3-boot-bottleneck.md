@@ -723,3 +723,20 @@ The requested `/dev/input/* 0666 system input` rule permits all guest apps to
 read raw input and potentially inject events. This is an experimental security
 relaxation, **not production-safe**, and effective permissions and SELinux must
 still be verified. It must not be shipped or certified as an isolation policy.
+
+### Connector selection and input dispatch experiment
+
+On `3c772fa`, synchronized getevent recorded `KEY_HOMEPAGE` and a complete
+multitouch tap on guest evdev. That establishes guest kernel event receipt,
+not dispatch to an Android application; the player still reports
+`guest_input_verified=false`. SurfaceFlinger showed `NULL-DISPLAY` while
+Virtual-1 was connected but disabled; the cause and any callback/CRTC binding
+are not established by that observation.
+
+The next disposable build tests `drm.hwc.display_primary=Virtual-1` and
+`debug.drm.mode.force=800x600@60` as requested, and collects InputDispatcher
+logs with monotonic timestamps. A literal string audit of the pinned HAL is
+included: absence of a string is not proof of non-support, and presence is not
+proof the property was read. Neither staged properties nor evdev events alone
+constitute display or app-level input verification. InputDispatcher logging
+may be compiled out, filtered, truncated, or absent even when events occur.

@@ -39,6 +39,7 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'/data/nexus-hotplug.log',m.HOME_DIAG_SH)
         self.assertEqual(m.PROPERTIES['ro.surface_flinger.primary_display_orientation'],'ORIENTATION_0')
         self.assertIn(b'dumpsys input',m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_INPUT_DISPATCH_LOG_BEGIN',m.HOME_DIAG_SH)
         self.assertIn(b'init.svc.bootanim',m.HOME_DIAG_SH)
         self.assertNotIn(b'input keyevent',m.HOME_DIAG_SH)
 
@@ -126,7 +127,8 @@ class StageTests(unittest.TestCase):
         self.assertIn('other=1\n',out)
         self.assertEqual(out.count('ro.hardware.gralloc=gbm'),1)
         self.assertEqual(out.count('ro.hardware.egl=swiftshader'),1)
-        self.assertEqual(out.count('debug.drm.mode.force=800x600'),1)
+        self.assertEqual(out.count('debug.drm.mode.force=800x600@60'),1)
+        self.assertEqual(out.count('drm.hwc.display_primary=Virtual-1'),1)
         self.assertEqual(out.count('vendor.hwc.drm.device=/dev/dri/card0'),1)
         self.assertEqual(out.count('hwc.drm.device=/dev/dri/card0'),2)  # vendor key contains suffix
         with self.assertRaises(ValueError): m.properties(b'ro.hardware.egl=a\nro.hardware.egl=b\n')

@@ -18,7 +18,11 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160',
               # Diagnostic mode filter: string found in the exact hashed HAL;
               # runtime selection and KMS commit must still be observed.
-              'debug.drm.mode.force': '800x600',
+              'debug.drm.mode.force': '800x600@60',
+              # User-requested connector hint: exact HAL support is unverified.
+              'drm.hwc.display_primary': 'Virtual-1',
+              # Experimental logging only; Android may compile dispatch tracing out.
+              'log.tag.InputDispatcher': 'VERBOSE',
               'vendor.hwc.drm.device': '/dev/dri/card0',
               'hwc.drm.device': '/dev/dri/card0',
               # 32-bit dex2oat faults at an address just below 4 GiB every time
@@ -277,6 +281,11 @@ done
         echo NEXUS_INPUT_DUMPSYS_BEGIN
         timeout 20 dumpsys input 2>&1
         echo "NEXUS_INPUT_DUMPSYS_END rc=$?"
+        echo NEXUS_INPUT_DISPATCH_LOG_BEGIN
+        timeout 15 logcat -d -v monotonic -t 6000 > /data/nexus-input-dispatch.tmp 2>&1
+        rc=$?
+        grep -iE 'InputDispatcher|InputReader|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -150
+        echo "NEXUS_INPUT_DISPATCH_LOG_END rc=$rc"
         echo NEXUS_INPUT_END
     } > /data/nexus-input-diag.log 2>&1
 ) &
@@ -307,7 +316,7 @@ done
 (
     {
         echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure; do
+        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force drm.hwc.display_primary vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure; do
             echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
         done
         echo NEXUS_ALLOCATOR_SERVICE_BEGIN
