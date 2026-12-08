@@ -70,6 +70,16 @@ class ListingTests(unittest.TestCase):
         self.assertEqual('', mod.extract_system_server_mains(mixed))
         self.assertEqual('', mod.extract_resolver_lock_threads(mixed))
 
+    def test_deadline_evidence_preserves_observations_not_assumptions(self):
+        source = ('noise\nSystemServer: Entered the Android system server!\n'
+                  'init: starting service surfaceflinger\n'
+                  'ActivityTaskManager: START FallbackHome\n')
+        evidence = mod.extract_deadline_evidence(source)
+        self.assertIn('Entered the Android system server', evidence)
+        self.assertIn('FallbackHome', evidence)
+        self.assertNotIn('Displayed', evidence)
+        self.assertNotIn('sys.boot_completed', evidence)
+
     def test_inspects_synthetic_gzipped_ext4_with_and_without_journal_replay(self):
         mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
         if not mkfs:

@@ -138,6 +138,19 @@ def extract_system_server_mains(text):
     return '\n--- PROCESS ---\n'.join(results)[:7000]
 
 
+def extract_deadline_evidence(text):
+    """Return final retained lifecycle/graphics lines; timestamps are guest logs."""
+    pattern = re.compile(
+        r'(?i)system server process .*created|Entered the Android system server|'
+        r'WATCHDOG KILLING|system_server_watchdog|System zygote died|'
+        r'am_proc_(?:start|died).*system_server|sys\.boot_completed|'
+        r'USER_UNLOCKED|QuickstepLauncher|Displayed.*launcher3|FallbackHome|'
+        r'ActivityTaskManager.*(?:START|home)|SurfaceFlinger.*(?:power mode|display)|'
+        r'GRALLOC-GBM|NEXUS_PROPERTY|NEXUS_USER_HOME_SAMPLE')
+    lines = [line for line in text.splitlines() if pattern.search(line)]
+    return '\n'.join(lines[-30:])[-6500:]
+
+
 def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
@@ -156,6 +169,21 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    # Snapshot evidence is not a live dumpsys at the deadline: emit both
+    # missing-file status and last observed records rather than infer state.
+    for name in ('nexus-sysserver3.log', 'nexus-events.buf', 'nexus-graphics-diag.log',
+                 'nexus-user-home-0.log', 'nexus-user-home-30.log'):
+        dest = output / ('deadline-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file():
+            if name.startswith('nexus-user-home-'):
+                emit_notice('DEADLINE_' + name.replace('.', '_'), 'not captured')
+            continue
+        if dest.stat().st_size > MAX_FILE:
+            raise ValueError('oversized deadline log: ' + name)
+        selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
+        if selected:
+            emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
     # Emit lock-holder evidence first: Actions limits notices per step, and a
     # watchdog's main-only stack cannot identify the thread owning the monitor.
     anr_dir = command(image, 'ls -p /anr').stdout
