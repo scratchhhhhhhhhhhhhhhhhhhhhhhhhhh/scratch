@@ -83,6 +83,16 @@ class ListingTests(unittest.TestCase):
         self.assertNotIn('noise', evidence)
         self.assertNotIn('master acquired', evidence)
 
+    def test_allocator_evidence_is_bounded_and_reports_observations(self):
+        source = ('noise\ninit: starting service vendor.gralloc-2-0\n'
+                  'hwservicemanager: android.hardware.graphics.allocator@2.0::IAllocator/default not registered\n'
+                  'android.hardware.graphics.mapper@2.1-impl.so\n')
+        evidence = mod.extract_allocator_evidence(source)
+        self.assertIn('not registered', evidence)
+        self.assertIn('mapper@2.1', evidence)
+        self.assertNotIn('noise', evidence)
+        self.assertNotIn('Registered android.hardware', evidence)
+
     def test_composition_evidence_keeps_real_failure_not_metadata_noise(self):
         text = ('NEXUS_SF_DUMP_BEGIN\nclient composition\n'
                 'drmModeAtomicCommit: permission denied\n'

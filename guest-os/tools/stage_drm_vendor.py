@@ -267,13 +267,17 @@ done
         echo NEXUS_ALLOCATOR_SERVICE_BEGIN
         echo "NEXUS_ALLOCATOR_INIT_STATE $(getprop init.svc.vendor.gralloc-2-0)"
         timeout 10 ps -A -o USER,PID,PPID,ARGS 2>&1 | grep -iE 'PID|allocator|gralloc|hwservicemanager'
-        for f in /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service /vendor/lib64/hw/gralloc.gbm.so /vendor/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc; do
+        for f in /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service /vendor/lib64/hw/gralloc.gbm.so /vendor/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so /vendor/lib64/hw/android.hardware.graphics.mapper@2.1-impl.so /system/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so /system/lib64/hw/android.hardware.graphics.mapper@2.1-impl.so /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc; do
             ls -lZ "$f" 2>&1
         done
         for pid in $(pidof android.hardware.graphics.allocator@2.0-service 2>/dev/null); do
             echo "NEXUS_ALLOCATOR_PID $pid"
             grep -E '^(Uid|Gid|Groups|Cap(Inh|Prm|Eff|Bnd|Amb)):' /proc/$pid/status 2>&1
             grep -iE 'allocator|mapper|gralloc|libdrm|libgbm|linker' /proc/$pid/maps 2>&1 | head -40
+        done
+        for pid in $(pidof surfaceflinger 2>/dev/null); do
+            echo "NEXUS_ALLOCATOR_SF_PID $pid"
+            grep -iE 'allocator|mapper|gralloc|libdrm|libgbm|linker' /proc/$pid/maps 2>&1 | head -60
         done
         echo NEXUS_ALLOCATOR_LSHAL_BEGIN
         timeout 15 lshal > /data/nexus-allocator-lshal.tmp 2>&1
@@ -283,7 +287,7 @@ done
         echo NEXUS_ALLOCATOR_MANIFEST_BEGIN
         for f in /vendor/etc/vintf/manifest.xml /vendor/etc/vintf/manifest/*.xml; do
             [ -f "$f" ] || continue
-            grep -i -B 2 -A 12 'android.hardware.graphics.allocator' "$f" | head -60
+            grep -i -B 2 -A 12 -E 'android.hardware.graphics.(allocator|mapper)' "$f" | head -100
         done
         echo NEXUS_ALLOCATOR_MANIFEST_END
         echo NEXUS_ALLOCATOR_SERVICE_END
@@ -297,7 +301,7 @@ done
             echo "NEXUS_COMPOSER_PID $pid"
             grep -E '^(Uid|Gid|Groups|Cap(Inh|Prm|Eff|Bnd|Amb)):' /proc/$pid/status 2>&1
             ls -l /proc/$pid/fd 2>&1 | grep -E '/dev/dri| -> ' | head -50
-            grep -iE 'composer|gralloc|libdrm|libgbm|libsync|linker' /proc/$pid/maps 2>&1 | head -40
+            grep -iE 'composer|mapper|allocator|gralloc|libdrm|libgbm|libsync|linker' /proc/$pid/maps 2>&1 | head -40
         done
         echo NEXUS_COMPOSER_LSHAL_BEGIN
         timeout 15 lshal 2>&1 | grep -iE 'composer|hwservicemanager'

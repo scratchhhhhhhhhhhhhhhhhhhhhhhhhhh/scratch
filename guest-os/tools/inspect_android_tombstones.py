@@ -172,6 +172,15 @@ def extract_hwc_initialization(text):
     return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[:16000]
 
 
+def extract_allocator_evidence(text):
+    """Select allocator and mapper lifecycle observations, not inferred success."""
+    pattern = re.compile(r'(?i)NEXUS_ALLOCATOR_|graphics[.]allocator|graphics[.]mapper|'
+                         r'vendor[.]gralloc-2-0|gralloc[.](?:gbm|default)|'
+                         r'(?:linker|hw_get_module).*gralloc')
+    lines = [line[:500] for line in text.splitlines() if pattern.search(line)]
+    return '\n'.join(lines[:100])[:12000]
+
+
 def extract_composition_evidence(text):
     """Separate presentation failures from noisy unsupported layer metadata."""
     pattern = re.compile(
@@ -244,6 +253,19 @@ def inspect(source, output, allow_journal_replay=False):
         selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
         if selected:
             emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
+    # Publish allocator observations separately, ahead of broad noisy HWC logs.
+    for name in ('nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+                 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('allocator-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+            if name == 'nexus-composition.log':
+                emit_notice('ALLOCATOR_COMPOSITION', 'not captured')
+            continue
+        selected = extract_allocator_evidence(dest.read_text(encoding='utf-8', errors='replace'))
+        for index in range(0, len(selected), 3000):
+            emit_notice('ALLOCATOR_' + name.replace('.', '_') + '_' + str(index // 3000),
+                        selected[index:index + 3000])
     # Early startup records may have scrolled out of post-boot logcat.
     for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
         dest = output / ('hwc-init-' + name)
