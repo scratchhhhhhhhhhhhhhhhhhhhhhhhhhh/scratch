@@ -116,6 +116,12 @@ class ListingTests(unittest.TestCase):
         self.assertIn('displayId=0, name=FallbackHome', evidence)
         self.assertNotIn('other', evidence)
 
+    def test_gate_diagnostic_is_observational(self):
+        evidence = mod.extract_launcher_gate_diagnostic('noise\nmCurrentFocus=FallbackHome\n')
+        self.assertIn('mCurrentFocus=FallbackHome', evidence)
+        self.assertNotIn('noise', evidence)
+        self.assertNotIn('gate passed', evidence)
+
     def test_window_state_reports_draw_without_inference(self):
         evidence = mod.extract_window_state('Window #1 QuickstepLauncher\n  mDrawState=HAS_DRAWN\n')
         self.assertIn('mDrawState=HAS_DRAWN', evidence)

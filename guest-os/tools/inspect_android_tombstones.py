@@ -214,6 +214,14 @@ def extract_input_evidence(text):
     return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
 
 
+def extract_launcher_gate_diagnostic(text):
+    """Select the bounded last gate dump without inferring that a gate passed."""
+    pattern = re.compile(r'(?i)mCurrentFocus|mFocusedApp|FocusedWindows|FocusedApplications|'
+                         r'displayId=0|QuickstepLauncher|Displayed com\.android\.launcher3|'
+                         r'Exception|Error|timed? out|permission denied')
+    return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[-9000:]
+
+
 def extract_window_state(text):
     """Retain real window/layer state, without inferring successful rendering."""
     lines = text.splitlines()
@@ -335,6 +343,20 @@ def inspect(source, output, allow_journal_replay=False):
             emit_notice('INPUT_EVIDENCE_' + str(index // 3000), selected[index:index + 3000])
     else:
         emit_notice('INPUT_EVIDENCE', 'not captured')
+    # These are last-written temporary gate snapshots, not necessarily simultaneous.
+    for name in ('nexus-launcher-window.tmp', 'nexus-launcher-input.tmp',
+                 'nexus-launcher-displayed.tmp', 'nexus-launcher-focus-recheck.tmp'):
+        dest = output / ('gate-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+            emit_notice('LAUNCHER_GATE_' + name.replace('.', '_'), 'not captured')
+            continue
+        selected = extract_launcher_gate_diagnostic(dest.read_text(encoding='utf-8', errors='replace'))
+        if not selected:
+            emit_notice('LAUNCHER_GATE_' + name.replace('.', '_'), 'empty or no matching records')
+        for index in range(0, len(selected), 3000):
+            emit_notice('LAUNCHER_GATE_' + name.replace('.', '_') + '_' + str(index // 3000),
+                        selected[index:index + 3000])
     # Window/layer samples can be missing or incomplete if dumpsys timed out.
     for name in ('nexus-home-trigger.log', 'nexus-user-home-0.log', 'nexus-user-home-30.log',
                  'nexus-hotplug.log', 'nexus-composition.log'):
