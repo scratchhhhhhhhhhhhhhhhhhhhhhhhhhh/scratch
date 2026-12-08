@@ -73,6 +73,41 @@ class StageTests(unittest.TestCase):
             result = subprocess.run(['awk', awk], input=text, text=True, capture_output=True)
             self.assertEqual(result.returncode, expected, result.stderr)
 
+    def test_launcher_gate_retries_handoff_and_parent_waits(self):
+        script = m.HOME_DIAG_SH.decode()
+        self.assertIn('input_collector=$!', script)
+        self.assertIn('wait "$input_collector"', script)
+        self.assertGreater(script.index('wait "$input_collector"'),
+                           script.index('NEXUS_HOME_START_BEGIN'))
+        gate = script[script.index('        ready=0'):script.index('        echo NEXUS_INPUT_DUMPSYS_BEGIN')]
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = gate.replace('/data/', tmp + '/').replace('/dev/kmsg', tmp + '/kmsg')
+            prelude = r'''#!/bin/sh
+count=0
+timeout() { shift; "$@"; }
+sleep() { /bin/sleep 0.02; }
+dumpsys() {
+  if [ "$1" = window ]; then
+    count=$((count + 1))
+    if [ "$count" -eq 1 ]; then
+      echo 'mCurrentFocus=Window{1 u0 com.android.settings/.FallbackHome}'
+    else
+      echo 'mCurrentFocus=Window{2 u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}'
+    fi
+  else
+    printf "  FocusedWindows:\n    displayId=0, name='Window{2 u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}'\n  TouchStates:\n"
+  fi
+}
+logcat() { echo 'Displayed com.android.launcher3/.uioverrides.QuickstepLauncher'; }
+getevent() { /bin/sleep 0.3; }
+'''
+            result = subprocess.run(['/bin/sh'], input=prelude + gate,
+                                    text=True, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('NEXUS_LAUNCHER_GATE_SAMPLE attempt=2', result.stdout)
+            self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_READY', Path(tmp, 'kmsg').read_text())
+            self.assertNotIn('NEXUS_LAUNCHER_GATE_NOT_REACHED', result.stdout)
+
     def test_gralloc_is_staged_with_the_foreign_composer(self):
         debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)
         mkfs=shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)

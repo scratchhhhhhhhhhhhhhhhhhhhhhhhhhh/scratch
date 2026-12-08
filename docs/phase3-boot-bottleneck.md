@@ -898,3 +898,18 @@ focus, or host send alone is not a rendered desktop or input certification.
 Android may consume HOME as a system key rather than deliver it to an app.
 The standard 600-second deadline and fail-closed `guest_input_verified=false`
 remain unchanged.
+
+### Launcher gate lifecycle follow-up
+
+In 900-second run `48122346946` (`fc6d144`), the retained first gate
+sample named FallbackHome; later activity evidence showed Quickstep resumed.
+The input log did not record a second attempt, so a transient handoff alone
+cannot explain the missing signal. The collector was a background child of an
+init oneshot service whose main shell could finish before its polling loop;
+Android init's service process-group cleanup is a possible early-termination
+mechanism, not a demonstrated cause in that run. The parent now waits for the
+bounded input collector, which polls again after failed samples and logs command
+return codes. Focus and a historical Displayed log still do not prove current
+KMS pixels or event delivery, and focus can change after the recheck. The host
+continues to inject through the virtio input path only after the signal. No
+input-verification or certification claim follows from this change alone.
