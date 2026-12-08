@@ -575,3 +575,21 @@ metadata noise. Missing or inaccessible debugfs files do not prove absence of
 commits; a client-composition declaration is not proof of a successful page
 flip. No SurfaceFlinger, pixel-format, KMS or security policy was changed on
 this evidence. The 600-second workflow default remains unchanged.
+
+### Connector-mode alignment experiment
+
+The journal-replayed 47978765721 logs show SwiftShader GLES initialization and
+an Android display reported as 1024x768, while the engine advertises and
+captures an 800x600 virtio-gpu scanout. These observations are from different
+layers; the mismatch is a hypothesis, not yet evidence of a failed KMS commit.
+The Linux 6.6 virtio-gpu driver creates a virtual connector and supports common
+modes, including 1024x768, even when the host scanout preference is 800x600.
+
+The Android handoff boot now requests `video=Virtual-1:800x600@60` (first DRM
+virtual connector) to match the existing 800x600 GET_DISPLAY_INFO, bounded
+scanout allocation, mapped XRGB framebuffer and capture dimensions. This is a
+kernel mode request, not proof the correct connector exists, the HAL selected
+that mode, a compatible buffer was allocated, or a commit was presented. The
+mount-only probe and standard 600-second default are unchanged. SurfaceFlinger
+and DRM snapshots must establish the effective mode and presentation; no
+SurfaceFlinger flags or pixel formats are changed speculatively.

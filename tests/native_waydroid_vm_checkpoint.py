@@ -33,6 +33,12 @@ WINDOW_TITLE = 'Nexus'
 # player message loop: DPAD_DOWN arrow, Enter and Escape.
 LIVE_KEYS = (0x28, 0x0D, 0x1B)
 
+# Linux 6.6 virtio-gpu exposes a DRM_MODE_CONNECTOR_VIRTUAL connector, named
+# Virtual-1 for the first device. Ask DRM for the engine's 800x600 advertised
+# mode; this is a preference, not evidence that HWC selected or presented it.
+# Do not force the connector connected or change the mount-only probe.
+HANDOFF_DRM_MODE = 'video=Virtual-1:800x600@60'
+
 
 def ppm_facts(path):
     """Parse a binary P6 PPM and report black/black-free pixel counts."""
@@ -314,7 +320,7 @@ def main():
         prefix='waydroid-'+stage
         log=Path(prefix+'.log');out=Path(prefix+'.stdout');err=Path(prefix+'.stderr')
         command=[str(exe),'boot-kernel-disk-create' if stage=='mount' else 'probe-android-observe-create',
-                 str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9' if stage=='handoff' else ''),
+                 str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9 '+HANDOFF_DRM_MODE if stage=='handoff' else ''),
                  str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe',f'--cpus={cpus}',f'--ram-mib={ram_mib}']
         if stage=='handoff':
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']

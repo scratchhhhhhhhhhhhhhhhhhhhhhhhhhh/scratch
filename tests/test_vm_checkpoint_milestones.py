@@ -50,6 +50,23 @@ class HomeMilestoneTests(unittest.TestCase):
         'D/PackageManager: scanPackage: com.android.launcher3',
     )
 
+    def test_handoff_requests_the_engine_display_mode(self):
+        tree = ast.parse(CHECKPOINT.read_text())
+        assignments = [node for node in tree.body if isinstance(node, ast.Assign)
+                       and any(isinstance(t, ast.Name) and t.id == 'HANDOFF_DRM_MODE'
+                               for t in node.targets)]
+        self.assertEqual(ast.literal_eval(assignments[0].value), 'video=Virtual-1:800x600@60')
+        framebuffer = (CHECKPOINT.parent.parent / 'rust/nexus-engine/src/framebuffer.rs').read_text()
+        self.assertIn('pub const WIDTH:usize=800;', framebuffer)
+        self.assertIn('pub const HEIGHT:usize=600;', framebuffer)
+        # The mode request must be added only in the GPU-enabled handoff stage.
+        command = next(node for node in ast.walk(tree) if isinstance(node, ast.IfExp)
+                       and isinstance(node.body, ast.BinOp)
+                       and isinstance(node.body.right, ast.Name)
+                       and node.body.right.id == 'HANDOFF_DRM_MODE')
+        self.assertEqual(ast.unparse(command.test), "stage == 'handoff'")
+        self.assertEqual(ast.literal_eval(command.orelse), '')
+
     def test_home_tokens_do_not_match_scan_output(self):
         launcher = _tokens(_advance_table()['launcher'])
         for each in launcher:
