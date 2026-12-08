@@ -1145,6 +1145,23 @@ def drop_power_hal_if_binary_missing(data, binary_present, removed=None):
     return drop_hal_if_binary_missing(data, POWER_HAL_NAME, binary_present, removed)
 
 
+def override_composer_service(data):
+    """Install an init override in the actual composer rc, retaining other blocks."""
+    lines = data.splitlines()
+    starts = [i for i, line in enumerate(lines) if SERVICE.match(line)]
+    if len(starts) > 1:
+        raise ValueError('duplicate composer definitions in composer rc')
+    if starts:
+        start = starts[0]
+        end = start + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end][:1] in (b' ', b'\t', b'#')):
+            end += 1
+        lines[start:end] = COMPOSER_SERVICE.rstrip(b'\n').split(b'\n')
+    else:
+        lines.extend(COMPOSER_SERVICE.rstrip(b'\n').split(b'\n'))
+    return b'\n'.join(lines) + b'\n'
+
+
 def rewrite_composer_service(data):
     """Normalise the Waydroid composer service block for an AOSP composer HAL."""
     if b'--desktop_file_hint' not in data: raise ValueError('init.waydroid.rc already normalised or unexpected')
@@ -1552,6 +1569,14 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             skipped.append({'path':waydroid_rc[1],'reason':'symlink kept; rewritten at '+waydroid_rc_path})
         if prop_via and prop_via!=prop_path:
             skipped.append({'path':prop_via,'reason':'symlink kept; properties written to '+prop_path})
+        # This file is parsed under /vendor/etc/init even when the image has no
+        # vendor init.waydroid.rc. Its stock duplicate was ignored; explicitly
+        # override the earlier definition so requested groups/caps can apply.
+        composer_rc='/etc/init/android.hardware.graphics.composer@2.1-service.rc'
+        source_rc=tmp/'composer-service-original'
+        debug(f'dump {composer_rc} {source_rc}')
+        if not source_rc.is_file(): raise ValueError('cannot read composer service rc')
+        install(override_composer_service(source_rc.read_bytes()),composer_rc,0o644,label_rc,replace=True)
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
         # The foreign composer imports client handles through the gralloc module
         # the *same* build ships: pairing it with Waydroid's gralloc.gbm segfaults

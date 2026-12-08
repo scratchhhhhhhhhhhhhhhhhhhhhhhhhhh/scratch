@@ -133,7 +133,7 @@ class StageTests(unittest.TestCase):
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
             try:
                 result=m.stage(source,binary,root/'derived.img',root/'manifest.json',original,m.sha(binary))
-                self.assertEqual(len(result['files']),9)
+                self.assertEqual(len(result['files']),10)
                 self.assertEqual(m.sha(source),original)
                 with self.assertRaises(FileExistsError): m.stage(source,binary,root/'derived.img',root/'manifest2.json',original,m.sha(binary))
             finally: os.environ['PATH']=old
@@ -220,6 +220,18 @@ class StageTests(unittest.TestCase):
             self.assertIn(b'android.hardware.'+n.encode()+b'</name>',out)
         # A second pass changes nothing.
         self.assertEqual(m.drop_unserviceable_hals(out),out)
+    def test_composer_rc_override_retains_other_services(self):
+        original = (b'service vendor.hwcomposer-2-1 /bin/old\n    user system\n'
+                    b'    capabilities SYS_NICE\n\nservice other /bin/true\n    user root\n')
+        out = m.override_composer_service(original)
+        self.assertIn(b'    override\n', out)
+        self.assertIn(b'    capabilities SYS_ADMIN SYS_NICE\n', out)
+        self.assertIn(b'    group graphics drmrpc readproc\n', out)
+        self.assertIn(b'service other /bin/true\n    user root', out)
+        self.assertEqual(out.count(b'service vendor.hwcomposer-2-1'), 1)
+        with self.assertRaises(ValueError):
+            m.override_composer_service(original + original)
+
     def test_composer_service_drops_waydroid_desktop_hint_and_host_user(self):
         rc=(b'on post-fs-data\n    mkdir /data/x\n\n'
             b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service'

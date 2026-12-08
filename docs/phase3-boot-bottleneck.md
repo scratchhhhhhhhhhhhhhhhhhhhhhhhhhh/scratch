@@ -678,3 +678,18 @@ DRM file descriptors, and effective caps are recorded if available.
 `CAP_SYS_ADMIN` is a very broad security relaxation, and the existing primary
 node 0666 grants access to all guest apps. Neither is an acceptable production
 policy or proof of a fix. The change is restricted to the experimental image.
+
+Run 48004348306 on 54f5c48 loaded both card0 properties and had card0 open in
+the running composer process, but `/proc` showed `CapEff=0x800000` (SYS_NICE
+only), bounding set the same, and groups 1003/1026; the requested SYS_ADMIN and
+readproc did not take effect. Init logged that the stock
+`/vendor/etc/init/android.hardware.graphics.composer@2.1-service.rc` definition
+was ignored as a duplicate. The GPU still reported one display-info response and
+zero set/transfer/flush operations; no KMS presentation was demonstrated.
+
+The staging script now installs the requested service with init's `override`
+option directly into that composer rc, retaining other definitions and its
+SELinux label. This avoids depending on a vendor `init.waydroid.rc` that is
+absent in this image. Actual init ordering, effective capability bits and
+mastership remain to be verified by a new boot. This remains an explicitly
+privileged disposable experiment, not a production configuration.
