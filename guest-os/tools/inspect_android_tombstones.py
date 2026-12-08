@@ -112,16 +112,26 @@ def extract_resolver_lock_threads(text):
         main = next((t for t in threads if t.startswith('"main"')), '')
         if not main or not re.search(r'- waiting to lock <0x[0-9a-fA-F]+>', main):
             continue
-        out.append(main[:5000])
-        # ART object IDs are meaningful only within one dump, never compare to
-        # an ID from the watchdog's separate annotated-stack capture.
-        locks = re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', main)
-        for lock in locks:
-            owners = [t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t)]
-            if not owners:
-                out.append('No owning thread recorded for ' + lock)
-            else:
-                out.extend(t[:5000] for t in owners[:3])
+        out.append(main[:4000])
+        # Follow lock chains only within this single ART process dump. Object
+        # ids from a different dump are not reliable identities.
+        pending = [main]
+        seen_locks = set()
+        seen_threads = {main}
+        while pending and len(seen_locks) < 4:
+            thread = pending.pop(0)
+            for lock in re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', thread):
+                if lock in seen_locks:
+                    continue
+                seen_locks.add(lock)
+                owners = [t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t)]
+                if not owners:
+                    out.append('No owning thread recorded for ' + lock)
+                for owner in owners[:3]:
+                    if owner not in seen_threads:
+                        seen_threads.add(owner)
+                        out.append(owner[:4000])
+                        pending.append(owner)
     return '\n--- THREAD ---\n'.join(out)[:15000]
 
 

@@ -61,6 +61,13 @@ class ListingTests(unittest.TestCase):
         self.assertIn('"main"', out)
         self.assertIn('"worker"', out)
         self.assertIn('Worker.java:5', out)
+        chained = data.replace('  - locked <0x123> (a java.lang.Object)\n',
+                               '  - locked <0x123> (a java.lang.Object)\n'
+                               '  - waiting to lock <0x789> (a java.lang.Object)\n'
+                               '"holder" prio=5 tid=9 Runnable\n'
+                               '  at example.Holder.run(Holder.java:8)\n'
+                               '  - locked <0x789> (a java.lang.Object)\n')
+        self.assertIn('Holder.java:8', mod.extract_resolver_lock_threads(chained))
         self.assertIn('Worker.java:5', mod.extract_resolver_lock_threads(data.replace('ComponentResolver.queryProvider', 'PermissionManagerService.checkUidPermission')))
         self.assertIn('ComponentResolver.queryProvider', mod.extract_system_server_mains(data))
         self.assertNotIn('No owning thread', out)
