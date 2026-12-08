@@ -129,7 +129,9 @@ impl Device {
                 let (limit_w,limit_h)=if dynamic {(1920,1080)} else {(crate::framebuffer::WIDTH as u32,crate::framebuffer::HEIGHT as u32)};
                 if !r.fits(res.width,res.height)||r.w>limit_w||r.h>limit_h {return Err(ERR_PARAMETER);}
                 let (width,height)=if dynamic {(r.w,r.h)} else {(limit_w,limit_h)};
-                if backend.scanout().width!=width||backend.scanout().height!=height {
+                let resize=if dynamic {backend.scanout().width!=width||backend.scanout().height!=height}
+                    else {backend.scanout().width<r.w||backend.scanout().height<r.h};
+                if resize {
                     *backend.scanout_mut()=crate::virtio_gpu::Surface::allocate(
                         width,height,crate::virtio_gpu::FORMAT_XRGB8888,width*4).map_err(|_|ERR_OUT_OF_MEMORY)?;
                 }
