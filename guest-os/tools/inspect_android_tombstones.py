@@ -105,7 +105,8 @@ def extract_resolver_lock_threads(text):
     """Return same-snapshot system_server main and any owning Java threads."""
     out = []
     for process in re.split(r'(?=----- pid \d+ at )', text):
-        if not re.search(r'^Cmd line: system_server\s*$', process, re.M):
+        cmd = re.search(r'^Cmd line: ([^\r\n]*)', process, re.M)
+        if not cmd or cmd.group(1).strip() != 'system_server':
             continue
         threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
         main = next((t for t in threads if t.startswith('"main"')), '')
@@ -128,7 +129,8 @@ def extract_system_server_mains(text):
     """Report system_server main stacks, even if sampled before the watchdog kill."""
     results = []
     for process in re.split(r'(?=----- pid \d+ at )', text):
-        if not re.search(r'^Cmd line: system_server\s*$', process, re.M):
+        cmd = re.search(r'^Cmd line: ([^\r\n]*)', process, re.M)
+        if not cmd or cmd.group(1).strip() != 'system_server':
             continue
         main = re.search(r'(?ms)^"main".*?(?=^"[^"\n]+"|^----- end|\Z)', process)
         if main:

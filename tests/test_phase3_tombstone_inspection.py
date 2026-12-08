@@ -66,6 +66,9 @@ class ListingTests(unittest.TestCase):
         self.assertNotIn('No owning thread', out)
         self.assertIn('No owning thread', mod.extract_resolver_lock_threads(data.replace('- locked <0x123>', '- locked <0x456>')))
         self.assertEqual('', mod.extract_resolver_lock_threads(data.replace('Cmd line: system_server', 'Cmd line: other')))
+        mixed = data.replace('Cmd line: system_server', 'Cmd line: other\nCmd line: system_server')
+        self.assertEqual('', mod.extract_system_server_mains(mixed))
+        self.assertEqual('', mod.extract_resolver_lock_threads(mixed))
 
     def test_inspects_synthetic_gzipped_ext4_with_and_without_journal_replay(self):
         mkfs = shutil.which('mkfs.ext4') or ('/usr/sbin/mkfs.ext4' if Path('/usr/sbin/mkfs.ext4').exists() else None)
