@@ -189,6 +189,24 @@ def extract_input_evidence(text):
     return '\n'.join(selected)[:12000]
 
 
+def extract_hotplug_evidence(text):
+    """Report connector and compositor observations, without inferring callbacks."""
+    lines = text.splitlines()
+    pattern = re.compile(r'(?i)NEXUS_COMPOSER_|NEXUS_DRM_|NEXUS_HWC_LOG_|'
+                         r'hotplug|onHotplug|Virtual-1|drmMode|drmSet|'
+                         r'DrmHwcTwo|CommitFrame|PresentDisplay|NULL-DISPLAY|'
+                         r'display.*(?:disconnected|connected)|CRTC|ACTIVE[=:]')
+    selected = set()
+    for i, line in enumerate(lines):
+        if pattern.search(line):
+            selected.add(i)
+        if line.startswith('NEXUS_DRM_FILE '):
+            selected.update(range(i, min(len(lines), i+12)))
+        if line.startswith('NEXUS_COMPOSER_PID '):
+            selected.update(range(i, min(len(lines), i+25)))
+    return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
+
+
 def extract_allocator_evidence(text):
     """Select allocator and mapper lifecycle observations, not inferred success."""
     pattern = re.compile(r'(?i)NEXUS_ALLOCATOR_|graphics[.]allocator|graphics[.]mapper|'
@@ -278,6 +296,19 @@ def inspect(source, output, allow_journal_replay=False):
             emit_notice('INPUT_EVIDENCE_' + str(index // 3000), selected[index:index + 3000])
     else:
         emit_notice('INPUT_EVIDENCE', 'not captured')
+    # Connector evidence must not be crowded out by mapper library maps.
+    for name in ('nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+                 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('hotplug-' + name)
+        command(image, f'dump /{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+            if name == 'nexus-composition.log':
+                emit_notice('HOTPLUG_COMPOSITION', 'not captured')
+            continue
+        selected = extract_hotplug_evidence(dest.read_text(encoding='utf-8', errors='replace'))
+        for index in range(0, len(selected), 3000):
+            emit_notice('HOTPLUG_' + name.replace('.', '_') + '_' + str(index // 3000),
+                        selected[index:index + 3000])
     # Publish allocator observations separately, ahead of broad noisy HWC logs.
     for name in ('nexus-composition.log', 'nexus-sysserver.log', 'nexus-sysserver2.log',
                  'nexus-sysserver3.log', 'nexus-graphics-diag.log'):

@@ -198,6 +198,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
             facts['post_boot_key_sent'] = False
             facts['post_boot_tap_sent'] = False
             post_boot_injected_at = None
+            capture_ready_at = None
             settle_start = time.monotonic()
             settle_deadline = settle_start + settle
             while time.monotonic() < settle_deadline and process.poll() is None:
@@ -216,9 +217,11 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 # Diagnostic host messages after boot; only guest-side evdev
                 # and Android observations can prove delivery. A resumed app or
                 # SendMessage return code alone is not input verification.
-                if 'boot_completed' in reached and not facts['post_boot_key_sent'] and time.monotonic()-settle_start >= reached['boot_completed']+10:
-                    user.SendMessageW(hwnd, 0x100, 0x24, 0x000F0001)  # HOME
-                    user.SendMessageW(hwnd, 0x101, 0x24, 0xC00F0001)
+                if 'NEXUS_INPUT_CAPTURE_READY' in text and capture_ready_at is None:
+                    capture_ready_at = time.monotonic()
+                if capture_ready_at is not None and not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 5:
+                    user.SendMessageW(hwnd, 0x100, 0xac, 0x000F0001)  # KEY_HOMEPAGE
+                    user.SendMessageW(hwnd, 0x101, 0xac, 0xC00F0001)
                     facts['post_boot_key_sent'] = True
                     post_boot_injected_at = time.monotonic()
                     rect = wintypes.RECT()

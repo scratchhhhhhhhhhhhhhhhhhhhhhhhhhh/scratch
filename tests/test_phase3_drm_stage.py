@@ -35,6 +35,8 @@ class StageTests(unittest.TestCase):
         self.assertEqual(m.PROPERTIES['ro.surface_flinger.has_HDR_display'], 'false')
         self.assertEqual(m.PROPERTIES['debug.sf.nobootanimation'], '1')
         self.assertIn(b'getevent -lt',m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_INPUT_CAPTURE_READY',m.HOME_DIAG_SH)
+        self.assertEqual(m.PROPERTIES['ro.surface_flinger.primary_display_orientation'],'ORIENTATION_0')
         self.assertIn(b'dumpsys input',m.HOME_DIAG_SH)
         self.assertIn(b'init.svc.bootanim',m.HOME_DIAG_SH)
         self.assertNotIn(b'input keyevent',m.HOME_DIAG_SH)

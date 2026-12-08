@@ -93,6 +93,16 @@ class ListingTests(unittest.TestCase):
         self.assertNotIn('unrelated', result)
         self.assertNotIn('guest_input_verified=true', result)
 
+    def test_hotplug_selection_reports_observations_without_inference(self):
+        source = ('noise\nNEXUS_DRM_FILE /sys/class/drm/card0-Virtual-1/status\n'
+                  'connected\nSurfaceFlinger: display disconnected\n'
+                  'drmModeAtomicCommit: permission denied\n')
+        result = mod.extract_hotplug_evidence(source)
+        self.assertIn('connected', result)
+        self.assertIn('permission denied', result)
+        self.assertNotIn('noise', result)
+        self.assertNotIn('onHotplug CONNECTED', result)
+
     def test_allocator_evidence_is_bounded_and_reports_observations(self):
         source = ('noise\ninit: starting service vendor.gralloc-2-0\n'
                   'hwservicemanager: android.hardware.graphics.allocator@2.0::IAllocator/default not registered\n'

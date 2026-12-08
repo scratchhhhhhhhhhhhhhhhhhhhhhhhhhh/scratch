@@ -166,6 +166,7 @@ jobs:
             --set-property debug.stagefright.ccodec=0 \
             --set-property debug.sf.nobootanimation=1 \
             --set-property ro.surface_flinger.has_HDR_display=false \
+            --set-property ro.surface_flinger.primary_display_orientation=ORIENTATION_0 \
             --set-property ro.surface_flinger.use_color_management=false \
             --set-property qemu.hw.mainkeys=1 \
             --set-property pm.dexopt.boot=verify \

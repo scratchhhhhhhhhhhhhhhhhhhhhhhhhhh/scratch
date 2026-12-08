@@ -161,6 +161,7 @@ pub fn vk_to_linux(vk:u32)->Option<u16> {
     Some(match vk {0x30=>11,0x7a=>87,0x7b=>88,0x08=>14,0x09=>15,0x0d=>28,0x10|0xa0=>42,0xa1=>54,
         0x11|0xa2=>29,0xa3=>97,0x12|0xa4=>56,0xa5=>100,0x1b=>1,0x20=>57,0x25=>105,0x26=>103,
         0x27=>106,0x28=>108,0x2d=>110,0x2e=>111,0x24=>102,0x23=>107,0x21=>104,0x22=>109,
+        0xac=>172, // VK_BROWSER_HOME -> KEY_HOMEPAGE
         0x5b=>125,0x5c=>126,0xba=>39,0xbb=>13,0xbc=>51,0xbd=>12,0xbe=>52,0xbf=>53,
         0xc0=>41,0xdb=>26,0xdc=>43,0xdd=>27,0xde=>40,_=>return None})
 }
@@ -619,7 +620,7 @@ mod native {
     use super::*;
     #[test] fn live_input_frames_repeat_and_focus_releases() {
         let s=Session::default();
-        assert_eq!(vk_to_linux(0x41),Some(30));assert_eq!(vk_to_linux(0xff),None);
+        assert_eq!(vk_to_linux(0x41),Some(30));assert_eq!(vk_to_linux(0xac),Some(172));assert_eq!(vk_to_linux(0xff),None);
         assert!(!s.live_pending());s.live_key(30,true,false);s.live_key(30,true,true);
         s.live_motion(50,60);s.live_motion(60,55);s.live_key(272,true,false);s.live_wheel(1);s.live_release_all();
         let expected=[(EV_KEY,30,1),(EV_SYN,0,0),(EV_KEY,30,2),(EV_SYN,0,0),

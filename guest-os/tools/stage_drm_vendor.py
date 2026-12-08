@@ -133,6 +133,7 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'debug.cpurenderer.vsync': '1',
               'ro.surface_flinger.has_wide_color_display': 'false',
               'ro.surface_flinger.has_HDR_display': 'false',
+              'ro.surface_flinger.primary_display_orientation': 'ORIENTATION_0',
               'ro.surface_flinger.use_color_management': 'false',
               'ro.surface_flinger.protected_contents': 'false',
               # The only sensor HAL in this vendor image exits immediately, so
@@ -254,7 +255,7 @@ on property:sys.boot_completed=1
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
 echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
-for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management service.bootanim.exit init.svc.bootanim; do
+for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management ro.surface_flinger.primary_display_orientation service.bootanim.exit init.svc.bootanim; do
     echo "NEXUS_PROPERTY $p=$(getprop $p)"
 done
 # Raw evdev and Android dispatcher observations are independent: a shell
@@ -268,8 +269,11 @@ done
         timeout 10 getevent -lp 2>&1
         echo "NEXUS_INPUT_DEVICES_END rc=$?"
         echo NEXUS_INPUT_EVENTS_BEGIN
-        timeout 60 getevent -lt 2>&1
-        echo "NEXUS_INPUT_EVENTS_END rc=$?"
+        ( timeout 75 getevent -lt 2>&1; echo "NEXUS_INPUT_EVENTS_END rc=$?" ) &
+        input_reader=$!
+        sleep 2
+        echo '<6>NEXUS_INPUT_CAPTURE_READY' > /dev/kmsg
+        wait "$input_reader"
         echo NEXUS_INPUT_DUMPSYS_BEGIN
         timeout 20 dumpsys input 2>&1
         echo "NEXUS_INPUT_DUMPSYS_END rc=$?"
