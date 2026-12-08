@@ -192,20 +192,38 @@ def extract_hwc_initialization(text):
 
 
 def extract_input_evidence(text):
-    """Preserve bounded device, dispatcher and raw-event observations verbatim."""
+    """Preserve bounded device, dispatcher, focus and raw-event observations."""
     lines = text.splitlines()
-    selected = []
+    selected = set()
     in_events = False
-    for line in lines:
+    for i, line in enumerate(lines):
         if line.startswith('NEXUS_INPUT_EVENTS_BEGIN'):
             in_events = True
         if (in_events or re.search(r'(?i)NEXUS_INPUT_|virtio|event[0-9]+|'
                                   r'InputReader|InputDispatcher|FocusedWindow|FocusedApplication|Nexus Input|touchscreen|keyboard|'
                                   r'Generic[.]kl|[.]idc|permission denied', line)):
-            selected.append(line[:400])
+            selected.add(i)
+        # dumpsys lists focused windows on the following indented lines.
+        if re.search(r'^\s*Focused(?:Windows|Applications):\s*$', line):
+            for j in range(i + 1, min(len(lines), i + 8)):
+                if not lines[j].strip() or not lines[j].startswith(' '):
+                    break
+                selected.add(j)
         if line.startswith('NEXUS_INPUT_EVENTS_END'):
             in_events = False
-    return '\n'.join(selected)[:12000]
+    return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
+
+
+def extract_window_state(text):
+    """Retain real window/layer state, without inferring successful rendering."""
+    lines = text.splitlines()
+    selected = set()
+    for i, line in enumerate(lines):
+        if re.search(r'(?i)QuickstepLauncher|FallbackHome|mDrawState|HAS_DRAWN|isVisible|mCurrentFocus|mFocusedApp|NEXUS_(?:HOME_DUMPSYS|DUMPSYS|SF_DUMP|HOTPLUG_SF)', line):
+            selected.add(i)
+            if re.search(r'(?i)Window #.*(?:QuickstepLauncher|FallbackHome)', line):
+                selected.update(range(i, min(len(lines), i + 35)))
+    return '\n'.join(lines[i][:500] for i in sorted(selected))[:9000]
 
 
 def extract_hotplug_evidence(text):
@@ -317,6 +335,16 @@ def inspect(source, output, allow_journal_replay=False):
             emit_notice('INPUT_EVIDENCE_' + str(index // 3000), selected[index:index + 3000])
     else:
         emit_notice('INPUT_EVIDENCE', 'not captured')
+    # Window/layer samples can be missing or incomplete if dumpsys timed out.
+    for name in ('nexus-home-trigger.log', 'nexus-user-home-0.log', 'nexus-user-home-30.log',
+                 'nexus-hotplug.log', 'nexus-composition.log'):
+        dest = output / ('window-state-' + name)
+        command(image, f'dump /{name} {dest}')
+        if dest.is_file() and dest.stat().st_size <= MAX_FILE:
+            selected = extract_window_state(dest.read_text(encoding='utf-8', errors='replace'))
+            for index in range(0, len(selected), 3000):
+                emit_notice('WINDOW_STATE_' + name.replace('.', '_') + '_' + str(index // 3000),
+                            selected[index:index + 3000])
     # Preserve crash context before broad, potentially noisy annotations.
     for name in ('nexus-crash.buf', 'nexus-crash2.buf', 'nexus-sysserver.log',
                  'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):

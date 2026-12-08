@@ -111,6 +111,16 @@ class ListingTests(unittest.TestCase):
         self.assertNotIn('guest_input_verified=true', result)
         self.assertIn('FocusedWindow: launcher', mod.extract_input_evidence('FocusedWindow: launcher\n'))
 
+    def test_input_focused_window_preserves_indented_values(self):
+        evidence = mod.extract_input_evidence('  FocusedWindows:\n    displayId=0, name=FallbackHome\n\nother\n')
+        self.assertIn('displayId=0, name=FallbackHome', evidence)
+        self.assertNotIn('other', evidence)
+
+    def test_window_state_reports_draw_without_inference(self):
+        evidence = mod.extract_window_state('Window #1 QuickstepLauncher\n  mDrawState=HAS_DRAWN\n')
+        self.assertIn('mDrawState=HAS_DRAWN', evidence)
+        self.assertNotIn('desktop verified', evidence)
+
     def test_hotplug_selection_reports_observations_without_inference(self):
         source = ('noise\nNEXUS_DRM_FILE /sys/class/drm/card0-Virtual-1/status\n'
                   'connected\nSurfaceFlinger: display disconnected\n'
