@@ -53,6 +53,15 @@ int main(void) {
     for (uint32_t i=0;i<res.count_crtcs && i<MAX_OBJECTS;i++) {
         struct drm_mode_crtc c={.crtc_id=crtcs[i]};int rc=ioctl(fd,DRM_IOCTL_MODE_GETCRTC,&c);
         printf("NEXUS_DRM_PROBE_CRTC index=%u id=%u rc=%d errno=%d mode_valid=%u fb=%u\n",i,crtcs[i],rc,rc<0?errno:0,c.mode_valid,c.fb_id);
+        if (rc==0 && c.mode_valid)
+            printf("NEXUS_DRM_PROBE_ACTIVE_MODE crtc=%u name=%.32s size=%ux%u refresh=%u clock_khz=%u htotal=%u vtotal=%u flags=0x%x\n",
+                c.crtc_id,c.mode.name,c.mode.hdisplay,c.mode.vdisplay,c.mode.vrefresh,c.mode.clock,c.mode.htotal,c.mode.vtotal,c.mode.flags);
+        if (rc==0 && c.fb_id) {
+            struct drm_mode_fb_cmd2 fb={.fb_id=c.fb_id};
+            int frc=ioctl(fd,DRM_IOCTL_MODE_GETFB2,&fb);
+            printf("NEXUS_DRM_PROBE_ACTIVE_FB id=%u rc=%d errno=%d size=%ux%u fourcc=0x%08x pitch=%u flags=0x%x modifier=0x%" PRIx64 "\n",
+                c.fb_id,frc,frc<0?errno:0,fb.width,fb.height,fb.pixel_format,fb.pitches[0],fb.flags,(uint64_t)fb.modifier[0]);
+        }
     }
     for (uint32_t i=0;i<res.count_encoders && i<MAX_OBJECTS;i++) {
         struct drm_mode_get_encoder e={.encoder_id=encoders[i]};int rc=ioctl(fd,DRM_IOCTL_MODE_GETENCODER,&e);

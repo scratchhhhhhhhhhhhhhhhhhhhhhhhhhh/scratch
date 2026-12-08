@@ -785,3 +785,25 @@ claim certification on this evidence. A follow-up probe now lists mode details
 and plane fourccs, and preserves the next line after early module parameters;
 its output requires a new diagnostic run. This does not prove format intersection
 with a compositor buffer or client capability success on the composer's fd.
+
+#### Mode and format observation on 6b669fb
+
+Disk 48064145146, boot 48065891324, and snapshot inspection 48068599817
+again showed an enabled connector and CRTC with framebuffer ID 36 at the later
+probe, and the host saw two SET_SCANOUTs, one transfer, one flush, and one
+scanout commit. The host scanout dimensions were 800x600, and the connector
+advertised 800x600 at 60 Hz. That advertisement is not proof of the CRTC's
+selected refresh rate. The early primary plane advertised XR24 (DRM
+XRGB8888); the cursor advertised AR24 (ARGB8888). The actual framebuffer
+and SwiftShader client-target formats were not captured, so format alignment
+has not been established. The next diagnostic probe additionally reports
+GETCRTC's selected mode and GETFB2 metadata when available; an ioctl error is
+not treated as successful verification.
+
+The host framebuffer was completely black. The guest reported User 0 unlocked,
+and QuickstepLauncher resumed and was identified as focused app, but these are
+not pixel or input-dispatch evidence. The input capture was incomplete in this
+snapshot and did not establish dispatch. Branding getprop values were
+EMU_BRAND OS 1.0, EMU_BRAND, and EMU_BRAND OS 1.0 · Based on Android 11
+(API 30) · Open-source licenses. Emulator CI runs 48064117754 and 48064150116
+passed for 6b669fb. No Phase 3 certification is implied by any of these.
