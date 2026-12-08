@@ -263,7 +263,7 @@ done
     {
         echo "NEXUS_INPUT_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
         ls -lZ /dev/input /dev/input/event* 2>&1
-        ls -lZ /system/usr/keylayout/Generic.kl /system/usr/idc/virtio_input.idc /vendor/usr/idc/virtio_input.idc 2>&1
+        ls -lZ /system/usr/keylayout/Generic.kl /system/usr/idc/virtio_input.idc /vendor/usr/idc/virtio_input.idc /system/usr/idc/Nexus_Input.idc /vendor/usr/idc/Nexus_Input.idc 2>&1
         echo NEXUS_INPUT_DEVICES_BEGIN
         timeout 10 getevent -lp 2>&1
         echo "NEXUS_INPUT_DEVICES_END rc=$?"
