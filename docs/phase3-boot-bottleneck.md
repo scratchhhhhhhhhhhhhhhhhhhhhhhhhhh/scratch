@@ -514,3 +514,19 @@ first boot, and slows detection of genuine stalls. The workflow requires
 `dexdump` confirmation of both modified sites and the unchanged polling interval.
 A longer timeout does not establish that contention is benign or that boot is
 stable, and this is not a release or production watchdog policy.
+
+### Boot-complete Home trigger diagnostic
+
+Run 47969426117 (b2afb18) logged `sys.boot_completed=1` near host 554.5 s,
+but the periodic post-boot snapshots were not captured before the 600-second
+engine deadline. SurfaceFlinger had logged power mode 2; the framebuffer still
+contained only 16 non-black pixels. User unlock, a launcher desktop, input, and
+runtime branding were not established by that run.
+
+The experimental vendor image now has a one-shot init service triggered by
+`sys.boot_completed=1`. It requests HOME via `am start`, then records bounded
+user, activity, and window dumps and branding properties in disposable `/data`.
+This is a diagnostic request, not a bypass of the user unlock state, a claim of
+visible launcher content, or proof of input. The existing collector and this
+new trigger may add boot load; command return codes and missing output must be
+reported rather than inferred as success.

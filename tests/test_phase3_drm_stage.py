@@ -10,7 +10,7 @@ def _diag_shell():
     """The guest-side shell of the boot diary, as text."""
     source = (Path(__file__).resolve().parents[1] /
               'guest-os/tools/stage_drm_vendor.py').read_text()
-    start = source.index("DIAG_SH = ")
+    start = source.index("\nDIAG_SH = ")
     body = source[source.index(chr(39) * 3, start) + 3:]
     body = body[:body.index(chr(39) * 3)]
     return body.replace(chr(92) + 'n', chr(10))
@@ -130,7 +130,7 @@ class StageTests(unittest.TestCase):
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
             try:
                 result=m.stage(source,binary,root/'derived.img',root/'manifest.json',original,m.sha(binary))
-                self.assertEqual(len(result['files']),7)
+                self.assertEqual(len(result['files']),9)
                 self.assertEqual(m.sha(source),original)
                 with self.assertRaises(FileExistsError): m.stage(source,binary,root/'derived.img',root/'manifest2.json',original,m.sha(binary))
             finally: os.environ['PATH']=old
@@ -433,6 +433,16 @@ class StageTests(unittest.TestCase):
         self.assertLess(gate, drain)
         self.assertLess(close, watch, 'the pid watch must run on every tick')
         self.assertLess(close, sh.index('NEXUS_SS_ALIVE'))
+
+    def test_boot_complete_home_trigger_is_bounded_and_records_result(self):
+        self.assertIn(b'on property:sys.boot_completed=1', m.HOME_DIAG_RC)
+        self.assertIn(b'start nexus-home-trigger', m.HOME_DIAG_RC)
+        self.assertIn(b'timeout 15 am start --user 0', m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_HOME_START_END rc=$?', m.HOME_DIAG_SH)
+        self.assertIn(b'ro.build.display.id ro.product.brand ro.custom.version', m.HOME_DIAG_SH)
+        self.assertIn(b'activity users', m.HOME_DIAG_SH)
+        proc = subprocess.run(['sh', '-n'], input=m.HOME_DIAG_SH.decode(), text=True, capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_diagnostic_does_not_pin_system_server_to_one_cpu(self):
         sh = _diag_shell()

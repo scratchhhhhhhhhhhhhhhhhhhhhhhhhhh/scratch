@@ -232,6 +232,35 @@ COMPOSER_SERVICE = (
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n/dev/input/event* 0660 system input\n'''
 DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
+# This service is started directly by init's boot-complete property trigger,
+# independently of the slower periodic collector. It is a diagnostic Home
+# request, not evidence that an activity drew, accepted input, or was unlocked.
+HOME_DIAG_RC = b'''service nexus-home-trigger /system/bin/sh /vendor/bin/nexus-home-trigger.sh
+    class late_start
+    user root
+    group root system log graphics input
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1
+    start nexus-home-trigger
+'''
+HOME_DIAG_SH = b'''#!/system/bin/sh
+exec >/data/nexus-home-trigger.log 2>&1
+echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
+for p in ro.build.display.id ro.product.brand ro.custom.version ro.hardware.hwcomposer ro.hardware.gralloc; do
+    echo "NEXUS_PROPERTY $p=$(getprop $p)"
+done
+echo NEXUS_HOME_START_BEGIN
+timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
+echo "NEXUS_HOME_START_END rc=$?"
+for service in 'activity users' 'activity activities' 'window windows'; do
+    echo "NEXUS_HOME_DUMPSYS_BEGIN $service"
+    timeout 15 dumpsys $service
+    echo "NEXUS_HOME_DUMPSYS_END $service rc=$?"
+done
+echo NEXUS_HOME_TRIGGER_END
+'''
 DIAG_SH = b'''#!/system/bin/sh
 # The full capture goes to /data, which the tombstone workflow captures and reads.
 # Only a few high-signal records reach the kernel console: the VM harness reads
@@ -1474,6 +1503,8 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
+        install(HOME_DIAG_RC,'/etc/init/nexus-home-trigger.rc',0o644,label_rc)
+        install(HOME_DIAG_SH,'/bin/nexus-home-trigger.sh',0o755,label_script)
     if sha(source)!=source_hash or sha(composer)!=composer_hash or (
             gralloc is not None and sha(gralloc)!=gralloc_hash):
         raise ValueError('input changed during staging')
