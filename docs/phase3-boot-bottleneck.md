@@ -827,3 +827,21 @@ tearing and synchronization risks, not a production-safe fix or proof of a
 fence problem. Runtime egl/gralloc/backpressure values are collected alongside
 it. A static audit reports available DRM import symbols; symbol presence alone
 does not establish that composer imported or presented a client buffer.
+
+#### Repeated tethering ANR and requested deny property
+
+Run 48075028630 again recorded `am_anr` while executing TetheringService,
+ActivityManager killing NetworkStack PID 1277 for a background ANR, service
+restart as PID 1606, and `IllegalStateException: Lost network stack` in
+system_server. Inspection 48077895519 recovered the sequence but does not
+establish why the service timed out. These events occurred despite the three
+previously staged tether properties, so their presence is not proof that a
+provider was disabled. The additional requested `ro.tether.denied=true` is
+staged and its runtime value is captured when the home collector runs; neither
+its consumer nor effectiveness has been established for this guest.
+
+The inspector now prioritizes any captured NetworkStack ANR main thread before
+noisy log annotations. Do not suppress ConnectivityModuleConnector's fatal
+error or disable a critical service as a substitute for proving networking and
+system_server stability. This is still a disposable diagnostic image, not a
+production configuration.

@@ -453,6 +453,7 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
             raise ValueError('systemserver compiler filter must be verify')
     for key, value in (('ro.crypto.state', 'unencrypted'), ('ro.crypto.type', 'none'),
                        ('vold.has_adoptable', '0'),
+                       ('ro.tether.denied', 'true'),
                        ('net.tethering.noprovider', 'true'),
                        ('config.disable_tethering', 'true'),
                        ('tether_dun_required', '0')):
