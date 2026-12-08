@@ -241,7 +241,7 @@ def audit_networkstack(image, run, kind, scratch):
 
 def stage(source, output, manifest, source_hash, set_properties=None, dexdump=None,
           diagnostic_wallpaper_bypass=False, require_networkstack=False,
-          diagnostic_watchdog_timeout=False):
+          diagnostic_watchdog_timeout=False, diagnostic_network_disconnect=False):
     """Add the derived init.zygote64.rc to a copy of the system image.
 
     `set_properties` are `key=value` strings written into the image's own
@@ -421,7 +421,8 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
             raise ValueError('NetworkStack APK is missing from system image')
         services_patched = _services_patch.install_on_image(
             output, tmp, wallpaper_fallback=diagnostic_wallpaper_bypass,
-            watchdog_timeout=diagnostic_watchdog_timeout)
+            watchdog_timeout=diagnostic_watchdog_timeout,
+            network_disconnect=diagnostic_network_disconnect)
         jar_readback = tmp / 'services-readback.jar'
         services_patched['validation'] = _services_patch.validate_jar(
             jar_readback.read_bytes(), dexdump=dexdump)
@@ -492,13 +493,16 @@ def main():
                         help='experimental: skip early fallback wallpaper bind only')
     parser.add_argument('--diagnostic-watchdog-timeout', action='store_true',
                         help='experimental: set inlined watchdog timeouts to 180 seconds')
+    parser.add_argument('--diagnostic-network-disconnect', action='store_true',
+                        help='experimental: suppress audited disconnect fatal; reconnect is not proven')
     parser.add_argument('--require-networkstack', action='store_true',
                         help='fail if the NetworkStack APK is absent')
     args = parser.parse_args()
     try:
         result = stage(args.source, args.output, args.manifest, args.source_sha256,
                        args.set_property, args.dexdump, args.diagnostic_wallpaper_bypass,
-                       args.require_networkstack, args.diagnostic_watchdog_timeout)
+                       args.require_networkstack, args.diagnostic_watchdog_timeout,
+                       args.diagnostic_network_disconnect)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

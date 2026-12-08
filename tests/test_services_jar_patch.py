@@ -101,6 +101,24 @@ class PatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'consumed'):
                 patch.patch_wallpaper_fallback(bytes(data))
 
+    def test_network_disconnect_patch_matches_only_audited_body(self):
+        data = bytearray(128)
+        code = 48
+        struct.pack_into('<HHHHII', data, code, 4, 2, 3, 0, 0, 10)
+        data[code + 16:code + 36] = patch.NETWORK_DISCONNECT_INSTRUCTIONS
+        key = patch._target_keys((patch.NETWORK_DISCONNECT_TARGET,))[0]
+        parsed = (0, [key[0]], 1, 0, {key: [3]})
+        with mock.patch.object(patch, '_load_dex', return_value=parsed), \
+             mock.patch.object(patch, '_class_defs', return_value=[(0,)]), \
+             mock.patch.object(patch, '_class_methods', return_value=[(3, code)]):
+            result, report = patch.patch_network_disconnect(bytes(data))
+            self.assertEqual(result[code + 16:code + 36], b'\x0e\x00' + bytes(18))
+            self.assertEqual(report[0]['operation'], 'diagnostic_suppress_network_disconnect_fatal')
+            self.assertEqual(result[12:32], hashlib.sha1(result[32:]).digest())
+            data[code + 19] ^= 1
+            with self.assertRaisesRegex(ValueError, 'differs from audited guest'):
+                patch.patch_network_disconnect(bytes(data))
+
     def test_watchdog_patch_changes_only_two_timeout_literals(self):
         data = bytearray(160)
         offsets = (48, 88)

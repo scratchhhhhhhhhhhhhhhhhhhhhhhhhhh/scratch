@@ -845,3 +845,25 @@ noisy log annotations. Do not suppress ConnectivityModuleConnector's fatal
 error or disable a critical service as a substitute for proving networking and
 system_server stability. This is still a disposable diagnostic image, not a
 production configuration.
+
+#### Disconnect-only diagnostic experiment
+
+The exact pinned services.jar audit (disk 48092691307, inspection 48094244954)
+found `android.net.ConnectivityModuleConnector$ModuleServiceConnection` in
+`services.jar` classes.dex. Its `onServiceDisconnected(ComponentName)` invokes
+`ConnectivityModuleConnector.access$400` with `Lost network stack`; its
+`onServiceConnected` invokes the module callback. The related AOSP/Lineage 11
+source keeps a cached connector in NetworkStackClient. The existence of a
+connection callback alone does not prove pending clients are safely recovered.
+
+The user-requested disposable diagnostic changes only the observed disconnect
+callback to return-void. The patch requires an exact method descriptor, register
+layout and byte-for-byte audited instructions, and aborts on mismatches; it
+preserves DEX checksums and relies on independent dexdump validation. Initial
+bind and service resolution error paths remain intact. This masks a severe
+failure and does not implement a retry, clear dead cached binders, verify
+network functionality, or establish client recovery. It is unsafe for release
+and cannot by itself certify uninterrupted system service health. The original
+NetworkStack ANR remains unresolved. Runtime evidence must demonstrate both
+reconnection and functional clients, in addition to the separate display, input,
+zero-restart and three-run certification gates.

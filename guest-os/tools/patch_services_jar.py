@@ -527,7 +527,43 @@ def patch_watchdog_timeout(data):
     return _fix_dex_checksum(bytes(work)), report
 
 
-def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False):
+# This diagnostic deliberately suppresses only the observed disconnect callback.
+# It is NOT a reconnect implementation: cached clients may use a dead binder.
+NETWORK_DISCONNECT_TARGET = (
+    'Landroid/net/ConnectivityModuleConnector$ModuleServiceConnection;',
+    'onServiceDisconnected', '(Landroid/content/ComponentName;)V',
+)
+# Exact original instructions from the pinned guest services.jar audit.
+NETWORK_DISCONNECT_INSTRUCTIONS = bytes.fromhex(
+    '5423b7075420b6071a01234e7130f91d13000e00')
+
+
+def patch_network_disconnect(data):
+    key = _target_keys((NETWORK_DISCONNECT_TARGET,))[0]
+    _, types, count, class_off, ids = _load_dex(data, (NETWORK_DISCONNECT_TARGET,))
+    definitions = [cls for cls in _class_defs(data, count, class_off)
+                   if cls[0] < len(types) and types[cls[0]] == key[0]]
+    if not definitions:
+        return data, []
+    if len(definitions) != 1 or len(ids.get(key, [])) != 1:
+        raise ValueError('network disconnect target missing or ambiguous')
+    offsets = [off for mid, off in _class_methods(data, definitions[0], count, class_off)
+               if mid == ids[key][0]]
+    if len(offsets) != 1 or not offsets[0] or offsets[0] + 16 > len(data):
+        raise ValueError('network disconnect code missing or ambiguous')
+    code = offsets[0]
+    registers, ins, outs, tries, debug, size = struct.unpack_from('<HHHHII', data, code)
+    start = code + 16
+    if ((registers, ins, outs, tries, size) != (4, 2, 3, 0, 10) or
+            data[start:start + size * 2] != NETWORK_DISCONNECT_INSTRUCTIONS):
+        raise ValueError('network disconnect bytecode differs from audited guest')
+    work, detail = _patch_code(data, code)
+    return _fix_dex_checksum(work), [{'class': NETWORK_DISCONNECT_TARGET[0],
+        'method': NETWORK_DISCONNECT_TARGET[1], 'proto': NETWORK_DISCONNECT_TARGET[2],
+        'operation': 'diagnostic_suppress_network_disconnect_fatal', **detail}]
+
+
+def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False):
     with zipfile.ZipFile(io.BytesIO(jar_bytes)) as source:
         entries = source.infolist()
         names = [e.filename for e in entries]
@@ -574,6 +610,14 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False):
         if len(watchdog_report) != len(WATCHDOG_TARGETS):
             raise ValueError('expected both Watchdog timeout sites; found ' + str(len(watchdog_report)))
         patched.extend(watchdog_report)
+    if network_disconnect:
+        network_report = []
+        for name in dex_names:
+            payloads[name], found_network = patch_network_disconnect(payloads[name])
+            network_report.extend(found_network)
+        if len(network_report) != 1:
+            raise ValueError('expected exactly one audited network disconnect callback; found ' + str(len(network_report)))
+        patched.extend(network_report)
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment
@@ -639,7 +683,7 @@ def locate(image):
     raise ValueError('system image has no services.jar at a known path')
 
 
-def install_on_image(image, scratch=None, wallpaper_fallback=False, watchdog_timeout=False):
+def install_on_image(image, scratch=None, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False):
     image = Path(image)
     if scratch is None:
         scratch = Path(tempfile.mkdtemp(prefix='nexus-services-jar-'))
@@ -655,7 +699,7 @@ def install_on_image(image, scratch=None, wallpaper_fallback=False, watchdog_tim
             raise ValueError('cannot read ' + path)
         original_bytes = original.read_bytes()
         patched_bytes, patched = patch_jar(original_bytes, wallpaper_fallback=wallpaper_fallback,
-                                           watchdog_timeout=watchdog_timeout)
+                                           watchdog_timeout=watchdog_timeout, network_disconnect=network_disconnect)
         label = scratch / 'services.jar.label'
         _run_debugfs(image, f'ea_get -f {label} {path} security.selinux')
         if not label.is_file() or not label.read_bytes():
