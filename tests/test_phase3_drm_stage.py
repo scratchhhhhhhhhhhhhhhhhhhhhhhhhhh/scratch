@@ -40,6 +40,8 @@ class StageTests(unittest.TestCase):
         self.assertEqual(m.PROPERTIES['ro.hardware.egl'], 'swiftshader')
         self.assertEqual(m.PROPERTIES['ro.hardware.gralloc'], 'gbm')
         self.assertIn(b'NEXUS_HOTPLUG_MODESET_PARAMETER_BEGIN',m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_WALLPAPER_FILES_BEGIN',m.HOME_DIAG_SH)
+        self.assertIn(b'/system/framework/framework-res.apk',m.HOME_DIAG_SH)
         self.assertIn(b'getevent -lt',m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_LAUNCHER_INPUT_CAPTURE_READY',m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_LAUNCHER_INPUT_CAPTURE_DONE',m.HOME_DIAG_SH)
@@ -107,10 +109,18 @@ getevent() { /bin/sleep 0.3; }
             result = subprocess.run(['/bin/sh'], input=prelude + gate,
                                     text=True, capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('NEXUS_LAUNCHER_GATE_RESULT attempt=2 window_rc=0 input_rc=0 error_dialog=visible', result.stdout)
+            self.assertIn('NEXUS_LAUNCHER_GATE_RESULT attempt=2 window_rc=0 input_rc=0 error_dialog=visible next_sleep=2', result.stdout)
             self.assertIn('NEXUS_LAUNCHER_GATE_SAMPLE attempt=3', result.stdout)
             self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_READY', Path(tmp, 'kmsg').read_text())
             self.assertNotIn('NEXUS_LAUNCHER_GATE_NOT_REACHED', result.stdout)
+
+    def test_gate_uses_bounded_backoff_after_dumpsys_timeouts(self):
+        script = m.HOME_DIAG_SH.decode()
+        self.assertIn('timeout 8 dumpsys window windows > /data/nexus-launcher-window.tmp', script)
+        self.assertIn('timeout 8 dumpsys input > /data/nexus-launcher-input.tmp', script)
+        self.assertIn('if [ "$win_rc" = 124 ] || [ "$input_rc" = 124 ]; then poll_delay=8; else poll_delay=2; fi', script)
+        self.assertIn('sleep "$poll_delay"', script)
+        self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_READY', script)
 
     def test_gralloc_is_staged_with_the_foreign_composer(self):
         debugfs=shutil.which('debugfs') or ('/usr/sbin/debugfs' if Path('/usr/sbin/debugfs').exists() else None)

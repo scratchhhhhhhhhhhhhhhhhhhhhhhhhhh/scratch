@@ -266,6 +266,11 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
 for p in ro.build.display.id ro.product.brand ro.custom.version ro.tether.denied net.tethering.noprovider config.disable_tethering tether_dun_required ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management ro.surface_flinger.primary_display_orientation service.bootanim.exit init.svc.bootanim; do
     echo "NEXUS_PROPERTY $p=$(getprop $p)"
 done
+# Observe optional on-disk defaults without a Binder call. Missing files do
+# not prove wallpaper failure: Android can use a framework resource instead.
+echo NEXUS_WALLPAPER_FILES_BEGIN
+ls -lZ /system/etc/default_wallpaper.png /product/etc/default_wallpaper.png /system/framework/framework-res.apk 2>&1
+echo NEXUS_WALLPAPER_FILES_END
 # Raw evdev and Android dispatcher observations are independent: a shell
 # `input` command would bypass virtio-input and is not used as proof.
 (
@@ -287,19 +292,23 @@ done
         }
         ready=0
         attempt=0
+        poll_delay=2
         deadline=$(( $(cut -d. -f1 /proc/uptime) + 600 ))
         while [ "$(cut -d. -f1 /proc/uptime)" -lt "$deadline" ]; do
             attempt=$((attempt + 1))
             echo "NEXUS_LAUNCHER_GATE_SAMPLE attempt=$attempt uptime=$(cut -d' ' -f1 /proc/uptime)"
-            timeout 3 dumpsys window windows > /data/nexus-launcher-window.tmp 2>&1
+            timeout 8 dumpsys window windows > /data/nexus-launcher-window.tmp 2>&1
             win_rc=$?
-            timeout 3 dumpsys input > /data/nexus-launcher-input.tmp 2>&1
+            timeout 8 dumpsys input > /data/nexus-launcher-input.tmp 2>&1
             input_rc=$?
             dialog=unknown
             if [ "$input_rc" = 0 ]; then
                 if gate_no_error_dialog /data/nexus-launcher-input.tmp; then dialog=absent; else dialog=visible; fi
             fi
-            echo "NEXUS_LAUNCHER_GATE_RESULT attempt=$attempt window_rc=$win_rc input_rc=$input_rc error_dialog=$dialog"
+            # Avoid repeatedly issuing binder dumps at the fast cadence after
+            # a timeout. The next successful pair restores the 2-second pause.
+            if [ "$win_rc" = 124 ] || [ "$input_rc" = 124 ]; then poll_delay=8; else poll_delay=2; fi
+            echo "NEXUS_LAUNCHER_GATE_RESULT attempt=$attempt window_rc=$win_rc input_rc=$input_rc error_dialog=$dialog next_sleep=$poll_delay"
             if [ "$win_rc" = 0 ] && [ "$input_rc" = 0 ] && [ "$dialog" = absent ] &&
                grep -qE 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-window.tmp &&
                awk '/^[[:space:]]*FocusedWindows:/ {section=1; next} section && /^  [^ ]/ {section=0} section && /displayId=0,.*com[.]android[.]launcher3\/.*QuickstepLauncher/ {found=1} END {exit !found}' /data/nexus-launcher-input.tmp; then
@@ -313,9 +322,9 @@ done
                     input_reader=$!
                     sleep 2
                     # The host injects through virtio only after this signal.
-                    timeout 3 dumpsys window windows > /data/nexus-launcher-focus-recheck.tmp 2>&1
+                    timeout 8 dumpsys window windows > /data/nexus-launcher-focus-recheck.tmp 2>&1
                     recheck_win_rc=$?
-                    timeout 3 dumpsys input > /data/nexus-launcher-input-recheck.tmp 2>&1
+                    timeout 8 dumpsys input > /data/nexus-launcher-input-recheck.tmp 2>&1
                     recheck_input_rc=$?
                     echo "NEXUS_LAUNCHER_GATE_RECHECK window_rc=$recheck_win_rc input_rc=$recheck_input_rc"
                     if [ "$recheck_win_rc" = 0 ] && [ "$recheck_input_rc" = 0 ] &&
@@ -333,7 +342,7 @@ done
                     wait "$input_reader" 2>/dev/null
                 fi
             fi
-            sleep 2
+            sleep "$poll_delay"
         done
         if [ "$ready" != 1 ]; then
             echo NEXUS_LAUNCHER_GATE_NOT_REACHED

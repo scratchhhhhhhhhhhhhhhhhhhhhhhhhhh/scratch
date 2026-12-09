@@ -984,3 +984,32 @@ non-black pixels and mean Rec. 709 RGB luma, requiring mean luminance strictly
 above 10 percent for the diagnostic pixel threshold. Passing this numeric
 threshold is not evidence of launcher icons, wallpaper, focus or input, and does
 not change the existing fail-closed release outcome.
+
+#### Presentation snapshot and polling pressure
+
+Inspection `48214114869` of boot `48211201107` recovered an early
+SurfaceFlinger dump and two window samples. The early window sample reported
+FallbackHome `mHasSurface=true`, `mDrawState=HAS_DRAWN`, `shown=true`, and
+`isOnScreen=true`; the later sample reported it hidden and destroying. The
+same boot's one GPU transfer and flush contained zero nonzero RGB bytes. These
+are differently timed observations: they do not prove which buffer the
+compositor presented or that an active launcher or wallpaper was drawn.
+No wallpaper lifecycle records matched the retained sample, which is not proof
+that a wallpaper asset is missing. RenderEngine reported an unprotected program
+cache of 48 and framebuffer image cache size 0; that is not proof of a failure.
+`dumpsys` return codes alone cannot distinguish CPU load, I/O, scheduling, or
+Binder contention.
+
+Inspection `48214232409` of the earlier boot `48198727935` recovered an
+ImageWallpaper service-restart event and a launcher-related window sample;
+the latter contained `mDrawState=NO_SURFACE` in its extracted window context.
+Those samples are not synchronized with the final input-focused-window dump.
+Neither proves the cause of a black scanout.
+
+The diagnostic gate retains the same focus, dialog and displayed checks. Its
+bounded window and input dumps now allow up to eight seconds, and a timed-out
+pair increases the following sleep from two to eight seconds before retrying;
+a successful pair restores the two-second pause. This limits retry pressure,
+not a claim that contention is fixed. A non-Binder `ls -lZ` records whether
+common wallpaper paths and framework resources exist; absence of a PNG alone
+cannot prove the framework wallpaper resource is missing.

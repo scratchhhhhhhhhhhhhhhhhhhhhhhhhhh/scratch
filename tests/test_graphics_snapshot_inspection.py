@@ -20,6 +20,14 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertNotIn('outside dump', out)
         self.assertEqual(module.sf_dump('none'), 'SurfaceFlinger dump not captured')
 
+    def test_layer_context_does_not_borrow_next_layers_buffer(self):
+        text = ('NEXUS_SF_DUMP_BEGIN\n+ BufferLayer (QuickstepLauncher)\n'
+                '  activeBuffer=none\n+ BufferLayer (OtherApp)\n  activeBuffer=999\n'
+                'NEXUS_SF_DUMP_END rc=0\n')
+        out = module.sf_dump(text)
+        self.assertIn('activeBuffer=none', out)
+        self.assertNotIn('activeBuffer=999', out)
+
     def test_window_sample_does_not_infer_desktop(self):
         text = ('mCurrentFocus=null\nWindow #1 Window{1 com.android.launcher3/QuickstepLauncher}:\n'
                 '  mHasSurface=true\n  mDrawState=HAS_DRAWN\n')

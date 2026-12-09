@@ -45,10 +45,24 @@ def sf_dump(text, limit=2500):
             capture = False
     if not sections:
         return 'SurfaceFlinger dump not captured'
-    return excerpt('\n'.join(sections),
-                   r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)|power.?mode|\bDPMS\b|active.?buffer|'
-                   r'alpha|QuickstepLauncher|ImageWallpaper|StatusBar|NavigationBar|'
-                   r'client target|client composition|renderengine|display device|display state', limit)
+    selected = set()
+    # Power/display lines and their own context precede layer evidence. Never
+    # assign an unrelated layer's activeBuffer to a target component.
+    power = re.compile(r'power.?mode|\bDPMS\b|display device|display state', re.I)
+    layer = re.compile(r'QuickstepLauncher|ImageWallpaper|FallbackHome|StatusBar|NavigationBar', re.I)
+    for i, line in enumerate(sections):
+        if power.search(line):
+            selected.update(range(i, min(len(sections), i + 3)))
+        if layer.search(line):
+            selected.add(i)
+            for j in range(i + 1, min(len(sections), i + 6)):
+                if re.match(r'^\s*\+\s*(?:Buffer|Container|Effect|Color|Dim)Layer\b', sections[j]):
+                    break
+                selected.add(j)
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_(?:BEGIN|END)', line):
+            selected.add(i)
+    evidence = '\n'.join(sections[i][:400] for i in sorted(selected))
+    return evidence[:limit] or 'captured dump has no matching display or layer records'
 
 
 def inspect(snapshot):
@@ -70,7 +84,7 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf'):
+                     'nexus-events.buf', 'nexus-home-trigger.log'):
             dest = tmp / name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -82,7 +96,7 @@ def inspect(snapshot):
             'WINDOW_0': window_excerpt(texts.get('nexus-user-home-0.log', '')),
             'WINDOW_30': window_excerpt(texts.get('nexus-user-home-30.log', '')),
             'WALLPAPER': excerpt('\n'.join(texts.values()),
-                r'ImageWallpaper|WallpaperManager|default.wallpaper|wallpaper.*(?:error|fail|bind|draw)'),
+                r'ImageWallpaper|WallpaperManager|default.wallpaper|NEXUS_WALLPAPER_FILES|framework-res[.]apk|wallpaper.*(?:error|fail|bind|draw)'),
             'COMPOSITION': excerpt('\n'.join(texts.values()),
                 r'client composition|client target|PresentDisplay|CommitFrame|atomic commit|'
                 r'RenderEngine|EGL_BAD|failed to import|GRALLOC-GBM|NEXUS_(?:SF_DUMP|HOTPLUG_SF)_END'),
