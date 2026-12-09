@@ -610,6 +610,27 @@ case " $(cat /proc/cmdline) " in
         echo "NEXUS_DRM_FDS_END delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime)"
       done
     ) > /data/nexus-drm-fds.log 2>&1 &
+    # An early dump can be unavailable or time out and does not certify
+    # presentation. It is independent of the boot-completed property.
+    (
+      count=0
+      while [ -z "$(pidof surfaceflinger 2>/dev/null)" ] && [ "$count" -lt 90 ]; do
+        sleep 2
+        count=$((count + 1))
+      done
+      for delay in 30 90; do
+        sleep "$delay"
+        {
+          echo "NEXUS_HWC_EARLY_SAMPLE delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) sf=$(pidof surfaceflinger) gralloc_device=$(getprop gralloc.gbm.device)"
+          echo NEXUS_HWC_EARLY_LOG_BEGIN
+          timeout 8 logcat -d -v threadtime -t 2000 -s hwc-drm-device:V hwc-drm-two:V hwc-drm-compositor:V HWComposer:V 2>&1
+          echo "NEXUS_HWC_EARLY_LOG_END rc=$?"
+          echo NEXUS_SF_DUMP_BEGIN
+          timeout 20 dumpsys SurfaceFlinger 2>&1
+          echo "NEXUS_SF_DUMP_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+        } > "/data/nexus-hwc-early-$delay.log" 2>&1
+      done
+    ) &
     (
       echo "NEXUS_DRM_OWNER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
       attempt=0

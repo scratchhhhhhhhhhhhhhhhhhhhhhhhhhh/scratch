@@ -172,11 +172,18 @@ def inspect(snapshot):
         for index, name in enumerate(('nexus-composition.log', 'nexus-hotplug.log',
                                       'nexus-sysserver.log', 'nexus-sysserver2.log',
                                       'nexus-sysserver3.log', 'nexus-drm-logcat.tmp', 'nexus-render-logcat.log',
-                                      'nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log')):
+                                      'nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log',
+                                      'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log')):
             dest = tmp / f'log-{index}'
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        for delay in (30, 90):
+            text = texts.get(f'nexus-hwc-early-{delay}.log', '')
+            metadata = '\n'.join(line[:500] for line in text.splitlines()
+                                 if re.match(r'NEXUS_HWC_EARLY_|NEXUS_SF_DUMP_END', line))
+            tombs.emit_notice(f'HWC_EARLY_{delay}', (metadata or 'sample not captured') + '\n' + hwc_dump(text))
+            tombs.emit_notice(f'HWC_EARLY_LOG_{delay}', hwc_log(text)[:3500])
         tombs.emit_notice('HWC_INIT_SEQUENCE', startup_sequence('\n'.join(texts.get(name, '') for name in ('nexus-sysserver.log', 'nexus-sysserver2.log'))))
         tombs.emit_notice('HWC_FD_SAMPLES', texts.get('nexus-drm-fds.log', '')[:7000] or 'not captured')
         tombs.emit_notice('HWC_ALLOCATOR_STARTUP', allocator_log('\n'.join(texts.get(name, '') for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-drm-logcat.tmp'))))
@@ -198,7 +205,7 @@ def inspect(snapshot):
             if name in ('nexus-composition.log', 'nexus-hotplug.log'):
                 tombs.emit_notice('HWC_DUMP_' + name.replace('.', '_'), hwc_dump(text))
                 tombs.emit_notice('HWC_DRM_STATE_' + name.replace('.', '_'), drm_state(text))
-            elif name not in ('nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log'):
+            elif name not in ('nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log', 'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log'):
                 tombs.emit_notice('HWC_LOG_' + name.replace('.', '_'), hwc_log(text))
         tombs.emit_notice('HWC_SCOPE', 'Historical snapshots may not be simultaneous; no pixel or buffer-ownership inference. ' + replay[:300])
 
