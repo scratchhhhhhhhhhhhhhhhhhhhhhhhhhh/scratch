@@ -29,6 +29,17 @@ class SystemUIAnrTests(unittest.TestCase):
         self.assertIn('"owner"', result)
         self.assertNotIn('"other"', result)
 
+    def test_global_locks_only_come_from_system_server(self):
+        text = ('----- pid 10 at now -----\nCmd line: system_server\n'
+                '"holder" tid=1\n - locked <0x456> (a com.android.server.wm.WindowManagerGlobalLock)\n'
+                '"waiter" tid=2\n - waiting to lock <0x456> (a com.android.server.wm.WindowManagerGlobalLock)\n'
+                '----- pid 11 at now -----\nCmd line: other\n'
+                '"other" tid=1\n - locked <0x456> (a com.android.server.wm.WindowManagerGlobalLock)\n')
+        result = module.task_global_lock_threads(text)
+        self.assertIn('"holder"', result)
+        self.assertIn('"waiter"', result)
+        self.assertNotIn('"other"', result)
+
     def test_later_cmd_line_does_not_relabel_other_process(self):
         text = ('----- pid 949 at now -----\nCmd line: com.android.systemui\n'
                 '"main" tid=1\n at ActivityManagerService.registerReceiverWithFeature\n'
