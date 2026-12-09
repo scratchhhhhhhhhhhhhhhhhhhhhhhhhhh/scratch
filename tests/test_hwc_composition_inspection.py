@@ -59,6 +59,13 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertIn('/dev/dri/card0', out)
         self.assertNotIn('ignore', out)
 
+    def test_allocator_log_keeps_node_and_failure(self):
+        out = module.allocator_log('GRALLOC-GBM: opening /dev/dri/renderD128\n'
+                                   'other: unrelated\nhwc-drm-device: DRM/KMS master access required')
+        self.assertIn('renderD128', out)
+        self.assertIn('master access required', out)
+        self.assertNotIn('unrelated', out)
+
     def test_composer_pid_log_matches_exact_pid(self):
         text = ('1796798006.127 162 12 I drm: selected\n'
                 '1796798006.130 1620 12 I drm: different\n'

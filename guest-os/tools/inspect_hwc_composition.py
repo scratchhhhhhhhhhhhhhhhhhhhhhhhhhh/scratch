@@ -115,6 +115,15 @@ def composer_service(text):
     return (result[:7000] + '\n[truncated]' if len(result) > 7000 else result) or 'composer service sample not captured'
 
 
+def allocator_log(text):
+    """Keep allocator node observations, failures and HWC initialization."""
+    pattern = re.compile(r'(?i)gralloc[.]gbm[.]device|/dev/dri/(?:card[0-9]+|renderD[0-9]+)|'
+                         r'GRALLOC-GBM|hwc-drm-device|hwc-drm-two|'
+                         r'(?:allocator|gralloc).*(?:fail|error|device|render|drm|gbm)')
+    found = [line[:500] for line in text.splitlines() if pattern.search(line)]
+    return '\n'.join(found[:40])[:3500] or 'no matching allocator/HWC records retained'
+
+
 def composer_process_log(text, pid):
     """Select exact sampled composer PID in logcat epoch or brief formats."""
     if not pid or not re.fullmatch(r'[1-9][0-9]*', pid):
@@ -160,6 +169,7 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        tombs.emit_notice('HWC_ALLOCATOR_STARTUP', allocator_log('\n'.join(texts.get(name, '') for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-drm-logcat.tmp'))))
         composer = texts.get('nexus-composition.log', '')
         pid_match = re.search(r'^NEXUS_COMPOSER_PID ([1-9][0-9]*)$', composer, re.M)
         pid = pid_match.group(1) if pid_match else ''
