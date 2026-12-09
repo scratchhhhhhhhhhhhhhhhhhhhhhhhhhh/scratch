@@ -295,6 +295,19 @@ case " $(cat /proc/cmdline) " in
       echo NEXUS_FORCE_CLIENT_SF_BEGIN
       timeout 20 dumpsys SurfaceFlinger 2>&1
       echo "NEXUS_FORCE_CLIENT_SF_END rc=$?"
+      # These screenshots observe SurfaceFlinger capture, not KMS scanout or
+      # individual layer buffers. The diagnostic must remain non-certifying.
+      for delay in 0 90; do
+        [ "$delay" = 0 ] || sleep "$delay"
+        echo "NEXUS_SF_CAPTURE_BEGIN delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime)"
+        timeout 25 screencap > "/data/nexus-sf-capture-$delay.raw" 2> "/data/nexus-sf-capture-$delay.err"
+        capture_rc=$?
+        echo "NEXUS_SF_CAPTURE_END delay=$delay rc=$capture_rc uptime=$(cut -d' ' -f1 /proc/uptime)"
+        cat "/data/nexus-sf-capture-$delay.err"
+      done
+      echo NEXUS_RENDER_LOG_BEGIN
+      timeout 15 logcat -d -v threadtime -t 4000 -s SurfaceFlinger:V RenderEngine:V SwiftShader:V gralloc.gbm:V hwcomposer.drm:V > /data/nexus-render-logcat.log 2>&1
+      echo "NEXUS_RENDER_LOG_END rc=$?"
     ) > /data/nexus-force-client.log 2>&1 &
     ;;
 esac

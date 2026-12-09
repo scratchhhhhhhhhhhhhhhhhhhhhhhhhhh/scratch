@@ -26,6 +26,9 @@ class StageTests(unittest.TestCase):
         self.assertIn('NEXUS_FORCE_CLIENT_CALL_RC', script)
         self.assertIn('NEXUS_FORCE_CLIENT_SF_END rc=$?', script)
         self.assertIn('/data/nexus-force-client.log', script)
+        self.assertIn('timeout 25 screencap', script)
+        self.assertIn('NEXUS_SF_CAPTURE_END delay=$delay rc=$capture_rc', script)
+        self.assertIn('NEXUS_RENDER_LOG_END rc=$?', script)
 
     def test_insecure_rendering_experiment_is_explicit_and_isolated(self):
         properties, rules = m.requested_rendering_experiment(m.PROPERTIES, m.UEVENTD)

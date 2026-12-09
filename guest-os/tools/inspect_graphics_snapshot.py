@@ -5,6 +5,9 @@ complete desktop, or the cause of any timeout. No image is mounted.
 """
 import argparse
 import gzip
+import hashlib
+import json
+import struct
 import importlib.util
 from pathlib import Path
 import re
@@ -21,9 +24,42 @@ def excerpt(text, pattern, limit=2500):
     return '\n'.join(lines[-80:])[-limit:] or 'no matching records in captured sample'
 
 
+def screencap_facts(data):
+    """Validate Android raw screencap bytes; this is not hardware scanout."""
+    invalid = {'valid': False}
+    if len(data) < 16:
+        return {**invalid, 'reason': 'missing or incomplete raw header'}
+    width, height, pixel_format, dataspace = struct.unpack_from('<4I', data)
+    if not (1 <= width <= 4096 and 1 <= height <= 4096):
+        return {**invalid, 'reason': 'invalid dimensions'}
+    if pixel_format not in (1, 2, 5):
+        return {**invalid, 'reason': 'unsupported pixel format', 'format': pixel_format}
+    if len(data) != 16 + width * height * 4:
+        return {**invalid, 'reason': 'unexpected pixel length'}
+    pixels = memoryview(data)[16:]
+    nonblack = total = nonzero_alpha = 0
+    for pos in range(0, len(pixels), 4):
+        a, b, c, alpha = pixels[pos:pos + 4]
+        nonblack += int(bool(a or b or c))
+        total += a + b + c
+        nonzero_alpha += int(alpha != 0)
+    count = width * height
+    return {'valid': True, 'width': width, 'height': height, 'format': pixel_format,
+            'dataspace': dataspace, 'nonblack_pixels': nonblack, 'pixels': count,
+            'mean_rgb_fraction': total / (count * 3 * 255),
+            'nonzero_alpha_bytes': nonzero_alpha, 'sha256': hashlib.sha256(data).hexdigest(),
+            'scope': 'SurfaceFlinger screenshot, not individual layers or DRM scanout'}
+
+
+def render_log_excerpt(text):
+    pattern = re.compile(r'(?i)NEXUS_RENDER_LOG|RenderEngine|SwiftShader|gralloc|hwcomposer|'
+                         r'EGL|SurfaceFlinger.*(?:error|fail|denied|timeout|draw|composition|present)')
+    return '\n'.join(line[:400] for line in text.splitlines() if pattern.search(line))[-2500:] or 'no matching render logs captured'
+
+
 def force_client_excerpt(text):
     """Keep the call result and SF state; a request alone is not proof."""
-    pattern = re.compile(r'NEXUS_FORCE_CLIENT|h/w composer (?:enabled|disabled)|'
+    pattern = re.compile(r'NEXUS_FORCE_CLIENT|NEXUS_SF_CAPTURE|NEXUS_RENDER_LOG|h/w composer (?:enabled|disabled)|'
                          r'usesClientComposition|usesDeviceComposition|permission denial|'
                          r'permission denied|error', re.I)
     result = '\n'.join(line[:400] for line in text.splitlines() if pattern.search(line))
@@ -198,12 +234,33 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-force-client.log', 'local/tmp/nexus-boot-progress.log'):
+                     'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        captures = {}
+        listing = tombs.command(image, 'ls -p /').stdout
+        for delay in (0, 90):
+            name = f'nexus-sf-capture-{delay}.raw'
+            if not re.search(rf'^NEXUS_SF_CAPTURE_END delay={delay} rc=0(?: |$)',
+                             texts.get('nexus-force-client.log', ''), re.M):
+                captures[delay] = {'valid': False, 'reason': 'capture success not recorded'}
+                continue
+            # Bound extraction using directory metadata before asking debugfs to dump.
+            entries = [line.split('/') for line in listing.splitlines()]
+            entries = [entry for entry in entries if len(entry) >= 7 and entry[5] == name
+                       and entry[6].isdigit() and 0 < int(entry[6]) <= tombs.MAX_FILE]
+            if not entries:
+                captures[delay] = {'valid': False, 'reason': 'capture missing or exceeds bound'}
+                continue
+            dest = tmp / name
+            tombs.command(image, f'dump /{name} {dest}')
+            captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
+            'SF_SCREENSHOT_0': json.dumps(captures[0]),
+            'SF_SCREENSHOT_90': json.dumps(captures[90]),
+            'RENDER_LOG': render_log_excerpt(texts.get('nexus-render-logcat.log', '') or texts.get('nexus-drm-logcat.tmp', '')),
             'FORCE_CLIENT': force_client_excerpt(texts.get('nexus-force-client.log', '')),
             'DIM_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'Dim|Color'),
             'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', ''), limit=2500),

@@ -47,6 +47,23 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertIn('activeBuffer=123', out)
         self.assertLess(out.index('BufferQueueLayer'), out.index('ContainerLayer'))
 
+    def test_raw_screenshot_metrics_are_separate_from_scanout(self):
+        import struct
+        data = struct.pack('<4I', 2, 1, 1, 0) + bytes([255, 0, 0, 255, 0, 0, 0, 0])
+        facts = module.screencap_facts(data)
+        self.assertTrue(facts['valid'])
+        self.assertEqual(facts['nonblack_pixels'], 1)
+        self.assertEqual(facts['pixels'], 2)
+        self.assertAlmostEqual(facts['mean_rgb_fraction'], 1 / 6)
+        self.assertIn('not individual layers or DRM scanout', facts['scope'])
+        self.assertFalse(module.screencap_facts(data[:-1])['valid'])
+        self.assertFalse(module.screencap_facts(struct.pack('<4I', 2, 1, 4, 0) + bytes(8))['valid'])
+        self.assertFalse(module.screencap_facts(b'')['valid'])
+
+    def test_render_log_does_not_claim_success_when_empty(self):
+        self.assertIn('no matching', module.render_log_excerpt(''))
+        self.assertIn('EGL error', module.render_log_excerpt('RenderEngine: EGL error'))
+
     def test_force_client_evidence_is_not_assumed(self):
         text = ('NEXUS_FORCE_CLIENT_BEGIN uptime=100\nNEXUS_FORCE_CLIENT_CALL_RC 0\n'
                 'NEXUS_FORCE_CLIENT_SF_BEGIN\n  h/w composer disabled\n'
