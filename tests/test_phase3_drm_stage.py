@@ -38,6 +38,13 @@ class StageTests(unittest.TestCase):
         self.assertIn('NEXUS_SF_CAPTURE_END delay=$delay rc=$capture_rc', script)
         self.assertIn('NEXUS_RENDER_LOG_END rc=$?', script)
 
+    def test_gralloc_render_node_is_opt_in_and_does_not_change_permissions(self):
+        properties = m.requested_gralloc_render_node(m.PROPERTIES)
+        self.assertEqual(properties['gralloc.gbm.device'], '/dev/dri/renderD128')
+        self.assertNotIn('gralloc.gbm.device', m.PROPERTIES)
+        self.assertEqual({k: v for k, v in properties.items() if k != 'gralloc.gbm.device'}, m.PROPERTIES)
+        self.assertIn(b'gralloc.gbm.device', m.HOME_DIAG_SH)
+
     def test_insecure_rendering_experiment_is_explicit_and_isolated(self):
         properties, rules = m.requested_rendering_experiment(m.PROPERTIES, m.UEVENTD)
         self.assertEqual(properties['debug.sf.hw'], '0')

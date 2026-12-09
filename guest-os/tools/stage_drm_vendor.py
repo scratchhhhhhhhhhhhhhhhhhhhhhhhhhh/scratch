@@ -246,6 +246,17 @@ COMPOSER_SERVICE = (
     b'    writepid /dev/cpuset/system-background/tasks\n')
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n# Disposable diagnostics only: grants every app access to raw input.\n/dev/input/* 0666 system input\n'''
+def requested_gralloc_render_node(properties_map):
+    """Request a render node for the pinned allocator as a disposable experiment.
+
+    The exact ELF contains this property name and node path, but the runtime
+    must establish that the option is read, honored, and compatible with GBM.
+    """
+    values = dict(properties_map)
+    values['gralloc.gbm.device'] = '/dev/dri/renderD128'
+    return values
+
+
 def requested_rendering_experiment(properties_map, ueventd):
     """Apply the requested insecure settings only to a disposable diagnostic image.
 
@@ -447,7 +458,7 @@ input_collector=$!
 (
     {
         echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc debug.drm.mode.force drm.hwc.display_primary vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled; do
+        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc gralloc.gbm.device debug.drm.mode.force drm.hwc.display_primary vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled; do
             echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
         done
         echo NEXUS_ALLOCATOR_SERVICE_BEGIN
@@ -1964,11 +1975,15 @@ def main():
     p.add_argument('--drm-probe-sha256')
     p.add_argument('--drm-mode', choices=('800x600', '1024x768'), default='800x600',
                    help='Disposable mode experiment; does not prove KMS or HWC selection')
+    p.add_argument('--gralloc-render-node-diagnostic', action='store_true',
+                   help='Disposable only: request allocator render node; not a certified fix')
     p.add_argument('--insecure-rendering-experiment', action='store_true',
                    help='Disposable only: world-accessible DRM and ion, and requested rendering properties')
     a=p.parse_args()
     if a.insecure_rendering_experiment:
         PROPERTIES, UEVENTD = requested_rendering_experiment(PROPERTIES, UEVENTD)
+    if a.gralloc_render_node_diagnostic:
+        PROPERTIES = requested_gralloc_render_node(PROPERTIES)
     PROPERTIES['debug.drm.mode.force'] = a.drm_mode + '@60'
     if bool(a.gralloc)!=bool(a.gralloc_sha256):
         p.error('--gralloc and --gralloc-sha256 must be given together')
