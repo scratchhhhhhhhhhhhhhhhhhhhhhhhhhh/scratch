@@ -96,6 +96,16 @@ class HomeMilestoneTests(unittest.TestCase):
                        and node.body.right.id == 'HANDOFF_DRM_MODE')
         self.assertEqual(ast.unparse(command.test), "stage == 'handoff'")
         self.assertEqual(ast.literal_eval(command.orelse), '')
+        # The opt-in is appended to the command-line argument, never the
+        # preceding log path, and only inside the GPU handoff branch.
+        found = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.If) or ast.unparse(node.test) != "stage == 'handoff'":
+                continue
+            found |= any(isinstance(item, ast.AugAssign) and
+                         ast.unparse(item.target) == 'command[4]' and
+                         ast.unparse(item.value) == 'unsafe_mount' for item in node.body)
+        self.assertTrue(found)
 
     def test_home_tokens_do_not_match_scan_output(self):
         launcher = _tokens(_advance_table()['launcher'])

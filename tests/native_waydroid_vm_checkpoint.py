@@ -442,7 +442,8 @@ def main():
                  str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9 '+HANDOFF_DRM_MODE if stage=='handoff' else ''),
                  str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe',f'--cpus={cpus}',f'--ram-mib={ram_mib}']
         if stage=='handoff':
-            command[3] += unsafe_mount
+            # Argument 4 is the guest command line; argument 3 is the serial path.
+            command[4] += unsafe_mount
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
             # A live player already installs its own virtio-input device; the
             # scripted probe backend cannot be combined with it.
