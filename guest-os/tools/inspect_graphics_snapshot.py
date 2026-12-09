@@ -21,6 +21,15 @@ def excerpt(text, pattern, limit=2500):
     return '\n'.join(lines[-80:])[-limit:] or 'no matching records in captured sample'
 
 
+def force_client_excerpt(text):
+    """Keep the call result and SF state; a request alone is not proof."""
+    pattern = re.compile(r'NEXUS_FORCE_CLIENT|h/w composer (?:enabled|disabled)|'
+                         r'usesClientComposition|usesDeviceComposition|permission denial|'
+                         r'permission denied|error', re.I)
+    result = '\n'.join(line[:400] for line in text.splitlines() if pattern.search(line))
+    return result[:2500] or 'no forced-client diagnostic evidence captured'
+
+
 def window_excerpt(text, limit=2500):
     """Keep target WindowState fields together, without mixing windows."""
     lines = text.splitlines()
@@ -189,12 +198,13 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-home-trigger.log', 'local/tmp/nexus-boot-progress.log'):
+                     'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-force-client.log', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
         return {
+            'FORCE_CLIENT': force_client_excerpt(texts.get('nexus-force-client.log', '')),
             'DIM_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'Dim|Color'),
             'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', ''), limit=2500),
             'REPLAY': replay_note[:1000],

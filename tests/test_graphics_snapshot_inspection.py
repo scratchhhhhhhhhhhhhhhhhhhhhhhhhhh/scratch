@@ -47,6 +47,18 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertIn('activeBuffer=123', out)
         self.assertLess(out.index('BufferQueueLayer'), out.index('ContainerLayer'))
 
+    def test_force_client_evidence_is_not_assumed(self):
+        text = ('NEXUS_FORCE_CLIENT_BEGIN uptime=100\nNEXUS_FORCE_CLIENT_CALL_RC 0\n'
+                'NEXUS_FORCE_CLIENT_SF_BEGIN\n  h/w composer disabled\n'
+                'usesClientComposition=true usesDeviceComposition=false\n'
+                'NEXUS_FORCE_CLIENT_SF_END rc=0\n')
+        result = module.force_client_excerpt(text)
+        self.assertIn('CALL_RC 0', result)
+        self.assertIn('h/w composer disabled', result)
+        self.assertIn('usesClientComposition=true', result)
+        self.assertIn('SF_END rc=0', result)
+        self.assertIn('no forced-client', module.force_client_excerpt(''))
+
     def test_component_filter_keeps_only_the_requested_layer(self):
         text = ('NEXUS_SF_DUMP_BEGIN\n+ BufferQueueLayer (ImageWallpaper#0)\n'
                 '  activeBuffer=wallpaper\n+ BufferQueueLayer (QuickstepLauncher#0)\n'

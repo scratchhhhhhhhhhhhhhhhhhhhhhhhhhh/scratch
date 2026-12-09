@@ -282,6 +282,22 @@ on property:sys.boot_completed=1
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
 echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
+# Disposable experiment only: Android's debug transaction requests client
+# composition; runtime dumps must establish whether this build honored it.
+# It does not bypass any verification and must never certify a release.
+case " $(cat /proc/cmdline) " in
+  *" nexus.force_client_diagnostic=1 "*)
+    (
+      echo "NEXUS_FORCE_CLIENT_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      timeout 10 service call SurfaceFlinger 1008 i32 1 2>&1
+      echo "NEXUS_FORCE_CLIENT_CALL_RC $?"
+      sleep 10
+      echo NEXUS_FORCE_CLIENT_SF_BEGIN
+      timeout 20 dumpsys SurfaceFlinger 2>&1
+      echo "NEXUS_FORCE_CLIENT_SF_END rc=$?"
+    ) > /data/nexus-force-client.log 2>&1 &
+    ;;
+esac
 for p in ro.build.display.id ro.product.brand ro.custom.version ro.tether.denied net.tethering.noprovider config.disable_tethering tether_dun_required ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management ro.surface_flinger.primary_display_orientation service.bootanim.exit init.svc.bootanim; do
     echo "NEXUS_PROPERTY $p=$(getprop $p)"
 done

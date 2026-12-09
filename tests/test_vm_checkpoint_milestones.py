@@ -39,6 +39,23 @@ class HostTimeoutTests(unittest.TestCase):
             module.subprocess_timeout('other', '600')
 
 
+class ClientCompositionDiagnosticTests(unittest.TestCase):
+    def test_opt_in_is_validated_and_non_certifying(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('checkpoint', CHECKPOINT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.client_composition_mode('0'), '')
+        self.assertEqual(module.client_composition_mode('1'), ' nexus.force_client_diagnostic=1')
+        with self.assertRaises(ValueError):
+            module.client_composition_mode('true')
+        source = CHECKPOINT.read_text()
+        self.assertIn('command[4] += force_client', source)
+        self.assertIn('Forced client composition diagnostic cannot certify a release', source)
+        self.assertIn("'force_client_diagnostic':bool(force_client)", source)
+
+
+
 class GuestInputProbeTests(unittest.TestCase):
     def test_probe_waits_for_guest_capture_and_uses_homepage_key(self):
         source=CHECKPOINT.read_text()

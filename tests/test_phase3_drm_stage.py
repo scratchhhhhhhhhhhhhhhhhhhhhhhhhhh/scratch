@@ -19,6 +19,14 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_force_client_experiment_is_exactly_opt_in_and_recorded(self):
+        script = m.HOME_DIAG_SH.decode()
+        self.assertIn('*" nexus.force_client_diagnostic=1 "*)', script)
+        self.assertIn('timeout 10 service call SurfaceFlinger 1008 i32 1', script)
+        self.assertIn('NEXUS_FORCE_CLIENT_CALL_RC', script)
+        self.assertIn('NEXUS_FORCE_CLIENT_SF_END rc=$?', script)
+        self.assertIn('/data/nexus-force-client.log', script)
+
     def test_insecure_rendering_experiment_is_explicit_and_isolated(self):
         properties, rules = m.requested_rendering_experiment(m.PROPERTIES, m.UEVENTD)
         self.assertEqual(properties['debug.sf.hw'], '0')
