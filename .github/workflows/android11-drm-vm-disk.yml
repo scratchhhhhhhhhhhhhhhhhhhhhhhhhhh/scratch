@@ -8,6 +8,8 @@ on:
       - 'guest-os/tools/install_branding.py'
       - 'guest-os/tools/stage_zygote64.py'
       - 'guest-os/tools/audit_networkstack_dex.py'
+      - 'guest-os/tools/audit_systemui_bubbles.py'
+      - 'tests/test_systemui_bubble_audit.py'
       - 'tests/test_networkstack_dex_audit.py'
       - 'guest-os/tools/audit_home_intents.py'
       - 'tests/test_audit_home_intents.py'
@@ -201,6 +203,10 @@ jobs:
           launcher_dir=/system_ext/priv-app/TrebuchetQuickStep
           launcher_apk=$(debugfs -R "ls -p $launcher_dir" candidate/system-runtime.img 2>/dev/null | awk -F/ '$6 ~ /\.apk$/ {print $6; exit}')
           aapt=$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          test -x "$aapt" || { echo "::error::Android aapt unavailable"; exit 1; }
+          python3 -m unittest discover -s tests -p test_systemui_bubble_audit.py
+          python3 guest-os/tools/audit_systemui_bubbles.py --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --aapt "$aapt" --output evidence/systemui-bubbles-audit.json
           if [ -n "$launcher_apk" ] && [ -x "$aapt" ]; then
             debugfs -R "dump $launcher_dir/$launcher_apk candidate/launcher.apk" candidate/system-runtime.img
             "$aapt" dump xmltree candidate/launcher.apk AndroidManifest.xml > evidence/launcher-manifest.xmltree

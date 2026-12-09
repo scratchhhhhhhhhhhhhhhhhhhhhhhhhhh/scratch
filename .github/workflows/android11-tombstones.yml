@@ -76,3 +76,33 @@ jobs:
                   if re.search(r"name\s*:\s*'(?:onServiceDisconnected|onServiceConnected|maybeCrashWithTerribleFailure|startModuleService|registerNetworkStackService)'", line):
                       emit('NETWORKSTACK_DEX_METHOD', (item['class'] + '\n' + '\n'.join(lines[i:i+50]))[:2800])
           PY
+
+  inspect-systemui-dex:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish SystemUI bubble resource and DEX evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('systemui-bubbles-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one SystemUI bubble audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, text):
+              print('::notice::' + tag + '=' + str(text).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('SYSTEMUI_APK', report.get('apk', report['status']))
+          emit('SYSTEMUI_APK_SHA256', report.get('apk_sha256', 'unavailable'))
+          emit('SYSTEMUI_BUBBLE_RESOURCES', report.get('bubble_resources', '')[:2000] or 'not found')
+          emit('FRAMEWORK_BUBBLE_RESOURCES', str(report.get('framework_bubble_resources'))[:2000])
+          emit('SYSTEMUI_BUBBLE_MISSING_CLASSES', json.dumps(report.get('missing_classes', [])))
+          for item in report['methods'][:5]:
+              emit('SYSTEMUI_BUBBLE_METHOD', (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:2800])
+          PY
