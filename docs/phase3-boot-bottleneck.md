@@ -913,3 +913,28 @@ return codes. Focus and a historical Displayed log still do not prove current
 KMS pixels or event delivery, and focus can change after the recheck. The host
 continues to inject through the virtio input path only after the signal. No
 input-verification or certification claim follows from this change alone.
+
+#### Bounded poll observed; SystemUI dialog owns input focus
+
+Repeat boot `48198727935` used disk `48186056617` and code `ebf5b99`
+with the standard 600-second limit. `sys.boot_completed=1` appeared 262.2 s
+into the live-window observation. Reinspection `48200775330` found 33 gate
+samples from guest uptime 292.33 through 593.72 seconds, with several dumpsys
+timeouts. Thus the revised collector did retry during this run; the nominal
+2-second sleep is not a 2-second sampling interval when dumpsys is slow.
+
+A retained input dump shows QuickstepLauncher as focused *application*, but
+the focused *window* is `Application Not Responding: com.android.systemui`;
+the launcher window is visible yet hasFocus=false. This is a snapshot, not a
+claim about every poll. The guarded unlock request was followed by an observed
+RUNNING_UNLOCKED state, but that does not establish causality. The 800x600
+framebuffer was entirely black; one scanout commit, transfer, and flush were
+recorded. No ready/done signal or post-boot key/tap was observed, and
+`guest_input_verified` stayed false.
+
+Inspector `48200640061` retained a trace naming com.android.systemui with its
+main thread in BubbleDataRepository initialization; a trace and an ANR dialog do
+not by themselves establish root cause or prove they are the same occurrence.
+Trace files may also be deliberate SIGQUIT samples. Reinspection used
+`eb31fc0`, not the boot SHA. Diagnostic permissions, fatal-disconnect
+suppression, unlock request and other bypasses remain release blockers.
