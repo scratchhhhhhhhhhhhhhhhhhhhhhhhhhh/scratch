@@ -345,6 +345,15 @@ def timing_json(path):
     return {'available': True, 'clock': trace.get('clock'), **{k: trace.get(k) for k in keys}}
 
 
+def data_mount_mode(value):
+    """Select only an explicitly requested disposable, non-certifying mount."""
+    if value == '0':
+        return ''
+    if value == '1':
+        return ' nexus.data_mount=unsafe_diagnostic'
+    raise ValueError('invalid disposable data mount mode')
+
+
 def subprocess_timeout(stage, run_seconds):
     """Allow the engine deadline plus bounded process startup and shutdown time."""
     if stage == 'mount':
@@ -419,6 +428,8 @@ def main():
          'androidboot.keyguard_disable_default=1 '
          'androidboot.setupwizard_mode=DISABLED')
     results=[]
+    unsafe_mount = data_mount_mode(os.environ.get('NEXUS_UNSAFE_DATA_MOUNT', '0'))
+    emit('WAYDROID_DATA_MOUNT_REQUEST', 'unsafe_diagnostic_not_certifiable' if unsafe_mount else 'standard')
     requested_mode = os.environ.get('NEXUS_DRM_MODE', '800x600')
     verify_diagnostic_mode_inventory(Path('inventory'), requested_mode)
     HANDOFF_DRM_MODE = handoff_drm_mode(requested_mode)
@@ -431,6 +442,7 @@ def main():
                  str(kernel),str(log.resolve()),cmd+(' nexus.handoff=1 virtio_mmio.device=4K@0xd0006000:7 virtio_mmio.device=4K@0xd0007000:9 '+HANDOFF_DRM_MODE if stage=='handoff' else ''),
                  str(ramdisk),str(base),str(Path(prefix+'.cow').resolve()),'--apic-probe',f'--cpus={cpus}',f'--ram-mib={ram_mib}']
         if stage=='handoff':
+            command[3] += unsafe_mount
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
             # A live player already installs its own virtio-input device; the
             # scripted probe backend cannot be combined with it.
@@ -477,6 +489,7 @@ def main():
         stderr=err.read_text(errors='replace') if err.exists() else ''
         for line in stderr.splitlines():
             if line.startswith('NATIVE_GPU_SNAPSHOT '): emit('WAYDROID_GPU_SNAPSHOT', line)
+            if line.startswith('NATIVE_BLOCK_SYNC_SNAPSHOT '): emit('WAYDROID_BLOCK_SYNC_SNAPSHOT', line)
         checks={name:token in serial for name,token in {
             'mount_system':'NEXUS_VM_INIT_MOUNT_OK target=/newroot source=/dev/vda1',
             'mount_vendor':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/vendor source=/dev/vda2',
@@ -546,7 +559,7 @@ def main():
              'home_ready_ms':handoff['host_timings'].get('android_home_ready_ms'),
              'target_met':target_met,
              'live_window':handoff['live_window'],
-             'branding_verified':False}
+             'branding_verified':False, 'unsafe_data_mount':bool(unsafe_mount)}
     emit('WAYDROID_HANDOFF_SUMMARY',json.dumps(summary))
     if not handoff['checks']['surfaceflinger_started']:
         raise RuntimeError('SurfaceFlinger never started; no graphics evidence beyond second stage')
@@ -554,6 +567,8 @@ def main():
         raise RuntimeError('virtio-gpu capture is invalid or black; desktop is unverified')
     if not frame.get('above_10_percent_mean_luminance'):
         raise RuntimeError('virtio-gpu capture mean luminance is at or below 10%; desktop is unverified')
+    if unsafe_mount:
+        raise RuntimeError('Unsafe disposable data mount cannot certify a release')
     raise RuntimeError('Experimental observe reached a non-black scanout only; Home, launcher input and '
                        'branding remain unverified and this is not a release certification')
 

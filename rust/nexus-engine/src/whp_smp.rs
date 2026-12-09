@@ -1343,7 +1343,10 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
             eprintln!("NATIVE_DEVICE_IRQ_SNAPSHOT gsi={pin} route=0x{route:x} line_edge_owners_vector={:?} deliveries={} collisions={} cpus={lapics}",state.io.diagnostic_line(pin),state.io.delivery_count(pin).unwrap_or(0),state.io.edge_collisions(pin).unwrap_or(0));
         }
         if let Some(bridge)=&state.platform.bridge {eprintln!("NATIVE_COM2_SNAPSHOT uart={:?} client={:?}",bridge.uart.diagnostic(),bridge.client.diagnostic());}
-        if let Some(disk)=&state.disk {eprintln!("NATIVE_BLOCK_SNAPSHOT accesses={} completions={} pending={} irq={}",disk.accesses,disk.completions,disk.device.work_pending(),disk.device.irq_asserted());}
+        if let Some(disk)=&state.disk {
+            eprintln!("NATIVE_BLOCK_SNAPSHOT accesses={} completions={} pending={} irq={}",disk.accesses,disk.completions,disk.device.work_pending(),disk.device.irq_asserted());
+            eprintln!("NATIVE_BLOCK_SYNC_SNAPSHOT {:?}",disk.backend.sync_metrics());
+        }
         if let Some(gpu)=&state.gpu {eprintln!("NATIVE_GPU_SNAPSHOT accesses={} completions={} scanout_commits={} {}",gpu.accesses,gpu.completions,gpu.scanout_commits,gpu.device.diagnostic());}
     }
     let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_active_coalesced={} pit_pulses={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.coalesced_active,state.pit.pulses,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;

@@ -35,13 +35,23 @@ static void wait_block(const char *path) {
     }
     errno=ETIMEDOUT;fail(path);
 }
-static int has_handoff(void) {
+static int cmdline_contains(const char *line,const char *token) {
+    size_t len=strlen(token);
+    while (*line) {
+        while (*line==' '||*line=='\n'||*line=='\t') line++;
+        const char *start=line;
+        while (*line&&*line!=' '&&*line!='\n'&&*line!='\t') line++;
+        if ((size_t)(line-start)==len && !memcmp(start,token,len)) return 1;
+    }
+    return 0;
+}
+static int cmdline_has(const char *token) {
     char data[4096]={0};int fd=open("/proc/cmdline",O_RDONLY|O_CLOEXEC);
     if(fd<0) fail("/proc/cmdline");
     ssize_t n=read(fd,data,sizeof(data)-1);close(fd);if(n<0) fail("read cmdline");
-    for(char *s=strtok(data," \n");s;s=strtok(NULL," \n")) if(!strcmp(s,"nexus.handoff=1")) return 1;
-    return 0;
+    return cmdline_contains(data,token);
 }
+static int has_handoff(void) {return cmdline_has("nexus.handoff=1");}
 /* Report the exact option that a tmpfs mount rejects instead of only the
  * aggregate EINVAL that init prints later. */
 static void probe_tmpfs(const char *base) {
@@ -100,7 +110,22 @@ int main(void) {
     must_mount("/dev/vda1","/newroot","ext4",MS_RDONLY,NULL);
     require_dir("/newroot/vendor");require_dir("/newroot/data");
     must_mount("/dev/vda2","/newroot/vendor","ext4",MS_RDONLY,NULL);
-    must_mount("/dev/vda3","/newroot/data","ext4",MS_NOSUID|MS_NODEV,NULL);
+    if (has_handoff() && cmdline_has("nexus.data_mount=unsafe_diagnostic")) {
+        /* Disposable COW experiment only: disabling journal barriers risks data
+         * loss or corruption. Never use as a release or certification setting. */
+        puts("NEXUS_DATA_MOUNT_MODE unsafe_diagnostic noatime,nodiratime,data=ordered,barrier=0");
+        must_mount("/dev/vda3","/newroot/data","ext4",MS_NOSUID|MS_NODEV|MS_NOATIME|MS_NODIRATIME,"data=ordered,barrier=0");
+    } else {
+        puts("NEXUS_DATA_MOUNT_MODE standard");
+        must_mount("/dev/vda3","/newroot/data","ext4",MS_NOSUID|MS_NODEV,NULL);
+    }
+    /* Record what the kernel actually mounted rather than infer from request. */
+    FILE *mounts=fopen("/proc/mounts","r");
+    if (mounts) {
+        char line[1024];while(fgets(line,sizeof(line),mounts))
+            if(strstr(line," /newroot/data ")) printf("NEXUS_DATA_MOUNT_ACTUAL %s",line);
+        fclose(mounts);
+    }
     for(const char *p[] = {"/newroot/dev","/newroot/proc","/newroot/sys","/newroot/apex","/newroot/linkerconfig","/newroot/mnt","/newroot/tmp",NULL},**v=p;*v;v++) require_dir(*v);
     /* /init in this system-as-root image is an absolute symlink. Do not
      * resolve it against the temporary initramfs root. Validate the expected

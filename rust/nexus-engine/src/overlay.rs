@@ -2,7 +2,7 @@
 //! Strict reopen rejects incomplete tails; explicit recover_incomplete_tail truncates only
 //! a short last record after validating every complete record. No automatic repair of CRC errors.
 use crate::image::{self,Image};
-use std::{collections::BTreeMap,fs::{File,OpenOptions},io::{Read,Write,Seek,SeekFrom},path::Path};
+use std::{collections::BTreeMap,fs::{File,OpenOptions},io::{Read,Write,Seek,SeekFrom},path::Path,time::Instant};
 const HEADER:usize=64;
 const RECORD:usize=536;
 fn crc(bytes:&[u8])->u32 {!image::crc32(bytes,!0)}
@@ -21,8 +21,21 @@ fn open_exclusive(path:&Path,create:bool)->Result<File,String> {
     }
     Ok(file)
 }
+#[derive(Debug,Default,Clone,Copy)]
+pub struct SyncMetrics {
+    pub write_sync_count:u64,pub write_sync_total_ns:u64,pub write_sync_max_ns:u64,
+    pub flush_sync_count:u64,pub flush_sync_total_ns:u64,pub flush_sync_max_ns:u64,
+}
+impl SyncMetrics {
+    fn record(&mut self,write:bool,elapsed_ns:u64) {
+        let (count,total,max)=if write {
+            (&mut self.write_sync_count,&mut self.write_sync_total_ns,&mut self.write_sync_max_ns)
+        } else {(&mut self.flush_sync_count,&mut self.flush_sync_total_ns,&mut self.flush_sync_max_ns)};
+        *count=count.saturating_add(1);*total=total.saturating_add(elapsed_ns);*max=(*max).max(elapsed_ns);
+    }
+}
 pub struct Overlay {
-    base:Image,file:File,index:BTreeMap<u64,u64>,sequence:u64,poisoned:bool,
+    base:Image,file:File,index:BTreeMap<u64,u64>,sequence:u64,poisoned:bool,sync_metrics:SyncMetrics,
 }
 impl Overlay {
     fn header(base:&Image)->[u8;HEADER] {
@@ -34,7 +47,7 @@ impl Overlay {
         let mut base=Image::open(base_path).map_err(|e|e.to_string())?;base.verify().map_err(|e|e.to_string())?;
         let mut file=open_exclusive(path,true)?;file.write_all(&Self::header(&base)).map_err(|e|e.to_string())?;
         file.sync_all().map_err(|e|e.to_string())?;
-        Ok(Self{base,file,index:BTreeMap::new(),sequence:0,poisoned:false})
+        Ok(Self{base,file,index:BTreeMap::new(),sequence:0,poisoned:false,sync_metrics:SyncMetrics::default()})
     }
     pub fn open(base_path:&Path,path:&Path)->Result<Self,String> {Self::load(base_path,path,false)}
     pub fn recover_incomplete_tail(base_path:&Path,path:&Path)->Result<Self,String> {Self::load(base_path,path,true)}
@@ -59,9 +72,10 @@ impl Overlay {
             file.set_len(HEADER as u64+complete*RECORD as u64).map_err(|e|e.to_string())?;
             file.sync_all().map_err(|e|e.to_string())?;
         }
-        Ok(Self{base,file,index,sequence:complete,poisoned:false})
+        Ok(Self{base,file,index,sequence:complete,poisoned:false,sync_metrics:SyncMetrics::default()})
     }
     pub fn disk_bytes(&self)->u64 {self.base.disk_bytes}
+    pub fn sync_metrics(&self)->SyncMetrics {self.sync_metrics}
     fn bounds(&self,lba:u64,length:usize)->Result<(),String> {
         if length==0||length%512!=0||lba.checked_add((length/512) as u64).is_none_or(|end|end>self.disk_bytes()/512) {
             return Err(error("unaligned, empty or out-of-range request"));
@@ -123,7 +137,10 @@ impl Overlay {
                 }
             }
             if !batch.is_empty() {self.file.write_all(&batch).map_err(|e|e.to_string())?;}
-            self.file.sync_data().map_err(|e|e.to_string())?;
+            let started=Instant::now();
+            let sync_result=self.file.sync_data();
+            self.sync_metrics.record(true,started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+            sync_result.map_err(|e|e.to_string())?;
             Ok::<u64,String>(first_offset)
         })();
         match result {
@@ -136,7 +153,10 @@ impl Overlay {
     }
     pub fn flush(&mut self)->Result<(),String> {
         if self.poisoned {return Err(error("cannot flush poisoned overlay"));}
-        if let Err(e)=self.file.sync_all() {self.poisoned=true;return Err(e.to_string());}Ok(())
+        let started=Instant::now();
+        let sync_result=self.file.sync_all();
+        self.sync_metrics.record(false,started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+        if let Err(e)=sync_result {self.poisoned=true;return Err(e.to_string());}Ok(())
     }
 }
 #[cfg(test)]
@@ -159,6 +179,16 @@ mod tests {
         let mut o=Overlay::open(&t.base,&t.cow).unwrap();let mut data=[0;2048];o.read_sectors(0,&mut data).unwrap();
         assert_eq!(&data[..512],&[7;512]);assert_eq!(&data[512..1024],&[11;512]);assert_eq!(&data[1024..1536],&[9;512]);assert_eq!(&data[1536..],&[7;512]);
         assert_eq!(std::fs::read(&t.base).unwrap(),before);
+    }
+    #[test] fn sync_metrics_count_durable_writes_and_flushes() {
+        let t=Temp::new();let mut overlay=Overlay::create(&t.base,&t.cow).unwrap();
+        assert_eq!(overlay.sync_metrics().write_sync_count,0);
+        overlay.write_sectors(1,&[9;1024]).unwrap();
+        overlay.flush().unwrap();
+        let stats=overlay.sync_metrics();
+        assert_eq!(stats.write_sync_count,1);assert_eq!(stats.flush_sync_count,1);
+        assert!(stats.write_sync_total_ns>=stats.write_sync_max_ns);
+        assert!(stats.flush_sync_total_ns>=stats.flush_sync_max_ns);
     }
     #[test] fn mixed_base_runs_and_overlay_records_preserve_integrity() {
         let t=Temp::new();

@@ -22,6 +22,13 @@ class FrameCaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.handoff_drm_mode('1920x1080; inject')
 
+    def test_unsafe_mount_requires_explicit_opt_in(self):
+        self.assertEqual(module.data_mount_mode('0'), '')
+        self.assertEqual(module.data_mount_mode('1'), ' nexus.data_mount=unsafe_diagnostic')
+        for value in ('', 'true', '1 other=1'):
+            with self.assertRaises(ValueError):
+                module.data_mount_mode(value)
+
     def test_non_default_requires_matching_system_and_vendor_manifests(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
