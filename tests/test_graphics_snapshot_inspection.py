@@ -1,0 +1,33 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('graphics', Path(__file__).resolve().parents[1] / 'guest-os/tools/inspect_graphics_snapshot.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class GraphicsSnapshotTests(unittest.TestCase):
+    def test_sf_selection_is_restricted_to_recorded_dump(self):
+        text = ('powerMode=OFF outside dump\nNEXUS_SF_DUMP_BEGIN\n'
+                'Display device powerMode=ON\nImageWallpaper alpha=1.0\n'
+                'activeBuffer=23\nNEXUS_SF_DUMP_END rc=0\nQuickstepLauncher outside dump\n')
+        out = module.sf_dump(text)
+        self.assertIn('powerMode=ON', out)
+        self.assertIn('ImageWallpaper', out)
+        self.assertIn('activeBuffer=23', out)
+        self.assertNotIn('powerMode=OFF', out)
+        self.assertNotIn('outside dump', out)
+        self.assertEqual(module.sf_dump('none'), 'SurfaceFlinger dump not captured')
+
+    def test_window_sample_does_not_infer_desktop(self):
+        text = ('mCurrentFocus=null\nWindow #1 Window{1 com.android.launcher3/QuickstepLauncher}:\n'
+                '  mHasSurface=true\n  mDrawState=HAS_DRAWN\n')
+        out = module.window_excerpt(text)
+        self.assertIn('mHasSurface=true', out)
+        self.assertIn('HAS_DRAWN', out)
+        self.assertNotIn('verified', out)
+
+
+if __name__ == '__main__':
+    unittest.main()
