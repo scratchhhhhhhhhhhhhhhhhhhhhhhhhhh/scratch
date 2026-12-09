@@ -65,6 +65,18 @@ class ListingTests(unittest.TestCase):
         self.assertIn('QuickstepLauncher', selected)
         self.assertNotIn('USER_UNLOCKED', selected)
 
+    def test_anr_process_summary_reports_main_without_causation(self):
+        trace = ('----- pid 42 at time -----\nCmd line: system_server\n'
+                 '"main" prio=5 tid=1 Blocked\n  at example.Foo.run(Foo.java:1)\n'
+                 '"other" prio=5 tid=2 Runnable\n  at example.Other.run()\n'
+                 '----- end 42 -----\n')
+        summary = mod.extract_anr_process_summaries(trace)
+        self.assertIn('Cmd line: system_server', summary)
+        self.assertIn('Foo.java:1', summary)
+        self.assertNotIn('example.Other', summary)
+        self.assertNotIn('caused', summary)
+        self.assertEqual('', mod.extract_anr_process_summaries('no process here'))
+
     def test_resolver_lock_ownership_comes_from_same_process_dump(self):
         data = ('----- pid 42 at time -----\nCmd line: system_server\n'
                 '"main" prio=5 tid=1 Blocked\n'

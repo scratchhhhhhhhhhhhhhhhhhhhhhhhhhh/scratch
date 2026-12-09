@@ -292,6 +292,20 @@ def extract_composition_evidence(text):
     return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
 
 
+def extract_anr_process_summaries(text):
+    """Report trace identities and main stacks, without inferring ANR causes."""
+    result = []
+    for block in re.split(r'(?=----- pid \d+ at )', text):
+        cmd = re.search(r'^Cmd line: ([^\r\n]+)', block, re.M)
+        if not cmd:
+            continue
+        header = block.splitlines()[0]
+        main = re.search(r'(?ms)^"main"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', block)
+        result.append(header + '\nCmd line: ' + cmd.group(1)[:200] + '\n' +
+                      (main.group(0)[:1600] if main else 'main thread absent'))
+    return '\n--- PROCESS ---\n'.join(result)[:8000]
+
+
 def inspect(source, output, allow_journal_replay=False):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
@@ -310,6 +324,26 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    # Trace_N is used on this guest, not only anr_* or traces.txt. Capture
+    # process identities and main stacks before broader notices exhaust the
+    # Actions annotation budget. Contents are observations, not a diagnosis.
+    listing = command(image, 'ls -p /anr').stdout
+    for line in listing.splitlines():
+        parts = line.split('/')
+        if len(parts) < 7 or not re.fullmatch(r'100[0-7]{3}', parts[2]):
+            continue
+        name, size = parts[5], parts[6]
+        if not re.fullmatch(r'(?:anr_[A-Za-z0-9_.-]+|traces\.txt|trace_[0-9]+)', name):
+            continue
+        if not size.isdigit() or int(size) > MAX_FILE:
+            continue
+        dest = output / ('early-anr-' + name)
+        command(image, f'dump /anr/{name} {dest}')
+        if dest.is_file():
+            selected = extract_anr_process_summaries(dest.read_text(encoding='utf-8', errors='replace'))
+            for index in range(0, len(selected), 3000):
+                emit_notice('ANR_PROCESS_' + name.replace('.', '_') + '_' + str(index // 3000),
+                            selected[index:index + 3000])
     # Snapshot evidence is not a live dumpsys at the deadline: emit both
     # missing-file status and last observed records rather than infer state.
     trigger = output / 'nexus-home-trigger.log'
