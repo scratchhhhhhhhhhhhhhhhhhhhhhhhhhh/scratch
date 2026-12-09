@@ -572,6 +572,39 @@ DIAG_SH = b'''#!/system/bin/sh
 LOG=/data/nexus-graphics-diag.log
 exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
+# Disposable-only monitoring. Inspect existing file descriptors after the HWC
+# master error; reading fdinfo does not establish DRM master ownership.
+case " $(cat /proc/cmdline) " in
+  *" nexus.drm_owner_diagnostic=1 "*)
+    (
+      echo "NEXUS_DRM_OWNER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      attempt=0
+      while [ "$attempt" -lt 60 ]; do
+        attempt=$((attempt + 1))
+        timeout 3 logcat -d -v brief -t 1000 -s hwc-drm-device:E > /data/nexus-drm-owner-check.tmp 2>&1
+        if grep -q 'DRM/KMS master access required' /data/nexus-drm-owner-check.tmp; then
+          echo "NEXUS_DRM_OWNER_ERROR_SEEN uptime=$(cut -d' ' -f1 /proc/uptime)"
+          cat /data/nexus-drm-owner-check.tmp
+          for process in /proc/[0-9]*; do
+            [ -d "$process/fd" ] || continue
+            for fd in "$process"/fd/*; do
+              [ "$(readlink "$fd" 2>/dev/null)" = /dev/dri/card0 ] || continue
+              echo "NEXUS_DRM_OWNER_FD pid=${process##*/} fd=${fd##*/} uptime=$(cut -d' ' -f1 /proc/uptime)"
+              tr '\\0' ' ' < "$process/cmdline" 2>/dev/null; echo
+              cat "$process/fdinfo/${fd##*/}" 2>&1
+            done
+          done
+          echo NEXUS_DRM_OWNER_CLIENTS_BEGIN
+          cat /sys/kernel/debug/dri/0/clients 2>&1
+          echo "NEXUS_DRM_OWNER_CLIENTS_END rc=$?"
+          break
+        fi
+        sleep 2
+      done
+      echo "NEXUS_DRM_OWNER_END attempt=$attempt uptime=$(cut -d' ' -f1 /proc/uptime)"
+    ) > /data/nexus-drm-owner.log 2>&1 &
+    ;;
+esac
 # Capture resource availability without waiting for Android boot complete.
 # This probe opens its own fd and does not request DRM master or modeset.
 # Linux may grant master implicitly to the first primary-node opener.

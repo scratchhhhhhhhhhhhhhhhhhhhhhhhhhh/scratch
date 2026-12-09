@@ -19,6 +19,14 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_drm_owner_probe_is_explicitly_opt_in_and_non_mutating(self):
+        script = m.DIAG_SH
+        self.assertNotIn(b'\x00', script)
+        self.assertIn(b'nexus.drm_owner_diagnostic=1', script)
+        self.assertIn(b'NEXUS_DRM_OWNER_ERROR_SEEN', script)
+        self.assertIn(b'/fdinfo/', script)
+        self.assertNotIn(b'drmSetMaster', script)
+
     def test_force_client_experiment_is_exactly_opt_in_and_recorded(self):
         script = m.HOME_DIAG_SH.decode()
         self.assertIn('*" nexus.force_client_diagnostic=1 "*)', script)

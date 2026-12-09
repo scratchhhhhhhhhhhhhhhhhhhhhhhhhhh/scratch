@@ -53,6 +53,11 @@ class ClientCompositionDiagnosticTests(unittest.TestCase):
         self.assertIn('command[4] += force_client', source)
         self.assertIn('Forced client composition diagnostic cannot certify a release', source)
         self.assertIn("'force_client_diagnostic':bool(force_client)", source)
+        self.assertEqual(module.drm_owner_mode('0'), '')
+        self.assertEqual(module.drm_owner_mode('1'), ' nexus.drm_owner_diagnostic=1')
+        with self.assertRaises(ValueError): module.drm_owner_mode('true')
+        self.assertIn('command[4] += drm_owner', source)
+        self.assertIn('DRM ownership diagnostic cannot certify a release', source)
 
 
 

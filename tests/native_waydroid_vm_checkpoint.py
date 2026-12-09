@@ -363,6 +363,15 @@ def client_composition_mode(value):
     raise ValueError('invalid client composition diagnostic mode')
 
 
+def drm_owner_mode(value):
+    """Select a disposable DRM ownership diagnostic, never certification."""
+    if value == '0':
+        return ''
+    if value == '1':
+        return ' nexus.drm_owner_diagnostic=1'
+    raise ValueError('invalid DRM ownership diagnostic mode')
+
+
 def subprocess_timeout(stage, run_seconds):
     """Allow the engine deadline plus bounded process startup and shutdown time."""
     if stage == 'mount':
@@ -439,6 +448,8 @@ def main():
     results=[]
     unsafe_mount = data_mount_mode(os.environ.get('NEXUS_UNSAFE_DATA_MOUNT', '0'))
     force_client = client_composition_mode(os.environ.get('NEXUS_FORCE_CLIENT_DIAGNOSTIC', '0'))
+    drm_owner = drm_owner_mode(os.environ.get('NEXUS_DRM_OWNER_DIAGNOSTIC', '0'))
+    emit('WAYDROID_DRM_OWNER_REQUEST', 'diagnostic_not_certifiable' if drm_owner else 'standard')
     emit('WAYDROID_CLIENT_COMPOSITION_REQUEST', 'forced_diagnostic_not_certifiable' if force_client else 'standard')
     emit('WAYDROID_DATA_MOUNT_REQUEST', 'unsafe_diagnostic_not_certifiable' if unsafe_mount else 'standard')
     requested_mode = os.environ.get('NEXUS_DRM_MODE', '800x600')
@@ -456,6 +467,7 @@ def main():
             # Argument 4 is the guest command line; argument 3 is the serial path.
             command[4] += unsafe_mount
             command[4] += force_client
+            command[4] += drm_owner
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
             # A live player already installs its own virtio-input device; the
             # scripted probe backend cannot be combined with it.
@@ -573,7 +585,7 @@ def main():
              'target_met':target_met,
              'live_window':handoff['live_window'],
              'branding_verified':False, 'unsafe_data_mount':bool(unsafe_mount),
-             'force_client_diagnostic':bool(force_client)}
+             'force_client_diagnostic':bool(force_client), 'drm_owner_diagnostic':bool(drm_owner)}
     emit('WAYDROID_HANDOFF_SUMMARY',json.dumps(summary))
     if not handoff['checks']['surfaceflinger_started']:
         raise RuntimeError('SurfaceFlinger never started; no graphics evidence beyond second stage')
@@ -585,6 +597,8 @@ def main():
         raise RuntimeError('Unsafe disposable data mount cannot certify a release')
     if force_client:
         raise RuntimeError('Forced client composition diagnostic cannot certify a release')
+    if drm_owner:
+        raise RuntimeError('DRM ownership diagnostic cannot certify a release')
     raise RuntimeError('Experimental observe reached a non-black scanout only; Home, launcher input and '
                        'branding remain unverified and this is not a release certification')
 

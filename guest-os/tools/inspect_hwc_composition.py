@@ -155,7 +155,7 @@ def inspect(snapshot):
         for index, name in enumerate(('nexus-composition.log', 'nexus-hotplug.log',
                                       'nexus-sysserver.log', 'nexus-sysserver2.log',
                                       'nexus-sysserver3.log', 'nexus-drm-logcat.tmp', 'nexus-render-logcat.log',
-                                      'nexus-drm-early.log')):
+                                      'nexus-drm-early.log', 'nexus-drm-owner.log')):
             dest = tmp / f'log-{index}'
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -166,6 +166,7 @@ def inspect(snapshot):
         for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-drm-logcat.tmp'):
             tombs.emit_notice('HWC_PID_LOG_' + name.replace('.', '_'),
                               composer_process_log(texts.get(name, ''), pid))
+        tombs.emit_notice('HWC_OWNER_DIAGNOSTIC', texts.get('nexus-drm-owner.log', '')[:7000] or 'not captured')
         early = texts.get('nexus-drm-early.log', '')
         tombs.emit_notice('HWC_EARLY_PROBE', '\n'.join(line[:400] for line in early.splitlines()
                           if re.search(r'NEXUS_DRM_EARLY_(?:BEGIN|READY|PROBE_END|END)', line))
@@ -177,7 +178,7 @@ def inspect(snapshot):
             if name in ('nexus-composition.log', 'nexus-hotplug.log'):
                 tombs.emit_notice('HWC_DUMP_' + name.replace('.', '_'), hwc_dump(text))
                 tombs.emit_notice('HWC_DRM_STATE_' + name.replace('.', '_'), drm_state(text))
-            elif name != 'nexus-drm-early.log':
+            elif name not in ('nexus-drm-early.log', 'nexus-drm-owner.log'):
                 tombs.emit_notice('HWC_LOG_' + name.replace('.', '_'), hwc_log(text))
         tombs.emit_notice('HWC_SCOPE', 'Historical snapshots may not be simultaneous; no pixel or buffer-ownership inference. ' + replay[:300])
 

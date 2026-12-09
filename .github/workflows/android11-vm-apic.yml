@@ -24,6 +24,10 @@ on:
         description: 'Disposable only: request SurfaceFlinger client composition; never certifies release'
         type: boolean
         default: false
+      drm_owner_diagnostic:
+        description: 'Disposable only: inspect open DRM file descriptors after an HWC master error'
+        type: boolean
+        default: false
       disk_run:
         description: 'Optional run containing android11-drm-experimental-disk and evidence'
         type: string
@@ -138,6 +142,7 @@ jobs:
           NEXUS_DRM_MODE: ${{ inputs.drm_mode || '800x600' }}
           NEXUS_UNSAFE_DATA_MOUNT: ${{ inputs.unsafe_data_mount && '1' || '0' }}
           NEXUS_FORCE_CLIENT_DIAGNOSTIC: ${{ inputs.force_client_diagnostic && '1' || '0' }}
+          NEXUS_DRM_OWNER_DIAGNOSTIC: ${{ inputs.drm_owner_diagnostic && '1' || '0' }}
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
           # The observe window. The harness stops the moment the guest reaches
