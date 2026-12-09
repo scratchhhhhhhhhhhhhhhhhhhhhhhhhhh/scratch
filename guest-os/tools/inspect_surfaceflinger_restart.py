@@ -1,0 +1,108 @@
+"""Inspect retained SurfaceFlinger death evidence without attributing its cause.
+
+A PID change alone does not prove a crash. The snapshot and its log buffers are
+bounded historical samples; absent records do not prove an event did not occur.
+"""
+import argparse
+import gzip
+import importlib.util
+from pathlib import Path
+import re
+import tempfile
+
+spec = importlib.util.spec_from_file_location('tombstones', Path(__file__).with_name('inspect_android_tombstones.py'))
+tombs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tombs)
+
+
+def surfaceflinger_tombstone(text):
+    """Require the tombstone's own process identity, not a library map match."""
+    headline = text[:5000]
+    if not re.search(r'(?im)^(?:Cmdline:\s*(?:/system/bin/)?surfaceflinger(?:\s|$)|'
+                     r'pid:.*>>>\s*(?:/system/bin/)?surfaceflinger\s*<<<)', headline):
+        return ''
+    return '\n'.join(text.splitlines()[:75])[:7500]
+
+
+def lifecycle_lines(text):
+    """Keep only explicit SF lifecycle/crash and sampled PID lines."""
+    pattern = re.compile(r'(?i)NEXUS_BOOT_PROGRESS|'
+                         r'(?:surfaceflinger.*(?:died|death|killed|kill|signal|crash|abort|'
+                         r'starting service|started service|restarting|restart|exited|exiting|'
+                         r'watchdog|timed out|timeout)|'
+                         r'(?:fatal signal|killing|killed|starting service|started service|'
+                         r'restarting|signal|abort|death|died).*surfaceflinger)')
+    return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[:8000]
+
+
+def crash_blocks(text):
+    """Keep explicit crash records naming SF with neighboring original lines."""
+    lines = text.splitlines()
+    selected = set()
+    for i, line in enumerate(lines):
+        if re.search(r'(?i)(?:surfaceflinger.*(?:signal|abort|crash|fatal)|'
+                     r'(?:signal|abort|crash|fatal).*surfaceflinger|'
+                     r'>>>\s*(?:/system/bin/)?surfaceflinger\s*<<<)', line):
+            selected.update(range(max(0, i - 2), min(len(lines), i + 22)))
+    return '\n'.join(lines[i][:500] for i in sorted(selected))[:8000]
+
+
+def inspect(snapshot):
+    with tempfile.TemporaryDirectory(prefix='sf-restart-') as directory:
+        tmp = Path(directory)
+        image = tmp / 'data.raw'
+        size = 0
+        with gzip.open(snapshot, 'rb') as source, image.open('xb') as target:
+            while chunk := source.read(1024 * 1024):
+                size += len(chunk)
+                if size > tombs.MAX_IMAGE:
+                    raise ValueError('decompressed image exceeds bound')
+                target.write(chunk)
+        with image.open('rb') as file:
+            file.seek(1080)
+            if file.read(2) != b'\x53\xef':
+                raise ValueError('snapshot is not ext filesystem')
+        replay = tombs.replay_journal(image)
+        listing = tombs.command(image, 'ls -p /tombstones').stdout
+        tombs.emit_notice('SF_RESTART_TOMBSTONE_LIST', listing[-1800:] or 'not captured')
+        matches = []
+        for name in tombs.parse_listing(listing):
+            dest = tmp / name
+            tombs.command(image, f'dump /tombstones/{name} {dest}')
+            if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
+                text = surfaceflinger_tombstone(dest.read_text(encoding='utf-8', errors='replace'))
+                if text:
+                    matches.append(name + '\n' + text)
+        tombs.emit_notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
+                          'No matching SurfaceFlinger tombstone in bounded retained files')
+        lifecycle = []
+        crashes = []
+        files = ('local/tmp/nexus-boot-progress.log', 'nexus-crash.buf', 'nexus-crash2.buf',
+                 'nexus-events.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+                 'nexus-sysserver3.log', 'nexus-graphics-diag.log', 'nexus-drm-logcat.tmp',
+                 'nexus-render-logcat.log', 'nexus-home-trigger.log')
+        for index, name in enumerate(files):
+            dest = tmp / f'log-{index}'
+            tombs.command(image, f'dump /{name} {dest}')
+            if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
+                continue
+            text = dest.read_text(encoding='utf-8', errors='replace')
+            life = lifecycle_lines(text)
+            crash = crash_blocks(text)
+            if life:
+                lifecycle.append(name + ':\n' + life[:2000])
+            if crash:
+                crashes.append(name + ':\n' + crash[:3500])
+        tombs.emit_notice('SF_RESTART_LIFECYCLE', '\n---\n'.join(lifecycle)[:7500] or 'no matching lifecycle records retained')
+        tombs.emit_notice('SF_RESTART_CRASH_LOGS', '\n---\n'.join(crashes)[:7500] or 'no explicitly matching crash records retained')
+        tombs.emit_notice('SF_RESTART_SCOPE', 'Retained logs and tombstones only; missing evidence does not exclude a crash. Journal replay: ' + replay[:300])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('snapshot', type=Path)
+    inspect(parser.parse_args().snapshot)
+
+
+if __name__ == '__main__':
+    main()
