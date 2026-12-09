@@ -38,6 +38,15 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertNotIn('10x10', out)
         self.assertEqual(module.target_layers(''), 'SurfaceFlinger dump not captured')
 
+    def test_target_prioritizes_buffer_layer_over_container(self):
+        text = ('NEXUS_SF_DUMP_BEGIN\n+ ContainerLayer (QuickstepLauncher)\n'
+                + '  color=x\n' * 1000 + '+ BufferQueueLayer (QuickstepLauncher)\n'
+                '  activeBuffer=123\nNEXUS_SF_DUMP_END rc=0\n')
+        out = module.target_layers(text, limit=500)
+        self.assertTrue(out.startswith('+ BufferQueueLayer'))
+        self.assertIn('activeBuffer=123', out)
+        self.assertLess(out.index('BufferQueueLayer'), out.index('ContainerLayer'))
+
     def test_window_blocks_do_not_borrow_other_draw_state(self):
         text = ('Window #0 Window{a QuickstepLauncher}:\n  mHasSurface=false\n'
                 '  mDrawState=NO_SURFACE\nWindow #1 Window{b OtherApp}:\n'

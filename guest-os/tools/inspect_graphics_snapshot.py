@@ -57,13 +57,18 @@ def target_layers(text, limit=2500):
     fields = re.compile(r'activeBuffer|layerStack|alpha|color=|flags=|visibleRegion|'
                         r'queued-frames|sourceCrop|z=', re.I)
     starts = [i for i, line in enumerate(sections) if header.search(line)]
-    out = []
+    blocks = []
     for n, start in enumerate(starts):
         end = starts[n + 1] if n + 1 < len(starts) else len(sections)
         if target.search(sections[start]):
-            out.append(sections[start][:400])
-            out.extend(line[:400] for line in sections[start + 1:end] if fields.search(line))
-    return '\n'.join(out)[:limit] or 'target layers not found in captured dump'
+            block = [sections[start][:400]]
+            block.extend(line[:400] for line in sections[start + 1:end] if fields.search(line))
+            # A matching container is not the content buffer. Prefer actual
+            # buffer-backed layers before annotation limits truncate the output.
+            priority = 0 if re.match(r'^\s*\+\s*Buffer[A-Za-z]*Layer\b', sections[start]) else 1
+            blocks.append((priority, start, '\n'.join(block)))
+    out = '\n'.join(block for _, _, block in sorted(blocks))
+    return out[:limit] or 'target layers not found in captured dump'
 
 
 def sf_dump(text, limit=2500):
@@ -127,7 +132,7 @@ def inspect(snapshot):
             'REPLAY': replay_note[:1000],
             'SF_HOTPLUG': sf_dump(texts.get('nexus-hotplug.log', '')),
             'SF_COMPOSITION': sf_dump(texts.get('nexus-composition.log', '')),
-            'TARGET_LAYERS': target_layers(texts.get('nexus-composition.log', '') or texts.get('nexus-hotplug.log', '')),
+            'TARGET_LAYERS': target_layers(texts.get('nexus-composition.log', '') + '\n' + texts.get('nexus-hotplug.log', '')),
             'WINDOW_0': window_excerpt(texts.get('nexus-user-home-0.log', '')),
             'WINDOW_30': window_excerpt(texts.get('nexus-user-home-30.log', '')),
             'KMS': excerpt(texts.get('nexus-hotplug.log', ''),
