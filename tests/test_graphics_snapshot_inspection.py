@@ -28,6 +28,24 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertIn('activeBuffer=none', out)
         self.assertNotIn('activeBuffer=999', out)
 
+    def test_target_buffer_cannot_be_taken_from_another_layer(self):
+        text = ('NEXUS_SF_DUMP_BEGIN\n+ BufferLayer (QuickstepLauncher#0)\n'
+                '  layerStack=0 color=(1,1,1,1)\n  unrelated\n  unrelated\n  unrelated\n'
+                '  activeBuffer=[1024x768:RGBA_8888]\n+ BufferLayer (Other#0)\n'
+                '  activeBuffer=[10x10:RGBA_8888]\nNEXUS_SF_DUMP_END rc=0\n')
+        out = module.target_layers(text)
+        self.assertIn('activeBuffer=[1024x768', out)
+        self.assertNotIn('10x10', out)
+        self.assertEqual(module.target_layers(''), 'SurfaceFlinger dump not captured')
+
+    def test_window_blocks_do_not_borrow_other_draw_state(self):
+        text = ('Window #0 Window{a QuickstepLauncher}:\n  mHasSurface=false\n'
+                '  mDrawState=NO_SURFACE\nWindow #1 Window{b OtherApp}:\n'
+                '  mDrawState=HAS_DRAWN\n')
+        out = module.window_excerpt(text)
+        self.assertIn('NO_SURFACE', out)
+        self.assertNotIn('HAS_DRAWN', out)
+
     def test_window_sample_does_not_infer_desktop(self):
         text = ('mCurrentFocus=null\nWindow #1 Window{1 com.android.launcher3/QuickstepLauncher}:\n'
                 '  mHasSurface=true\n  mDrawState=HAS_DRAWN\n')

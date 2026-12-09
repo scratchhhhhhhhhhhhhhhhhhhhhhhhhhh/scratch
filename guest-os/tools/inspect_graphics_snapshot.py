@@ -22,14 +22,48 @@ def excerpt(text, pattern, limit=2500):
 
 
 def window_excerpt(text, limit=2500):
+    """Keep target WindowState fields together, without mixing windows."""
     lines = text.splitlines()
-    selected = set()
-    for i, line in enumerate(lines):
-        if re.search(r'(?i)mCurrentFocus|mFocusedApp|mResumedActivity|mFrozen|mDisplayFrozen', line):
-            selected.add(i)
-        if re.search(r'(?i)^\s*Window #\d+.*(?:QuickstepLauncher|FallbackHome|ImageWallpaper)', line):
-            selected.update(range(i, min(len(lines), i + 35)))
-    return '\n'.join(lines[i][:400] for i in sorted(selected))[-limit:] or 'no matching records in captured sample'
+    important = re.compile(r'mCurrentFocus|mFocusedApp|mResumedActivity|mFrozen|mDisplayFrozen|'
+                           r'NEXUS_USER_HOME_SAMPLE|NEXUS_DUMPSYS_END window windows', re.I)
+    out = [line[:400] for line in lines if important.search(line)]
+    headers = [i for i, line in enumerate(lines) if re.search(r'^\s*Window #\d+ Window\{', line)]
+    fields = re.compile(r'mHasSurface|mDrawState|Surface:|mViewVisibility|isOnScreen|isVisible|'
+                        r'isReadyForDisplay|mAnimating|mAppDied|mObscured', re.I)
+    for n, start in enumerate(headers):
+        end = headers[n + 1] if n + 1 < len(headers) else len(lines)
+        if not re.search(r'QuickstepLauncher|FallbackHome|ImageWallpaper', lines[start], re.I):
+            continue
+        out.append(lines[start][:400])
+        out.extend(line[:400] for line in lines[start + 1:end] if fields.search(line))
+    return '\n'.join(out)[:limit] or 'no matching records in captured sample'
+
+
+def target_layers(text, limit=2500):
+    """Extract matching BufferLayer blocks and their own buffer metadata."""
+    sections = []
+    capture = False
+    for line in text.splitlines():
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_BEGIN', line):
+            capture = True
+        if capture:
+            sections.append(line)
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_END', line):
+            capture = False
+    if not sections:
+        return 'SurfaceFlinger dump not captured'
+    header = re.compile(r'^\s*\+\s*[A-Za-z]+Layer\s*\(')
+    target = re.compile(r'QuickstepLauncher|ImageWallpaper|FallbackHome|StatusBar|NavigationBar', re.I)
+    fields = re.compile(r'activeBuffer|layerStack|alpha|color=|flags=|visibleRegion|'
+                        r'queued-frames|sourceCrop|z=', re.I)
+    starts = [i for i, line in enumerate(sections) if header.search(line)]
+    out = []
+    for n, start in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else len(sections)
+        if target.search(sections[start]):
+            out.append(sections[start][:400])
+            out.extend(line[:400] for line in sections[start + 1:end] if fields.search(line))
+    return '\n'.join(out)[:limit] or 'target layers not found in captured dump'
 
 
 def sf_dump(text, limit=2500):
@@ -93,6 +127,7 @@ def inspect(snapshot):
             'REPLAY': replay_note[:1000],
             'SF_HOTPLUG': sf_dump(texts.get('nexus-hotplug.log', '')),
             'SF_COMPOSITION': sf_dump(texts.get('nexus-composition.log', '')),
+            'TARGET_LAYERS': target_layers(texts.get('nexus-composition.log', '') or texts.get('nexus-hotplug.log', '')),
             'WINDOW_0': window_excerpt(texts.get('nexus-user-home-0.log', '')),
             'WINDOW_30': window_excerpt(texts.get('nexus-user-home-30.log', '')),
             'KMS': excerpt(texts.get('nexus-hotplug.log', ''),
@@ -100,8 +135,10 @@ def inspect(snapshot):
             'WALLPAPER': excerpt('\n'.join(texts.values()),
                 r'ImageWallpaper|WallpaperManager|default.wallpaper|NEXUS_WALLPAPER_FILES|framework-res[.]apk|wallpaper.*(?:error|fail|bind|draw)'),
             'COMPOSITION': excerpt('\n'.join(texts.values()),
-                r'client composition|client target|PresentDisplay|CommitFrame|atomic commit|'
-                r'RenderEngine|EGL_BAD|failed to import|GRALLOC-GBM|NEXUS_(?:SF_DUMP|HOTPLUG_SF)_END'),
+                r'EGL_BAD|EGL.{0,40}(?:error|fail)|RenderEngine.{0,40}(?:error|fail)|'
+                r'(?:error|fail).{0,60}(?:egl|composer|commit|present|gralloc|swiftshader)|'
+                r'(?:composer|commit|present|gralloc|swiftshader).{0,60}(?:error|fail)|'
+                r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_END'),
             'CONTENTION': excerpt('\n'.join(texts.values()),
                 r'dex2oat|package.{0,25}(?:scan|verif)|broadcast.{0,25}(?:timeout|ANR)|'
                 r'NEXUS_PROCS|NEXUS_DUMPSYS_END|NEXUS_LAUNCHER_GATE_RESULT'),
