@@ -95,6 +95,8 @@ def inspect(snapshot):
             'SF_COMPOSITION': sf_dump(texts.get('nexus-composition.log', '')),
             'WINDOW_0': window_excerpt(texts.get('nexus-user-home-0.log', '')),
             'WINDOW_30': window_excerpt(texts.get('nexus-user-home-30.log', '')),
+            'KMS': excerpt(texts.get('nexus-hotplug.log', ''),
+                r'NEXUS_DRM_PROBE_(?:CAP|RESOURCES|CRTC|ACTIVE_MODE|ACTIVE_FB|CONNECTOR|PLANE_TYPE|PLANE id)'),
             'WALLPAPER': excerpt('\n'.join(texts.values()),
                 r'ImageWallpaper|WallpaperManager|default.wallpaper|NEXUS_WALLPAPER_FILES|framework-res[.]apk|wallpaper.*(?:error|fail|bind|draw)'),
             'COMPOSITION': excerpt('\n'.join(texts.values()),
