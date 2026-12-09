@@ -311,7 +311,10 @@ echo NEXUS_WALLPAPER_FILES_END
         }
         ready=0
         attempt=0
-        poll_delay=2
+        # Diagnostic load experiment: repeated synchronous Binder dumps can
+        # contend with SystemUI startup. Keep every verification predicate, but
+        # leave more time between samples; causation remains unproven.
+        poll_delay=10
         deadline=$(( $(cut -d. -f1 /proc/uptime) + 600 ))
         while [ "$(cut -d. -f1 /proc/uptime)" -lt "$deadline" ]; do
             attempt=$((attempt + 1))
@@ -325,8 +328,8 @@ echo NEXUS_WALLPAPER_FILES_END
                 if gate_no_error_dialog /data/nexus-launcher-input.tmp; then dialog=absent; else dialog=visible; fi
             fi
             # Avoid repeatedly issuing binder dumps at the fast cadence after
-            # a timeout. The next successful pair restores the 2-second pause.
-            if [ "$win_rc" = 124 ] || [ "$input_rc" = 124 ]; then poll_delay=8; else poll_delay=2; fi
+            # a timeout. A successful pair restores the 10-second pause.
+            if [ "$win_rc" = 124 ] || [ "$input_rc" = 124 ]; then poll_delay=20; else poll_delay=10; fi
             echo "NEXUS_LAUNCHER_GATE_RESULT attempt=$attempt window_rc=$win_rc input_rc=$input_rc error_dialog=$dialog next_sleep=$poll_delay"
             if [ "$win_rc" = 0 ] && [ "$input_rc" = 0 ] && [ "$dialog" = absent ] &&
                grep -qE 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-window.tmp &&

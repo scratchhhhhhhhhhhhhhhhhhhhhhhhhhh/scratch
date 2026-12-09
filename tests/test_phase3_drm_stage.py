@@ -122,7 +122,7 @@ getevent() { /bin/sleep 0.3; }
             result = subprocess.run(['/bin/sh'], input=prelude + gate,
                                     text=True, capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('NEXUS_LAUNCHER_GATE_RESULT attempt=2 window_rc=0 input_rc=0 error_dialog=visible next_sleep=2', result.stdout)
+            self.assertIn('NEXUS_LAUNCHER_GATE_RESULT attempt=2 window_rc=0 input_rc=0 error_dialog=visible next_sleep=10', result.stdout)
             self.assertIn('NEXUS_LAUNCHER_GATE_SAMPLE attempt=3', result.stdout)
             self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_READY', Path(tmp, 'kmsg').read_text())
             self.assertNotIn('NEXUS_LAUNCHER_GATE_NOT_REACHED', result.stdout)
@@ -131,7 +131,7 @@ getevent() { /bin/sleep 0.3; }
         script = m.HOME_DIAG_SH.decode()
         self.assertIn('timeout 8 dumpsys window windows > /data/nexus-launcher-window.tmp', script)
         self.assertIn('timeout 8 dumpsys input > /data/nexus-launcher-input.tmp', script)
-        self.assertIn('if [ "$win_rc" = 124 ] || [ "$input_rc" = 124 ]; then poll_delay=8; else poll_delay=2; fi', script)
+        self.assertIn('if [ "$win_rc" = 124 ] || [ "$input_rc" = 124 ]; then poll_delay=20; else poll_delay=10; fi', script)
         self.assertIn('sleep "$poll_delay"', script)
         self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_READY', script)
 
