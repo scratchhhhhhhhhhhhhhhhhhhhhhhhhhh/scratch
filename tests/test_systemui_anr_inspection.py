@@ -8,6 +8,15 @@ spec.loader.exec_module(module)
 
 
 class SystemUIAnrTests(unittest.TestCase):
+    def test_content_observer_server_side_is_retained(self):
+        text = ('----- pid 10 at now -----\nCmd line: system_server\n'
+                '"Binder:10_1" tid=1\n at com.android.server.content.ContentService.registerContentObserver\n'
+                ' - waiting to lock <0x456>\n'
+                '"owner" tid=2\n - locked <0x456>\n')
+        result = module.related_system_server_threads(text)
+        self.assertIn('ContentService.registerContentObserver', result)
+        self.assertIn('"owner"', result)
+
     def test_later_cmd_line_does_not_relabel_other_process(self):
         text = ('----- pid 949 at now -----\nCmd line: com.android.systemui\n'
                 '"main" tid=1\n at ActivityManagerService.registerReceiverWithFeature\n'

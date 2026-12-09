@@ -26,7 +26,8 @@ def related_system_server_threads(text):
         threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
         selected = [thread for thread in threads if re.search(
             r'registerReceiverWithFeature|registerReceiverInternal|BroadcastQueue|'
-            r'ActivityManagerService[.]registerReceiver', thread)]
+            r'ActivityManagerService[.]registerReceiver|ContentService[.]registerContentObserver|'
+            r'ContentResolver[.]registerContentObserver|ObserverNode[.]addObserver', thread)]
         if not selected:
             continue
         out.append(process.splitlines()[0] + '\nCmd line: system_server')
@@ -39,7 +40,10 @@ def related_system_server_threads(text):
             seen.add(thread)
             out.append(thread[:3000])
             for lock in re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', thread):
-                pending.extend(t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t))
+                owners = [t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t)]
+                if not owners:
+                    out.append('No owning thread recorded for ' + lock)
+                pending.extend(owners)
     return '\n--- THREAD ---\n'.join(out)[:9000]
 
 
