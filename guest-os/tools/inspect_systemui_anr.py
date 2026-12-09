@@ -20,7 +20,7 @@ def related_system_server_threads(text, pattern=None):
     out = []
     for process in re.split(r'(?=----- pid \d+ at )', text):
         cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
-        if not cmd or cmd.group(1).strip() != 'system_server':
+        if not re.match(r'^----- pid \d+ at ', process) or not cmd or cmd.group(1).strip() != 'system_server':
             continue
         process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
         threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
@@ -52,7 +52,7 @@ def task_global_lock_threads(text):
     out = []
     for process in re.split(r'(?=----- pid \d+ at )', text):
         cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
-        if not cmd or cmd.group(1).strip() != 'system_server':
+        if not re.match(r'^----- pid \d+ at ', process) or not cmd or cmd.group(1).strip() != 'system_server':
             continue
         process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
         threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
@@ -69,7 +69,7 @@ def binder_pool_samples(text):
     results = []
     for process in re.split(r'(?=----- pid \d+ at )', text):
         cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
-        if not cmd or cmd.group(1).strip() != 'system_server':
+        if not re.match(r'^----- pid \d+ at ', process) or not cmd or cmd.group(1).strip() != 'system_server':
             continue
         process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
         threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
@@ -133,6 +133,10 @@ def inspect(snapshot):
                 server = related_system_server_threads(text)
                 if server:
                     tombs.emit_notice('SYSTEMUI_TRACE_SERVER_' + name.replace('.', '_'), server[:3500])
+                pm_server = related_system_server_threads(
+                    text, r'ComponentResolver[.]queryProviders|PermissionManagerService[.]checkUidPermission')
+                if pm_server:
+                    tombs.emit_notice('SYSTEMUI_TRACE_PM_SERVER_' + name.replace('.', '_'), pm_server[:7000])
                 task_server = related_system_server_threads(
                     text, r'registerTaskStackListener|TaskChangeNotificationController[.]registerTaskStackListener')
                 if task_server:
