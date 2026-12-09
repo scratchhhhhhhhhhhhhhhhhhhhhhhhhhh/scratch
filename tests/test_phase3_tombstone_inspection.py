@@ -65,6 +65,31 @@ class ListingTests(unittest.TestCase):
         self.assertIn('QuickstepLauncher', selected)
         self.assertNotIn('USER_UNLOCKED', selected)
 
+    def test_systemui_anr_is_process_scoped_and_events_are_observations(self):
+        data = ('----- pid 42 at time -----\nCmd line: com.android.systemui\n'
+                '"main" tid=1 Runnable\n  at example.Foo.run(Foo.java:1)\n'
+                '"other" tid=2 Runnable\n  at example.Other.run()\n----- end 42 -----\n'
+                '----- pid 43 at time -----\nCmd line: system_server\n'
+                '"main" tid=1 Runnable\n  at example.Server.run()\n----- end 43 -----\n')
+        out = mod.extract_systemui_anr_main(data)
+        self.assertIn('Foo.java:1', out)
+        self.assertNotIn('example.Other', out)
+        self.assertNotIn('example.Server', out)
+        self.assertIn('am_anr', mod.extract_anr_events('noisy\nam_anr: SystemUI\n'))
+        self.assertNotIn('caused', mod.extract_anr_events('am_anr: SystemUI\n'))
+
+    def test_sf_runtime_evidence_only_uses_dumps_and_preserves_context(self):
+        text = ('logcat power mode fake\nNEXUS_SF_DUMP_BEGIN\n'
+                'Display device\n  powerMode=2\n'
+                'Layer QuickstepLauncher\n  activeBuffer=42\n  alpha=1.0\n'
+                'NEXUS_SF_DUMP_END rc=0\nlogcat powerMode=0\n')
+        out = mod.extract_sf_runtime_evidence(text)
+        self.assertIn('powerMode=2', out)
+        self.assertIn('activeBuffer=42', out)
+        self.assertIn('alpha=1.0', out)
+        self.assertNotIn('fake', out)
+        self.assertNotIn('powerMode=0', out)
+
     def test_anr_process_summary_reports_main_without_causation(self):
         trace = ('----- pid 42 at time -----\nCmd line: system_server\n'
                  '"main" prio=5 tid=1 Blocked\n  at example.Foo.run(Foo.java:1)\n'

@@ -938,3 +938,26 @@ not by themselves establish root cause or prove they are the same occurrence.
 Trace files may also be deliberate SIGQUIT samples. Reinspection used
 `eb31fc0`, not the boot SHA. Diagnostic permissions, fatal-disconnect
 suppression, unlock request and other bypasses remain release blockers.
+
+#### Active-flush and SystemUI follow-up
+
+The SystemUI main thread in the retained `anr_2026-12-09-00-50-33-465`
+trace was sampled in `BubbleDataRepository.<init>` at line 45, in a suspended
+thread whose reported Linux state was runnable. Related LineageOS 18.1 source
+places coroutine dispatcher initialization at that line, but its exact identity
+with the staged APK is unverified. A single sample does not prove a persistent
+block, lock cycle, or the cause of the later dialog; no keyguard, navigation,
+broadcast-timeout, or other SystemUI bypass has been applied on that basis.
+
+The virtio-gpu diagnostic now reports resource id, intersection rectangle,
+CRC32 of converted BGRX bytes and nonzero RGB bytes/pixels for the last
+successful flush into the selected scanout. The count excludes the X/alpha
+byte and does not claim the entire frame or a desktop is visible. The existing
+capture writes the last committed shared dynamic surface when one exists;
+otherwise it uses the legacy mapping. This telemetry does not prove the
+host frame is current after a scanout switch with no subsequent flush.
+
+The launcher gate now rejects visible ANR/error windows and rechecks both
+window focus and InputDispatcher focus immediately before signaling. Focus can
+still change after the signal. These checks and nonzero pixels alone do not
+prove wallpaper/icons or delivery of the key and touch to Launcher.

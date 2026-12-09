@@ -79,7 +79,7 @@ class StageTests(unittest.TestCase):
         self.assertIn('wait "$input_collector"', script)
         self.assertGreater(script.index('wait "$input_collector"'),
                            script.index('NEXUS_HOME_START_BEGIN'))
-        gate = script[script.index('        ready=0'):script.index('        echo NEXUS_INPUT_DUMPSYS_BEGIN')]
+        gate = script[script.index('        gate_no_error_dialog()'):script.index('        echo NEXUS_INPUT_DUMPSYS_BEGIN')]
         with tempfile.TemporaryDirectory() as tmp:
             gate = gate.replace('/data/', tmp + '/').replace('/dev/kmsg', tmp + '/kmsg')
             prelude = r'''#!/bin/sh
@@ -96,6 +96,9 @@ dumpsys() {
     fi
   else
     printf "  FocusedWindows:\n    displayId=0, name='Window{2 u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}'\n  TouchStates:\n"
+    if [ "$count" -eq 2 ]; then
+      echo "0: name='Window{3 u0 Application Not Responding: com.android.systemui}', visible=true"
+    fi
   fi
 }
 logcat() { echo 'Displayed com.android.launcher3/.uioverrides.QuickstepLauncher'; }
@@ -104,7 +107,8 @@ getevent() { /bin/sleep 0.3; }
             result = subprocess.run(['/bin/sh'], input=prelude + gate,
                                     text=True, capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('NEXUS_LAUNCHER_GATE_SAMPLE attempt=2', result.stdout)
+            self.assertIn('NEXUS_LAUNCHER_GATE_RESULT attempt=2 window_rc=0 input_rc=0 error_dialog=visible', result.stdout)
+            self.assertIn('NEXUS_LAUNCHER_GATE_SAMPLE attempt=3', result.stdout)
             self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_READY', Path(tmp, 'kmsg').read_text())
             self.assertNotIn('NEXUS_LAUNCHER_GATE_NOT_REACHED', result.stdout)
 

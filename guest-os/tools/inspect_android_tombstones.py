@@ -234,6 +234,25 @@ def extract_window_state(text):
     return '\n'.join(lines[i][:500] for i in sorted(selected))[:9000]
 
 
+def extract_sf_runtime_evidence(text):
+    """Keep bounded SF dump power/layer lines, not noisy logcat matches."""
+    lines = text.splitlines()
+    selected = set()
+    allowed = set()
+    inside = False
+    for i, line in enumerate(lines):
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_BEGIN', line):
+            inside = True
+        if inside:
+            allowed.add(i)
+        if inside and re.search(r'(?i)power.?mode|\bDPMS\b|active.?buffer|alpha[=: ]|QuickstepLauncher|'
+                                r'display device|display state', line):
+            selected.update(range(max(0, i - 1), min(len(lines), i + 4)))
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_END', line):
+            inside = False
+    return '\n'.join(lines[i][:400] for i in sorted(selected & allowed))[:6000]
+
+
 def extract_hotplug_evidence(text):
     """Report connector and compositor observations, without inferring callbacks."""
     lines = text.splitlines()
@@ -290,6 +309,24 @@ def extract_composition_evidence(text):
         if line.strip() == '-- drm_hwcomposer --':
             selected.update(range(i, min(len(lines), i + 80)))
     return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
+
+
+def extract_anr_events(text):
+    """Select observed ANR event records; do not infer why a thread stalled."""
+    pattern = re.compile(r'(?i)am_anr|ANR in |Reason:|Input dispatching timed out|Broadcast of Intent')
+    return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[-6000:]
+
+
+def extract_systemui_anr_main(text):
+    """Only same-process SystemUI main stacks from a bounded trace."""
+    parts = []
+    for block in re.split(r'(?=----- pid \d+ at )', text):
+        if not re.search(r'^Cmd line: com[.]android[.]systemui\s*$', block, re.M):
+            continue
+        main = re.search(r'(?ms)^"main"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', block)
+        if main:
+            parts.append(block.splitlines()[0] + '\nCmd line: com.android.systemui\n' + main.group(0)[:4500])
+    return '\n'.join(parts)[:4500]
 
 
 def extract_anr_process_summaries(text):
@@ -359,7 +396,8 @@ def inspect(source, output, allow_journal_replay=False):
         emit_notice('INPUT_EVIDENCE', 'not captured')
     # These are last-written temporary gate snapshots, not necessarily simultaneous.
     for name in ('nexus-launcher-window.tmp', 'nexus-launcher-input.tmp',
-                 'nexus-launcher-displayed.tmp', 'nexus-launcher-focus-recheck.tmp'):
+                 'nexus-launcher-displayed.tmp', 'nexus-launcher-focus-recheck.tmp',
+                 'nexus-launcher-input-recheck.tmp'):
         dest = output / ('gate-' + name)
         command(image, f'dump /{name} {dest}')
         if not dest.is_file() or dest.stat().st_size > MAX_FILE:
@@ -371,6 +409,13 @@ def inspect(source, output, allow_journal_replay=False):
         for index in range(0, len(selected), 3000):
             emit_notice('LAUNCHER_GATE_' + name.replace('.', '_') + '_' + str(index // 3000),
                         selected[index:index + 3000])
+    for name in ('nexus-composition.log', 'nexus-hotplug.log'):
+        dest = output / ('sf-runtime-' + name)
+        command(image, f'dump /{name} {dest}')
+        if dest.is_file() and dest.stat().st_size <= MAX_FILE:
+            selected = extract_sf_runtime_evidence(dest.read_text(encoding='utf-8', errors='replace'))
+            if selected:
+                emit_notice('SF_RUNTIME_' + name.replace('.', '_'), selected[:3000])
     # Trace_N is used on this guest, not only anr_* or traces.txt. Capture
     # process identities and main stacks after gate evidence and before broader notices exhaust the
     # Actions annotation budget. Contents are observations, not a diagnosis.
@@ -393,6 +438,32 @@ def inspect(source, output, allow_journal_replay=False):
             emit_notice('ANR_PROCESS_' + name.replace('.', '_'), selected[:2800])
             if count >= 3:
                 break
+    # Retain SystemUI-specific stacks and reasons without assuming any stack
+    # sample caused a particular dialog. File names are validated before dump.
+    for name in ('nexus-events.buf', 'nexus-sysserver3.log', 'nexus-graphics-diag.log'):
+        dest = output / ('anr-events-' + name)
+        command(image, f'dump /{name} {dest}')
+        if dest.is_file() and dest.stat().st_size <= MAX_FILE:
+            selected = extract_anr_events(dest.read_text(encoding='utf-8', errors='replace'))
+            if selected:
+                emit_notice('ANR_EVENTS_' + name.replace('.', '_'), selected[-2800:])
+    checked = 0
+    for line in sorted(listing.splitlines(), reverse=True):
+        parts = line.split('/')
+        if len(parts) < 7 or not re.fullmatch(r'100[0-7]{3}', parts[2]):
+            continue
+        name, size = parts[5], parts[6]
+        if not re.fullmatch(r'anr_[A-Za-z0-9_.-]+', name) or not size.isdigit() or int(size) > MAX_FILE:
+            continue
+        checked += 1
+        dest = output / ('systemui-anr-' + name)
+        command(image, f'dump /anr/{name} {dest}')
+        if dest.is_file():
+            selected = extract_systemui_anr_main(dest.read_text(encoding='utf-8', errors='replace'))
+            if selected:
+                emit_notice('SYSTEMUI_ANR_MAIN_' + name, selected[:2800])
+        if checked >= 8:
+            break
     # Window/layer samples can be missing or incomplete if dumpsys timed out.
     for name in ('nexus-home-trigger.log', 'nexus-user-home-0.log', 'nexus-user-home-30.log',
                  'nexus-hotplug.log', 'nexus-composition.log'):

@@ -28,8 +28,10 @@ impl Rect {
 #[derive(Clone,Copy,Debug)]
 struct Entry {addr:u64,len:usize}
 struct Resource {width:u32,height:u32,format:u32,pixels:Vec<u8>,backing:Vec<Entry>}
+#[derive(Debug,PartialEq,Eq)]
+struct FlushPixels {resource_id:u32, x:u32, y:u32, width:u32, height:u32, crc32:u32, nonzero_rgb_bytes:usize, nonblack_pixels:usize}
 #[derive(Default,Debug)]
-struct Diagnostics {resets:u64,display_info:u64,display_info_errors:u64,set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
+struct Diagnostics {last_active_flush:Option<FlushPixels>,resets:u64,display_info:u64,display_info_errors:u64,set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
 #[derive(Default)]
 pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool,diagnostics:Diagnostics}
 
@@ -155,6 +157,13 @@ impl Device {
                             }
                         }
                         backend.blit_to_scanout(x-scan.x,y-scan.y,end_x-x,end_y-y,&pixels).map_err(|_|ERR_UNSPEC)?;
+                        // Statistics describe the converted, intersected BGRX
+                        // rectangle just copied to the active scanout, not an
+                        // assertion about the whole frame or desktop content.
+                        let nonzero_rgb_bytes=pixels.chunks_exact(4).map(|p|p[..3].iter().filter(|&&b|b!=0).count()).sum();
+                        let nonblack_pixels=pixels.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();
+                        self.diagnostics.last_active_flush=Some(FlushPixels{resource_id:id,x:x-scan.x,y:y-scan.y,
+                            width:end_x-x,height:end_y-y,crc32:!crate::image::crc32(&pixels,!0),nonzero_rgb_bytes,nonblack_pixels});
                         self.frame_changed=true;
                     }
                 }ok()
@@ -288,6 +297,16 @@ mod tests {
         assert!(!dev.take_frame_changed());
         let mut flush=command(0x104,48);put32(&mut flush,32,1);put32(&mut flush,36,1);put32(&mut flush,40,6);assert_eq!(dev.execute(&m,&mut gpu,&flush).0,OK_NODATA);
         assert!(dev.take_frame_changed());assert_eq!(&gpu.0.surface.data,&[4,5,6,0]);
+        let info=dev.diagnostics.last_active_flush.as_ref().unwrap();
+        assert_eq!(info.resource_id,6);assert_eq!((info.width,info.height),(1,1));
+        assert_eq!((info.nonzero_rgb_bytes,info.nonblack_pixels),(3,1));
+        assert_eq!(info.crc32,!crate::image::crc32(&gpu.0.surface.data,!0));
+        let mut ppm=Vec::new();crate::framebuffer::write_gpu_capture(&mut ppm,&gpu.0.surface).unwrap();
+        assert_eq!(ppm,b"P6\n1 1\n255\n\x06\x05\x04");
+        // A flush of a different resource must not overwrite the scanout or
+        // replace its diagnostics with irrelevant pixels.
+        put32(&mut flush,40,1);assert_eq!(dev.execute(&m,&mut gpu,&flush).0,OK_NODATA);
+        assert!(!dev.take_frame_changed());assert_eq!(dev.diagnostics.last_active_flush.as_ref().unwrap().resource_id,6);
     }
     #[test] fn oversized_scanout_is_rejected_and_reported_not_clipped() {
         let mut ram=vec![0;0x10000];let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();

@@ -280,6 +280,11 @@ done
         # process exits. The parent waits for this collector below so retries
         # survive the Home request and the FallbackHome-to-launcher handoff.
         # Bound by guest uptime, not iteration count: dumpsys may time out.
+        # Only visible error dialogs reject the gate; stale window records do
+        # not. A focused application alone never substitutes for focus.
+        gate_no_error_dialog() {
+            ! grep -qE "name=.*(Application Not Responding|Application Error|Application Crash).*visible=true" "$1"
+        }
         ready=0
         attempt=0
         deadline=$(( $(cut -d. -f1 /proc/uptime) + 600 ))
@@ -290,8 +295,12 @@ done
             win_rc=$?
             timeout 3 dumpsys input > /data/nexus-launcher-input.tmp 2>&1
             input_rc=$?
-            echo "NEXUS_LAUNCHER_GATE_RESULT attempt=$attempt window_rc=$win_rc input_rc=$input_rc"
-            if [ "$win_rc" = 0 ] && [ "$input_rc" = 0 ] &&
+            dialog=unknown
+            if [ "$input_rc" = 0 ]; then
+                if gate_no_error_dialog /data/nexus-launcher-input.tmp; then dialog=absent; else dialog=visible; fi
+            fi
+            echo "NEXUS_LAUNCHER_GATE_RESULT attempt=$attempt window_rc=$win_rc input_rc=$input_rc error_dialog=$dialog"
+            if [ "$win_rc" = 0 ] && [ "$input_rc" = 0 ] && [ "$dialog" = absent ] &&
                grep -qE 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-window.tmp &&
                awk '/^[[:space:]]*FocusedWindows:/ {section=1; next} section && /^  [^ ]/ {section=0} section && /displayId=0,.*com[.]android[.]launcher3\/.*QuickstepLauncher/ {found=1} END {exit !found}' /data/nexus-launcher-input.tmp; then
                 # A Displayed log is framework evidence, not proof of pixels.
@@ -305,7 +314,15 @@ done
                     sleep 2
                     # The host injects through virtio only after this signal.
                     timeout 3 dumpsys window windows > /data/nexus-launcher-focus-recheck.tmp 2>&1
-                    if kill -0 "$input_reader" 2>/dev/null && grep -qE 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-focus-recheck.tmp; then
+                    recheck_win_rc=$?
+                    timeout 3 dumpsys input > /data/nexus-launcher-input-recheck.tmp 2>&1
+                    recheck_input_rc=$?
+                    echo "NEXUS_LAUNCHER_GATE_RECHECK window_rc=$recheck_win_rc input_rc=$recheck_input_rc"
+                    if [ "$recheck_win_rc" = 0 ] && [ "$recheck_input_rc" = 0 ] &&
+                       kill -0 "$input_reader" 2>/dev/null &&
+                       gate_no_error_dialog /data/nexus-launcher-input-recheck.tmp &&
+                       awk '/^[[:space:]]*FocusedWindows:/ {section=1; next} section && /^  [^ ]/ {section=0} section && /displayId=0,.*com[.]android[.]launcher3\/.*QuickstepLauncher/ {found=1} END {exit !found}' /data/nexus-launcher-input-recheck.tmp &&
+                       grep -qE 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-focus-recheck.tmp; then
                         ready=1
                         echo '<6>NEXUS_LAUNCHER_INPUT_CAPTURE_READY' > /dev/kmsg
                         wait "$input_reader"
