@@ -40,6 +40,17 @@ class SystemUIAnrTests(unittest.TestCase):
         self.assertIn('"waiter"', result)
         self.assertNotIn('"other"', result)
 
+    def test_binder_counts_are_process_scoped_and_not_a_capacity_claim(self):
+        text = ('----- pid 10 at now -----\nCmd line: system_server\n'
+                '"Binder:10_1" tid=1 Blocked\n - waiting to lock <0x456> (a Lock)\n at Server.call(Server.java:1)\n'
+                '"Binder:10_2" tid=2 Native\n native: IPCThreadState::getAndExecuteCommand\n'
+                '----- pid 11 at now -----\nCmd line: other\n'
+                '"Binder:11_1" tid=1 Blocked\n - waiting to lock <0x456>\n')
+        result = module.binder_pool_samples(text)
+        self.assertIn('captured_binder_threads=2 java_monitor_waiters=1 apparent_idle=1', result)
+        self.assertIn('capacity_and_exhaustion=unknown', result)
+        self.assertNotIn('Binder:11_1', result)
+
     def test_later_cmd_line_does_not_relabel_other_process(self):
         text = ('----- pid 949 at now -----\nCmd line: com.android.systemui\n'
                 '"main" tid=1\n at ActivityManagerService.registerReceiverWithFeature\n'

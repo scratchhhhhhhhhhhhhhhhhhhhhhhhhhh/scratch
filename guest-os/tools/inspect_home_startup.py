@@ -38,6 +38,14 @@ def timing_records(text):
     return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[-7000:]
 
 
+def unlock_records(text):
+    pattern = re.compile(r'(?i)user[_ .-]?(?:0|unlock|unlocked|unlocking)|'
+                         r'ACTION_USER_UNLOCKED|prepareUserStorage|unlockUserKey|'
+                         r'credential.encrypted|FallbackHome|user_state_changed|'
+                         r'vold.{0,100}(?:unlock|storage|user)')
+    return '\n'.join(line[:700] for line in text.splitlines() if pattern.search(line))[-7000:]
+
+
 def inspect(snapshot):
     with tempfile.TemporaryDirectory(prefix='home-startup-') as directory:
         tmp = Path(directory)
@@ -54,7 +62,7 @@ def inspect(snapshot):
             if file.read(2) != b'\x53\xef':
                 raise ValueError('snapshot is not ext filesystem')
         replay = tombs.replay_journal(image)
-        summaries = {'HOME': [], 'PACKAGE': [], 'TIMING': []}
+        summaries = {'HOME': [], 'PACKAGE': [], 'TIMING': [], 'UNLOCK': []}
         files = ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
                  'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-graphics-diag.log')
         for i, name in enumerate(files):
@@ -63,7 +71,7 @@ def inspect(snapshot):
             if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
                 continue
             text = dest.read_text(encoding='utf-8', errors='replace')
-            for key, selector in (('HOME', home_records), ('PACKAGE', package_records), ('TIMING', timing_records)):
+            for key, selector in (('HOME', home_records), ('PACKAGE', package_records), ('TIMING', timing_records), ('UNLOCK', unlock_records)):
                 selected = selector(text)
                 if selected:
                     summaries[key].append(name + ':\n' + selected[-2500:])

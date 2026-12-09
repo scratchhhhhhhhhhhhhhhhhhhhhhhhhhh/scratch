@@ -64,6 +64,30 @@ def task_global_lock_threads(text):
     return '\n--- THREAD ---\n'.join(out)[:9000]
 
 
+def binder_pool_samples(text):
+    """Summarize captured Java Binder threads, not the configured pool capacity."""
+    results = []
+    for process in re.split(r'(?=----- pid \d+ at )', text):
+        cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
+        if not cmd or cmd.group(1).strip() != 'system_server':
+            continue
+        process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
+        threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
+        workers = [t for t in threads if re.match(r'^"(?:Binder|binder):', t)]
+        blocked = [t for t in workers if re.search(r'- waiting to lock <0x[0-9a-fA-F]+>', t)]
+        idle = [t for t in workers if re.search(r'IPCThreadState::(?:getAndExecuteCommand|joinThreadPool)', t) and
+                not re.search(r'- waiting to lock <0x[0-9a-fA-F]+>', t)]
+        results.append(f'{process.splitlines()[0]} captured_binder_threads={len(workers)} '
+                       f'java_monitor_waiters={len(blocked)} apparent_idle={len(idle)} '
+                       'capacity_and_exhaustion=unknown')
+        for thread in blocked[:8]:
+            header = thread.splitlines()[0]
+            waiting = next((line.strip() for line in thread.splitlines() if '- waiting to lock ' in line), '')
+            frame = next((line.strip() for line in thread.splitlines() if line.lstrip().startswith('at ')), '')
+            results.append(f'{header} | {waiting} | {frame}')
+    return '\n'.join(results)[:7000]
+
+
 def inspect(snapshot):
     with tempfile.TemporaryDirectory(prefix='systemui-anr-') as directory:
         tmp = Path(directory)
@@ -96,6 +120,9 @@ def inspect(snapshot):
             tombs.command(image, f'dump /anr/{name} {dest}')
             if dest.is_file():
                 text = dest.read_text(encoding='utf-8', errors='replace')
+                pool = binder_pool_samples(text)
+                if pool:
+                    tombs.emit_notice('SYSTEMUI_TRACE_BINDER_POOL_' + name.replace('.', '_'), pool)
                 locks = task_global_lock_threads(text)
                 if locks:
                     tombs.emit_notice('SYSTEMUI_TRACE_TASK_LOCKS_' + name.replace('.', '_'), locks[:5000])

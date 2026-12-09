@@ -20,6 +20,15 @@ class HomeStartupInspectionTests(unittest.TestCase):
         self.assertIn('verifying', module.package_records(text))
         self.assertNotIn('unrelated', module.package_records(text))
 
+    def test_unlock_selects_positive_and_failed_observations(self):
+        text = ('I/ActivityManager: user 0 unlocking\n'
+                'E/vold: unlock user key failed\n'
+                'I/Other: no relevant message\n')
+        result = module.unlock_records(text)
+        self.assertIn('user 0 unlocking', result)
+        self.assertIn('unlock user key failed', result)
+        self.assertNotIn('no relevant', result)
+
     def test_monitor_contention_is_observation_only(self):
         self.assertIn('Long monitor contention', module.timing_records('Long monitor contention with owner main'))
         self.assertEqual('', module.timing_records('ordinary log line'))
