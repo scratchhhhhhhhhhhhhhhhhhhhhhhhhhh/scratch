@@ -293,7 +293,7 @@ def extract_composition_evidence(text):
 
 
 def extract_anr_process_summaries(text):
-    """Report trace identities and main stacks, without inferring ANR causes."""
+    """Report trace identities and main stacks; traces can also be SIGQUIT samples."""
     result = []
     for block in re.split(r'(?=----- pid \d+ at )', text):
         cmd = re.search(r'^Cmd line: ([^\r\n]+)', block, re.M)
@@ -302,8 +302,8 @@ def extract_anr_process_summaries(text):
         header = block.splitlines()[0]
         main = re.search(r'(?ms)^"main"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', block)
         result.append(header + '\nCmd line: ' + cmd.group(1)[:200] + '\n' +
-                      (main.group(0)[:1600] if main else 'main thread absent'))
-    return '\n--- PROCESS ---\n'.join(result)[:8000]
+                      (main.group(0)[:3500] if main else 'main thread absent'))
+    return '\n--- PROCESS ---\n'.join(result)[:12000]
 
 
 def inspect(source, output, allow_journal_replay=False):
