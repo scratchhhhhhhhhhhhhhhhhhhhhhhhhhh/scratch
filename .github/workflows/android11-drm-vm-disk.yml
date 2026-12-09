@@ -168,10 +168,12 @@ jobs:
                       continue
                   pattern = re.compile(r'(?i)needed|drm(open|Get|Set|Is|Drop)|gbm_create|renderD|/dev/dri|gralloc.*(?:device|node)|(?:device|node).*gralloc|DRM_DEVICE|GBM_BACKEND')
                   output.extend(line[:300] for line in result.stdout.splitlines() if pattern.search(line))
-          value = '\n'.join(output)[:6000]
+          value = '\n'.join(output)[:12000]
+          pathlib.Path('evidence').mkdir(exist_ok=True)
+          pathlib.Path('evidence/gralloc-node-audit.txt').write_text(value + '\n')
           print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
           PY
-          mkdir evidence
+          mkdir -p evidence
           python3 guest-os/tools/extract_branding_source.py --root branding-source \
             --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
           python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json

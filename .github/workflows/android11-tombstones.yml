@@ -46,6 +46,28 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  inspect-gralloc-node:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Report allocator static audit
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          paths = list(pathlib.Path('evidence').rglob('gralloc-node-audit.txt'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one allocator audit')
+          text = paths[0].read_text()[:12000]
+          print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          PY
+
   inspect-hwc-composition:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
     runs-on: ubuntu-24.04
