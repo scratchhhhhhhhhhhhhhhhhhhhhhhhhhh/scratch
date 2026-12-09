@@ -68,6 +68,23 @@ jobs:
           print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
           PY
 
+  inspect-home-startup:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect Home startup observations
+        run: |
+          python3 -m unittest discover -s tests -p test_home_startup_inspection.py
+          python3 guest-os/tools/inspect_home_startup.py snapshot/waydroid-data.img.gz
+
   inspect-hwc-composition:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
     runs-on: ubuntu-24.04

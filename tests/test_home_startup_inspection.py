@@ -1,0 +1,29 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('home_startup', Path(__file__).resolve().parents[1] / 'guest-os/tools/inspect_home_startup.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class HomeStartupInspectionTests(unittest.TestCase):
+    def test_home_records_require_framework_context(self):
+        text = ('I/ActivityTaskManager: START u0 com.android.launcher3/.QuickstepLauncher\n'
+                'I/Other: wallpaper changed\n')
+        self.assertIn('QuickstepLauncher', module.home_records(text))
+        self.assertNotIn('wallpaper', module.home_records(text))
+
+    def test_package_selection_keeps_verification_not_unrelated_app(self):
+        text = ('I/PackageManager: verifying com.android.launcher3\n'
+                'I/Other: launched app\n')
+        self.assertIn('verifying', module.package_records(text))
+        self.assertNotIn('unrelated', module.package_records(text))
+
+    def test_monitor_contention_is_observation_only(self):
+        self.assertIn('Long monitor contention', module.timing_records('Long monitor contention with owner main'))
+        self.assertEqual('', module.timing_records('ordinary log line'))
+
+
+if __name__ == '__main__':
+    unittest.main()
