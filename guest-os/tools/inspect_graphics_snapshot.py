@@ -54,7 +54,7 @@ def focus_wallpaper_excerpt(text, limit=2500):
     return excerpt(text, pattern, limit=limit)
 
 
-def target_layers(text, limit=2500):
+def target_layers(text, limit=2500, target_pattern=None):
     """Extract matching BufferLayer blocks and their own buffer metadata."""
     sections = []
     capture = False
@@ -68,7 +68,7 @@ def target_layers(text, limit=2500):
     if not sections:
         return 'SurfaceFlinger dump not captured'
     header = re.compile(r'^\s*\+\s*[A-Za-z]+Layer\s*\(')
-    target = re.compile(r'QuickstepLauncher|ImageWallpaper|FallbackHome|StatusBar|NavigationBar', re.I)
+    target = re.compile(target_pattern or r'QuickstepLauncher|ImageWallpaper|FallbackHome|StatusBar|NavigationBar', re.I)
     fields = re.compile(r'activeBuffer|layerStack|alpha|color=|flags=|visibleRegion|'
                         r'queued-frames|sourceCrop|z=', re.I)
     starts = [i for i, line in enumerate(sections) if header.search(line)]
@@ -149,6 +149,10 @@ def inspect(snapshot):
             'SF_HOTPLUG': sf_dump(texts.get('nexus-hotplug.log', '')),
             'SF_COMPOSITION': sf_dump(texts.get('nexus-composition.log', '')),
             'TARGET_LAYERS': target_layers(texts.get('nexus-composition.log', '') + '\n' + texts.get('nexus-hotplug.log', '')),
+            'WALLPAPER_LAYER_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'ImageWallpaper'),
+            'LAUNCHER_LAYER_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'QuickstepLauncher'),
+            'WALLPAPER_LAYER_HOTPLUG': target_layers(texts.get('nexus-hotplug.log', ''), target_pattern=r'ImageWallpaper'),
+            'LAUNCHER_LAYER_HOTPLUG': target_layers(texts.get('nexus-hotplug.log', ''), target_pattern=r'QuickstepLauncher'),
             'WINDOW_0': window_excerpt(texts.get('nexus-user-home-0.log', '')),
             'WINDOW_30': window_excerpt(texts.get('nexus-user-home-30.log', '')),
             'FOCUS_WALLPAPER_0': focus_wallpaper_excerpt(texts.get('nexus-user-home-0.log', '')),

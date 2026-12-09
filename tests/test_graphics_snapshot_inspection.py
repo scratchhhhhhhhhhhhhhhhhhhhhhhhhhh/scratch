@@ -47,6 +47,17 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertIn('activeBuffer=123', out)
         self.assertLess(out.index('BufferQueueLayer'), out.index('ContainerLayer'))
 
+    def test_component_filter_keeps_only_the_requested_layer(self):
+        text = ('NEXUS_SF_DUMP_BEGIN\n+ BufferQueueLayer (ImageWallpaper#0)\n'
+                '  activeBuffer=wallpaper\n+ BufferQueueLayer (QuickstepLauncher#0)\n'
+                '  activeBuffer=launcher\nNEXUS_SF_DUMP_END rc=0\n')
+        wallpaper = module.target_layers(text, target_pattern=r'ImageWallpaper')
+        launcher = module.target_layers(text, target_pattern=r'QuickstepLauncher')
+        self.assertIn('activeBuffer=wallpaper', wallpaper)
+        self.assertNotIn('launcher', wallpaper)
+        self.assertIn('activeBuffer=launcher', launcher)
+        self.assertNotIn('wallpaper', launcher)
+
     def test_window_blocks_do_not_borrow_other_draw_state(self):
         text = ('Window #0 Window{a QuickstepLauncher}:\n  mHasSurface=false\n'
                 '  mDrawState=NO_SURFACE\nWindow #1 Window{b OtherApp}:\n'
