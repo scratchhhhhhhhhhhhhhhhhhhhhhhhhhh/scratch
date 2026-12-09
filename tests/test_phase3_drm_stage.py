@@ -19,6 +19,19 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_insecure_rendering_experiment_is_explicit_and_isolated(self):
+        properties, rules = m.requested_rendering_experiment(m.PROPERTIES, m.UEVENTD)
+        self.assertEqual(properties['debug.sf.hw'], '0')
+        self.assertEqual(properties['persist.sys.setupwizard'], 'DISABLED')
+        self.assertEqual(m.PROPERTIES['debug.sf.hw'], '1')
+        for line in (b'/dev/dri/* 0666 root graphics',
+                     b'/dev/dri/card0 0666 root graphics',
+                     b'/dev/dri/renderD128 0666 root graphics',
+                     b'/dev/dri/controlD64 0666 root graphics',
+                     b'/dev/ion 0666 system system', b'/dev/ashmem 0666 root root'):
+            self.assertIn(line, rules)
+        self.assertIn(b'/dev/dri/* 0660 system graphics', m.UEVENTD)
+
     def test_allocator_interface_deduplication_is_scoped_and_idempotent(self):
         line=b'    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
         rc=(b'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'+line+

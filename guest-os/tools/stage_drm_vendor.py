@@ -246,6 +246,25 @@ COMPOSER_SERVICE = (
     b'    writepid /dev/cpuset/system-background/tasks\n')
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n# Disposable diagnostics only: grants every app access to raw input.\n/dev/input/* 0666 system input\n'''
+def requested_rendering_experiment(properties_map, ueventd):
+    """Apply the requested insecure settings only to a disposable diagnostic image.
+
+    Property support, effective permissions and rendering are runtime questions;
+    this configuration is not a production security policy or a verified fix.
+    """
+    values = dict(properties_map)
+    values.update({'debug.sf.hw': '0', 'persist.sys.setupwizard': 'DISABLED'})
+    ueventd = ueventd.replace(b'/dev/dri/* 0660 system graphics',
+                             b'/dev/dri/* 0666 root graphics')
+    ueventd = ueventd.replace(b'/dev/dri/card0 0666 system graphics',
+                             b'/dev/dri/card0 0666 root graphics')
+    ueventd = ueventd.replace(b'/dev/dri/renderD128 0666 system graphics',
+                             b'/dev/dri/renderD128 0666 root graphics\n'
+                             b'/dev/dri/controlD64 0666 root graphics\n'
+                             b'/dev/ion 0666 system system')
+    return values, ueventd
+
+
 DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
 # This service is started directly by init's boot-complete property trigger,
 # independently of the slower periodic collector. It is a diagnostic Home
@@ -1856,6 +1875,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
 
 
 def main():
+    global PROPERTIES, UEVENTD
     p=argparse.ArgumentParser(description=__doc__)
     for flag in ('source','composer','output','manifest','source-sha256','composer-sha256'): p.add_argument('--'+flag,required=True)
     p.add_argument('--gralloc',help='optional matching gralloc HAL to stage with the composer')
@@ -1864,7 +1884,11 @@ def main():
     p.add_argument('--drm-probe-sha256')
     p.add_argument('--drm-mode', choices=('800x600', '1024x768'), default='800x600',
                    help='Disposable mode experiment; does not prove KMS or HWC selection')
+    p.add_argument('--insecure-rendering-experiment', action='store_true',
+                   help='Disposable only: world-accessible DRM and ion, and requested rendering properties')
     a=p.parse_args()
+    if a.insecure_rendering_experiment:
+        PROPERTIES, UEVENTD = requested_rendering_experiment(PROPERTIES, UEVENTD)
     PROPERTIES['debug.drm.mode.force'] = a.drm_mode + '@60'
     if bool(a.gralloc)!=bool(a.gralloc_sha256):
         p.error('--gralloc and --gralloc-sha256 must be given together')
