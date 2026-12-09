@@ -32,7 +32,8 @@ def hwc_dump(text):
         elif inside and line.strip() == '-- drm_hwcomposer --':
             in_hwc = True
             out.append(line)
-        elif inside and in_hwc and re.match(r'^-- .+ --$', line.strip()):
+        elif inside and in_hwc and (re.match(r'^-- .+ --$', line.strip()) or
+                                    line.strip().startswith('GraphicBufferAllocator buffers:')):
             in_hwc = False
         elif inside and in_hwc:
             # Preserve the bounded raw subsection. Do not pretend its absence
@@ -91,13 +92,14 @@ def inspect(snapshot):
         replay = tombs.replay_journal(image)
         texts = {}
         for index, name in enumerate(('nexus-composition.log', 'nexus-hotplug.log',
-                                      'nexus-drm-logcat.tmp', 'nexus-render-logcat.log')):
+                                      'nexus-sysserver.log', 'nexus-sysserver2.log',
+                                      'nexus-sysserver3.log', 'nexus-drm-logcat.tmp', 'nexus-render-logcat.log')):
             dest = tmp / f'log-{index}'
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
         for name, text in texts.items():
-            if name.endswith('.log') and name != 'nexus-render-logcat.log':
+            if name in ('nexus-composition.log', 'nexus-hotplug.log'):
                 tombs.emit_notice('HWC_DUMP_' + name.replace('.', '_'), hwc_dump(text))
                 tombs.emit_notice('HWC_DRM_STATE_' + name.replace('.', '_'), drm_state(text))
             else:

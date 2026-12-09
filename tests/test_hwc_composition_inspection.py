@@ -17,6 +17,14 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertNotIn('otherdata', out)
         self.assertIn('not captured', module.hwc_dump('-- drm_hwcomposer --'))
 
+    def test_hwc_dump_stops_at_allocator_section(self):
+        text = ('NEXUS_SF_DUMP_BEGIN\n-- drm_hwcomposer --\n'
+                '- Display on: NULL-DISPLAY\nGraphicBufferAllocator buffers:\n'
+                'unrelated buffer\nNEXUS_SF_DUMP_END rc=0\n')
+        out = module.hwc_dump(text)
+        self.assertIn('NULL-DISPLAY', out)
+        self.assertNotIn('unrelated buffer', out)
+
     def test_drm_state_does_not_borrow_other_sections(self):
         text = ('NEXUS_DRM_FILE /sys/kernel/debug/dri/0/state\n'
                 'plane[31]: fb=36\nNEXUS_COMPOSITION_END\nunrelated\n'
