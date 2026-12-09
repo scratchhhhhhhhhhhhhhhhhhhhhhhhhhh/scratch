@@ -38,6 +38,17 @@ Class #1            -
         self.assertIn('startServicesIfNeeded', result[0]['disassembly'])
         self.assertNotIn('ignore', result[0]['disassembly'])
 
+    def test_startup_resource_selection_stays_in_resource_block(self):
+        data = ('resource 0x7f010000 array/config_systemUIServiceComponents:\n'
+                '  value: service A\n  value: service B\n'
+                'resource 0x7f010001 bool/unrelated:\n  value: ignored\n'
+                'resource 0x7f010002 bool/config_enableKeyguardService:\n  value: true\n')
+        out = audit.select_startup_resources(data)
+        self.assertIn('service A', out)
+        self.assertIn('service B', out)
+        self.assertIn('config_enableKeyguardService', out)
+        self.assertNotIn('ignored', out)
+
     def test_only_matching_resource_names_and_context(self):
         text = 'resource x bool/unrelated\nresource x bool/config_enableBubbles\n  value false\nother\n'
         result = audit.select_bubble_resources(text)

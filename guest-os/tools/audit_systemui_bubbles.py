@@ -17,6 +17,10 @@ TARGETS = {
     'Lcom/android/systemui/keyguard/KeyguardViewMediator;': {'onSystemReady'},
     'Lcom/android/systemui/keyguard/KeyguardService$1;': {'onSystemReady'},
     'Lcom/android/systemui/SystemUIApplication;': {'startServicesIfNeeded'},
+    'Lcom/android/systemui/SystemUIFactory;': {'getSystemUIServiceComponents'},
+    'Lcom/android/systemui/ImageWallpaper;': {'onCreate', 'onCreateEngine'},
+    'Lcom/android/systemui/util/magnetictarget/MagnetizedObject$Companion;': {'initHapticSettingObserver'},
+    'Lcom/android/systemui/statusbar/policy/BatteryControllerImpl;': {'init'},
     'Lcom/android/systemui/bubbles/BubbleDataRepository;': {'<init>'},
     'Lcom/android/systemui/bubbles/dagger/BubbleModule;': {'newBubbleController'},
     'Lcom/android/systemui/bubbles/dagger/BubbleModule_NewBubbleControllerFactory;': {'get', 'provideInstance', 'newBubbleController'},
@@ -65,6 +69,22 @@ def select_bubble_resources(text):
     return '\n'.join(lines[i][:400] for i in sorted(chosen))[:12000]
 
 
+def select_startup_resources(text):
+    """Retain complete resource blocks, not adjacent unrelated entries."""
+    lines = text.splitlines()
+    selected = []
+    header = re.compile(r'^\s*resource\s+0x[0-9a-f]+\s+', re.I)
+    relevant = re.compile(r'(?:array/config_systemUIServiceComponents(?:PerUser)?|'
+                          r'bool/config_enableKeyguardService|'
+                          r'bool/config_[A-Za-z0-9_]*(?:bluetooth|carrier|mobile|network|cast))\b', re.I)
+    starts = [i for i, line in enumerate(lines) if header.search(line)]
+    for n, start in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else len(lines)
+        if relevant.search(lines[start]):
+            selected.extend(line[:400] for line in lines[start:min(end, start + 60)])
+    return '\n'.join(selected)[:16000]
+
+
 def find_apk(image, directory):
     for guest_dir in APK_DIRECTORIES:
         listing = subprocess.run(['debugfs', '-R', f'ls -p {guest_dir}', str(image)],
@@ -95,6 +115,7 @@ def audit(image, dexdump, aapt):
         resources = subprocess.run([str(aapt), 'dump', 'resources', str(apk)],
                                    capture_output=True, text=True, errors='replace', timeout=180, check=True)
         report['bubble_resources'] = select_bubble_resources(resources.stdout)
+        report['startup_resources'] = select_startup_resources(resources.stdout)
         report['framework_bubble_resources'] = None
         for guest_framework in ('/framework/framework-res.apk', '/system/framework/framework-res.apk'):
             framework = tmp / 'framework-res.apk'
