@@ -183,3 +183,18 @@ jobs:
               relevant = [line for line in lines if re.search(r'panic|fatal|error|deadline|timeout|exit|snapshot|framebuffer', line, re.I)]
               emit('HOST_' + filename.rsplit('.', 1)[-1].upper(), '\n'.join(relevant[-12:]) or 'no matching records')
           PY
+
+  inspect-systemui-anr:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Report retained SystemUI ANR traces and events
+        run: python3 guest-os/tools/inspect_systemui_anr.py snapshot/waydroid-data.img.gz
