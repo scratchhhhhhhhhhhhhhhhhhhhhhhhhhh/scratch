@@ -15,8 +15,8 @@ tombs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tombs)
 
 
-def related_system_server_threads(text):
-    """Select server-side receiver registration and same-dump lock owners."""
+def related_system_server_threads(text, pattern=None):
+    """Select server-side calls and same-process, same-dump lock owners."""
     out = []
     for process in re.split(r'(?=----- pid \d+ at )', text):
         cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
@@ -25,9 +25,9 @@ def related_system_server_threads(text):
         process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
         threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
         selected = [thread for thread in threads if re.search(
-            r'registerReceiverWithFeature|registerReceiverInternal|BroadcastQueue|'
-            r'ActivityManagerService[.]registerReceiver|ContentService[.]registerContentObserver|'
-            r'ContentResolver[.]registerContentObserver|ObserverNode[.]addObserver', thread)]
+            pattern or (r'registerReceiverWithFeature|registerReceiverInternal|BroadcastQueue|'
+                        r'ActivityManagerService[.]registerReceiver|ContentService[.]registerContentObserver|'
+                        r'ContentResolver[.]registerContentObserver|ObserverNode[.]addObserver'), thread)]
         if not selected:
             continue
         out.append(process.splitlines()[0] + '\nCmd line: system_server')
@@ -86,6 +86,10 @@ def inspect(snapshot):
                 server = related_system_server_threads(text)
                 if server:
                     tombs.emit_notice('SYSTEMUI_TRACE_SERVER_' + name.replace('.', '_'), server[:3500])
+                task_server = related_system_server_threads(
+                    text, r'registerTaskStackListener|TaskChangeNotificationController[.]registerTaskStackListener')
+                if task_server:
+                    tombs.emit_notice('SYSTEMUI_TRACE_TASK_SERVER_' + name.replace('.', '_'), task_server[:5000])
         if not count:
             tombs.emit_notice('SYSTEMUI_TRACE', 'no SystemUI main stack captured')
         for name in ('nexus-events.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',

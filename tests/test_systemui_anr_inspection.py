@@ -17,6 +17,18 @@ class SystemUIAnrTests(unittest.TestCase):
         self.assertIn('ContentService.registerContentObserver', result)
         self.assertIn('"owner"', result)
 
+    def test_task_listener_server_and_same_dump_lock_owner(self):
+        text = ('----- pid 10 at now -----\nCmd line: system_server\n'
+                '"Binder:10_1" tid=1\n at ActivityTaskManagerService.registerTaskStackListener\n'
+                ' - waiting to lock <0x456>\n'
+                '"owner" tid=2\n - locked <0x456>\n'
+                '----- pid 11 at now -----\nCmd line: other\n'
+                '"other" tid=1\n - locked <0x456>\n')
+        result = module.related_system_server_threads(text, r'registerTaskStackListener')
+        self.assertIn('ActivityTaskManagerService.registerTaskStackListener', result)
+        self.assertIn('"owner"', result)
+        self.assertNotIn('"other"', result)
+
     def test_later_cmd_line_does_not_relabel_other_process(self):
         text = ('----- pid 949 at now -----\nCmd line: com.android.systemui\n'
                 '"main" tid=1\n at ActivityManagerService.registerReceiverWithFeature\n'
