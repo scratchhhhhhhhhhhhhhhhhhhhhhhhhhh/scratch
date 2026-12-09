@@ -98,6 +98,16 @@ def composer_service(text):
     return (result[:7000] + '\n[truncated]' if len(result) > 7000 else result) or 'composer service sample not captured'
 
 
+def composer_process_log(text, pid):
+    """Select exact sampled composer PID in logcat epoch or brief formats."""
+    if not pid or not re.fullmatch(r'[1-9][0-9]*', pid):
+        return 'composer PID not captured'
+    epoch = re.compile(r'^\s*[0-9]+[.][0-9]+\s+' + re.escape(pid) + r'\s+[0-9]+\s+')
+    brief = re.compile(r'\(\s*' + re.escape(pid) + r'\):')
+    lines = [line[:500] for line in text.splitlines() if epoch.search(line) or brief.search(line)]
+    return '\n'.join(lines[:70])[:7000] or 'no records matching sampled composer PID'
+
+
 def hwc_log(text):
     """Select HWC/DRM-specific lines; presence is not proof of presentation."""
     pattern = re.compile(r'(?i)hwcomposer|drm.?hwc|drm.?composer|DrmDevice|DrmConnector|'
@@ -132,6 +142,12 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        composer = texts.get('nexus-composition.log', '')
+        pid_match = re.search(r'^NEXUS_COMPOSER_PID ([1-9][0-9]*)$', composer, re.M)
+        pid = pid_match.group(1) if pid_match else ''
+        for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-drm-logcat.tmp'):
+            tombs.emit_notice('HWC_PID_LOG_' + name.replace('.', '_'),
+                              composer_process_log(texts.get(name, ''), pid))
         tombs.emit_notice('HWC_CONNECTOR_SYSFS', sysfs_connectors(texts.get('nexus-hotplug.log', '')))
         tombs.emit_notice('HWC_COMPOSER_SERVICE', composer_service(texts.get('nexus-composition.log', '')))
         for name, text in texts.items():

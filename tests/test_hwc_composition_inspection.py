@@ -51,6 +51,17 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertIn('/dev/dri/card0', out)
         self.assertNotIn('ignore', out)
 
+    def test_composer_pid_log_matches_exact_pid(self):
+        text = ('1796798006.127 162 12 I drm: selected\n'
+                '1796798006.130 1620 12 I drm: different\n'
+                'E/DRM (  162): failed\nE/DRM (  1620): other\n')
+        out = module.composer_process_log(text, '162')
+        self.assertIn('selected', out)
+        self.assertIn('failed', out)
+        self.assertNotIn('different', out)
+        self.assertNotIn('other', out)
+        self.assertIn('not captured', module.composer_process_log(text, ''))
+
     def test_hwc_log_does_not_match_irrelevant_global(self):
         self.assertIn('no matching', module.hwc_log('LineageGlobalActionsService'))
         self.assertIn('drmModeAtomicCommit', module.hwc_log('drmModeAtomicCommit failed'))
