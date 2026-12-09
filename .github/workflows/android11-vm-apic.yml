@@ -51,6 +51,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Validate framebuffer capture evidence parser
+        run: |
+          python3 -m unittest discover -s tests -p test_vm_frame_capture.py
+          python3 -m unittest discover -s tests -p test_vm_checkpoint_milestones.py
       - name: Compile and package experimental static PID1
         run: |
           gcc -std=c11 -static -O2 -Wall -Wextra -Werror guest-os/tools/vm_init.c -o phase3-vm-init

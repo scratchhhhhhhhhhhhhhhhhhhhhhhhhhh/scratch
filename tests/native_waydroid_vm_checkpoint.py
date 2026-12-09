@@ -41,29 +41,57 @@ HANDOFF_DRM_MODE = 'video=Virtual-1:800x600@60 drm.modeset=1 virtio-gpu.modeset=
 
 
 def ppm_facts(path):
-    """Parse a binary P6 PPM and report black/black-free pixel counts."""
+    """Validate a bounded P6 capture and measure RGB, not padding or alpha.
+
+    These pixel metrics do not establish that the image contains a desktop.
+    """
     if not path.is_file():
         return {'exists': False}
+    size = path.stat().st_size
+    invalid = {'exists': True, 'valid': False, 'bytes': size, 'non_black_pixels': 0}
+    if size > 1920 * 1080 * 3 + 4096:
+        return {**invalid, 'reason': 'capture exceeds bound'}
     data = path.read_bytes()
     tokens, index = [], 0
-    while len(tokens) < 4 and index < len(data):
-        while index < len(data) and data[index:index + 1] in (b' ', b'\t', b'\r', b'\n'):
+    whitespace = b' \t\r\n'
+    while len(tokens) < 4:
+        while index < len(data) and data[index] in whitespace:
             index += 1
-        if index < len(data) and data[index:index + 1] == b'#':
-            while index < len(data) and data[index:index + 1] != b'\n':
+        if index < len(data) and data[index] == 35:
+            while index < len(data) and data[index] not in b'\r\n':
                 index += 1
             continue
         start = index
-        while index < len(data) and data[index:index + 1] not in (b' ', b'\t', b'\r', b'\n'):
+        while index < len(data) and data[index] not in whitespace:
             index += 1
-        if index > start:
-            tokens.append(data[start:index].decode('ascii', 'replace'))
-    pixels = data[index + 1:]
-    non_black = sum(1 for offset in range(0, len(pixels) - 2, 3)
-                    if pixels[offset] or pixels[offset + 1] or pixels[offset + 2])
-    return {'exists': True, 'header': tokens, 'bytes': len(data),
-            'non_black_pixels': non_black, 'sampled_distinct_rgb':
-                len({pixels[o:o + 3] for o in range(0, min(len(pixels) - 2, 300000), 3)})}
+        if index == start or index >= len(data):
+            return {**invalid, 'reason': 'incomplete PPM header'}
+        tokens.append(data[start:index].decode('ascii', 'replace'))
+    try:
+        width, height, maximum = map(int, tokens[1:])
+    except ValueError:
+        return {**invalid, 'header': tokens, 'reason': 'invalid PPM dimensions'}
+    if tokens[0] != 'P6' or maximum != 255 or not (1 <= width <= 1920 and 1 <= height <= 1080):
+        return {**invalid, 'header': tokens, 'reason': 'unsupported PPM format or dimensions'}
+    # One separator follows maxval. Treat CRLF as one line ending, but never
+    # strip further whitespace: an RGB pixel may itself begin with such bytes.
+    index += 2 if data[index:index + 2] == b'\r\n' else 1
+    pixels = data[index:]
+    if len(pixels) != width * height * 3:
+        return {**invalid, 'header': tokens, 'reason': 'incorrect PPM pixel length'}
+    non_black = 0
+    luminance = 0
+    for offset in range(0, len(pixels), 3):
+        r, g, b = pixels[offset:offset + 3]
+        non_black += bool(r or g or b)
+        luminance += 2126 * r + 7152 * g + 722 * b
+    maximum_luminance = width * height * 255 * 10000
+    return {'exists': True, 'valid': True, 'header': tokens, 'bytes': size,
+            'non_black_pixels': non_black,
+            'non_black_fraction': non_black / (width * height),
+            'mean_luminance_fraction': luminance / maximum_luminance,
+            'above_10_percent_mean_luminance': luminance * 10 > maximum_luminance,
+            'sampled_distinct_rgb': len({pixels[o:o + 3] for o in range(0, min(len(pixels), 300000), 3)})}
 
 
 # The player window exists from process start, so readiness must mean real
@@ -465,8 +493,10 @@ def main():
     emit('WAYDROID_HANDOFF_SUMMARY',json.dumps(summary))
     if not handoff['checks']['surfaceflinger_started']:
         raise RuntimeError('SurfaceFlinger never started; no graphics evidence beyond second stage')
-    if not frame.get('non_black_pixels'):
-        raise RuntimeError('virtio-gpu scanout is black; framework never presented a frame')
+    if not frame.get('valid') or not frame.get('non_black_pixels'):
+        raise RuntimeError('virtio-gpu capture is invalid or black; desktop is unverified')
+    if not frame.get('above_10_percent_mean_luminance'):
+        raise RuntimeError('virtio-gpu capture mean luminance is at or below 10%; desktop is unverified')
     raise RuntimeError('Experimental observe reached a non-black scanout only; Home, launcher input and '
                        'branding remain unverified and this is not a release certification')
 

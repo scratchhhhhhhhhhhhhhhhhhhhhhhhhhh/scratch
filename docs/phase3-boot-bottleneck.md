@@ -961,3 +961,26 @@ The launcher gate now rejects visible ANR/error windows and rechecks both
 window focus and InputDispatcher focus immediately before signaling. Focus can
 still change after the signal. These checks and nonzero pixels alone do not
 prove wallpaper/icons or delivery of the key and touch to Launcher.
+
+#### Exact SystemUI bubble audit and capture metric
+
+The read-only audit in disk run `48209452275`, exposed by inspection run
+`48210240879`, identifies `/system_ext/priv-app/SystemUI/SystemUI.apk` with
+SHA-256 `15be9752ef2513bb4a6d08ae6965faa3db7b0f7163c58bbaa80d57ddeb0bd40a`.
+No resource name matching `config_*bubble*` or `bubble*_enabled` was found by
+`aapt dump resources` in that APK or the framework resources. This does not
+rule out another configuration mechanism. The exact DEX constructor initializes
+coroutine scopes, including `Dispatchers.getIO`; the factory resolves injected
+dependencies before constructing BubbleController. The previously observed
+single runnable stack does not prove synchronous disk I/O, a Binder wait, or
+that bubbles caused an ANR. The related source's notification-click handler
+uses its BubbleController without a null guard; returning null from the factory
+is therefore not a safe general fix. No unverified patch or assertion of a
+resolved ANR has been made.
+
+The PPM evidence parser now rejects invalid geometry, truncated or trailing
+pixel data, unsupported formats and oversized files. It independently reports
+non-black pixels and mean Rec. 709 RGB luma, requiring mean luminance strictly
+above 10 percent for the diagnostic pixel threshold. Passing this numeric
+threshold is not evidence of launcher icons, wallpaper, focus or input, and does
+not change the existing fail-closed release outcome.
