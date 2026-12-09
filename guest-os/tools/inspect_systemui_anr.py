@@ -79,8 +79,9 @@ def inspect(snapshot):
                 if summary:
                     tombs.emit_notice('SYSTEMUI_TRACE_' + name.replace('.', '_'), summary[:3500])
                     count += 1
-                    server = related_system_server_threads(text)
-                    tombs.emit_notice('SYSTEMUI_TRACE_SERVER_' + name.replace('.', '_'), server[:3500] or 'no matching server threads captured')
+                server = related_system_server_threads(text)
+                if server:
+                    tombs.emit_notice('SYSTEMUI_TRACE_SERVER_' + name.replace('.', '_'), server[:3500])
         if not count:
             tombs.emit_notice('SYSTEMUI_TRACE', 'no SystemUI main stack captured')
         for name in ('nexus-events.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
