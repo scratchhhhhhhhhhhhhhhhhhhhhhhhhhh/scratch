@@ -59,6 +59,16 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertIn('/dev/dri/card0', out)
         self.assertNotIn('ignore', out)
 
+    def test_init_sequence_is_not_fd_open_order(self):
+        text = ("I init: starting service 'vendor.gralloc-2-0'...\n"
+                "I init: starting service 'vendor.hwcomposer-2-1'...\n"
+                "I app: started com.example\n")
+        out = module.startup_sequence(text)
+        self.assertIn('vendor.gralloc', out)
+        self.assertIn('vendor.hwcomposer', out)
+        self.assertNotIn('com.example', out)
+        self.assertNotIn('master acquired', out)
+
     def test_allocator_log_keeps_node_and_failure(self):
         out = module.allocator_log('GRALLOC-GBM: opening /dev/dri/renderD128\n'
                                    'other: unrelated\nhwc-drm-device: DRM/KMS master access required')

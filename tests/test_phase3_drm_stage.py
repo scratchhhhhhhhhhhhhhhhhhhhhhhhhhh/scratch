@@ -24,6 +24,9 @@ class StageTests(unittest.TestCase):
         self.assertNotIn(b'\x00', script)
         self.assertIn(b'nexus.drm_owner_diagnostic=1', script)
         self.assertIn(b'NEXUS_DRM_OWNER_ERROR_SEEN', script)
+        self.assertIn(b'NEXUS_DRM_FDS_SAMPLE', script)
+        self.assertIn(b'/dev/dri/card0|/dev/dri/renderD128', script)
+        self.assertIn(b'gralloc_device=$(getprop gralloc.gbm.device)', script)
         self.assertIn(b'/fdinfo/', script)
         self.assertNotIn(b'drmSetMaster', script)
 

@@ -587,6 +587,29 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 # master error; reading fdinfo does not establish DRM master ownership.
 case " $(cat /proc/cmdline) " in
   *" nexus.drm_owner_diagnostic=1 "*)
+    # Sample only the three graphics processes; fd presence does not establish
+    # which open happened first or which client owns DRM master.
+    (
+      for delay in 0 30 60; do
+        [ "$delay" = 0 ] || sleep "$delay"
+        echo "NEXUS_DRM_FDS_SAMPLE delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) gralloc_device=$(getprop gralloc.gbm.device)"
+        for process_name in android.hardware.graphics.allocator@2.0-service android.hardware.graphics.composer@2.1-service surfaceflinger; do
+          for pid in $(pidof "$process_name" 2>/dev/null); do
+            echo "NEXUS_DRM_FDS_PROCESS name=$process_name pid=$pid"
+            for fd in /proc/$pid/fd/*; do
+              target=$(readlink "$fd" 2>/dev/null)
+              case "$target" in
+                /dev/dri/card0|/dev/dri/renderD128)
+                  echo "NEXUS_DRM_FDS_FD pid=$pid fd=${fd##*/} target=$target"
+                  cat "/proc/$pid/fdinfo/${fd##*/}" 2>&1
+                  ;;
+              esac
+            done
+          done
+        done
+        echo "NEXUS_DRM_FDS_END delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime)"
+      done
+    ) > /data/nexus-drm-fds.log 2>&1 &
     (
       echo "NEXUS_DRM_OWNER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
       attempt=0
