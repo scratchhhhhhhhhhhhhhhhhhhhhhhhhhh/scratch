@@ -29,6 +29,15 @@ class HomeStartupInspectionTests(unittest.TestCase):
         self.assertIn('unlock user key failed', result)
         self.assertNotIn('no relevant', result)
 
+    def test_unlock_milestones_preserve_send_and_fallback_exit(self):
+        text = ('I/uc_send_user_broadcast: [0,android.intent.action.USER_UNLOCKED]\n'
+                'I/wm_finish_activity: [0,com.android.settings/.FallbackHome,app-request]\n'
+                + 'I/Other: user 0\n' * 200)
+        result = module.unlock_milestones(text)
+        self.assertIn('uc_send_user_broadcast', result)
+        self.assertIn('wm_finish_activity', result)
+        self.assertNotIn('I/Other', result)
+
     def test_monitor_contention_is_observation_only(self):
         self.assertIn('Long monitor contention', module.timing_records('Long monitor contention with owner main'))
         self.assertEqual('', module.timing_records('ordinary log line'))

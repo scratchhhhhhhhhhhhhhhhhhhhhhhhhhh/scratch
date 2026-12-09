@@ -46,6 +46,16 @@ def unlock_records(text):
     return '\n'.join(line[:700] for line in text.splitlines() if pattern.search(line))[-7000:]
 
 
+def unlock_milestones(text):
+    """Retain explicit milestones; a send event does not establish delivery."""
+    pattern = re.compile(r'(?i)uc_finish_user_unlock(?:ing|ed)|uc_send_user_broadcast|'
+                         r'am_user_state_changed|wm_(?:finish|destroy)_activity.*FallbackHome|'
+                         r'fscrypt_(?:init_user0|unlock_user_key|prepare_user_storage)|'
+                         r'Preparing: /data/user/0|ACTION_USER_UNLOCKED')
+    lines = [line[:700] for line in text.splitlines() if pattern.search(line)]
+    return '\n'.join(lines[:40] + (['... additional milestones omitted ...'] if len(lines) > 80 else []) + lines[max(40, len(lines)-40):])
+
+
 def inspect(snapshot):
     with tempfile.TemporaryDirectory(prefix='home-startup-') as directory:
         tmp = Path(directory)
@@ -62,7 +72,7 @@ def inspect(snapshot):
             if file.read(2) != b'\x53\xef':
                 raise ValueError('snapshot is not ext filesystem')
         replay = tombs.replay_journal(image)
-        summaries = {'HOME': [], 'PACKAGE': [], 'TIMING': [], 'UNLOCK': []}
+        summaries = {'HOME': [], 'PACKAGE': [], 'TIMING': [], 'UNLOCK': [], 'UNLOCK_MILESTONES': []}
         files = ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
                  'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-graphics-diag.log')
         for i, name in enumerate(files):
@@ -71,10 +81,11 @@ def inspect(snapshot):
             if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
                 continue
             text = dest.read_text(encoding='utf-8', errors='replace')
-            for key, selector in (('HOME', home_records), ('PACKAGE', package_records), ('TIMING', timing_records), ('UNLOCK', unlock_records)):
+            for key, selector in (('HOME', home_records), ('PACKAGE', package_records), ('TIMING', timing_records), ('UNLOCK', unlock_records),
+                                  ('UNLOCK_MILESTONES', unlock_milestones)):
                 selected = selector(text)
                 if selected:
-                    summaries[key].append(name + ':\n' + selected[-2500:])
+                    summaries[key].append(name + ':\n' + (selected if key == 'UNLOCK_MILESTONES' else selected[-2500:]))
         for key, values in summaries.items():
             tombs.emit_notice('HOME_STARTUP_' + key, '\n---\n'.join(values)[-7000:] or 'no matching records retained')
         tombs.emit_notice('HOME_STARTUP_SCOPE', 'Historical, separately captured log samples; no causal or lock-duration inference. ' + replay[:300])
