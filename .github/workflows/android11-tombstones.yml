@@ -123,3 +123,26 @@ jobs:
           for item in report['methods'][:5]:
               emit('SYSTEMUI_BUBBLE_METHOD', (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:2800])
           PY
+
+  inspect-framework-wallpaper:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish packaged wallpaper audit
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('framework-wallpaper-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one framework wallpaper audit')
+          report = json.loads(paths[0].read_text())
+          text = json.dumps(report)[:4000].replace('%', '%25').replace('\n', '%0A')
+          print('::notice::FRAMEWORK_WALLPAPER_AUDIT=' + text, flush=True)
+          PY
