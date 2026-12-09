@@ -36,8 +36,8 @@ def fault_context(text):
         out.append(f'{name}=0x{address:x}')
         mappings = []
         for line in lines:
-            m = re.search(r'\b([0-9a-f]{8,16})-([0-9a-f]{8,16})\b', line, re.I)
-            if m and int(m.group(1), 16) <= address < int(m.group(2), 16):
+            m = re.search(r"\b([0-9a-f']{8,20})-([0-9a-f']{8,20})\b", line, re.I)
+            if m and int(m.group(1).replace("'", ''), 16) <= address <= int(m.group(2).replace("'", ''), 16):
                 mappings.append(line[:500])
         out.extend(mappings or ['no matching mapping retained'])
     for i, line in enumerate(lines):

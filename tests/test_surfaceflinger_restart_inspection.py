@@ -18,7 +18,7 @@ class SurfaceFlingerRestartTests(unittest.TestCase):
     def test_mapping_context_does_not_claim_ownership(self):
         text = ('signal 11 fault addr 0x7f001100\n'
                 'rax 0 rip 000000007f002100\n'
-                '  000000007f002000-000000007f003000 rwxp [anon:libc_malloc]\n'
+                "  00000000'7f002000-00000000'7f003000 rwxp [anon:libc_malloc]\n"
                 'memory near rip:\n  000000007f002100 12345678\n')
         result = module.fault_context(text)
         self.assertIn('[anon:libc_malloc]', result)
