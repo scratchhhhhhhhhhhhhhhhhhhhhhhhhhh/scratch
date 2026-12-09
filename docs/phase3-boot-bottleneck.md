@@ -1034,3 +1034,17 @@ fixed framebuffer fallback remain unchanged. A mode request is not evidence of
 actual mode selection, correct HWC composition, non-black pixels, user unlock,
 input dispatch or certification. This diagnostic retains the existing unsafe
 permissions and patches and must not be treated as a production image.
+
+The opt-in 1024x768 diagnostic disk `48217095574` and boot `48217799758`
+used `b4adc30` and the standard 600-second budget. Boot completion was
+observed 414.3 seconds into the live-window observation; phase 1000 was at
+480.3 seconds. Snapshot inspection `48219538422` reported a 1024x768@60 KMS
+mode and XR24 framebuffer, and a later SurfaceFlinger snapshot reported power
+mode On and a 1024x768 device-composed FallbackHome layer. The host recorded
+one 1024x768 active-resource transfer/flush and an entirely black capture.
+The last saved input snapshot had Quickstep as focused application but no
+focused window; a SystemUI ANR window was present but marked not visible in
+that snapshot. No post-boot key or tap was sent. This experiment demonstrates
+that matching the requested KMS geometry did not alone produce a desktop in
+this run; it does not rule out other modes, transient timing or other failures.
+The default 800x600 path is unchanged, and neither diagnostic image is certified.
