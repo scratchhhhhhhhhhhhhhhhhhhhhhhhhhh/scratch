@@ -15,6 +15,18 @@ class SurfaceFlingerRestartTests(unittest.TestCase):
         self.assertEqual('', module.surfaceflinger_tombstone('Cmdline: other\n/system/bin/surfaceflinger mapped'))
         self.assertEqual('', module.surfaceflinger_tombstone('Cmdline: /system/bin/surfaceflinger-helper\nsignal 6'))
 
+    def test_mapping_context_does_not_claim_ownership(self):
+        text = ('signal 11 fault addr 0x7f001100\n'
+                'rax 0 rip 000000007f002100\n'
+                '  000000007f002000-000000007f003000 rwxp [anon:libc_malloc]\n'
+                'memory near rip:\n  000000007f002100 12345678\n')
+        result = module.fault_context(text)
+        self.assertIn('[anon:libc_malloc]', result)
+        self.assertIn('fault=0x7f001100', result)
+        self.assertIn('no matching mapping retained', result)
+        self.assertIn('memory near rip', result)
+        self.assertNotIn('SwiftShader', result)
+
     def test_lifecycle_does_not_attribute_other_process_crash(self):
         text = ("NEXUS_BOOT_PROGRESS tick=4 surfaceflinger=153\n"
                 "init: Service 'surfaceflinger' exited with status 1\n"

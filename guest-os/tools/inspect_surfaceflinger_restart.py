@@ -24,6 +24,28 @@ def surfaceflinger_tombstone(text):
     return '\n'.join(text.splitlines()[:75])[:7500]
 
 
+def fault_context(text):
+    """Report mapping and instruction context without assigning JIT ownership."""
+    lines = text.splitlines()
+    match = re.search(r'\brip\s+([0-9a-f]{8,16})', text, re.I)
+    fault = re.search(r'fault addr (?:0x)?([0-9a-f]{8,16})', text, re.I)
+    addresses = [(name, int(value.group(1), 16)) for name, value in
+                 (('rip', match), ('fault', fault)) if value]
+    out = []
+    for name, address in addresses:
+        out.append(f'{name}=0x{address:x}')
+        mappings = []
+        for line in lines:
+            m = re.search(r'\b([0-9a-f]{8,16})-([0-9a-f]{8,16})\b', line, re.I)
+            if m and int(m.group(1), 16) <= address < int(m.group(2), 16):
+                mappings.append(line[:500])
+        out.extend(mappings or ['no matching mapping retained'])
+    for i, line in enumerate(lines):
+        if re.match(r'^memory near (?:rip|pc)(?:\s|:|\()', line, re.I):
+            out.append('\n'.join(lines[i:i + 20]))
+    return '\n'.join(out)[:5000] or 'no register context retained'
+
+
 def lifecycle_lines(text):
     """Keep only explicit SF lifecycle/crash and sampled PID lines."""
     pattern = re.compile(r'(?i)NEXUS_BOOT_PROGRESS|'
@@ -66,15 +88,19 @@ def inspect(snapshot):
         listing = tombs.command(image, 'ls -p /tombstones').stdout
         tombs.emit_notice('SF_RESTART_TOMBSTONE_LIST', listing[-1800:] or 'not captured')
         matches = []
+        contexts = []
         for name in tombs.parse_listing(listing):
             dest = tmp / name
             tombs.command(image, f'dump /tombstones/{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
-                text = surfaceflinger_tombstone(dest.read_text(encoding='utf-8', errors='replace'))
+                full = dest.read_text(encoding='utf-8', errors='replace')
+                text = surfaceflinger_tombstone(full)
                 if text:
                     matches.append(name + '\n' + text)
+                    contexts.append(name + '\n' + fault_context(full))
         tombs.emit_notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
                           'No matching SurfaceFlinger tombstone in bounded retained files')
+        tombs.emit_notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
         lifecycle = []
         crashes = []
         files = ('local/tmp/nexus-boot-progress.log', 'nexus-crash.buf', 'nexus-crash2.buf',
