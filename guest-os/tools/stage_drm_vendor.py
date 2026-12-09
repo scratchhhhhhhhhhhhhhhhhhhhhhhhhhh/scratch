@@ -982,6 +982,15 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
                             timeout 15 dumpsys $cmd 2>&1
                             echo "NEXUS_DUMPSYS_END $cmd rc=$?"
                         done
+                        # Bounded, sequential probes limit Binder pressure. A
+                        # timeout or unsupported subcommand is not an idle state.
+                        for cmd in 'window displays' 'window transitions' 'window wallpaper' 'wallpaper'; do
+                            echo "NEXUS_FOCUS_WALLPAPER_BEGIN $cmd uptime=$(cut -d' ' -f1 /proc/uptime)"
+                            timeout 5 dumpsys $cmd 2>&1
+                            echo "NEXUS_FOCUS_WALLPAPER_END $cmd rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+                        done
+                        echo "NEXUS_IMAGEWALLPAPER_PROCESSES uptime=$(cut -d' ' -f1 /proc/uptime)"
+                        ps -A | grep -iE 'systemui|wallpaper' || true
                         echo 'NEXUS_DEVICE_PERMISSIONS_BEGIN'
                         ls -lZ /dev/dri /dev/graphics 2>&1
                         echo "NEXUS_DEVICE_PERMISSIONS_END rc=$?"

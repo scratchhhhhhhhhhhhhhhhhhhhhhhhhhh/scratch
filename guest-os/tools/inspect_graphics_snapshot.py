@@ -25,11 +25,12 @@ def window_excerpt(text, limit=2500):
     """Keep target WindowState fields together, without mixing windows."""
     lines = text.splitlines()
     important = re.compile(r'mCurrentFocus|mFocusedApp|mResumedActivity|mFrozen|mDisplayFrozen|'
-                           r'NEXUS_USER_HOME_SAMPLE|NEXUS_DUMPSYS_END window windows', re.I)
+                           r'mAppTransitionState|canReceiveKeys|mWallpaperTarget|NEXUS_USER_HOME_SAMPLE|'
+                           r'NEXUS_DUMPSYS_END window windows', re.I)
     out = [line[:400] for line in lines if important.search(line)]
     headers = [i for i, line in enumerate(lines) if re.search(r'^\s*Window #\d+ Window\{', line)]
     fields = re.compile(r'mHasSurface|mDrawState|Surface:|mViewVisibility|isOnScreen|isVisible|'
-                        r'isReadyForDisplay|mAnimating|mAppDied|mObscured', re.I)
+                        r'isReadyForDisplay|canReceiveKeys|mAnimating|mAppDied|mObscured', re.I)
     for n, start in enumerate(headers):
         end = headers[n + 1] if n + 1 < len(headers) else len(lines)
         if not re.search(r'QuickstepLauncher|FallbackHome|ImageWallpaper', lines[start], re.I):
@@ -37,6 +38,15 @@ def window_excerpt(text, limit=2500):
         out.append(lines[start][:400])
         out.extend(line[:400] for line in lines[start + 1:end] if fields.search(line))
     return '\n'.join(out)[:limit] or 'no matching records in captured sample'
+
+
+def focus_wallpaper_excerpt(text, limit=2500):
+    """Preserve command status with selected fields, without inferring state."""
+    pattern = (r'NEXUS_FOCUS_WALLPAPER_(?:BEGIN|END)|NEXUS_IMAGEWALLPAPER_PROCESSES|'
+               r'mCurrentFocus|mFocusedApp|mAppTransitionState|mWallpaperTarget|'
+               r'mPrevWallpaperTarget|ImageWallpaper|canReceiveKeys|Unknown command|'
+               r'Unknown option|usage:|not found')
+    return excerpt(text, pattern, limit=limit)
 
 
 def target_layers(text, limit=2500):
@@ -135,6 +145,8 @@ def inspect(snapshot):
             'TARGET_LAYERS': target_layers(texts.get('nexus-composition.log', '') + '\n' + texts.get('nexus-hotplug.log', '')),
             'WINDOW_0': window_excerpt(texts.get('nexus-user-home-0.log', '')),
             'WINDOW_30': window_excerpt(texts.get('nexus-user-home-30.log', '')),
+            'FOCUS_WALLPAPER_0': focus_wallpaper_excerpt(texts.get('nexus-user-home-0.log', '')),
+            'FOCUS_WALLPAPER_30': focus_wallpaper_excerpt(texts.get('nexus-user-home-30.log', '')),
             'KMS': excerpt(texts.get('nexus-hotplug.log', ''),
                 r'NEXUS_DRM_PROBE_(?:CAP|RESOURCES|CRTC|ACTIVE_MODE|ACTIVE_FB|CONNECTOR|PLANE_TYPE|PLANE id)'),
             'WALLPAPER': excerpt('\n'.join(texts.values()),

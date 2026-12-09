@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/android11-drm-vm-disk.yml'
       - 'guest-os/tools/stage_drm_vendor.py'
+      - 'guest-os/tools/audit_framework_wallpaper.py'
+      - 'tests/test_framework_wallpaper_audit.py'
       - 'guest-os/tools/drm_resource_probe.c'
       - 'guest-os/tools/install_branding.py'
       - 'guest-os/tools/stage_zygote64.py'
@@ -92,6 +94,7 @@ jobs:
           trap 'code=$?; echo "::error::disk assembly failed: exit ${code} at: ${BASH_COMMAND}"' ERR
           sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core libdrm-dev
           python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
+          python3 -m unittest discover -s tests -p test_framework_wallpaper_audit.py
           python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
           python3 -m unittest discover -s tests -p test_services_jar_patch.py
           python3 -m unittest discover -s tests -p test_audit_home_intents.py
@@ -229,6 +232,7 @@ jobs:
           else
             printf '%s\n' '{"status":"launcher apk or aapt unavailable"}' > evidence/home-intents.json
           fi
+          python3 guest-os/tools/audit_framework_wallpaper.py --image candidate/system-runtime.img --output evidence/framework-wallpaper-audit.json
           e2fsck -fn candidate/system-runtime.img
           # Layers 2 and 3 of the debloat run on the system image too, so the
           # removals it made are published separately from the long manifest.

@@ -55,6 +55,18 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertIn('NO_SURFACE', out)
         self.assertNotIn('HAS_DRAWN', out)
 
+    def test_focus_wallpaper_preserves_timeouts_and_fields(self):
+        text = ('NEXUS_FOCUS_WALLPAPER_BEGIN window transitions uptime=12\n'
+                'mAppTransitionState=APP_STATE_RUNNING\n'
+                'NEXUS_FOCUS_WALLPAPER_END window transitions rc=124 uptime=17\n'
+                'mWallpaperTarget=QuickstepLauncher\ncanReceiveKeys=false\n'
+                'ImageWallpaper process\n')
+        out = module.focus_wallpaper_excerpt(text)
+        for expected in ('APP_STATE_RUNNING', 'rc=124', 'mWallpaperTarget=',
+                         'canReceiveKeys=false', 'ImageWallpaper'):
+            self.assertIn(expected, out)
+        self.assertEqual(module.focus_wallpaper_excerpt(''), 'no matching records in captured sample')
+
     def test_window_sample_does_not_infer_desktop(self):
         text = ('mCurrentFocus=null\nWindow #1 Window{1 com.android.launcher3/QuickstepLauncher}:\n'
                 '  mHasSurface=true\n  mDrawState=HAS_DRAWN\n')
