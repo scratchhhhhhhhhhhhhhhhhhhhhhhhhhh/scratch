@@ -146,3 +146,40 @@ jobs:
           text = json.dumps(report)[:4000].replace('%', '%25').replace('\n', '%0A')
           print('::notice::FRAMEWORK_WALLPAPER_AUDIT=' + text, flush=True)
           PY
+
+  inspect-host-run:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-evidence
+          path: evidence
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Publish host termination evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          root = pathlib.Path('evidence')
+          def emit(tag, value):
+              text = str(value)[:3500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice::' + tag + '=' + text, flush=True)
+          checkpoints = list(root.rglob('waydroid-checkpoint.json'))
+          if len(checkpoints) != 1:
+              raise SystemExit('Expected exactly one checkpoint')
+          report = json.loads(checkpoints[0].read_text())
+          for sample in report.get('samples', []):
+              if sample.get('stage') == 'handoff':
+                  emit('HOST_HANDOFF', json.dumps({k: sample.get(k) for k in
+                      ('returncode', 'wall_ms', 'host_timeout_s', 'host_timed_out', 'host_timings', 'framebuffer')}))
+          for filename in ('waydroid-handoff.stdout', 'waydroid-handoff.stderr'):
+              paths = list(root.rglob(filename))
+              if len(paths) != 1:
+                  emit('HOST_' + filename.rsplit('.', 1)[-1].upper(), 'not captured')
+                  continue
+              lines = paths[0].read_text(errors='replace').splitlines()
+              relevant = [line for line in lines if re.search(r'panic|fatal|error|deadline|timeout|exit|snapshot|framebuffer', line, re.I)]
+              emit('HOST_' + filename.rsplit('.', 1)[-1].upper(), '\n'.join(relevant[-12:]) or 'no matching records')
+          PY
