@@ -15,6 +15,32 @@ tombs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tombs)
 
 
+def related_system_server_threads(text):
+    """Select server-side receiver registration and same-dump lock owners."""
+    out = []
+    for process in re.split(r'(?=----- pid \d+ at )', text):
+        if not re.search(r'^Cmd line: system_server\s*$', process, re.M):
+            continue
+        threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
+        selected = [thread for thread in threads if re.search(
+            r'registerReceiverWithFeature|registerReceiverInternal|BroadcastQueue|'
+            r'ActivityManagerService[.]registerReceiver', thread)]
+        if not selected:
+            continue
+        out.append(process.splitlines()[0] + '\nCmd line: system_server')
+        pending = selected[:4]
+        seen = set()
+        while pending and len(seen) < 8:
+            thread = pending.pop(0)
+            if thread in seen:
+                continue
+            seen.add(thread)
+            out.append(thread[:3000])
+            for lock in re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', thread):
+                pending.extend(t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t))
+    return '\n--- THREAD ---\n'.join(out)[:9000]
+
+
 def inspect(snapshot):
     with tempfile.TemporaryDirectory(prefix='systemui-anr-') as directory:
         tmp = Path(directory)
@@ -51,6 +77,8 @@ def inspect(snapshot):
                 if summary:
                     tombs.emit_notice('SYSTEMUI_TRACE_' + name.replace('.', '_'), summary[:3500])
                     count += 1
+                    server = related_system_server_threads(text)
+                    tombs.emit_notice('SYSTEMUI_TRACE_SERVER_' + name.replace('.', '_'), server[:3500] or 'no matching server threads captured')
         if not count:
             tombs.emit_notice('SYSTEMUI_TRACE', 'no SystemUI main stack captured')
         for name in ('nexus-events.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
