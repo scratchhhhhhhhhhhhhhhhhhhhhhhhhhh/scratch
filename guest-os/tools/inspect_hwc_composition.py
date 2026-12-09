@@ -64,6 +64,40 @@ def drm_state(text):
     return (value[:7000] + '\n[truncated]' if len(value) > 7000 else value) or 'no captured DRM probe or state'
 
 
+def sysfs_connectors(text):
+    """Keep connector sysfs paths and their own bounded contents."""
+    lines = text.splitlines()
+    out = []
+    capture = False
+    for line in lines:
+        if line.startswith('NEXUS_DRM_FILE '):
+            capture = bool(re.search(r'/sys/class/drm/card[^/]+-(?:Virtual|VIRTUAL)[^/]*/(?:status|enabled|modes)$', line))
+            if capture:
+                out.append(line)
+            continue
+        if line.startswith('NEXUS_'):
+            capture = False
+        if capture:
+            out.append(line[:500])
+    return '\n'.join(out)[:3500] or 'no virtual connector sysfs sample captured'
+
+
+def composer_service(text):
+    """Capture composer service identity, permissions, fds and library maps."""
+    lines = text.splitlines()
+    selected = []
+    capture = False
+    for line in lines:
+        if line.startswith('NEXUS_COMPOSER_SERVICE_BEGIN'):
+            capture = True
+        if capture:
+            selected.append(line[:500])
+        if line.startswith('NEXUS_COMPOSER_SERVICE_END'):
+            capture = False
+    result = '\n'.join(selected)
+    return (result[:7000] + '\n[truncated]' if len(result) > 7000 else result) or 'composer service sample not captured'
+
+
 def hwc_log(text):
     """Select HWC/DRM-specific lines; presence is not proof of presentation."""
     pattern = re.compile(r'(?i)hwcomposer|drm.?hwc|drm.?composer|DrmDevice|DrmConnector|'
@@ -98,6 +132,8 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        tombs.emit_notice('HWC_CONNECTOR_SYSFS', sysfs_connectors(texts.get('nexus-hotplug.log', '')))
+        tombs.emit_notice('HWC_COMPOSER_SERVICE', composer_service(texts.get('nexus-composition.log', '')))
         for name, text in texts.items():
             if name in ('nexus-composition.log', 'nexus-hotplug.log'):
                 tombs.emit_notice('HWC_DUMP_' + name.replace('.', '_'), hwc_dump(text))

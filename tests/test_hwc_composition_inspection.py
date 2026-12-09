@@ -34,6 +34,23 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertIn('ACTIVE_FB id=36', out)
         self.assertNotIn('unrelated', out)
 
+    def test_sysfs_virtual_preserves_values_not_unrelated_paths(self):
+        text = ('NEXUS_DRM_FILE /sys/class/drm/card0-Virtual-1/status\nconnected\n'
+                'NEXUS_DRM_FILE /sys/class/drm/card0-HDMI-A-1/status\ndisconnected\n'
+                'NEXUS_DRM_FILE /sys/class/drm/card0-Virtual-1/enabled\nenabled\n')
+        out = module.sysfs_connectors(text)
+        self.assertIn('connected', out)
+        self.assertIn('enabled', out)
+        self.assertNotIn('HDMI', out)
+        self.assertNotIn('disconnected', out)
+
+    def test_composer_section_is_bounded(self):
+        text = ('ignore\nNEXUS_COMPOSER_SERVICE_BEGIN\nNEXUS_COMPOSER_PID 7\n'
+                '/dev/dri/card0\nNEXUS_COMPOSER_SERVICE_END\nignore\n')
+        out = module.composer_service(text)
+        self.assertIn('/dev/dri/card0', out)
+        self.assertNotIn('ignore', out)
+
     def test_hwc_log_does_not_match_irrelevant_global(self):
         self.assertIn('no matching', module.hwc_log('LineageGlobalActionsService'))
         self.assertIn('drmModeAtomicCommit', module.hwc_log('drmModeAtomicCommit failed'))
