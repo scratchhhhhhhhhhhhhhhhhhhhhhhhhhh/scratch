@@ -53,7 +53,7 @@ def screencap_facts(data):
 
 def render_log_excerpt(text):
     pattern = re.compile(r'(?i)NEXUS_RENDER_LOG|RenderEngine|SwiftShader|gralloc|hwcomposer|'
-                         r'EGL|SurfaceFlinger.*(?:error|fail|denied|timeout|draw|composition|present)')
+                         r'\bEGL\b|SurfaceFlinger.*(?:error|fail|denied|timeout|draw|composition|present)')
     return '\n'.join(line[:400] for line in text.splitlines() if pattern.search(line))[-2500:] or 'no matching render logs captured'
 
 

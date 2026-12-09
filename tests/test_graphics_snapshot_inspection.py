@@ -63,6 +63,7 @@ class GraphicsSnapshotTests(unittest.TestCase):
     def test_render_log_does_not_claim_success_when_empty(self):
         self.assertIn('no matching', module.render_log_excerpt(''))
         self.assertIn('EGL error', module.render_log_excerpt('RenderEngine: EGL error'))
+        self.assertIn('no matching', module.render_log_excerpt('LineageGlobalActionsService'))
 
     def test_force_client_evidence_is_not_assumed(self):
         text = ('NEXUS_FORCE_CLIENT_BEGIN uptime=100\nNEXUS_FORCE_CLIENT_CALL_RC 0\n'
