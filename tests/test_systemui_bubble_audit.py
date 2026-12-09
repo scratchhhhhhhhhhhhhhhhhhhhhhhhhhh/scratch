@@ -28,6 +28,16 @@ Class #1            -
         self.assertIn('Dispatchers', result[0]['disassembly'])
         self.assertNotIn('unrelated', result[0]['disassembly'])
 
+    def test_captures_exact_keyguard_entry_points(self):
+        data = ("Class #0 -\n  Class descriptor  : 'Lcom/android/systemui/keyguard/KeyguardService;'\n"
+                "    name          : 'onCreate'\n0001: startServicesIfNeeded\n"
+                "    name          : 'unrelated'\n0002: ignore\n")
+        result = audit.select_methods(data.splitlines(keepends=True))
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['method'], 'onCreate')
+        self.assertIn('startServicesIfNeeded', result[0]['disassembly'])
+        self.assertNotIn('ignore', result[0]['disassembly'])
+
     def test_only_matching_resource_names_and_context(self):
         text = 'resource x bool/unrelated\nresource x bool/config_enableBubbles\n  value false\nother\n'
         result = audit.select_bubble_resources(text)

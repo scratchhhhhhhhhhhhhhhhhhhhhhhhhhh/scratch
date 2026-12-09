@@ -13,6 +13,10 @@ import tempfile
 import zipfile
 
 TARGETS = {
+    'Lcom/android/systemui/keyguard/KeyguardService;': {'<init>', 'onCreate'},
+    'Lcom/android/systemui/keyguard/KeyguardViewMediator;': {'onSystemReady'},
+    'Lcom/android/systemui/keyguard/KeyguardService$1;': {'onSystemReady'},
+    'Lcom/android/systemui/SystemUIApplication;': {'startServicesIfNeeded'},
     'Lcom/android/systemui/bubbles/BubbleDataRepository;': {'<init>'},
     'Lcom/android/systemui/bubbles/dagger/BubbleModule;': {'newBubbleController'},
     'Lcom/android/systemui/bubbles/dagger/BubbleModule_NewBubbleControllerFactory;': {'get', 'provideInstance', 'newBubbleController'},

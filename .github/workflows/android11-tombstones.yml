@@ -120,7 +120,10 @@ jobs:
           emit('SYSTEMUI_BUBBLE_RESOURCES', report.get('bubble_resources', '')[:2000] or 'not found')
           emit('FRAMEWORK_BUBBLE_RESOURCES', str(report.get('framework_bubble_resources'))[:2000])
           emit('SYSTEMUI_BUBBLE_MISSING_CLASSES', json.dumps(report.get('missing_classes', [])))
-          for item in report['methods'][:5]:
+          for item in report['methods']:
+              if '/keyguard/' in item['class'] or item['class'].endswith('/SystemUIApplication;'):
+                  emit('SYSTEMUI_KEYGUARD_METHOD', (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:2800])
+          for item in [entry for entry in report['methods'] if '/bubbles/' in entry['class']][:5]:
               emit('SYSTEMUI_BUBBLE_METHOD', (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:2800])
           PY
 
