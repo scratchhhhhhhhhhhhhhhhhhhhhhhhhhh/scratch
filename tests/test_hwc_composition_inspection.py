@@ -76,6 +76,16 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertIn('master access required', out)
         self.assertNotIn('unrelated', out)
 
+    def test_allocator_distinct_errors_count_without_assuming_cause(self):
+        text = ('10.000 140 283 E GRALLOC-GBM: failed to create BO\n'
+                '11.000 140 284 E GRALLOC-GBM: failed to create BO\n'
+                '12.000 140 284 E libgbm: unsupported format\n'
+                '13.000 140 284 I other: unrelated\n')
+        result = module.allocator_distinct_errors(text)
+        self.assertIn('count=2', result)
+        self.assertIn('unsupported format', result)
+        self.assertNotIn('unrelated', result)
+
     def test_composer_pid_log_matches_exact_pid(self):
         text = ('1796798006.127 162 12 I drm: selected\n'
                 '1796798006.130 1620 12 I drm: different\n'

@@ -132,6 +132,22 @@ def allocator_log(text):
     return '\n'.join(found[:40])[:3500] or 'no matching allocator/HWC records retained'
 
 
+def allocator_distinct_errors(text):
+    """Keep first example and count of distinct allocator/GBM error messages."""
+    errors = {}
+    for line in text.splitlines():
+        if not re.search(r'(?i)(?:gralloc|libgbm|\bgbm\b|virtio_gpu|GraphicBufferAllocator|'
+                         r'drmCommand|drmPrime).*(?:fail|error|unsupported|invalid|denied)', line):
+            continue
+        # Normalize the logcat prefix only; retain the complete error body.
+        body = re.sub(r'^\s*[0-9]+[.][0-9]+\s+\d+\s+\d+\s+[A-Z]\s+', '', line)
+        body = re.sub(r'^[A-Z]/[^:]+\(\s*\d+\):\s*', '', body).strip()
+        if body not in errors:
+            errors[body] = [0, line[:500]]
+        errors[body][0] += 1
+    return '\n'.join(f'count={count} first={example}' for count, example in list(errors.values())[:30])[:7000] or 'no matching error records retained'
+
+
 def composer_process_log(text, pid):
     """Select exact sampled composer PID in logcat epoch or brief formats."""
     if not pid or not re.fullmatch(r'[1-9][0-9]*', pid):
@@ -186,6 +202,8 @@ def inspect(snapshot):
             tombs.emit_notice(f'HWC_EARLY_LOG_{delay}', hwc_log(text)[:3500])
         tombs.emit_notice('HWC_INIT_SEQUENCE', startup_sequence('\n'.join(texts.get(name, '') for name in ('nexus-sysserver.log', 'nexus-sysserver2.log'))))
         tombs.emit_notice('HWC_FD_SAMPLES', texts.get('nexus-drm-fds.log', '')[:7000] or 'not captured')
+        for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-drm-logcat.tmp'):
+            tombs.emit_notice('HWC_ALLOCATOR_ERRORS_' + name.replace('.', '_'), allocator_distinct_errors(texts.get(name, '')))
         tombs.emit_notice('HWC_ALLOCATOR_STARTUP', allocator_log('\n'.join(texts.get(name, '') for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-drm-logcat.tmp'))))
         composer = texts.get('nexus-composition.log', '')
         pid_match = re.search(r'^NEXUS_COMPOSER_PID ([1-9][0-9]*)$', composer, re.M)
