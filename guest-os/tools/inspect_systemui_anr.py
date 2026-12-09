@@ -43,7 +43,7 @@ def related_system_server_threads(text, pattern=None):
                 owners = [t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t)]
                 if not owners:
                     out.append('No owning thread recorded for ' + lock)
-                pending.extend(owners)
+                pending[0:0] = owners
     return '\n--- THREAD ---\n'.join(out)[:9000]
 
 
