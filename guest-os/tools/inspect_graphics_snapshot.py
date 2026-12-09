@@ -195,12 +195,12 @@ def inspect(snapshot):
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
         return {
+            'DIM_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'Dim|Color'),
+            'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', ''), limit=2500),
             'REPLAY': replay_note[:1000],
             'BOOT_PROGRESS': excerpt(texts.get('local/tmp/nexus-boot-progress.log', ''), r'NEXUS_BOOT_PROGRESS'),
             'SF_HOTPLUG': sf_dump(texts.get('nexus-hotplug.log', '')),
             'SF_COMPOSITION': sf_dump(texts.get('nexus-composition.log', '')),
-            'HIERARCHY_COMPOSITION': layer_hierarchy(texts.get('nexus-composition.log', '')),
-            'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', '')),
             'TARGET_LAYERS': target_layers(texts.get('nexus-composition.log', '') + '\n' + texts.get('nexus-hotplug.log', '')),
             'WALLPAPER_LAYER_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'ImageWallpaper'),
             'LAUNCHER_LAYER_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'QuickstepLauncher'),
@@ -230,20 +230,7 @@ def main():
     parser.add_argument('snapshot', type=Path)
     args = parser.parse_args()
     for label, evidence in inspect(args.snapshot).items():
-        # Split at line boundaries so retained layers are not silently lost to
-        # GitHub annotation size limits. Each report remains a single sample.
-        chunks = []
-        current = ''
-        for line in evidence.splitlines():
-            if current and len(current) + len(line) + 1 > 2800:
-                chunks.append(current)
-                current = ''
-            current += ('\n' if current else '') + line
-        if current:
-            chunks.append(current)
-        for index, chunk in enumerate(chunks):
-            suffix = f'_{index}' if len(chunks) > 1 else ''
-            tombs.emit_notice('GRAPHICS_' + label + suffix, chunk)
+        tombs.emit_notice('GRAPHICS_' + label, evidence)
 
 
 if __name__ == '__main__':
