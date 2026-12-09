@@ -573,7 +573,8 @@ LOG=/data/nexus-graphics-diag.log
 exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
 # Capture resource availability without waiting for Android boot complete.
-# This probe opens its own fd, never requests DRM master, and does not modeset.
+# This probe opens its own fd and does not request DRM master or modeset.
+# Linux may grant master implicitly to the first primary-node opener.
 (
     {
         echo "NEXUS_DRM_EARLY_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"

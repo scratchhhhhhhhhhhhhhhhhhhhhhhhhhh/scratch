@@ -154,7 +154,8 @@ def inspect(snapshot):
         texts = {}
         for index, name in enumerate(('nexus-composition.log', 'nexus-hotplug.log',
                                       'nexus-sysserver.log', 'nexus-sysserver2.log',
-                                      'nexus-sysserver3.log', 'nexus-drm-logcat.tmp', 'nexus-render-logcat.log')):
+                                      'nexus-sysserver3.log', 'nexus-drm-logcat.tmp', 'nexus-render-logcat.log',
+                                      'nexus-drm-early.log')):
             dest = tmp / f'log-{index}'
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -165,6 +166,10 @@ def inspect(snapshot):
         for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-drm-logcat.tmp'):
             tombs.emit_notice('HWC_PID_LOG_' + name.replace('.', '_'),
                               composer_process_log(texts.get(name, ''), pid))
+        early = texts.get('nexus-drm-early.log', '')
+        tombs.emit_notice('HWC_EARLY_PROBE', '\n'.join(line[:400] for line in early.splitlines()
+                          if re.search(r'NEXUS_DRM_EARLY_(?:BEGIN|READY|PROBE_END|END)', line))
+                          or 'no early probe timing captured')
         tombs.emit_notice('HWC_DRM_CLIENTS', drm_clients(texts.get('nexus-hotplug.log', '')))
         tombs.emit_notice('HWC_CONNECTOR_SYSFS', sysfs_connectors(texts.get('nexus-hotplug.log', '')))
         tombs.emit_notice('HWC_COMPOSER_SERVICE', composer_service(texts.get('nexus-composition.log', '')))
@@ -172,7 +177,7 @@ def inspect(snapshot):
             if name in ('nexus-composition.log', 'nexus-hotplug.log'):
                 tombs.emit_notice('HWC_DUMP_' + name.replace('.', '_'), hwc_dump(text))
                 tombs.emit_notice('HWC_DRM_STATE_' + name.replace('.', '_'), drm_state(text))
-            else:
+            elif name != 'nexus-drm-early.log':
                 tombs.emit_notice('HWC_LOG_' + name.replace('.', '_'), hwc_log(text))
         tombs.emit_notice('HWC_SCOPE', 'Historical snapshots may not be simultaneous; no pixel or buffer-ownership inference. ' + replay[:300])
 

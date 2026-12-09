@@ -1,4 +1,5 @@
-/* Read-only disposable VM DRM resource inspection; no modeset or DRM master.
+/* Read-only disposable VM DRM resource inspection; no modeset or explicit master request.
+ * Opening a primary node can implicitly acquire DRM master if none exists.
  * DRM UAPI types and ioctls are from the system's libdrm development headers.
  * SET_CLIENT_CAP is per-open-file state, not a global display configuration.
  */
