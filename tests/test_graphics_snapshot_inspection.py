@@ -58,6 +58,28 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertIn('activeBuffer=launcher', launcher)
         self.assertNotIn('wallpaper', launcher)
 
+    def test_layer_hierarchy_preserves_dump_order_and_does_not_infer_occlusion(self):
+        text = ('+ ColorLayer (outside)\nNEXUS_SF_DUMP_BEGIN\n'
+                '+ BufferQueueLayer (ImageWallpaper#0)\n layerStack=0, z=0, color=(1,1,1,1)\n'
+                '+ ColorLayer (black overlay)\n layerStack=0, z=5, color=(0,0,0,1)\n'
+                'NEXUS_SF_DUMP_END rc=0\n+ DimLayer (outside)\n')
+        result = module.layer_hierarchy(text)
+        self.assertLess(result.index('ImageWallpaper'), result.index('black overlay'))
+        self.assertIn('z=5', result)
+        self.assertNotIn('outside', result)
+        self.assertNotIn('occluded', result)
+
+    def test_hwc_table_confined_to_recorded_dump(self):
+        text = ('outside DEVICE\nNEXUS_SF_DUMP_BEGIN\n'
+                ' usesClientComposition=false usesDeviceComposition=true\n'
+                ' com.android.systemui.ImageWallpaper#0\n'
+                ' rel 0 | 2013 | DEVICE | 0 | 0 0 1024 768\n'
+                'NEXUS_SF_DUMP_END rc=0\noutside CLIENT\n')
+        result = module.hwc_table(text)
+        self.assertIn('ImageWallpaper', result)
+        self.assertIn('DEVICE', result)
+        self.assertNotIn('outside', result)
+
     def test_window_blocks_do_not_borrow_other_draw_state(self):
         text = ('Window #0 Window{a QuickstepLauncher}:\n  mHasSurface=false\n'
                 '  mDrawState=NO_SURFACE\nWindow #1 Window{b OtherApp}:\n'

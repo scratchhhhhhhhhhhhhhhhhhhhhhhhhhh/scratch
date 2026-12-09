@@ -86,6 +86,57 @@ def target_layers(text, limit=2500, target_pattern=None):
     return out[:limit] or 'target layers not found in captured dump'
 
 
+
+def layer_hierarchy(text, limit=24000):
+    """List SF hierarchy records in dump order; do not infer occlusion or pixels."""
+    lines = text.splitlines()
+    inside = False
+    in_layer = False
+    out = []
+    for line in lines:
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_BEGIN', line):
+            inside = True
+            out.append(line)
+            continue
+        if not inside:
+            continue
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_END', line):
+            out.append(line)
+            inside = False
+            in_layer = False
+            continue
+        if re.match(r'^\s*\+\s*[A-Za-z]+Layer\s*\(', line):
+            in_layer = True
+            out.append(line[:500])
+        elif in_layer and re.search(r'layerStack=|alpha=|visibleRegion|activeBuffer=', line, re.I):
+            out.append(line[:500])
+    if not out:
+        return 'SurfaceFlinger dump not captured'
+    result = '\n'.join(out)
+    return result if len(result) <= limit else result[:limit] + '\n[truncated]'
+
+
+def hwc_table(text, limit=12000):
+    """Keep HWC composition table rows and target names from a recorded dump."""
+    inside = False
+    out = []
+    for line in text.splitlines():
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_BEGIN', line):
+            inside = True
+            out.append(line)
+        elif re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_END', line):
+            if inside:
+                out.append(line)
+            inside = False
+        elif inside and (re.search(r'\b(?:DEVICE|CLIENT|SOLID_COLOR|CURSOR|SIDEBAND)\b', line)
+                         or re.search(r'usesClientComposition|usesDeviceComposition|hwcId=', line)
+                         or re.search(r'^\s*(?:com[.]android[.]systemui[.]ImageWallpaper|.*QuickstepLauncher)#\d+\s*$', line)):
+            out.append(line[:500])
+    if not out:
+        return 'SurfaceFlinger dump not captured'
+    result = '\n'.join(out)
+    return result if len(result) <= limit else result[:limit] + '\n[truncated]'
+
 def sf_dump(text, limit=2500):
     lines = text.splitlines()
     sections = []
@@ -148,6 +199,8 @@ def inspect(snapshot):
             'BOOT_PROGRESS': excerpt(texts.get('local/tmp/nexus-boot-progress.log', ''), r'NEXUS_BOOT_PROGRESS'),
             'SF_HOTPLUG': sf_dump(texts.get('nexus-hotplug.log', '')),
             'SF_COMPOSITION': sf_dump(texts.get('nexus-composition.log', '')),
+            'HIERARCHY_COMPOSITION': layer_hierarchy(texts.get('nexus-composition.log', '')),
+            'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', '')),
             'TARGET_LAYERS': target_layers(texts.get('nexus-composition.log', '') + '\n' + texts.get('nexus-hotplug.log', '')),
             'WALLPAPER_LAYER_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'ImageWallpaper'),
             'LAUNCHER_LAYER_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'QuickstepLauncher'),
@@ -177,7 +230,20 @@ def main():
     parser.add_argument('snapshot', type=Path)
     args = parser.parse_args()
     for label, evidence in inspect(args.snapshot).items():
-        tombs.emit_notice('GRAPHICS_' + label, evidence)
+        # Split at line boundaries so retained layers are not silently lost to
+        # GitHub annotation size limits. Each report remains a single sample.
+        chunks = []
+        current = ''
+        for line in evidence.splitlines():
+            if current and len(current) + len(line) + 1 > 2800:
+                chunks.append(current)
+                current = ''
+            current += ('\n' if current else '') + line
+        if current:
+            chunks.append(current)
+        for index, chunk in enumerate(chunks):
+            suffix = f'_{index}' if len(chunks) > 1 else ''
+            tombs.emit_notice('GRAPHICS_' + label + suffix, chunk)
 
 
 if __name__ == '__main__':
