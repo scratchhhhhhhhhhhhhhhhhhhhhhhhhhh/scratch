@@ -33,6 +33,11 @@ def window_excerpt(text, limit=2500):
                         r'isReadyForDisplay|canReceiveKeys|mAnimating|mAppDied|mObscured', re.I)
     for n, start in enumerate(headers):
         end = headers[n + 1] if n + 1 < len(headers) else len(lines)
+        # Do not attribute later commands' fields to the final WindowState.
+        for i in range(start + 1, end):
+            if re.match(r'NEXUS_(?:DUMPSYS|FOCUS_WALLPAPER)_(?:BEGIN|END)', lines[i]):
+                end = i
+                break
         if not re.search(r'QuickstepLauncher|FallbackHome|ImageWallpaper', lines[start], re.I):
             continue
         out.append(lines[start][:400])

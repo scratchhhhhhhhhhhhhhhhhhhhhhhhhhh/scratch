@@ -55,6 +55,16 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertIn('NO_SURFACE', out)
         self.assertNotIn('HAS_DRAWN', out)
 
+    def test_last_window_does_not_borrow_subsequent_command_fields(self):
+        text = ('Window #0 Window{a QuickstepLauncher}:\n  mHasSurface=false\n'
+                'NEXUS_DUMPSYS_END window windows rc=0\n'
+                'NEXUS_FOCUS_WALLPAPER_BEGIN window displays uptime=3\n'
+                '  mHasSurface=true\n  mDrawState=HAS_DRAWN\n')
+        out = module.window_excerpt(text)
+        self.assertIn('mHasSurface=false', out)
+        self.assertNotIn('mHasSurface=true', out)
+        self.assertNotIn('HAS_DRAWN', out)
+
     def test_focus_wallpaper_preserves_timeouts_and_fields(self):
         text = ('NEXUS_FOCUS_WALLPAPER_BEGIN window transitions uptime=12\n'
                 'mAppTransitionState=APP_STATE_RUNNING\n'
