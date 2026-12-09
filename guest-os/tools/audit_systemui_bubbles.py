@@ -112,7 +112,7 @@ def audit(image, dexdump, aapt):
             return {'status': 'SystemUI APK not found', 'methods': [], 'bubble_resources': ''}
         report = {'status': 'ok', 'apk': guest, 'apk_sha256': hashlib.sha256(apk.read_bytes()).hexdigest(),
                   'methods': [], 'bubble_resources': '', 'dex_files': []}
-        resources = subprocess.run([str(aapt), 'dump', 'resources', str(apk)],
+        resources = subprocess.run([str(aapt), 'dump', '--values', 'resources', str(apk)],
                                    capture_output=True, text=True, errors='replace', timeout=180, check=True)
         report['bubble_resources'] = select_bubble_resources(resources.stdout)
         report['startup_resources'] = select_startup_resources(resources.stdout)
