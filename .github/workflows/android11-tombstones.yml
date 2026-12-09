@@ -202,3 +202,29 @@ jobs:
           github-token: ${{ github.token }}
       - name: Report retained SystemUI ANR traces and events
         run: python3 guest-os/tools/inspect_systemui_anr.py snapshot/waydroid-data.img.gz
+
+  inspect-launcher-theme:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish bounded launcher theme resources
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('launcher-theme-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one launcher theme audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, value):
+              print('::notice::' + tag + '=' + str(value).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('LAUNCHER_APK_SHA256', report['apk_sha256'])
+          emit('LAUNCHER_THEME_RESOURCES', report['theme_resources'][:3500] or 'not captured')
+          emit('LAUNCHER_THEME_NOTE', report['note'])
+          PY

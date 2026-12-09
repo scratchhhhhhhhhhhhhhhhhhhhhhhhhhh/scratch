@@ -5,6 +5,8 @@ on:
       - '.github/workflows/android11-drm-vm-disk.yml'
       - 'guest-os/tools/stage_drm_vendor.py'
       - 'guest-os/tools/audit_framework_wallpaper.py'
+      - 'guest-os/tools/audit_launcher_theme.py'
+      - 'tests/test_launcher_theme_audit.py'
       - 'tests/test_framework_wallpaper_audit.py'
       - 'guest-os/tools/drm_resource_probe.c'
       - 'guest-os/tools/install_branding.py'
@@ -95,6 +97,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core libdrm-dev
           python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
           python3 -m unittest discover -s tests -p test_framework_wallpaper_audit.py
+          python3 -m unittest discover -s tests -p test_launcher_theme_audit.py
           python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
           python3 -m unittest discover -s tests -p test_services_jar_patch.py
           python3 -m unittest discover -s tests -p test_audit_home_intents.py
@@ -228,6 +231,7 @@ jobs:
           if [ -n "$launcher_apk" ] && [ -x "$aapt" ]; then
             debugfs -R "dump $launcher_dir/$launcher_apk candidate/launcher.apk" candidate/system-runtime.img
             "$aapt" dump xmltree candidate/launcher.apk AndroidManifest.xml > evidence/launcher-manifest.xmltree
+            python3 guest-os/tools/audit_launcher_theme.py --apk candidate/launcher.apk --aapt "$aapt" --output evidence/launcher-theme-audit.json
             python3 guest-os/tools/audit_home_intents.py evidence/launcher-manifest.xmltree > evidence/home-intents.json
           else
             printf '%s\n' '{"status":"launcher apk or aapt unavailable"}' > evidence/home-intents.json
