@@ -1,0 +1,35 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('hwc', Path(__file__).resolve().parents[1] / 'guest-os/tools/inspect_hwc_composition.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class HwcInspectionTests(unittest.TestCase):
+    def test_hwc_dump_stays_inside_sample(self):
+        text = ('-- drm_hwcomposer --\noutside\nNEXUS_SF_DUMP_BEGIN\n'
+                '-- drm_hwcomposer --\nlayer=123\n-- other --\notherdata\nNEXUS_SF_DUMP_END rc=0\noutside\n')
+        out = module.hwc_dump(text)
+        self.assertIn('layer=123', out)
+        self.assertNotIn('outside', out)
+        self.assertNotIn('otherdata', out)
+        self.assertIn('not captured', module.hwc_dump('-- drm_hwcomposer --'))
+
+    def test_drm_state_does_not_borrow_other_sections(self):
+        text = ('NEXUS_DRM_FILE /sys/kernel/debug/dri/0/state\n'
+                'plane[31]: fb=36\nNEXUS_COMPOSITION_END\nunrelated\n'
+                'NEXUS_DRM_PROBE_ACTIVE_FB id=36\n')
+        out = module.drm_state(text)
+        self.assertIn('plane[31]: fb=36', out)
+        self.assertIn('ACTIVE_FB id=36', out)
+        self.assertNotIn('unrelated', out)
+
+    def test_hwc_log_does_not_match_irrelevant_global(self):
+        self.assertIn('no matching', module.hwc_log('LineageGlobalActionsService'))
+        self.assertIn('drmModeAtomicCommit', module.hwc_log('drmModeAtomicCommit failed'))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,115 @@
+"""Inspect captured HWC and DRM state without attributing pixels to a layer.
+
+Each input is a historical sample. HWC state, KMS probe and scanout may have
+been recorded at different times. Buffer identities and RGB values cannot be
+inferred from layer labels alone.
+"""
+import argparse
+import gzip
+import importlib.util
+from pathlib import Path
+import re
+import tempfile
+
+spec = importlib.util.spec_from_file_location('tombstones', Path(__file__).with_name('inspect_android_tombstones.py'))
+tombs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tombs)
+
+
+def hwc_dump(text):
+    """Return the HWC subsection from an explicitly bounded SF dump."""
+    lines = text.splitlines()
+    inside = in_hwc = False
+    out = []
+    for line in lines:
+        if re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_BEGIN', line):
+            inside = True
+            out.append(line)
+        elif re.match(r'NEXUS_(?:SF_DUMP|HOTPLUG_SF)_END', line):
+            if inside:
+                out.append(line)
+            inside = in_hwc = False
+        elif inside and line.strip() == '-- drm_hwcomposer --':
+            in_hwc = True
+            out.append(line)
+        elif inside and in_hwc and re.match(r'^-- .+ --$', line.strip()):
+            in_hwc = False
+        elif inside and in_hwc:
+            # Preserve the bounded raw subsection. Do not pretend its absence
+            # or a truncated printout proves an HWC commit or failure.
+            out.append(line[:500])
+    if not any('-- drm_hwcomposer --' in line for line in out):
+        return 'HWC subsection not captured in SurfaceFlinger dump'
+    value = '\n'.join(out)
+    return value if len(value) <= 7000 else value[:7000] + '\n[truncated]'
+
+
+def drm_state(text):
+    """Preserve probe records and debugfs state, including missing status."""
+    lines = text.splitlines()
+    out = []
+    state = False
+    for line in lines:
+        if line.startswith('NEXUS_DRM_FILE '):
+            state = '/sys/kernel/debug/dri/' in line and line.endswith('/state')
+            if state:
+                out.append(line)
+            continue
+        if line.startswith('NEXUS_'):
+            state = False
+        if state or re.search(r'NEXUS_DRM_PROBE_(?:CRTC|ACTIVE_FB|ACTIVE_MODE|PLANE|CONNECTOR|RESOURCES)', line):
+            out.append(line[:500])
+    value = '\n'.join(out)
+    return (value[:7000] + '\n[truncated]' if len(value) > 7000 else value) or 'no captured DRM probe or state'
+
+
+def hwc_log(text):
+    """Select HWC/DRM-specific lines; presence is not proof of presentation."""
+    pattern = re.compile(r'(?i)hwcomposer|drm.?hwc|drm.?composer|DrmDevice|DrmConnector|'
+                         r'DrmCrtc|DrmPlane|drmMode|drmSet|drm.?atomic|'
+                         r'PresentDisplay|CommitFrame|page.?flip|GRALLOC-GBM|virtio_gpu')
+    selected = [line[:500] for line in text.splitlines() if pattern.search(line)]
+    value = '\n'.join(selected[-80:])
+    return (value[-7000:] if value else 'no matching HWC/DRM records')
+
+
+def inspect(snapshot):
+    with tempfile.TemporaryDirectory(prefix='hwc-inspect-') as directory:
+        tmp = Path(directory)
+        image = tmp / 'data.raw'
+        size = 0
+        with gzip.open(snapshot, 'rb') as source, image.open('xb') as target:
+            while chunk := source.read(1024 * 1024):
+                size += len(chunk)
+                if size > tombs.MAX_IMAGE:
+                    raise ValueError('decompressed image exceeds bound')
+                target.write(chunk)
+        with image.open('rb') as file:
+            file.seek(1080)
+            if file.read(2) != b'\x53\xef':
+                raise ValueError('snapshot is not ext filesystem')
+        replay = tombs.replay_journal(image)
+        texts = {}
+        for index, name in enumerate(('nexus-composition.log', 'nexus-hotplug.log',
+                                      'nexus-drm-logcat.tmp', 'nexus-render-logcat.log')):
+            dest = tmp / f'log-{index}'
+            tombs.command(image, f'dump /{name} {dest}')
+            if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
+                texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        for name, text in texts.items():
+            if name.endswith('.log') and name != 'nexus-render-logcat.log':
+                tombs.emit_notice('HWC_DUMP_' + name.replace('.', '_'), hwc_dump(text))
+                tombs.emit_notice('HWC_DRM_STATE_' + name.replace('.', '_'), drm_state(text))
+            else:
+                tombs.emit_notice('HWC_LOG_' + name.replace('.', '_'), hwc_log(text))
+        tombs.emit_notice('HWC_SCOPE', 'Historical snapshots may not be simultaneous; no pixel or buffer-ownership inference. ' + replay[:300])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('snapshot', type=Path)
+    inspect(parser.parse_args().snapshot)
+
+
+if __name__ == '__main__':
+    main()
