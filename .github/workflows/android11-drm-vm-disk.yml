@@ -149,6 +149,28 @@ jobs:
           vendor=$(cat candidate/vendor-image-path)
           echo "de4e6fec225f9ab3a4e346fd55adfb616df2e8ce070bb56f9fc1c6233239c957  $system" | sha256sum -c -
           echo "8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339  $vendor" | sha256sum -c -
+          # Read-only, exact-input allocator audit: strings and imports are
+          # clues, not proof of which node the runtime allocator chooses.
+          debugfs -R 'dump /lib64/libgbm.so libgbm.audit.so' "$vendor" 2>/dev/null || true
+          python3 - <<'PY'
+          import hashlib, pathlib, re, subprocess
+          output = []
+          for name in ('gralloc.gbm.so', 'libgbm.audit.so'):
+              path = pathlib.Path(name)
+              if not path.is_file() or not path.stat().st_size:
+                  output.append(name + ': not captured')
+                  continue
+              output.append(name + ' sha256=' + hashlib.sha256(path.read_bytes()).hexdigest())
+              for command in (['readelf', '-d', name], ['readelf', '-Ws', name], ['strings', name]):
+                  result = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=30)
+                  if result.returncode:
+                      output.append(' '.join(command) + ' rc=' + str(result.returncode))
+                      continue
+                  pattern = re.compile(r'(?i)needed|drm(open|Get|Set|Is|Drop)|gbm_create|renderD|/dev/dri|gralloc.*(?:device|node)|(?:device|node).*gralloc|DRM_DEVICE|GBM_BACKEND')
+                  output.extend(line[:300] for line in result.stdout.splitlines() if pattern.search(line))
+          value = '\n'.join(output)[:6000]
+          print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          PY
           mkdir evidence
           python3 guest-os/tools/extract_branding_source.py --root branding-source \
             --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
