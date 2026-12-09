@@ -19,8 +19,10 @@ def related_system_server_threads(text):
     """Select server-side receiver registration and same-dump lock owners."""
     out = []
     for process in re.split(r'(?=----- pid \d+ at )', text):
-        if not re.search(r'^Cmd line: system_server\s*$', process, re.M):
+        cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
+        if not cmd or cmd.group(1).strip() != 'system_server':
             continue
+        process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
         threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
         selected = [thread for thread in threads if re.search(
             r'registerReceiverWithFeature|registerReceiverInternal|BroadcastQueue|'

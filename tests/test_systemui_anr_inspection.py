@@ -8,6 +8,12 @@ spec.loader.exec_module(module)
 
 
 class SystemUIAnrTests(unittest.TestCase):
+    def test_later_cmd_line_does_not_relabel_other_process(self):
+        text = ('----- pid 949 at now -----\nCmd line: com.android.systemui\n'
+                '"main" tid=1\n at ActivityManagerService.registerReceiverWithFeature\n'
+                '----- end 949 -----\nCmd line: system_server\n')
+        self.assertEqual(module.related_system_server_threads(text), '')
+
     def test_server_lock_owners_belong_to_same_process(self):
         text = ('----- pid 10 at now -----\nCmd line: system_server\n'
                 '"binder:10_1" tid=1\n  at ActivityManagerService.registerReceiverWithFeature\n'
