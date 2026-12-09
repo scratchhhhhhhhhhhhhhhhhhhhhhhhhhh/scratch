@@ -64,6 +64,23 @@ def drm_state(text):
     return (value[:7000] + '\n[truncated]' if len(value) > 7000 else value) or 'no captured DRM probe or state'
 
 
+def drm_clients(text):
+    """Return only recorded debugfs clients blocks, including access errors."""
+    out = []
+    capture = False
+    for line in text.splitlines():
+        if line.startswith('NEXUS_DRM_FILE '):
+            capture = bool(re.search(r'/sys/kernel/debug/dri/[0-9]+/clients$', line))
+            if capture:
+                out.append(line)
+            continue
+        if line.startswith('NEXUS_'):
+            capture = False
+        if capture:
+            out.append(line[:500])
+    return '\n'.join(out)[:3500] or 'no DRM debugfs clients sample captured'
+
+
 def sysfs_connectors(text):
     """Keep connector sysfs paths and their own bounded contents."""
     lines = text.splitlines()
@@ -148,6 +165,7 @@ def inspect(snapshot):
         for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-drm-logcat.tmp'):
             tombs.emit_notice('HWC_PID_LOG_' + name.replace('.', '_'),
                               composer_process_log(texts.get(name, ''), pid))
+        tombs.emit_notice('HWC_DRM_CLIENTS', drm_clients(texts.get('nexus-hotplug.log', '')))
         tombs.emit_notice('HWC_CONNECTOR_SYSFS', sysfs_connectors(texts.get('nexus-hotplug.log', '')))
         tombs.emit_notice('HWC_COMPOSER_SERVICE', composer_service(texts.get('nexus-composition.log', '')))
         for name, text in texts.items():

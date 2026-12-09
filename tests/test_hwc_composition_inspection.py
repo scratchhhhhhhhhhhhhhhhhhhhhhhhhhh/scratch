@@ -44,6 +44,14 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertNotIn('HDMI', out)
         self.assertNotIn('disconnected', out)
 
+    def test_drm_clients_does_not_borrow_other_sections(self):
+        text = ('NEXUS_DRM_FILE /sys/kernel/debug/dri/0/clients\n'
+                'master pid\nNEXUS_DRM_FILE /sys/kernel/debug/dri/0/state\n'
+                'unrelated\n')
+        out = module.drm_clients(text)
+        self.assertIn('master pid', out)
+        self.assertNotIn('unrelated', out)
+
     def test_composer_section_is_bounded(self):
         text = ('ignore\nNEXUS_COMPOSER_SERVICE_BEGIN\nNEXUS_COMPOSER_PID 7\n'
                 '/dev/dri/card0\nNEXUS_COMPOSER_SERVICE_END\nignore\n')
