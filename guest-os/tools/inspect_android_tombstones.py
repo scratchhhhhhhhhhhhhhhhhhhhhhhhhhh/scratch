@@ -324,26 +324,6 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
-    # Trace_N is used on this guest, not only anr_* or traces.txt. Capture
-    # process identities and main stacks before broader notices exhaust the
-    # Actions annotation budget. Contents are observations, not a diagnosis.
-    listing = command(image, 'ls -p /anr').stdout
-    for line in listing.splitlines():
-        parts = line.split('/')
-        if len(parts) < 7 or not re.fullmatch(r'100[0-7]{3}', parts[2]):
-            continue
-        name, size = parts[5], parts[6]
-        if not re.fullmatch(r'(?:anr_[A-Za-z0-9_.-]+|traces\.txt|trace_[0-9]+)', name):
-            continue
-        if not size.isdigit() or int(size) > MAX_FILE:
-            continue
-        dest = output / ('early-anr-' + name)
-        command(image, f'dump /anr/{name} {dest}')
-        if dest.is_file():
-            selected = extract_anr_process_summaries(dest.read_text(encoding='utf-8', errors='replace'))
-            for index in range(0, len(selected), 3000):
-                emit_notice('ANR_PROCESS_' + name.replace('.', '_') + '_' + str(index // 3000),
-                            selected[index:index + 3000])
     # Snapshot evidence is not a live dumpsys at the deadline: emit both
     # missing-file status and last observed records rather than infer state.
     trigger = output / 'nexus-home-trigger.log'
@@ -391,6 +371,28 @@ def inspect(source, output, allow_journal_replay=False):
         for index in range(0, len(selected), 3000):
             emit_notice('LAUNCHER_GATE_' + name.replace('.', '_') + '_' + str(index // 3000),
                         selected[index:index + 3000])
+    # Trace_N is used on this guest, not only anr_* or traces.txt. Capture
+    # process identities and main stacks after gate evidence and before broader notices exhaust the
+    # Actions annotation budget. Contents are observations, not a diagnosis.
+    listing = command(image, 'ls -p /anr').stdout
+    count = 0
+    for line in sorted(listing.splitlines(), reverse=True):
+        parts = line.split('/')
+        if len(parts) < 7 or not re.fullmatch(r'100[0-7]{3}', parts[2]):
+            continue
+        name, size = parts[5], parts[6]
+        if not re.fullmatch(r'(?:anr_[A-Za-z0-9_.-]+|traces\.txt|trace_[0-9]+)', name):
+            continue
+        if not size.isdigit() or int(size) > MAX_FILE:
+            continue
+        dest = output / ('early-anr-' + name)
+        command(image, f'dump /anr/{name} {dest}')
+        if dest.is_file():
+            count += 1
+            selected = extract_anr_process_summaries(dest.read_text(encoding='utf-8', errors='replace'))
+            emit_notice('ANR_PROCESS_' + name.replace('.', '_'), selected[:2800])
+            if count >= 3:
+                break
     # Window/layer samples can be missing or incomplete if dumpsys timed out.
     for name in ('nexus-home-trigger.log', 'nexus-user-home-0.log', 'nexus-user-home-30.log',
                  'nexus-hotplug.log', 'nexus-composition.log'):
