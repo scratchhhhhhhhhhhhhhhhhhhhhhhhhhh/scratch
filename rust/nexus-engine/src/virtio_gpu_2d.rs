@@ -31,7 +31,7 @@ struct Resource {width:u32,height:u32,format:u32,pixels:Vec<u8>,backing:Vec<Entr
 #[derive(Debug,PartialEq,Eq)]
 struct FlushPixels {resource_id:u32, x:u32, y:u32, width:u32, height:u32, crc32:u32, nonzero_rgb_bytes:usize, nonblack_pixels:usize}
 #[derive(Default,Debug)]
-struct Diagnostics {last_active_flush:Option<FlushPixels>,resets:u64,display_info:u64,display_info_errors:u64,set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
+struct Diagnostics {last_active_flush:Option<FlushPixels>,resets:u64,display_info:u64,display_info_errors:u64,create:u64,create_errors:u64,last_create:Option<(u32,u32,u32,u32,u32)>,last_create_error:Option<(u32,u32,u32,u32,u32)>,attach:u64,attach_errors:u64,set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
 #[derive(Default)]
 pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool,diagnostics:Diagnostics}
 
@@ -94,6 +94,12 @@ impl Device {
         let d=&mut self.diagnostics;
         match u32_at(b,0) {
             0x100=>{d.display_info=d.display_info.saturating_add(1);if failed {d.display_info_errors=d.display_info_errors.saturating_add(1);}}
+            0x101=>{d.create=d.create.saturating_add(1);if failed {d.create_errors=d.create_errors.saturating_add(1);}
+                if b.len()>=40 {
+                    let sample=(u32_at(b,24),u32_at(b,28),u32_at(b,32),u32_at(b,36),result.as_ref().map_or_else(|code|*code,|v|v.0));
+                    d.last_create=Some(sample);if failed {d.last_create_error=Some(sample);}
+                }}
+            0x106=>{d.attach=d.attach.saturating_add(1);if failed {d.attach_errors=d.attach_errors.saturating_add(1);}}
             0x103=>{d.set=d.set.saturating_add(1);if failed {d.set_errors=d.set_errors.saturating_add(1);}
                 if b.len()>=48 {d.last_set=Some((u32_at(b,32),u32_at(b,36),u32_at(b,44),result.as_ref().map_or_else(|code|*code,|v|v.0)));}}
             0x104=>{d.flush=d.flush.saturating_add(1);if failed {d.flush_errors=d.flush_errors.saturating_add(1);}}
@@ -245,11 +251,14 @@ mod tests {
         put32(&mut c,4,1);c[8..16].copy_from_slice(&1234u64.to_le_bytes());
         let (len,response)=dispatch(&mut dev,&mut m,&mut gpu,&c);assert_eq!(len,24);assert_eq!(u32_at(&response,0),OK_NODATA);assert_eq!(u32_at(&response,4),1);assert_eq!(u64_at(&response,8),1234);
         assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),ERR_RESOURCE);
+        assert_eq!((dev.diagnostics.create,dev.diagnostics.create_errors),(2,1));
+        assert_eq!(dev.diagnostics.last_create_error,Some((4,67,4,3,ERR_RESOURCE)));
         let pixels:Vec<u8>=(0..48).collect();m.write(0x3000,&pixels[..19]).unwrap();m.write(0x4000,&pixels[19..]).unwrap();
         let mut c=command(0x106,64);put32(&mut c,24,4);put32(&mut c,28,2);
         c[32..40].copy_from_slice(&0x3000u64.to_le_bytes());put32(&mut c,40,19);
         c[48..56].copy_from_slice(&0x4000u64.to_le_bytes());put32(&mut c,56,29);
         assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),OK_NODATA);
+        assert_eq!((dev.diagnostics.attach,dev.diagnostics.attach_errors),(1,0));
         let mut c=command(0x103,48);put32(&mut c,32,4);put32(&mut c,36,3);put32(&mut c,44,4);
         assert_eq!(u32_at(&dispatch(&mut dev,&mut m,&mut gpu,&c).1,0),OK_NODATA);
         // A partial transfer: offset points at x=1,y=1 in the full backing.
