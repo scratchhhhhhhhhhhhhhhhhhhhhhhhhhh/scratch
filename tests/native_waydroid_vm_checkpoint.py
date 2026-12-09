@@ -345,6 +345,25 @@ def timing_json(path):
     return {'available': True, 'clock': trace.get('clock'), **{k: trace.get(k) for k in keys}}
 
 
+def subprocess_timeout(stage, run_seconds):
+    """Allow the engine deadline plus bounded process startup and shutdown time."""
+    if stage == 'mount':
+        return 230
+    if stage != 'handoff':
+        raise ValueError('unknown VM stage')
+    # Match the Rust engine's unsigned parsing, default and clamp. The host
+    # watchdog is not the guest run budget; it only catches a stuck engine.
+    value = str(run_seconds).strip()
+    digits = value[1:] if value.startswith('+') else value
+    significant = digits.lstrip('0') or '0'
+    if not digits or not digits.isascii() or not digits.isdecimal() or len(significant) > 20:
+        seconds = 600
+    else:
+        parsed = int(significant)
+        seconds = min(max(parsed, 600), 3600) if parsed <= 2**64 - 1 else 600
+    return seconds + 120
+
+
 def main():
     kernel=Path('apic-kernel/bzImage').resolve();base=Path('android-disk/phase3-guest.zlag').resolve()
     ramdisk=Path('vm-init/phase3-vm-init.cpio').resolve()
@@ -424,6 +443,8 @@ def main():
             emit('WAYDROID_COW_RESUMED',json.dumps({'from':start_cow,
                  'bytes':Path(prefix+'.cow').stat().st_size}))
         window=None
+        host_timeout=None
+        host_timed_out=False
         started=time.monotonic()
         if stage=='handoff' and live:
             command.append('--window')
@@ -431,11 +452,14 @@ def main():
                                ready=lambda: boot_evidence(log,Path(str(log)+'.timing.json')))
             code=window.get('returncode')
         else:
+            host_timeout = subprocess_timeout(stage, os.environ.get('NEXUS_ANDROID_RUN_SECONDS', '600'))
+            host_timed_out = False
             try:
                 with out.open('wb') as o,err.open('wb') as e:
-                    p=subprocess.run(command,stdout=o,stderr=e,timeout=230)
+                    p=subprocess.run(command,stdout=o,stderr=e,timeout=host_timeout)
                 code=p.returncode
             except subprocess.TimeoutExpired:
+                host_timed_out = True
                 code=None
         elapsed_ms=int((time.monotonic()-started)*1000)
         # A diagnostic run may hand its overlay back, so the next run starts
@@ -472,6 +496,8 @@ def main():
         # harness was free to wait longer".
         emit('WAYDROID_'+stage.upper()+'_CLOCK',json.dumps({
             'wall_ms':elapsed_ms,
+            'host_timeout_s':host_timeout,
+            'host_timed_out':host_timed_out,
             'engine_deadline_s':os.environ.get('NEXUS_ANDROID_RUN_SECONDS','600'),
             'observe_window_s':os.environ.get('NEXUS_LIVE_SETTLE','110'),
             'engine_notes':[line for line in stderr.splitlines()
@@ -480,7 +506,8 @@ def main():
         frame=ppm_facts(Path(prefix+'.ppm')) if stage=='handoff' else {'exists':False}
         # The engine's serial timeline is the only clock shared with the stage
         # timings, so it is carried into the report instead of being inferred.
-        sample={'stage':stage,'returncode':code,'checks':checks,'wall_ms':elapsed_ms,
+        sample={'stage':stage,'returncode':code,'host_timeout_s':host_timeout,
+                'host_timed_out':host_timed_out,'checks':checks,'wall_ms':elapsed_ms,
                 'host_timings':timings,'framebuffer':frame,'live_window':window,
                 'serial_tail':serial[-12000:],'stderr_tail':stderr[-12000:]}
         results.append(sample)

@@ -133,13 +133,14 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-home-trigger.log'):
-            dest = tmp / name
+                     'nexus-events.buf', 'nexus-home-trigger.log', 'local/tmp/nexus-boot-progress.log'):
+            dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
         return {
             'REPLAY': replay_note[:1000],
+            'BOOT_PROGRESS': excerpt(texts.get('local/tmp/nexus-boot-progress.log', ''), r'NEXUS_BOOT_PROGRESS'),
             'SF_HOTPLUG': sf_dump(texts.get('nexus-hotplug.log', '')),
             'SF_COMPOSITION': sf_dump(texts.get('nexus-composition.log', '')),
             'TARGET_LAYERS': target_layers(texts.get('nexus-composition.log', '') + '\n' + texts.get('nexus-hotplug.log', '')),

@@ -571,6 +571,11 @@ booted=0
 while [ $i -lt 90 ]; do
     i=$((i+1))
     sleep 10
+    # Append bounded boot progress while the VM is running; do not wait for
+    # boot completion. No Binder call, synthetic focus or forced state change.
+    if [ -d /data/local/tmp ]; then
+        echo "NEXUS_BOOT_PROGRESS tick=$i uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server) surfaceflinger=$(pidof surfaceflinger)" >> /data/local/tmp/nexus-boot-progress.log
+    fi
     # One cheap line per five ticks (50 s) proves the diary is still alive and
     # says how far into wall time the boot actually got. Every tick would be
     # costly; a shifted tick would be invisible.

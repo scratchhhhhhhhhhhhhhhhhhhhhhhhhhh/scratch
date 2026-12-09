@@ -20,6 +20,25 @@ import unittest
 
 CHECKPOINT = pathlib.Path(__file__).with_name('native_waydroid_vm_checkpoint.py')
 
+class HostTimeoutTests(unittest.TestCase):
+    def test_handoff_deadline_includes_engine_budget_and_headroom(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('checkpoint', CHECKPOINT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.subprocess_timeout('mount', '600'), 230)
+        self.assertEqual(module.subprocess_timeout('handoff', '600'), 720)
+        self.assertEqual(module.subprocess_timeout('handoff', '900'), 1020)
+        self.assertEqual(module.subprocess_timeout('handoff', '50'), 720)
+        self.assertEqual(module.subprocess_timeout('handoff', 'bad'), 720)
+        self.assertEqual(module.subprocess_timeout('handoff', '9999'), 3720)
+        self.assertEqual(module.subprocess_timeout('handoff', '+900'), 1020)
+        self.assertEqual(module.subprocess_timeout('handoff', '000000000000000000000900'), 1020)
+        self.assertEqual(module.subprocess_timeout('handoff', '18446744073709551616'), 720)
+        with self.assertRaises(ValueError):
+            module.subprocess_timeout('other', '600')
+
+
 class GuestInputProbeTests(unittest.TestCase):
     def test_probe_waits_for_guest_capture_and_uses_homepage_key(self):
         source=CHECKPOINT.read_text()
