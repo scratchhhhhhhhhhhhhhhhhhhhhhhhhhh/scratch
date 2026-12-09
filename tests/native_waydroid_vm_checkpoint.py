@@ -40,6 +40,32 @@ LIVE_KEYS = (0x28, 0x0D, 0x1B)
 HANDOFF_DRM_MODE = 'video=Virtual-1:800x600@60 drm.modeset=1 virtio-gpu.modeset=1'
 
 
+def handoff_drm_mode(mode):
+    """A bounded disposable mode request, not evidence of KMS selection."""
+    if mode == '800x600':
+        return HANDOFF_DRM_MODE
+    if mode == '1024x768':
+        return 'video=Virtual-1:1024x768@60 drm.modeset=1 virtio-gpu.modeset=1'
+    raise ValueError('unsupported diagnostic DRM mode')
+
+
+def verify_diagnostic_mode_inventory(inventory, mode):
+    """Require matching image manifests for a non-default mode experiment."""
+    handoff_drm_mode(mode)
+    if mode == '800x600':
+        return
+    vendor = list(inventory.rglob('derived-vendor.json'))
+    system = list(inventory.rglob('zygote64.json'))
+    if len(vendor) != 1 or len(system) != 1:
+        raise ValueError('non-default mode requires matching system and vendor build evidence')
+    value = mode + '@60'
+    v = json.loads(vendor[0].read_text())
+    s = json.loads(system[0].read_text())
+    if (v.get('properties', {}).get('debug.drm.mode.force') != value or
+            'debug.drm.mode.force=' + value not in s.get('set_properties', [])):
+        raise ValueError('requested diagnostic mode does not match disk manifests')
+
+
 def ppm_facts(path):
     """Validate a bounded P6 capture and measure RGB, not padding or alpha.
 
@@ -374,6 +400,10 @@ def main():
          'androidboot.keyguard_disable_default=1 '
          'androidboot.setupwizard_mode=DISABLED')
     results=[]
+    requested_mode = os.environ.get('NEXUS_DRM_MODE', '800x600')
+    verify_diagnostic_mode_inventory(Path('inventory'), requested_mode)
+    HANDOFF_DRM_MODE = handoff_drm_mode(requested_mode)
+    emit('WAYDROID_REQUESTED_DRM_MODE', HANDOFF_DRM_MODE)
     live=os.environ.get('NEXUS_LIVE_WINDOW') == '1'
     for stage in ('mount','handoff'):
         prefix='waydroid-'+stage

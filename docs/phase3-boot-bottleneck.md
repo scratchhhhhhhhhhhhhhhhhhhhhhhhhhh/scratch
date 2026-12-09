@@ -1013,3 +1013,24 @@ a successful pair restores the two-second pause. This limits retry pressure,
 not a claim that contention is fixed. A non-Binder `ls -lZ` records whether
 common wallpaper paths and framework resources exist; absence of a PNG alone
 cannot prove the framework wallpaper resource is missing.
+
+#### Explicit display-mode diagnostic
+
+In reinspection `48215184715` of `48211201107`, a separate-fd KMS probe
+reported an active 800x600 XR24 framebuffer and CRTC, while a later
+SurfaceFlinger dump in the same collector described an enabled, powered-on
+1024x768 FallbackHome output layer. In reinspection `48215189170` of
+`48198727935`, KMS likewise reported 800x600 while a later composition dump
+showed a 1024x768 Quickstep output layer with device composition. These are
+sequential, not atomic observations, and do not establish which modes were
+active at the same instant or why HWC submitted no later GPU flush. Linux 6.6
+virtio-gpu's primary plane check rejects scaling; this related source is a
+reason to test the mismatch, not proof of a failed commit in the running guest.
+
+A disposable workflow option now requests 1024x768 in both guest property
+files and the kernel command line, with matching system/vendor build manifests
+required before a non-default boot. The standard 800x600 request and legacy
+fixed framebuffer fallback remain unchanged. A mode request is not evidence of
+actual mode selection, correct HWC composition, non-black pixels, user unlock,
+input dispatch or certification. This diagnostic retains the existing unsafe
+permissions and patches and must not be treated as a production image.

@@ -1862,7 +1862,10 @@ def main():
     p.add_argument('--gralloc-sha256')
     p.add_argument('--drm-probe')
     p.add_argument('--drm-probe-sha256')
+    p.add_argument('--drm-mode', choices=('800x600', '1024x768'), default='800x600',
+                   help='Disposable mode experiment; does not prove KMS or HWC selection')
     a=p.parse_args()
+    PROPERTIES['debug.drm.mode.force'] = a.drm_mode + '@60'
     if bool(a.gralloc)!=bool(a.gralloc_sha256):
         p.error('--gralloc and --gralloc-sha256 must be given together')
     if bool(a.drm_probe)!=bool(a.drm_probe_sha256):

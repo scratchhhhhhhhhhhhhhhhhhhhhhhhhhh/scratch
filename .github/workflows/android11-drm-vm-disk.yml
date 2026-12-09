@@ -30,6 +30,11 @@ on:
       - 'tests/test_phase3_branding_source.py'
   workflow_dispatch:
     inputs:
+      drm_mode:
+        description: 'Disposable DRM mode experiment; 800x600 remains the default'
+        type: choice
+        options: ['800x600', '1024x768']
+        default: '800x600'
       warm_overlay_run:
         description: 'Optional APIC boot run whose kept overlay should be baked into /data (e.g. 47741655522)'
         type: string
@@ -124,6 +129,9 @@ jobs:
               path=m.extract(Path('phase3-source')/(name+'.zip'),name+'.img',Path('candidate')/(name+'.img'))
               Path('candidate/'+name+'-image-path').write_text(str(path))
           PY
+          drm_mode='${{ inputs.drm_mode || '800x600' }}'
+          case "$drm_mode" in 800x600|1024x768) ;; *) echo '::error::invalid DRM mode'; exit 1;; esac
+          echo "::notice::DISK_REQUESTED_DRM_MODE=${drm_mode}@60"
           system=$(cat candidate/system-image-path)
           vendor=$(cat candidate/vendor-image-path)
           echo "de4e6fec225f9ab3a4e346fd55adfb616df2e8ce070bb56f9fc1c6233239c957  $system" | sha256sum -c -
@@ -182,7 +190,7 @@ jobs:
             --set-property debug.sf.hw=1 \
             --set-property debug.sf.enable_gl_backpressure=1 \
             --set-property debug.sf.latch_unsignaled=1 \
-            --set-property debug.drm.mode.force=800x600@60 \
+            --set-property "debug.drm.mode.force=${drm_mode}@60" \
             --set-property drm.hwc.display_primary=Virtual-1 \
             --set-property ro.surface_flinger.has_HDR_display=false \
             --set-property ro.surface_flinger.primary_display_orientation=ORIENTATION_0 \
@@ -232,7 +240,7 @@ jobs:
           # Independent, non-master DRM UAPI resource probe for the disposable image.
           gcc -std=c11 -D_GNU_SOURCE -static -O2 -Wall -Wextra -Werror -I/usr/include/libdrm guest-os/tools/drm_resource_probe.c -o nexus-drm-probe
           probe_hash=$(sha256sum nexus-drm-probe | cut -d' ' -f1)
-          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash"
+          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode"
           e2fsck -fn candidate/vendor-runtime.img
           # Retain a bounded offline audit for the separate annotation step.
           python3 - <<'PY'

@@ -11,6 +11,11 @@ on:
       - 'tests/native_waydroid_vm_checkpoint.py'
   workflow_dispatch:
     inputs:
+      drm_mode:
+        description: 'Disposable mode request; use a disk built with the same mode'
+        type: choice
+        options: ['800x600', '1024x768']
+        default: '800x600'
       disk_run:
         description: 'Optional run containing android11-drm-experimental-disk and evidence'
         type: string
@@ -120,6 +125,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Mount and observe Android on isolated APIC COW disks
         env:
+          NEXUS_DRM_MODE: ${{ inputs.drm_mode || '800x600' }}
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
           # The observe window. The harness stops the moment the guest reaches

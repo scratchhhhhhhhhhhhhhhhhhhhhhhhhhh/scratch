@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,6 +15,26 @@ class FrameCaptureTests(unittest.TestCase):
             path = Path(directory) / 'capture.ppm'
             path.write_bytes(data)
             return module.ppm_facts(path)
+
+    def test_mode_request_is_explicit_and_bounded(self):
+        self.assertIn('800x600@60', module.handoff_drm_mode('800x600'))
+        self.assertIn('1024x768@60', module.handoff_drm_mode('1024x768'))
+        with self.assertRaises(ValueError):
+            module.handoff_drm_mode('1920x1080; inject')
+
+    def test_non_default_requires_matching_system_and_vendor_manifests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            module.verify_diagnostic_mode_inventory(root, '800x600')
+            with self.assertRaises(ValueError):
+                module.verify_diagnostic_mode_inventory(root, '1024x768')
+            (root / 'derived-vendor.json').write_text(json.dumps({'properties': {'debug.drm.mode.force': '1024x768@60'}}))
+            system = root / 'zygote64.json'
+            system.write_text(json.dumps({'set_properties': ['debug.drm.mode.force=800x600@60']}))
+            with self.assertRaises(ValueError):
+                module.verify_diagnostic_mode_inventory(root, '1024x768')
+            system.write_text(json.dumps({'set_properties': ['debug.drm.mode.force=1024x768@60']}))
+            module.verify_diagnostic_mode_inventory(root, '1024x768')
 
     def test_white_and_black_captures(self):
         black = self.read(b'P6\n2 1\n255\n' + bytes(6))
