@@ -70,7 +70,9 @@ impl Overlay {
     }
     pub fn read_sectors(&mut self,lba:u64,data:&mut [u8])->Result<(),String> {
         self.bounds(lba,data.len())?;
-        for (n,sector) in data.chunks_exact_mut(512).enumerate() {
+        let sectors=data.len()/512;
+        let mut n=0;
+        while n<sectors {
             let sector_lba=lba+n as u64;
             if let Some(&offset)=self.index.get(&sector_lba) {
                 // Revalidate on every read; don't silently serve subsequently damaged records.
@@ -79,8 +81,15 @@ impl Overlay {
                 if crc(&record[..528])!=u32::from_le_bytes(record[528..532].try_into().unwrap())||&record[532..]!=b"CMIT"||u64::from_le_bytes(record[8..16].try_into().unwrap())!=sector_lba {
                     return Err(error("record changed or corrupt during read"));
                 }
-                sector.copy_from_slice(&record[16..528]);
-            } else {self.base.read_sectors(sector_lba,sector).map_err(|e|e.to_string())?;}
+                data[n*512..(n+1)*512].copy_from_slice(&record[16..528]);
+                n+=1;
+            } else {
+                // Adjacent unmodified sectors are contiguous in the verified
+                // base; one bounded read avoids a seek/read pair per sector.
+                let start=n;n+=1;
+                while n<sectors && !self.index.contains_key(&(lba+n as u64)) {n+=1;}
+                self.base.read_sectors(lba+start as u64,&mut data[start*512..n*512]).map_err(|e|e.to_string())?;
+            }
         }Ok(())
     }
     pub fn write_sectors(&mut self,lba:u64,data:&[u8])->Result<(),String> {
@@ -150,6 +159,25 @@ mod tests {
         let mut o=Overlay::open(&t.base,&t.cow).unwrap();let mut data=[0;2048];o.read_sectors(0,&mut data).unwrap();
         assert_eq!(&data[..512],&[7;512]);assert_eq!(&data[512..1024],&[11;512]);assert_eq!(&data[1024..1536],&[9;512]);assert_eq!(&data[1536..],&[7;512]);
         assert_eq!(std::fs::read(&t.base).unwrap(),before);
+    }
+    #[test] fn mixed_base_runs_and_overlay_records_preserve_integrity() {
+        let t=Temp::new();
+        let raw=t.root.join("runs.raw");let base=t.root.join("runs.zlag");
+        let original:Vec<u8>=(0..16).flat_map(|n|vec![n as u8;512]).collect();
+        std::fs::write(&raw,&original).unwrap();image::import_raw(&raw,&base).unwrap();
+        let mut overlay=Overlay::create(&base,&t.cow).unwrap();
+        overlay.write_sectors(3,&[31;512]).unwrap();
+        overlay.write_sectors(9,&[91;512]).unwrap();
+        let mut expected=original.clone();
+        expected[3*512..4*512].fill(31);expected[9*512..10*512].fill(91);
+        let mut actual=vec![0;original.len()];overlay.read_sectors(0,&mut actual).unwrap();
+        assert_eq!(actual,expected);
+        let mut partial=vec![0;8*512];overlay.read_sectors(2,&mut partial).unwrap();
+        assert_eq!(partial,expected[2*512..10*512]);
+        // Batching base runs must not bypass CRC validation of overlay sectors.
+        let offset=overlay.index[&9];
+        overlay.file.seek(SeekFrom::Start(offset+16)).unwrap();overlay.file.write_all(&[0]).unwrap();
+        assert!(overlay.read_sectors(2,&mut partial).is_err());
     }
     #[test] fn multi_batch_write_is_durable_before_success_and_reopens() {
         let t=Temp::new();
