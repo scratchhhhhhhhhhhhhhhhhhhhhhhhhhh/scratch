@@ -52,6 +52,18 @@ int name(int dirfd, const char *path, int flags, ...) { \
     if (!next) { errno = ENOSYS; return -1; } \
     return finish_open(path, next(dirfd, path, flags, mode)); \
 }
+/* Android's fortified calls bypass the public open symbols. Preserve the
+ * libc fortify check by forwarding to the corresponding real entry point. */
+int __open_2(const char *path, int flags) {
+    int (*next)(const char *, int) = (int (*)(const char *, int))dlsym(RTLD_NEXT, "__open_2");
+    if (!next) { errno = ENOSYS; return -1; }
+    return finish_open(path, next(path, flags));
+}
+int __openat_2(int dirfd, const char *path, int flags) {
+    int (*next)(int, const char *, int) = (int (*)(int, const char *, int))dlsym(RTLD_NEXT, "__openat_2");
+    if (!next) { errno = ENOSYS; return -1; }
+    return finish_open(path, next(dirfd, path, flags));
+}
 DEFINE_OPEN(open)
 DEFINE_OPEN(open64)
 DEFINE_OPENAT(openat)
