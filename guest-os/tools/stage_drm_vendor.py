@@ -288,6 +288,20 @@ def wrap_allocator_for_primary(data):
     return result
 
 
+def inject_allocator_guard(data):
+    """Add an opt-in preload to the exact allocator service only."""
+    pattern = re.compile(rb'(?m)^service[ \t]+vendor[.]gralloc-2-0[ \t]+/vendor/bin/hw/android[.]hardware[.]graphics[.]allocator@2[.]0-service[ \t]*$')
+    match = list(pattern.finditer(data))
+    if len(match) != 1:
+        raise ValueError('expected exactly one pinned allocator service command')
+    start = match[0].end()
+    end_match = re.search(rb'(?m)^(?:service|on)[ \t]', data[start:])
+    block_end = start + end_match.start() if end_match else len(data)
+    if b'LD_PRELOAD' in data[start:block_end]:
+        raise ValueError('allocator already has a preload setting')
+    return data[:start] + b'\n    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so' + data[start:]
+
+
 def requested_rendering_experiment(properties_map, ueventd):
     """Apply the requested insecure settings only to a disposable diagnostic image.
 
@@ -472,8 +486,12 @@ input_collector=$!
             timeout 5 head -c 16384 "$f" 2>&1
         done
         echo NEXUS_HOTPLUG_RESOURCE_PROBE_BEGIN
-        timeout 15 /vendor/bin/nexus-drm-probe 2>&1
-        echo "NEXUS_HOTPLUG_RESOURCE_PROBE_END rc=$?"
+        if [ -f /vendor/bin/nexus-gralloc-wait.sh ] || [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
+            echo NEXUS_HOTPLUG_RESOURCE_PROBE_SKIPPED_ALLOCATOR_DIAGNOSTIC
+        else
+            timeout 15 /vendor/bin/nexus-drm-probe 2>&1
+            echo "NEXUS_HOTPLUG_RESOURCE_PROBE_END rc=$?"
+        fi
         echo NEXUS_HOTPLUG_LOG_BEGIN
         timeout 10 logcat -d -v brief -t 3000 > /data/nexus-hotplug-logcat.tmp 2>&1
         echo "NEXUS_HOTPLUG_LOG_RC $?"
@@ -743,7 +761,7 @@ esac
             echo "NEXUS_DRM_EARLY_PARAMETER $f"
             cat "$f" 2>&1
         done
-        if [ -f /vendor/bin/nexus-gralloc-wait.sh ]; then
+        if [ -f /vendor/bin/nexus-gralloc-wait.sh ] || [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
             echo NEXUS_DRM_EARLY_PROBE_SKIPPED_PRIMARY_ORDER
         else
             timeout 15 /vendor/bin/nexus-drm-probe 2>&1
@@ -1761,12 +1779,15 @@ def deduplicate_allocator_interface(data):
 
 
 def stage(source, composer, output, manifest, source_hash, composer_hash,
-          gralloc=None, gralloc_hash=None, drm_probe=None, drm_probe_hash=None, primary_order_diagnostic=False):
+          gralloc=None, gralloc_hash=None, drm_probe=None, drm_probe_hash=None, primary_order_diagnostic=False,
+          guard=None, guard_hash=None):
     source,composer,output,manifest=map(Path,(source,composer,output,manifest))
     # Paths arrive from argparse as strings.
     gralloc=Path(gralloc) if gralloc is not None else None
     drm_probe=Path(drm_probe) if drm_probe is not None else None
-    inputs=[source,composer]+([gralloc] if gralloc is not None else [])+([drm_probe] if drm_probe is not None else [])
+    guard=Path(guard) if guard is not None else None
+    if guard is not None and primary_order_diagnostic: raise ValueError('allocator experiments are mutually exclusive')
+    inputs=[source,composer]+([gralloc] if gralloc is not None else [])+([drm_probe] if drm_probe is not None else [])+([guard] if guard is not None else [])
     if any(p.is_symlink() or not p.is_file() for p in inputs):
         raise ValueError('source, composer and gralloc must be regular files, not symlinks')
     if len({p.resolve() for p in inputs}|{output.resolve(),manifest.resolve()})!=len(inputs)+2:
@@ -1778,9 +1799,12 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             raise ValueError('gralloc fingerprint mismatch')
     if drm_probe is not None and (not drm_probe_hash or sha(drm_probe)!=drm_probe_hash):
         raise ValueError('DRM probe fingerprint mismatch')
+    if guard is not None and (not guard_hash or sha(guard)!=guard_hash):
+        raise ValueError('allocator guard fingerprint mismatch')
     check_hal(composer)
     if gralloc is not None: check_hal(gralloc)
     if drm_probe is not None: check_hal(drm_probe)
+    if guard is not None: check_hal(guard)
     with source.open('rb') as src, output.open('xb') as dst: shutil.copyfileobj(src,dst,1024*1024)
     def debug(cmd,write=False):
         p=subprocess.run([DEBUGFS,*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
@@ -2031,11 +2055,14 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             if primary_order_diagnostic:
                 cleaned=wrap_allocator_for_primary(cleaned)
                 install(GRALLOC_WAIT_SH,'/bin/nexus-gralloc-wait.sh',0o755,label_script)
+            if guard is not None:
+                cleaned=inject_allocator_guard(cleaned)
+                install(guard.read_bytes(),'/lib64/libnexus_gralloc_guard.so',0o644,label_hal)
             if cleaned!=allocator_data:
                 label_allocator=get_label(allocator_rc,'allocator-rc-label')
                 install(cleaned,allocator_rc,0o644,label_allocator,replace=True)
         else:
-            if primary_order_diagnostic: raise ValueError('primary ordering diagnostic needs allocator rc')
+            if primary_order_diagnostic or guard is not None: raise ValueError('allocator diagnostic needs allocator rc')
             skipped.append({'path':allocator_rc,'reason':'allocator rc absent or not a regular file'})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
         # The foreign composer imports client handles through the gralloc module
@@ -2070,13 +2097,15 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             install(drm_probe.read_bytes(),'/bin/nexus-drm-probe',0o755,label_script)
     if sha(source)!=source_hash or sha(composer)!=composer_hash or (
             gralloc is not None and sha(gralloc)!=gralloc_hash) or (
-            drm_probe is not None and sha(drm_probe)!=drm_probe_hash):
+            drm_probe is not None and sha(drm_probe)!=drm_probe_hash) or (
+            guard is not None and sha(guard)!=guard_hash):
         raise ValueError('input changed during staging')
     result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
             'removed_feature_xmls':removed_features,'removed_apps':removed_apps,
             'app_inventory_after_debloat':app_inventory,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
             'primary_order_diagnostic':primary_order_diagnostic,
+            'gralloc_master_guard_sha256':guard_hash if guard is not None else None,
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
@@ -2091,6 +2120,8 @@ def main():
     p.add_argument('--gralloc-sha256')
     p.add_argument('--drm-probe')
     p.add_argument('--drm-probe-sha256')
+    p.add_argument('--gralloc-master-guard', help='Disposable allocator preload library')
+    p.add_argument('--gralloc-master-guard-sha256')
     p.add_argument('--drm-mode', choices=('800x600', '1024x768'), default='800x600',
                    help='Disposable mode experiment; does not prove KMS or HWC selection')
     p.add_argument('--gralloc-render-node-diagnostic', action='store_true',
@@ -2102,11 +2133,13 @@ def main():
     a=p.parse_args()
     if a.insecure_rendering_experiment:
         PROPERTIES, UEVENTD = requested_rendering_experiment(PROPERTIES, UEVENTD)
-    if a.gralloc_render_node_diagnostic and a.gralloc_primary_order_diagnostic:
-        p.error('render node and primary ordering diagnostics are mutually exclusive')
+    if sum(bool(x) for x in (a.gralloc_render_node_diagnostic, a.gralloc_primary_order_diagnostic, a.gralloc_master_guard)) > 1:
+        p.error('allocator diagnostics are mutually exclusive')
+    if bool(a.gralloc_master_guard) != bool(a.gralloc_master_guard_sha256):
+        p.error('guard and its fingerprint must be given together')
     if a.gralloc_render_node_diagnostic:
         PROPERTIES = requested_gralloc_render_node(PROPERTIES)
-    if a.gralloc_primary_order_diagnostic:
+    if a.gralloc_primary_order_diagnostic or a.gralloc_master_guard:
         PROPERTIES = requested_gralloc_primary_node(PROPERTIES)
     PROPERTIES['debug.drm.mode.force'] = a.drm_mode + '@60'
     if bool(a.gralloc)!=bool(a.gralloc_sha256):
@@ -2115,7 +2148,8 @@ def main():
         p.error('--drm-probe and --drm-probe-sha256 must be given together')
     try:
         result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
-                     a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,a.gralloc_primary_order_diagnostic)
+                     a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,a.gralloc_primary_order_diagnostic,
+                     a.gralloc_master_guard,a.gralloc_master_guard_sha256)
     except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
         print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
         raise

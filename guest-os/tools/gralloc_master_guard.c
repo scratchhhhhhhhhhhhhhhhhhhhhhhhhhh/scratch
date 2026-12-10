@@ -1,0 +1,65 @@
+/* Disposable diagnostic only: release implicit master on primary-node open.
+ * A denied drmSetMaster is reported as an error, never fabricated success.
+ * Symbol interposition is not proof that every possible ioctl is intercepted.
+ */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#define LOG(...) __android_log_print(ANDROID_LOG_WARN, "NexusGrallocGuard", __VA_ARGS__)
+#else
+#define LOG(...) do { fprintf(stderr, "NexusGrallocGuard: "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
+#endif
+
+static bool needs_mode(int flags) {
+    if (flags & O_CREAT) return true;
+#ifdef O_TMPFILE
+    if ((flags & O_TMPFILE) == O_TMPFILE) return true;
+#endif
+    return false;
+}
+static int finish_open(const char *path, int fd) {
+    int saved = errno;
+    if (fd >= 0 && path && strcmp(path, "/dev/dri/card0") == 0) {
+        errno = 0;
+        int rc = ioctl(fd, _IO('d', 0x1f)); /* DRM_IOCTL_DROP_MASTER */
+        int error = rc < 0 ? errno : 0;
+        LOG("primary open fd=%d drop_master_rc=%d errno=%d", fd, rc, error);
+    }
+    errno = saved;
+    return fd;
+}
+#define DEFINE_OPEN(name) \
+int name(const char *path, int flags, ...) { \
+    mode_t mode = 0; \
+    if (needs_mode(flags)) { va_list args; va_start(args, flags); mode = va_arg(args, int); va_end(args); } \
+    int (*next)(const char *, int, ...) = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, #name); \
+    if (!next) { errno = ENOSYS; return -1; } \
+    return finish_open(path, next(path, flags, mode)); \
+}
+#define DEFINE_OPENAT(name) \
+int name(int dirfd, const char *path, int flags, ...) { \
+    mode_t mode = 0; \
+    if (needs_mode(flags)) { va_list args; va_start(args, flags); mode = va_arg(args, int); va_end(args); } \
+    int (*next)(int, const char *, int, ...) = (int (*)(int, const char *, int, ...))dlsym(RTLD_NEXT, #name); \
+    if (!next) { errno = ENOSYS; return -1; } \
+    return finish_open(path, next(dirfd, path, flags, mode)); \
+}
+DEFINE_OPEN(open)
+DEFINE_OPEN(open64)
+DEFINE_OPENAT(openat)
+DEFINE_OPENAT(openat64)
+
+int drmSetMaster(int fd) {
+    LOG("denied drmSetMaster fd=%d errno=%d", fd, EPERM);
+    errno = EPERM;
+    return -1;
+}
+__attribute__((constructor)) static void loaded(void) { LOG("diagnostic interposer loaded"); }

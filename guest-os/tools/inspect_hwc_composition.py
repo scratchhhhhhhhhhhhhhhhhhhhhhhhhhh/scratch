@@ -200,6 +200,9 @@ def inspect(snapshot):
                                  if re.match(r'NEXUS_HWC_EARLY_|NEXUS_SF_DUMP_END', line))
             tombs.emit_notice(f'HWC_EARLY_{delay}', (metadata or 'sample not captured') + '\n' + hwc_dump(text))
             tombs.emit_notice(f'HWC_EARLY_LOG_{delay}', hwc_log(text)[:3500])
+        guard_lines = [line[:500] for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-drm-logcat.tmp')
+                       for line in texts.get(name, '').splitlines() if 'NexusGrallocGuard' in line]
+        tombs.emit_notice('HWC_GRALLOC_GUARD', '\n'.join(guard_lines[:50])[:3500] or 'no guard records retained')
         tombs.emit_notice('HWC_PRIMARY_ORDER', texts.get('local/tmp/nexus-primary-order.log', '')[:3500] or 'not captured')
         tombs.emit_notice('HWC_RENDER_DUMB', texts.get('nexus-render-dumb.log', '')[:3500] or 'not captured')
         tombs.emit_notice('HWC_INIT_SEQUENCE', startup_sequence('\n'.join(texts.get(name, '') for name in ('nexus-sysserver.log', 'nexus-sysserver2.log'))))

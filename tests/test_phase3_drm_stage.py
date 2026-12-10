@@ -19,6 +19,19 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_allocator_guard_is_scoped_to_pinned_service(self):
+        src = (b'service vendor.gralloc-2-0 /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service\n'
+               b'    class hal\n    user system\n'
+               b'service other /vendor/bin/other\n    user system\n')
+        result = m.inject_allocator_guard(src)
+        self.assertEqual(result.count(b'LD_PRELOAD'), 1)
+        self.assertIn(b'LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so', result)
+        self.assertEqual(result.split(b'service other')[1], src.split(b'service other')[1])
+        with self.assertRaises(ValueError):
+            m.inject_allocator_guard(result)
+        with self.assertRaises(ValueError):
+            m.inject_allocator_guard(b'service other /vendor/bin/other\n')
+
     def test_primary_order_wrapper_exact_service_and_opt_in_property(self):
         source = (b'service vendor.gralloc-2-0 /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service\n'
                   b'    class hal\n    user system\n')
