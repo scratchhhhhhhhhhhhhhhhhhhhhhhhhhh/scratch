@@ -277,7 +277,7 @@ jobs:
             python3 guest-os/tools/audit_home_intents.py evidence/launcher-manifest.xmltree > evidence/home-intents.json
             if [ '${{ inputs.launcher_software_bitmap_diagnostic || false }}' = true ]; then
               GH_TOKEN='${{ github.token }}' bash guest-os/tools/stage_launcher_experiment.sh candidate/system-runtime.img "$launcher_dir" "$launcher_apk" "$dexdump" "$apksigner" > evidence/launcher-experiment.log 2>&1 || {
-                tail -25 evidence/launcher-experiment.log | while IFS= read -r line; do echo "::error::LAUNCHER_EXPERIMENT $line"; done
+                python3 -c "import pathlib; t=pathlib.Path('evidence/launcher-experiment.log').read_text()[-5000:]; print('::error::LAUNCHER_EXPERIMENT '+t.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))"
                 exit 1
               }
             fi
