@@ -15,7 +15,7 @@ spec.loader.exec_module(base)
 TARGETS = {
     'Lcom/android/launcher3/icons/DotRenderer;': {'<init>', 'draw', 'getScale'},
     'Lcom/android/launcher3/icons/GraphicsUtils;': {'createHardwareBitmap'},
-    'Lcom/android/launcher3/icons/BitmapRenderer;': {'createHardwareBitmap'},
+    'Lcom/android/launcher3/icons/BitmapRenderer;': {'createHardwareBitmap', 'createSoftwareBitmap'},
     'Lcom/android/launcher3/icons/ShadowGenerator;': {'createPill', 'createIconShadow'},
     'Lcom/android/launcher3/icons/ShadowGenerator$Builder;': {'createPill', 'createShadow'},
 }

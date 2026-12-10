@@ -265,6 +265,11 @@ jobs:
             python3 guest-os/tools/audit_launcher_theme.py --apk candidate/launcher.apk --aapt "$aapt" --output evidence/launcher-theme-audit.json
             python3 -m unittest discover -s tests -p test_launcher_dots_audit.py
             python3 guest-os/tools/audit_launcher_dots.py --apk candidate/launcher.apk --dexdump "$dexdump" --output evidence/launcher-dots-audit.json
+            # This is a read-only signature/manifest audit, not a re-signing step.
+            apksigner=$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+            test -x "$apksigner" || { echo "::error::Android apksigner unavailable"; exit 1; }
+            "$apksigner" verify --verbose --print-certs candidate/launcher.apk > evidence/launcher-signing-audit.txt
+            "$aapt" dump badging candidate/launcher.apk > evidence/launcher-badging-audit.txt
             python3 guest-os/tools/audit_home_intents.py evidence/launcher-manifest.xmltree > evidence/home-intents.json
           else
             printf '%s\n' '{"status":"launcher apk or aapt unavailable"}' > evidence/home-intents.json
