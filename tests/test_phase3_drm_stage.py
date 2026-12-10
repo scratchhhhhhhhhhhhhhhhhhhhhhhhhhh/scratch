@@ -25,6 +25,8 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'nexus.drm_owner_diagnostic=1', script)
         self.assertIn(b'NEXUS_DRM_OWNER_ERROR_SEEN', script)
         self.assertIn(b'NEXUS_DRM_FDS_SAMPLE', script)
+        self.assertIn(b'nexus-drm-probe --render-dumb', script)
+        self.assertIn(b'NEXUS_RENDER_DUMB_END rc=$?', script)
         self.assertIn(b'NEXUS_HWC_EARLY_SAMPLE', script)
         self.assertIn(b'NEXUS_SF_DUMP_END rc=$?', script)
         self.assertIn(b'/data/nexus-hwc-early-$delay.log', script)

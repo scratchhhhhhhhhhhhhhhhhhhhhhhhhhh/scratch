@@ -36,8 +36,27 @@ static void plane_type(int fd, uint32_t id) {
             printf("NEXUS_DRM_PROBE_PLANE_TYPE id=%u value=%" PRIu64 "\n",id,(uint64_t)values[i]);
     }
 }
-int main(void) {
+static int render_dumb_probe(void) {
+    const char *node="/dev/dri/renderD128";
+    int fd=open(node,O_RDWR|O_CLOEXEC);
+    if (fd<0) {int error=errno;printf("NEXUS_RENDER_DUMB_OPEN node=%s rc=-1 errno=%d message=%s\n",node,error,strerror(error));return 1;}
+    struct drm_mode_create_dumb request={.width=16,.height=16,.bpp=32};
+    errno=0;
+    int rc=ioctl(fd,DRM_IOCTL_MODE_CREATE_DUMB,&request);
+    int error=rc<0?errno:0;
+    printf("NEXUS_RENDER_DUMB_CREATE node=%s width=16 height=16 bpp=32 rc=%d errno=%d message=%s handle=%u pitch=%u size=%" PRIu64 "\n",
+           node,rc,error,strerror(error),request.handle,request.pitch,(uint64_t)request.size);
+    if (rc==0) {
+        struct drm_mode_destroy_dumb destroy={.handle=request.handle};
+        errno=0;int drc=ioctl(fd,DRM_IOCTL_MODE_DESTROY_DUMB,&destroy);int derr=drc<0?errno:0;
+        printf("NEXUS_RENDER_DUMB_DESTROY rc=%d errno=%d message=%s\n",drc,derr,strerror(derr));
+    }
+    close(fd);return 0;
+}
+int main(int argc, char **argv) {
     setvbuf(stdout,NULL,_IONBF,0);
+    if (argc==2 && strcmp(argv[1],"--render-dumb")==0) return render_dumb_probe();
+    if (argc!=1) {fprintf(stderr,"unknown probe mode\n");return 2;}
     int fd=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);
     if (fd<0) {printf("NEXUS_DRM_PROBE_OPEN errno=%d\n",errno);return 1;}
     puts("NEXUS_DRM_PROBE_OPEN ok");

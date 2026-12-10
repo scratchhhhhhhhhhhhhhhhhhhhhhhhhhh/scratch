@@ -587,6 +587,15 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 # master error; reading fdinfo does not establish DRM master ownership.
 case " $(cat /proc/cmdline) " in
   *" nexus.drm_owner_diagnostic=1 "*)
+    # This isolated render-node ioctl is not a GBM call and does not establish
+    # what ioctl the allocator used. It creates at most one tiny temporary BO.
+    (
+      n=0
+      while [ ! -e /dev/dri/renderD128 ] && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done
+      echo "NEXUS_RENDER_DUMB_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      timeout 15 /vendor/bin/nexus-drm-probe --render-dumb
+      echo "NEXUS_RENDER_DUMB_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+    ) > /data/nexus-render-dumb.log 2>&1 &
     # Sample only the three graphics processes; fd presence does not establish
     # which open happened first or which client owns DRM master.
     (
