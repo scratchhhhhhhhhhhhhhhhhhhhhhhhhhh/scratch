@@ -100,7 +100,7 @@ def _id_for(setting_name):
     return str(int(hashlib.sha256(setting_name.encode()).hexdigest()[:15], 16) % 10**12)
 
 
-def seed(image, debug=None):
+def seed(image, debug=None, provisioning_diagnostic=False):
     """Write the seed files into an ext4 image and report what was written."""
     image = Path(image)
     if image.is_symlink() or not image.is_file():
@@ -150,10 +150,10 @@ def seed(image, debug=None):
             run(command, True)
 
     payloads = {
-        'settings_secure.xml': render(secure_seed()),
+        'settings_secure.xml': render({**secure_seed(), **({'user_setup_complete': '1'} if provisioning_diagnostic else {})}),
         # Global and system hold nothing the guest needs before the framework
         # can write them; their presence is what skips the migration.
-        'settings_global.xml': render({}),
+        'settings_global.xml': render({'device_provisioned': '1'} if provisioning_diagnostic else {}),
         'settings_system.xml': render({}),
     }
     written = []
@@ -184,6 +184,7 @@ def seed(image, debug=None):
                                   'stat': _mode_line(run('stat ' + directory))}
     return {'schema': 1, 'image_sha256': _sha(image), 'files': written,
             'directories': directories,
+            'provisioning_diagnostic': provisioning_diagnostic,
             'android_id': secure_seed()['android_id'],
             'skips': 'SettingsProvider migrateAllLegacySettingsIfNeeded / '
                      'migrateLegacySettingsForUserIfNeededLocked',
@@ -212,9 +213,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', required=True, help='data partition image to seed in place')
     parser.add_argument('--manifest', required=True, help='JSON report to write')
+    parser.add_argument('--provisioning-diagnostic', action='store_true',
+                        help='Disposable pre-completed user setup experiment; not certification')
     args = parser.parse_args()
     try:
-        result = seed(args.image)
+        result = seed(args.image, provisioning_diagnostic=args.provisioning_diagnostic)
     except Exception as error:  # the check annotation is the report; job logs may be unavailable
         print(f'::error::SEED_USER_STATE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

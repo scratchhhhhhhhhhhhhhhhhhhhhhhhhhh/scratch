@@ -51,6 +51,10 @@ on:
         description: 'Disposable only: platform-resign launcher and force its software bitmap path; not certification'
         type: boolean
         default: false
+      provisioning_diagnostic:
+        description: 'Disposable only: seed device and user setup completion; not certification'
+        type: boolean
+        default: false
       warm_overlay_run:
         description: 'Optional APIC boot run whose kept overlay should be baked into /data (e.g. 47741655522)'
         type: string
@@ -150,6 +154,9 @@ jobs:
           drm_mode='${{ inputs.drm_mode || '800x600' }}'
           render_experiment='${{ inputs.insecure_rendering_experiment || false }}'
           gralloc_render_node='${{ inputs.gralloc_render_node_diagnostic || false }}'
+          provisioning='${{ inputs.provisioning_diagnostic || false }}'
+          case "$provisioning" in true) setup_args=(--provisioning-diagnostic); setup_props=(--set-property persist.sys.setupwizard=DISABLED);; false) setup_args=(); setup_props=();; *) exit 1;; esac
+          if [ "$provisioning" = true ] && [ -n '${{ inputs.warm_overlay_run }}' ]; then echo '::error::Provisioning diagnostic requires fresh data'; exit 1; fi
           case "$render_experiment" in true) sf_hw=0; render_args=(--insecure-rendering-experiment);; false) sf_hw=1; render_args=();; *) exit 1;; esac
           case "$gralloc_render_node" in true) render_args+=(--gralloc-render-node-diagnostic);; false) ;; *) exit 1;; esac
           echo "::notice::GRALLOC_RENDER_NODE_DIAGNOSTIC=${gralloc_render_node} (not certifying)"
@@ -248,7 +255,7 @@ jobs:
             --set-property pm.dexopt.first-boot=verify \
             --set-property pm.dexopt.install=verify \
             --set-property dalvik.vm.dex2oat-cpu-set=0,1,2,3 \
-            --set-property dalvik.vm.boot-dex2oat-cpu-set=0,1,2,3
+            --set-property dalvik.vm.boot-dex2oat-cpu-set=0,1,2,3 "${setup_props[@]}"
           python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image candidate/system-runtime.img \
             --dexdump "$dexdump" --output evidence/watchdog-dex-audit.json
           # Read-only audit of the exact jar; this does not change reconnect behavior.
@@ -391,7 +398,7 @@ jobs:
           # early return instead.
           if [ -z "${{ inputs.warm_overlay_run }}" ]; then
             python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
-              --manifest evidence/seeded-user-state.json
+              --manifest evidence/seeded-user-state.json "${setup_args[@]}"
           fi
           python3 guest-os/tools/assemble_disk.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
           cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml

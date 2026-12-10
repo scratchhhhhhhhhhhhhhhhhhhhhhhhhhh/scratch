@@ -105,6 +105,20 @@ class SeedImageTests(unittest.TestCase):
         names = {entry.get(m.ATTR_NAME) for entry in root}
         self.assertIn('android_id', names)
 
+    def test_provisioning_diagnostic_is_explicit_and_default_remains_unseeded(self):
+        standard = m.seed(self.image)
+        self.assertFalse(standard['provisioning_diagnostic'])
+        global_file = self._dump(f'{m.USER_DIR}/settings_global.xml')
+        self.assertNotIn('device_provisioned', global_file.read_text())
+        diagnostic = m.seed(self.image, provisioning_diagnostic=True)
+        self.assertTrue(diagnostic['provisioning_diagnostic'])
+        global_root = ET.fromstring(self._dump(f'{m.USER_DIR}/settings_global.xml').read_text())
+        secure_root = ET.fromstring(self._dump(f'{m.USER_DIR}/settings_secure.xml').read_text())
+        values = lambda root: {e.get('name'): e.get('value') for e in root}
+        self.assertEqual(values(global_root)['device_provisioned'], '1')
+        self.assertEqual(values(secure_root)['user_setup_complete'], '1')
+        self.assertIn('android_id', values(secure_root))
+
     def test_the_files_are_owned_and_made_private(self):
         m.seed(self.image)
         stat = subprocess.run([DEBUGFS, '-R', f'stat {m.USER_DIR}/settings_secure.xml',
