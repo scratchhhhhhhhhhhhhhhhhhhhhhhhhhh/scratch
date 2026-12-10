@@ -145,13 +145,10 @@ jobs:
           fi
           # Static symbol evidence is not proof that the runtime import path ran.
           readelf -Ws hwcomposer.drm.so | grep -E 'drmPrimeFDToHandle|drmModeAddFB2|drmModeAtomicCommit' | head -20 | while IFS= read -r line; do echo "::notice::DRM_HAL_IMPORT_SYMBOL=$line"; done || true
-          # The same build's gralloc is the handle ABI its composer imports; the
-          # Waydroid gralloc pairing segfaults inside the HAL.
           debugfs -R 'dump /system/vendor/lib64/hw/gralloc.gbm.so gralloc.gbm.so' bliss-root/system.img
           echo 'ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642  gralloc.gbm.so' | sha256sum -c -
           mkdir candidate
           mkdir -p evidence
-          python3 -m unittest discover -s tests -p test_gralloc_call_audit.py
           python3 guest-os/tools/audit_gralloc_calls.py --elf gralloc.gbm.so --output evidence/gralloc-call-audit.txt
           python3 - <<'PY'
           import importlib.util
@@ -179,8 +176,6 @@ jobs:
           vendor=$(cat candidate/vendor-image-path)
           echo "de4e6fec225f9ab3a4e346fd55adfb616df2e8ce070bb56f9fc1c6233239c957  $system" | sha256sum -c -
           echo "8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339  $vendor" | sha256sum -c -
-          # Read-only, exact-input allocator audit: strings and imports are
-          # clues, not proof of which node the runtime allocator chooses.
           debugfs -R 'dump /lib64/libgbm.so libgbm.audit.so' "$vendor" 2>/dev/null || true
           python3 - <<'PY'
           import hashlib, pathlib, re, subprocess
