@@ -320,15 +320,9 @@ jobs:
           gcc -std=c11 -D_GNU_SOURCE -static -O2 -Wall -Wextra -Werror -I/usr/include/libdrm guest-os/tools/drm_resource_probe.c -o nexus-drm-probe
           probe_hash=$(sha256sum nexus-drm-probe | cut -d' ' -f1)
           if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then
-            gcc -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/gralloc_master_guard.c -ldl -o candidate/guard-host.so
-            gcc -std=c11 -Wall -Wextra -Werror tests/gralloc_master_guard_test.c -ldl -o candidate/guard-test
-            LD_PRELOAD="$PWD/candidate/guard-host.so" candidate/guard-test
-            ndk_clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
-            test -x "$ndk_clang" || { echo '::error::Android NDK x86_64 clang not found'; exit 1; }
-            "$ndk_clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/gralloc_master_guard.c -ldl -llog -o candidate/guard-android.so
+            bash guest-os/tools/build_gralloc_guard.sh
             guard_hash=$(sha256sum candidate/guard-android.so | cut -d' ' -f1)
             render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
-            echo '::notice::GRALLOC_MASTER_GUARD=disposable non-certifying experiment'
           fi
           python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" "${render_args[@]}"
           e2fsck -fn candidate/vendor-runtime.img
