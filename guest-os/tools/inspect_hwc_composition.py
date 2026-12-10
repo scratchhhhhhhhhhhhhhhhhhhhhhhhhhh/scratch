@@ -148,6 +148,14 @@ def allocator_distinct_errors(text):
     return '\n'.join(f'count={count} first={example}' for count, example in list(errors.values())[:30])[:7000] or 'no matching error records retained'
 
 
+def master_guard_log(text):
+    """Report explicit interposer/master events, not ownership inferred from FDs."""
+    pattern = re.compile(r'NexusGrallocGuard|master access required|drmSetMaster|'
+                         r'drmDropMaster|drm.?master|NULL-DISPLAY|No pipelines available', re.I)
+    selected = [line[:500] for line in text.splitlines() if pattern.search(line)]
+    return '\n'.join(selected[:40])[:7000] or 'no matching guard/master records retained'
+
+
 def composer_process_log(text, pid):
     """Select exact sampled composer PID in logcat epoch or brief formats."""
     if not pid or not re.fullmatch(r'[1-9][0-9]*', pid):
@@ -203,6 +211,10 @@ def inspect(snapshot):
         guard_lines = [line[:500] for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-drm-logcat.tmp')
                        for line in texts.get(name, '').splitlines() if 'NexusGrallocGuard' in line]
         tombs.emit_notice('HWC_GRALLOC_GUARD', '\n'.join(guard_lines[:50])[:3500] or 'no guard records retained')
+        tombs.emit_notice('HWC_GUARD_MASTER', master_guard_log('\n'.join(texts.get(n, '') for n in (
+            'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
+            'nexus-drm-logcat.tmp', 'nexus-render-logcat.log',
+            'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log'))))
         tombs.emit_notice('HWC_PRIMARY_ORDER', texts.get('local/tmp/nexus-primary-order.log', '')[:3500] or 'not captured')
         tombs.emit_notice('HWC_RENDER_DUMB', texts.get('nexus-render-dumb.log', '')[:3500] or 'not captured')
         tombs.emit_notice('HWC_INIT_SEQUENCE', startup_sequence('\n'.join(texts.get(name, '') for name in ('nexus-sysserver.log', 'nexus-sysserver2.log'))))

@@ -86,6 +86,16 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertIn('unsupported format', result)
         self.assertNotIn('unrelated', result)
 
+    def test_guard_master_evidence_does_not_infer_ownership(self):
+        text = ('W/NexusGrallocGuard: diagnostic interposer loaded\n'
+                'W/NexusGrallocGuard: primary open fd=5 drop_master_rc=-1 errno=13\n'
+                'E/hwc-drm-device: DRM/KMS master access required\n'
+                'unrelated line\n')
+        result = module.master_guard_log(text)
+        self.assertIn('drop_master_rc=-1', result)
+        self.assertIn('master access required', result)
+        self.assertNotIn('unrelated', result)
+
     def test_composer_pid_log_matches_exact_pid(self):
         text = ('1796798006.127 162 12 I drm: selected\n'
                 '1796798006.130 1620 12 I drm: different\n'
