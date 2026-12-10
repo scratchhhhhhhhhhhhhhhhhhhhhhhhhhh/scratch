@@ -77,12 +77,12 @@ def build(apk, output, zipalign, apksigner, key, cert, dexdump):
                         '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',
                         '--out', str(output), str(aligned)], check=True, timeout=120)
         subprocess.run([str(zipalign), '-c', '-p', '4', str(output)], check=True, timeout=120)
-        report = subprocess.run([str(apksigner), 'verify', '--verbose', '--print-certs', str(output)],
+        report = subprocess.run([str(apksigner), 'verify', '--min-sdk-version', '24', '--verbose', '--print-certs', str(output)],
                                 check=True, capture_output=True, text=True, timeout=120).stdout
         if ('Verified using v2 scheme (APK Signature Scheme v2): true' not in report or
             'Verified using v3 scheme (APK Signature Scheme v3): true' not in report or
             'c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8' not in report.lower()):
-            raise ValueError('unexpected platform signature')
+            raise ValueError('unexpected platform signature: ' + report[:3000])
         with zipfile.ZipFile(output) as signed:
             if signed.read('classes2.dex') != dex.read_bytes():
                 raise ValueError('signed APK DEX readback mismatch')
