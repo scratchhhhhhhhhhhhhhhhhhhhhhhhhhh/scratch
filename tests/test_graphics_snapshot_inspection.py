@@ -8,6 +8,22 @@ spec.loader.exec_module(module)
 
 
 class GraphicsSnapshotTests(unittest.TestCase):
+    def test_launcher_window_fields_are_not_borrowed(self):
+        text = ('NEXUS_DUMPSYS_BEGIN window windows\n'
+                '  Window #0 Window{a u0 com.android.launcher3/.uioverrides.QuickstepLauncher}:\n'
+                '    mHasSurface=false\n    mDrawState=DRAW_PENDING\n'
+                '  Window #1 Window{b u0 other}:\n    mHasSurface=true mDrawState=HAS_DRAWN\n'
+                'NEXUS_DUMPSYS_END window windows rc=0\n')
+        result = module.launcher_window_excerpt(text)
+        self.assertIn('mHasSurface=false', result)
+        self.assertIn('DRAW_PENDING', result)
+        self.assertNotIn('HAS_DRAWN', result)
+        self.assertIn('rc=0', result)
+
+    def test_traversal_logs_do_not_fabricate_vsync(self):
+        self.assertIn('no matching', module.traversal_log('ordinary event'))
+        self.assertIn('doFrame', module.traversal_log('Choreographer: doFrame'))
+
     def test_sf_selection_is_restricted_to_recorded_dump(self):
         text = ('powerMode=OFF outside dump\nNEXUS_SF_DUMP_BEGIN\n'
                 'Display device powerMode=ON\nImageWallpaper alpha=1.0\n'

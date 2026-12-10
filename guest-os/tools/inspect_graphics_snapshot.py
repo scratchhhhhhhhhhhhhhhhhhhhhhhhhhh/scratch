@@ -90,6 +90,41 @@ def window_excerpt(text, limit=2500):
     return '\n'.join(out)[:limit] or 'no matching records in captured sample'
 
 
+def launcher_window_excerpt(text):
+    """Report launcher WindowState and its own fields, retaining dump status."""
+    lines = text.splitlines()
+    headers = [i for i, line in enumerate(lines) if re.search(r'^\s*Window #\d+ Window\{', line)]
+    fields = re.compile(r'mHasSurface|mDrawState|mViewVisibility|isOnScreen|isVisible|'
+                        r'isReadyForDisplay|canReceiveKeys|mAnimating|mAppDied|mObscured|mSurface=', re.I)
+    result = [line[:400] for line in lines if re.match(r'NEXUS_(?:USER_HOME_SAMPLE|DUMPSYS_(?:BEGIN|END) window windows)', line)]
+    found = False
+    for n, start in enumerate(headers):
+        if not re.search(r'com[.]android[.]launcher3/.*QuickstepLauncher', lines[start]):
+            continue
+        found = True
+        end = headers[n + 1] if n + 1 < len(headers) else len(lines)
+        for i in range(start + 1, end):
+            if re.match(r'NEXUS_(?:DUMPSYS|FOCUS_WALLPAPER)_(?:BEGIN|END)', lines[i]):
+                end = i
+                break
+        result.append(lines[start][:400])
+        result.extend(line[:400] for line in lines[start + 1:end] if fields.search(line))
+    if not found:
+        result.append('QuickstepLauncher window not captured in this sample')
+    return '\n'.join(result)[:7000]
+
+
+def traversal_log(text):
+    """Keep direct draw-traversal observations and errors, not inferred events."""
+    pattern = re.compile(r'(?i)ViewRootImpl|Choreographer|OpenGLRenderer|HWUI|'
+                         r'performTraversals|performDraw|eglSwapBuffers|'
+                         r'SurfaceFlinger.*(?:vsync|present|failed)|'
+                         r'BufferQueueProducer.*(?:fail|error)|'
+                         r'GRALLOC-GBM.*fail|GraphicBufferAllocator.*fail')
+    lines = [line[:450] for line in text.splitlines() if pattern.search(line)]
+    return '\n'.join(lines[-60:])[-7000:] or 'no matching traversal records retained'
+
+
 def focus_wallpaper_excerpt(text, limit=2500):
     """Preserve command status with selected fields, without inferring state."""
     pattern = (r'NEXUS_FOCUS_WALLPAPER_(?:BEGIN|END)|NEXUS_IMAGEWALLPAPER_PROCESSES|'
@@ -233,7 +268,7 @@ def inspect(snapshot):
         replay_note = tombs.replay_journal(image)
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
-                     'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver3.log',
+                     'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
                      'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
@@ -258,6 +293,11 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
+            'LAUNCHER_WINDOW_0': launcher_window_excerpt(texts.get('nexus-user-home-0.log', '')),
+            'LAUNCHER_WINDOW_30': launcher_window_excerpt(texts.get('nexus-user-home-30.log', '')),
+            'LAUNCHER_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), limit=5000, target_pattern=r'QuickstepLauncher'),
+            'LAUNCHER_LAYERS_HOTPLUG': target_layers(texts.get('nexus-hotplug.log', ''), limit=5000, target_pattern=r'QuickstepLauncher'),
+            'TRAVERSAL_LOG': traversal_log('\n'.join(texts.get(n, '') for n in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-render-logcat.log'))),
             'SF_SCREENSHOT_0': json.dumps(captures[0]),
             'SF_SCREENSHOT_90': json.dumps(captures[90]),
             'RENDER_LOG': render_log_excerpt(texts.get('nexus-render-logcat.log', '') or texts.get('nexus-drm-logcat.tmp', '')),
