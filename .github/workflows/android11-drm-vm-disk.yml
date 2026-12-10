@@ -150,6 +150,9 @@ jobs:
           debugfs -R 'dump /system/vendor/lib64/hw/gralloc.gbm.so gralloc.gbm.so' bliss-root/system.img
           echo 'ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642  gralloc.gbm.so' | sha256sum -c -
           mkdir candidate
+          mkdir -p evidence
+          python3 -m unittest discover -s tests -p test_gralloc_call_audit.py
+          python3 guest-os/tools/audit_gralloc_calls.py --elf gralloc.gbm.so --output evidence/gralloc-call-audit.txt
           python3 - <<'PY'
           import importlib.util
           from pathlib import Path

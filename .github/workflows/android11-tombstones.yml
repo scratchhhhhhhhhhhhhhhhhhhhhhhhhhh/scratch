@@ -96,6 +96,10 @@ jobs:
               raise SystemExit('Expected exactly one allocator audit')
           text = paths[0].read_text()[:12000]
           print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          calls = list(pathlib.Path('evidence').rglob('gralloc-call-audit.txt'))
+          if len(calls) == 1:
+              text = calls[0].read_text()[:18000]
+              print('::notice::GRALLOC_CALL_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
           PY
 
   inspect-launcher-crashes:
