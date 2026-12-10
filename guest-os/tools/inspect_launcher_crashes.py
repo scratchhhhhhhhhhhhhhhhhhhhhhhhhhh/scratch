@@ -37,6 +37,44 @@ def launcher_blocks(text):
     return '\n---\n'.join(blocks)[:7000]
 
 
+def launcher_main_stacks(text):
+    """Select launcher main threads and same-process Java monitor owners."""
+    output = []
+    for process in re.split(r'(?=----- pid \d+ at )', text):
+        if not re.match(r'^----- pid \d+ at ', process):
+            continue
+        cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
+        if not cmd or cmd.group(1).strip() != 'com.android.launcher3':
+            continue
+        process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
+        threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
+        main = next((thread for thread in threads if thread.startswith('"main"')), None)
+        if not main:
+            continue
+        output.append(process.splitlines()[0] + '\nCmd line: com.android.launcher3')
+        output.append(main[:5000])
+        for lock in re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', main):
+            owners = [thread for thread in threads if re.search(r'- locked <' + re.escape(lock) + r'>', thread)]
+            output.extend(owner[:2000] for owner in owners[:2])
+            if not owners:
+                output.append('No same-process owner recorded for ' + lock)
+    return '\n--- THREAD ---\n'.join(output)[:8000]
+
+
+def anr_files(listing):
+    files = []
+    for line in listing.splitlines():
+        parts = line.split('/')
+        if len(parts) < 7:
+            continue
+        _, inode, mode, _, _, name, size = parts[:7]
+        if (inode.isdigit() and re.fullmatch(r'100[0-7]{3}', mode)
+                and re.fullmatch(r'(?:anr_[A-Za-z0-9_.-]+|traces[.]txt|trace_[0-9]+)', name)
+                and size.isdigit() and 0 < int(size) <= tombs.MAX_FILE):
+            files.append(name)
+    return sorted(files, reverse=True)[:64]
+
+
 def inspect(snapshot):
     with tempfile.TemporaryDirectory(prefix='launcher-crashes-') as directory:
         tmp = Path(directory)
@@ -53,6 +91,18 @@ def inspect(snapshot):
             if file.read(2) != b'\x53\xef':
                 raise ValueError('snapshot is not ext filesystem')
         tombs.replay_journal(image)
+        traces = anr_files(tombs.command(image, 'ls -p /anr').stdout)
+        trace_count = 0
+        for i, name in enumerate(traces):
+            dest = tmp / f'trace-{i}'
+            tombs.command(image, f'dump /anr/{name} {dest}')
+            if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
+                continue
+            selected = launcher_main_stacks(dest.read_text(encoding='utf-8', errors='replace'))
+            if selected:
+                trace_count += 1
+                tombs.emit_notice(f'LAUNCHER_ANR_TRACE_{i}', name + '\n' + selected)
+        tombs.emit_notice('LAUNCHER_ANR_TRACE_SCOPE', f'{trace_count} launcher main stack samples; incident correlation is not automatic')
         listing = tombs.command(image, 'ls -p /system/dropbox').stdout
         names = dropbox_files(listing)
         tombs.emit_notice('LAUNCHER_DROPBOX_LIST', '\n'.join(names) or 'no bounded crash entries found')
