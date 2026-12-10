@@ -618,7 +618,11 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 if [ -f /vendor/bin/nexus-gralloc-wait.sh ]; then
     (
       count=0
+      echo "NEXUS_PRIMARY_MONITOR_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
       while [ "$count" -lt 120 ]; do
+        if [ $((count % 10)) -eq 0 ]; then
+          echo "NEXUS_PRIMARY_MONITOR_SAMPLE count=$count composer=$(pidof android.hardware.graphics.composer@2.1-service) allocator=$(getprop init.svc.vendor.gralloc-2-0) uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+        fi
         for pid in $(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null); do
           for fd in /proc/$pid/fd/*; do
             if [ "$(readlink "$fd" 2>/dev/null)" = /dev/dri/card0 ]; then
@@ -739,8 +743,12 @@ esac
             echo "NEXUS_DRM_EARLY_PARAMETER $f"
             cat "$f" 2>&1
         done
-        timeout 15 /vendor/bin/nexus-drm-probe 2>&1
-        echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
+        if [ -f /vendor/bin/nexus-gralloc-wait.sh ]; then
+            echo NEXUS_DRM_EARLY_PROBE_SKIPPED_PRIMARY_ORDER
+        else
+            timeout 15 /vendor/bin/nexus-drm-probe 2>&1
+            echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
+        fi
         echo NEXUS_DRM_EARLY_END
     } > /data/nexus-drm-early.log 2>&1
 ) &

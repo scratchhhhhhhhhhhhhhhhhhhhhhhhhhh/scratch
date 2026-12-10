@@ -29,6 +29,8 @@ class StageTests(unittest.TestCase):
             m.wrap_allocator_for_primary(source.replace(b'@2.0-service', b'@2.1-service'))
         self.assertEqual(m.requested_gralloc_primary_node({})['gralloc.gbm.device'], '/dev/dri/card0')
         self.assertIn(b'exit 1', m.GRALLOC_WAIT_SH)
+        self.assertIn(b'NEXUS_DRM_EARLY_PROBE_SKIPPED_PRIMARY_ORDER', m.DIAG_SH)
+        self.assertIn(b'NEXUS_PRIMARY_MONITOR_BEGIN', m.DIAG_SH)
 
     def test_drm_owner_probe_is_explicitly_opt_in_and_non_mutating(self):
         script = m.DIAG_SH
