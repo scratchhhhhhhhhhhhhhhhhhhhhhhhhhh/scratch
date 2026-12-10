@@ -263,6 +263,8 @@ jobs:
             debugfs -R "dump $launcher_dir/$launcher_apk candidate/launcher.apk" candidate/system-runtime.img
             "$aapt" dump xmltree candidate/launcher.apk AndroidManifest.xml > evidence/launcher-manifest.xmltree
             python3 guest-os/tools/audit_launcher_theme.py --apk candidate/launcher.apk --aapt "$aapt" --output evidence/launcher-theme-audit.json
+            python3 -m unittest discover -s tests -p test_launcher_dots_audit.py
+            python3 guest-os/tools/audit_launcher_dots.py --apk candidate/launcher.apk --dexdump "$dexdump" --output evidence/launcher-dots-audit.json
             python3 guest-os/tools/audit_home_intents.py evidence/launcher-manifest.xmltree > evidence/home-intents.json
           else
             printf '%s\n' '{"status":"launcher apk or aapt unavailable"}' > evidence/home-intents.json
