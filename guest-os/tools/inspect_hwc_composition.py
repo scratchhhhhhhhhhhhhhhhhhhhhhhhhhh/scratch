@@ -189,7 +189,7 @@ def inspect(snapshot):
                                       'nexus-sysserver.log', 'nexus-sysserver2.log',
                                       'nexus-sysserver3.log', 'nexus-drm-logcat.tmp', 'nexus-render-logcat.log',
                                       'nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log', 'nexus-render-dumb.log',
-                                      'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log')):
+                                      'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log', 'local/tmp/nexus-primary-order.log')):
             dest = tmp / f'log-{index}'
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -200,6 +200,7 @@ def inspect(snapshot):
                                  if re.match(r'NEXUS_HWC_EARLY_|NEXUS_SF_DUMP_END', line))
             tombs.emit_notice(f'HWC_EARLY_{delay}', (metadata or 'sample not captured') + '\n' + hwc_dump(text))
             tombs.emit_notice(f'HWC_EARLY_LOG_{delay}', hwc_log(text)[:3500])
+        tombs.emit_notice('HWC_PRIMARY_ORDER', texts.get('local/tmp/nexus-primary-order.log', '')[:3500] or 'not captured')
         tombs.emit_notice('HWC_RENDER_DUMB', texts.get('nexus-render-dumb.log', '')[:3500] or 'not captured')
         tombs.emit_notice('HWC_INIT_SEQUENCE', startup_sequence('\n'.join(texts.get(name, '') for name in ('nexus-sysserver.log', 'nexus-sysserver2.log'))))
         tombs.emit_notice('HWC_FD_SAMPLES', texts.get('nexus-drm-fds.log', '')[:7000] or 'not captured')

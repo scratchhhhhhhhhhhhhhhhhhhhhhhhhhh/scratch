@@ -19,6 +19,17 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_primary_order_wrapper_exact_service_and_opt_in_property(self):
+        source = (b'service vendor.gralloc-2-0 /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service\n'
+                  b'    class hal\n    user system\n')
+        wrapped = m.wrap_allocator_for_primary(source)
+        self.assertIn(b'/vendor/bin/nexus-gralloc-wait.sh', wrapped)
+        self.assertIn(b'    user system', wrapped)
+        with self.assertRaises(ValueError):
+            m.wrap_allocator_for_primary(source.replace(b'@2.0-service', b'@2.1-service'))
+        self.assertEqual(m.requested_gralloc_primary_node({})['gralloc.gbm.device'], '/dev/dri/card0')
+        self.assertIn(b'exit 1', m.GRALLOC_WAIT_SH)
+
     def test_drm_owner_probe_is_explicitly_opt_in_and_non_mutating(self):
         script = m.DIAG_SH
         self.assertNotIn(b'\x00', script)

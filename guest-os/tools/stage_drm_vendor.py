@@ -257,6 +257,37 @@ def requested_gralloc_render_node(properties_map):
     return values
 
 
+def requested_gralloc_primary_node(properties_map):
+    """Request primary-node gralloc for a disposable ordering experiment."""
+    values = dict(properties_map)
+    values['gralloc.gbm.device'] = '/dev/dri/card0'
+    return values
+
+
+GRALLOC_WAIT_SH = b'''#!/system/bin/sh
+# A card fd is only an ordering observation, not a master or allocation proof.
+count=0
+while [ "$count" -lt 120 ]; do
+    if [ -f /data/local/tmp/nexus-composer-card-ready ]; then
+        exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
+    fi
+    sleep 1
+    count=$((count + 1))
+done
+echo "NEXUS_GRALLOC_WAIT_TIMEOUT uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+exit 1
+'''
+
+
+def wrap_allocator_for_primary(data):
+    """Replace only the exact allocator executable; fail closed on drift."""
+    pattern = re.compile(rb'(?m)^service[ \t]+vendor[.]gralloc-2-0[ \t]+/vendor/bin/hw/android[.]hardware[.]graphics[.]allocator@2[.]0-service[ \t]*$')
+    result, count = pattern.subn(b'service vendor.gralloc-2-0 /vendor/bin/nexus-gralloc-wait.sh', data)
+    if count != 1:
+        raise ValueError('expected exactly one pinned allocator service command')
+    return result
+
+
 def requested_rendering_experiment(properties_map, ueventd):
     """Apply the requested insecure settings only to a disposable diagnostic image.
 
@@ -583,6 +614,27 @@ DIAG_SH = b'''#!/system/bin/sh
 LOG=/data/nexus-graphics-diag.log
 exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
+# Disposable primary-node ordering probe: no extra primary fd is opened.
+if [ -f /vendor/bin/nexus-gralloc-wait.sh ]; then
+    (
+      count=0
+      while [ "$count" -lt 120 ]; do
+        for pid in $(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null); do
+          for fd in /proc/$pid/fd/*; do
+            if [ "$(readlink "$fd" 2>/dev/null)" = /dev/dri/card0 ]; then
+              echo "NEXUS_PRIMARY_COMPOSER_FD pid=$pid fd=${fd##*/} uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+              : > /data/local/tmp/nexus-composer-card-ready
+              chmod 0644 /data/local/tmp/nexus-composer-card-ready
+              exit 0
+            fi
+          done
+        done
+        sleep 1
+        count=$((count + 1))
+      done
+      echo "NEXUS_PRIMARY_COMPOSER_WAIT_TIMEOUT uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+    ) &
+fi
 # Disposable-only monitoring. Inspect existing file descriptors after the HWC
 # master error; reading fdinfo does not establish DRM master ownership.
 case " $(cat /proc/cmdline) " in
@@ -1701,7 +1753,7 @@ def deduplicate_allocator_interface(data):
 
 
 def stage(source, composer, output, manifest, source_hash, composer_hash,
-          gralloc=None, gralloc_hash=None, drm_probe=None, drm_probe_hash=None):
+          gralloc=None, gralloc_hash=None, drm_probe=None, drm_probe_hash=None, primary_order_diagnostic=False):
     source,composer,output,manifest=map(Path,(source,composer,output,manifest))
     # Paths arrive from argparse as strings.
     gralloc=Path(gralloc) if gralloc is not None else None
@@ -1968,10 +2020,14 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             debug(f'dump {allocator_rc} {original_allocator}')
             allocator_data=original_allocator.read_bytes()
             cleaned=deduplicate_allocator_interface(allocator_data)
+            if primary_order_diagnostic:
+                cleaned=wrap_allocator_for_primary(cleaned)
+                install(GRALLOC_WAIT_SH,'/bin/nexus-gralloc-wait.sh',0o755,label_script)
             if cleaned!=allocator_data:
                 label_allocator=get_label(allocator_rc,'allocator-rc-label')
                 install(cleaned,allocator_rc,0o644,label_allocator,replace=True)
         else:
+            if primary_order_diagnostic: raise ValueError('primary ordering diagnostic needs allocator rc')
             skipped.append({'path':allocator_rc,'reason':'allocator rc absent or not a regular file'})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
         # The foreign composer imports client handles through the gralloc module
@@ -2012,6 +2068,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             'removed_feature_xmls':removed_features,'removed_apps':removed_apps,
             'app_inventory_after_debloat':app_inventory,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
+            'primary_order_diagnostic':primary_order_diagnostic,
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
@@ -2030,13 +2087,19 @@ def main():
                    help='Disposable mode experiment; does not prove KMS or HWC selection')
     p.add_argument('--gralloc-render-node-diagnostic', action='store_true',
                    help='Disposable only: request allocator render node; not a certified fix')
+    p.add_argument('--gralloc-primary-order-diagnostic', action='store_true',
+                   help='Disposable only: wait for composer card fd before starting allocator')
     p.add_argument('--insecure-rendering-experiment', action='store_true',
                    help='Disposable only: world-accessible DRM and ion, and requested rendering properties')
     a=p.parse_args()
     if a.insecure_rendering_experiment:
         PROPERTIES, UEVENTD = requested_rendering_experiment(PROPERTIES, UEVENTD)
+    if a.gralloc_render_node_diagnostic and a.gralloc_primary_order_diagnostic:
+        p.error('render node and primary ordering diagnostics are mutually exclusive')
     if a.gralloc_render_node_diagnostic:
         PROPERTIES = requested_gralloc_render_node(PROPERTIES)
+    if a.gralloc_primary_order_diagnostic:
+        PROPERTIES = requested_gralloc_primary_node(PROPERTIES)
     PROPERTIES['debug.drm.mode.force'] = a.drm_mode + '@60'
     if bool(a.gralloc)!=bool(a.gralloc_sha256):
         p.error('--gralloc and --gralloc-sha256 must be given together')
@@ -2044,7 +2107,7 @@ def main():
         p.error('--drm-probe and --drm-probe-sha256 must be given together')
     try:
         result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
-                     a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256)
+                     a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,a.gralloc_primary_order_diagnostic)
     except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
         print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
         raise
