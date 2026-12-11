@@ -34,7 +34,13 @@ static int finish_open(const char *path, int fd) {
     int saved = errno;
     if (fd >= 0 && path && strcmp(path, "/dev/dri/card0") == 0) {
         if (trace_only()) {
-            LOG("composer primary open fd=%d", fd);
+            /* libdrm uses invalid magic zero as a non-mutating master check.
+             * Record the raw result; unexpected errno is not interpreted. */
+            unsigned int magic = 0;
+            errno = 0;
+            int rc = ioctl(fd, _IOW('d', 0x11, unsigned int), &magic);
+            int error = rc < 0 ? errno : 0;
+            LOG("composer primary open fd=%d auth_magic_zero_rc=%d errno=%d", fd, rc, error);
             errno = saved;
             return fd;
         }

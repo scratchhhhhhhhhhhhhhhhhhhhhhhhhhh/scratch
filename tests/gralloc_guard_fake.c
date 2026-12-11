@@ -5,7 +5,9 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 static int drops;
+static int auth_checks;
 int test_drop_count(void) { return drops; }
+int test_auth_count(void) { return auth_checks; }
 int __open_2(const char *path, int flags) {
     (void)path; (void)flags;
     return open("/dev/null", O_RDONLY);
@@ -17,6 +19,14 @@ int __openat_2(int dirfd, const char *path, int flags) {
 int ioctl(int fd, unsigned long request, ...) {
     (void)fd;
     if (request == _IO('d', 0x1f)) { drops++; return 0; }
+    if (request == _IOW('d', 0x11, unsigned int)) {
+        va_list args; va_start(args, request);
+        unsigned int *magic = va_arg(args, unsigned int *);
+        if (*magic == 0) auth_checks++;
+        va_end(args);
+        errno = EACCES;
+        return -1;
+    }
     return -1;
 }
 int drmSetMaster(int fd) { (void)fd; errno = EBUSY; return -1; }
