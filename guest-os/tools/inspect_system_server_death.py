@@ -1,0 +1,110 @@
+"""Inspect retained disposable-guest server death evidence; never infer cause.
+
+Snapshots may contain historical files from earlier warm boots. Journal replay is
+on a temporary copy only; log ordering across files is not guaranteed.
+"""
+import argparse
+import gzip
+import importlib.util
+from pathlib import Path
+import re
+import tempfile
+
+spec = importlib.util.spec_from_file_location('tombstones', Path(__file__).with_name('inspect_android_tombstones.py'))
+tombs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tombs)
+
+
+def dropbox_names(listing):
+    result = []
+    for line in listing.splitlines():
+        parts = line.split('/')
+        if len(parts) < 7:
+            continue
+        _, inode, mode, _, _, name, size = parts[:7]
+        if (inode.isdigit() and re.fullmatch(r'100[0-7]{3}', mode)
+                and re.fullmatch(r'system_server_(?:crash|anr|watchdog|native_crash)@[0-9]+[.]txt(?:[.]gz)?', name)
+                and size.isdigit() and 0 < int(size) <= tombs.MAX_FILE):
+            result.append(name)
+    return sorted(set(result), key=lambda name: int(name.split('@')[1].split('.')[0]), reverse=True)[:24]
+
+
+def contexts(text):
+    lines = text.splitlines()
+    matches = []
+    pattern = re.compile(r'(?i)WATCHDOG KILLING|system_server_watchdog|'
+                         r'system_server.*(?:fatal|crash|died|dead|kill|sig(?:abrt|segv|bus)|exit)|'
+                         r'(?:fatal|crash|died|dead|kill|sig(?:abrt|segv|bus)).{0,100}system_server|'
+                         r'System zygote died|DeadSystemException|am_proc_died.*system|'
+                         r'FATAL EXCEPTION IN SYSTEM PROCESS')
+    for i, line in enumerate(lines):
+        if pattern.search(line):
+            matches.append('\n'.join(x[:500] for x in lines[max(0, i-5):min(len(lines), i+12)]))
+    return '\n---\n'.join(matches[-4:])[-10000:] or 'no matching death context retained'
+
+
+def inspect(snapshot):
+    with tempfile.TemporaryDirectory(prefix='system-server-death-') as directory:
+        tmp = Path(directory)
+        image = tmp / 'data.raw'
+        size = 0
+        with gzip.open(snapshot, 'rb') as src, image.open('xb') as dst:
+            while chunk := src.read(1024 * 1024):
+                size += len(chunk)
+                if size > tombs.MAX_IMAGE:
+                    raise ValueError('decompressed image exceeds bound')
+                dst.write(chunk)
+        with image.open('rb') as f:
+            f.seek(1080)
+            if f.read(2) != b'\x53\xef':
+                raise ValueError('snapshot is not ext filesystem')
+        replay = tombs.replay_journal(image)
+        listing = tombs.command(image, 'ls -p /system/dropbox').stdout
+        names = dropbox_names(listing)
+        tombs.emit_notice('SERVER_DEATH_DROPBOX_LIST', '\n'.join(names) or 'no matching bounded entries; absence is inconclusive')
+        for index, name in enumerate(names):
+            dest = tmp / f'entry-{index}'
+            tombs.command(image, f'dump /system/dropbox/{name} {dest}')
+            if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
+                continue
+            if name.endswith('.gz'):
+                with gzip.open(dest, 'rb') as f:
+                    data = f.read(tombs.MAX_FILE + 1)
+            else:
+                data = dest.read_bytes()
+            if len(data) > tombs.MAX_FILE:
+                continue
+            text = data.decode('utf-8', errors='replace')
+            for part in range(0, min(len(text), 9000), 3000):
+                tombs.emit_notice(f'SERVER_DEATH_DROPBOX_{index}_{part // 3000}', name + '\n' + text[part:part+3000])
+        listing = tombs.command(image, 'ls -p /tombstones').stdout
+        names = tombs.parse_listing(listing)
+        tombs.emit_notice('SERVER_DEATH_TOMBSTONES', '\n'.join(names) or 'no bounded tombstones retained')
+        for index, name in enumerate(names):
+            dest = tmp / f'tomb-{index}'
+            tombs.command(image, f'dump /tombstones/{name} {dest}')
+            if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
+                text = dest.read_text(encoding='utf-8', errors='replace')
+                if re.search(r'(?im)^(?:Cmdline:|>>>|pid:).*\bsystem_server\b', text[:12000]):
+                    tombs.emit_notice(f'SERVER_DEATH_TOMBSTONE_{index}', name + '\n' + text[:3500])
+        logs = ('nexus-focus-draw.log', 'nexus-crash.buf', 'nexus-crash2.buf',
+                'nexus-events.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
+                'nexus-sysserver3.log', 'nexus-graphics-diag.log')
+        for index, name in enumerate(logs):
+            dest = tmp / f'log-{index}'
+            tombs.command(image, f'dump /{name} {dest}')
+            text = dest.read_text(encoding='utf-8', errors='replace') if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE else ''
+            selected = contexts(text)
+            for part in range(0, len(selected), 3000):
+                tombs.emit_notice('SERVER_DEATH_LOG_' + str(index) + '_' + str(part // 3000), name + '\n' + selected[part:part+3000])
+        tombs.emit_notice('SERVER_DEATH_SCOPE', 'Historical samples may span boots; no causal inference. journal replay: ' + replay[:300])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('snapshot', type=Path)
+    inspect(parser.parse_args().snapshot)
+
+
+if __name__ == '__main__':
+    main()

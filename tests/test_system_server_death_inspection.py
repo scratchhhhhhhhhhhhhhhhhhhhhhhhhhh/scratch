@@ -1,0 +1,24 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('server_death', Path(__file__).resolve().parents[1] / 'guest-os/tools/inspect_system_server_death.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class ServerDeathTests(unittest.TestCase):
+    def test_listing_is_bounded_and_rejects_unrelated_paths(self):
+        listing = ('/1/100600/1000/1000/system_server_watchdog@100.txt/200/\n'
+                   '/2/100600/1000/1000/system_server_crash@200.txt.gz/300/\n'
+                   '/3/100600/1000/1000/system_server_native_crash@300.txt/999999999/\n'
+                   '/4/100600/1000/1000/data_app_crash@400.txt/200/\n')
+        self.assertEqual(module.dropbox_names(listing), ['system_server_crash@200.txt.gz', 'system_server_watchdog@100.txt'])
+
+    def test_context_preserves_unclassified_client_failure(self):
+        self.assertIn('DeadSystemException', module.contexts('previous\nDeadSystemException\nnext'))
+        self.assertIn('no matching', module.contexts('no crash was recorded'))
+        self.assertIn('WATCHDOG KILLING', module.contexts('WATCHDOG KILLING SYSTEM PROCESS'))
+
+
+if __name__ == '__main__': unittest.main()

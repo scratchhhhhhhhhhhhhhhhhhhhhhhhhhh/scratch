@@ -46,6 +46,23 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  inspect-system-server-death:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect server death evidence on a disposable snapshot copy
+        run: |
+          python3 -m unittest discover -s tests -p test_system_server_death_inspection.py
+          python3 guest-os/tools/inspect_system_server_death.py snapshot/waydroid-data.img.gz
+
   inspect-launcher-dots:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
     runs-on: ubuntu-24.04
