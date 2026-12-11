@@ -1602,6 +1602,15 @@ def override_composer_service(data):
     return b'\n'.join(lines) + b'\n'
 
 
+def inject_composer_trace(data):
+    """Trace composer DRM calls only in the disposable guarded experiment."""
+    marker = b'    override\n    class hal animation\n'
+    if data.count(marker) != 1:
+        raise ValueError('unexpected composer service block')
+    return data.replace(marker, marker + b'    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so\n'
+                        b'    setenv NEXUS_DRM_TRACE_ONLY 1\n', 1)
+
+
 def rewrite_composer_service(data):
     """Normalise the Waydroid composer service block for an AOSP composer HAL."""
     if b'--desktop_file_hint' not in data: raise ValueError('init.waydroid.rc already normalised or unexpected')
@@ -2045,7 +2054,10 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         source_rc=tmp/'composer-service-original'
         debug(f'dump {composer_rc} {source_rc}')
         if not source_rc.is_file(): raise ValueError('cannot read composer service rc')
-        install(override_composer_service(source_rc.read_bytes()),composer_rc,0o644,label_rc,replace=True)
+        composer_data=override_composer_service(source_rc.read_bytes())
+        if guard is not None:
+            composer_data=inject_composer_trace(composer_data)
+        install(composer_data,composer_rc,0o644,label_rc,replace=True)
         allocator_rc='/etc/init/android.hardware.graphics.allocator@2.0-service.rc'
         if kind(output,allocator_rc)=='regular':
             original_allocator=tmp/'allocator-service-original'

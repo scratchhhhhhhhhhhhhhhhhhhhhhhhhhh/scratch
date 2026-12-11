@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -18,6 +19,10 @@
 #define LOG(...) do { fprintf(stderr, "NexusGrallocGuard: "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #endif
 
+static bool trace_only(void) {
+    const char *value = getenv("NEXUS_DRM_TRACE_ONLY");
+    return value && strcmp(value, "1") == 0;
+}
 static bool needs_mode(int flags) {
     if (flags & O_CREAT) return true;
 #ifdef O_TMPFILE
@@ -28,6 +33,11 @@ static bool needs_mode(int flags) {
 static int finish_open(const char *path, int fd) {
     int saved = errno;
     if (fd >= 0 && path && strcmp(path, "/dev/dri/card0") == 0) {
+        if (trace_only()) {
+            LOG("composer primary open fd=%d", fd);
+            errno = saved;
+            return fd;
+        }
         errno = 0;
         int rc = ioctl(fd, _IO('d', 0x1f)); /* DRM_IOCTL_DROP_MASTER */
         int error = rc < 0 ? errno : 0;
@@ -70,8 +80,28 @@ DEFINE_OPENAT(openat)
 DEFINE_OPENAT(openat64)
 
 int drmSetMaster(int fd) {
+    if (trace_only()) {
+        int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "drmSetMaster");
+        if (!next) { errno = ENOSYS; return -1; }
+        int rc = next(fd);
+        int saved = errno;
+        LOG("composer drmSetMaster fd=%d rc=%d errno=%d", fd, rc, rc < 0 ? saved : 0);
+        errno = saved;
+        return rc;
+    }
     LOG("denied drmSetMaster fd=%d errno=%d", fd, EPERM);
     errno = EPERM;
     return -1;
 }
-__attribute__((constructor)) static void loaded(void) { LOG("diagnostic interposer loaded"); }
+int drmIsMaster(int fd) {
+    int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "drmIsMaster");
+    if (!next) { errno = ENOSYS; return 0; }
+    int rc = next(fd);
+    int saved = errno;
+    if (trace_only()) LOG("composer drmIsMaster fd=%d rc=%d errno=%d", fd, rc, saved);
+    errno = saved;
+    return rc;
+}
+__attribute__((constructor)) static void loaded(void) {
+    LOG("diagnostic interposer loaded trace_only=%d", trace_only());
+}

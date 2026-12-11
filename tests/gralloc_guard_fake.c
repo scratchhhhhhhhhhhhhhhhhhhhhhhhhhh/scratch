@@ -1,4 +1,5 @@
 /* Host-only fake: no DRM device is opened by this test. */
+#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <sys/ioctl.h>
@@ -18,3 +19,5 @@ int ioctl(int fd, unsigned long request, ...) {
     if (request == _IO('d', 0x1f)) { drops++; return 0; }
     return -1;
 }
+int drmSetMaster(int fd) { (void)fd; errno = EBUSY; return -1; }
+int drmIsMaster(int fd) { (void)fd; errno = EACCES; return 0; }

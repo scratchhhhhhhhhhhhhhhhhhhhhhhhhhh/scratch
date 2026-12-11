@@ -19,6 +19,15 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_composer_trace_only_added_to_guarded_override(self):
+        service = m.override_composer_service(b'')
+        traced = m.inject_composer_trace(service)
+        self.assertIn(b'setenv NEXUS_DRM_TRACE_ONLY 1', traced)
+        self.assertIn(b'LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so', traced)
+        self.assertNotIn(b'NEXUS_DRM_TRACE_ONLY', service)
+        with self.assertRaises(ValueError):
+            m.inject_composer_trace(b'service other /bin/true\n')
+
     def test_allocator_guard_is_scoped_to_pinned_service(self):
         src = (b'service vendor.gralloc-2-0 /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service\n'
                b'    class hal\n    user system\n'
