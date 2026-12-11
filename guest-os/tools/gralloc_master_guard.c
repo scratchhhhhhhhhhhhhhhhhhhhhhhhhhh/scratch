@@ -8,6 +8,8 @@
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +24,47 @@
 static bool trace_only(void) {
     const char *value = getenv("NEXUS_DRM_TRACE_ONLY");
     return value && strcmp(value, "1") == 0;
+}
+static bool trace_ioctls(void) {
+    const char *value = getenv("NEXUS_DRM_TRACE_IOCTL");
+    return trace_only() || (value && strcmp(value, "1") == 0);
+}
+/* The diagnostic build is x86_64 only. A fixed third register preserves the
+ * ioctl argument even for requests whose libc call has no explicit argument. */
+int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) __asm__("ioctl");
+int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
+    int (*next)(int, unsigned long, ...) = (int (*)(int, unsigned long, ...))dlsym(RTLD_NEXT, "ioctl");
+    if (!next) { errno = ENOSYS; return -1; }
+    int rc = next(fd, request, argument);
+    int saved = errno;
+    unsigned long nr = request & 0xff;
+    if (trace_ioctls() && ((request >> 8) & 0xff) == 'd' &&
+        (nr == 0x11 || nr == 0x1e || nr == 0x1f || nr == 0xa0 ||
+         nr == 0xa2 || nr == 0xa7 || nr == 0xb2 || nr == 0xbc)) {
+        char link[64], target[128];
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(link, target, sizeof(target) - 1);
+        if (n < 0) strcpy(target, "unknown"); else target[n] = '\0';
+        LOG("ioctl fd=%d target=%s request=0x%lx rc=%d errno=%d", fd, target,
+            request, rc, rc < 0 ? saved : 0);
+    }
+    errno = saved;
+    return rc;
+}
+int close(int fd) {
+    int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "close");
+    if (!next) { errno = ENOSYS; return -1; }
+    bool card = false;
+    if (trace_ioctls()) {
+        char link[64], target[128];
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(link, target, sizeof(target) - 1);
+        if (n >= 0) { target[n] = '\0'; card = strcmp(target, "/dev/dri/card0") == 0; }
+    }
+    int rc = next(fd), saved = errno;
+    if (card) LOG("close primary fd=%d rc=%d errno=%d", fd, rc, rc < 0 ? saved : 0);
+    errno = saved;
+    return rc;
 }
 static bool needs_mode(int flags) {
     if (flags & O_CREAT) return true;

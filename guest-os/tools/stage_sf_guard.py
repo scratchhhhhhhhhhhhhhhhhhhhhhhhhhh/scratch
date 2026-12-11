@@ -17,7 +17,7 @@ def inject(data):
     if len(matches) != 1 or b'LD_PRELOAD' in data:
         raise ValueError('unexpected surfaceflinger service or existing preload')
     i = matches[0].end()
-    return data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so' + data[i:]
+    return data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n    setenv NEXUS_DRM_TRACE_IOCTL 1' + data[i:]
 
 
 def stage(image, guard, expected, manifest):
