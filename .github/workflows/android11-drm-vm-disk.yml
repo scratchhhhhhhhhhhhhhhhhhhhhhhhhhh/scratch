@@ -207,9 +207,9 @@ jobs:
           mkdir -p evidence
           python3 guest-os/tools/extract_branding_source.py --root branding-source \
             --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
-          python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json
+          python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json --icon assets/nexus-engine.png
           python3 guest-os/branding/stage.py --source branding-source --output branding-overlay \
-            --profile guest-tools/brand-profile.example.json --boot-animation evidence/bootanimation.zip
+            --profile guest-tools/brand-profile.example.json --boot-animation evidence/bootanimation.zip --wallpaper assets/nexus-wallpaper.png
           python3 guest-os/tools/install_branding.py --source "$system" --output candidate/system-branded.img \
             --overlay branding-overlay --brand-manifest branding-overlay/branding-manifest.json \
             --partition system --manifest evidence/branded-system.json --require-property 'EMU_BRAND OS 1.0' \
@@ -307,8 +307,7 @@ jobs:
               print(f'::notice::DISK_SYSTEM_{key.upper()}_count={len(values)}', flush=True)
               print(f'::notice::DISK_SYSTEM_{key.upper()}=' + json.dumps(values)[:4000], flush=True)
           PY
-          # Re-verify the branded input so the HAL staging is still pinned to a
-          # digest we computed here rather than to an assumed one.
+          # Pin HAL staging to the branded input digest computed here.
           branded=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
           echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
           # Independent, non-master DRM UAPI resource probe for the disposable image.
@@ -318,7 +317,7 @@ jobs:
             guard_hash=$(sha256sum candidate/guard-android.so | cut -d' ' -f1)
             render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
           fi
-          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" "${render_args[@]}"
+          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}"
           e2fsck -fn candidate/vendor-runtime.img
           # Retain a bounded offline audit for the separate annotation step.
           python3 - <<'PY'

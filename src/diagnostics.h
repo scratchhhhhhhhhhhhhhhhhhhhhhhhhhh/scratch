@@ -11,7 +11,7 @@
 
 // Read-only package checks. Presence is not a boot/guest capability test.
 inline QString playerDiagnostics(const QString &root) {
-    QStringList report{"Project Nexus diagnostics", "Generated: " + QDateTime::currentDateTimeUtc().toString(Qt::ISODate),
+    QStringList report{"Z LAG Engine diagnostics", "Generated: " + QDateTime::currentDateTimeUtc().toString(Qt::ISODate),
         "Host: " + QSysInfo::prettyProductName() + " / " + QSysInfo::currentCpuArchitecture(),
         "Player folder: " + root, "", "Package checks (non-empty files only):"};
     for (const auto &relative : {"qemu/bin/NexusEngine.exe", "qemu/bin/qemu-img.exe", "qemu/share/qemu/bios-256k.bin", "qemu/share/qemu/vgabios-stdvga.bin", "qemu/share/qemu/vgabios-virtio.bin", "qemu/share/qemu/kvmvapic.bin", "images/android-base.qcow2"}) {

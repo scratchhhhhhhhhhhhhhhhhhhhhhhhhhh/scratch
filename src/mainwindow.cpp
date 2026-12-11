@@ -105,12 +105,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), process(new QProc
     mouseLock = new MouseLock(this);
     aim = new AimController(qmp, this);
     setProperty("nexusPlayer", true); setAcceptDrops(true);
-    setWindowTitle("Project Nexus"); resize(1400, 840); setMinimumSize(1100, 600);
+    setWindowTitle("Z LAG Engine"); resize(1400, 840); setMinimumSize(1100, 600);
     auto *central = new QWidget(this); auto *root = new QVBoxLayout(central); root->setContentsMargins(0, 0, 0, 0); root->setSpacing(0);
     auto *header = new QFrame(central); header->setObjectName("header");
     auto *headerLayout = new QHBoxLayout(header); headerLayout->setContentsMargins(18, 9, 18, 9); headerLayout->setSpacing(8);
-    auto *mark = new QLabel("N", header); mark->setObjectName("logoMark"); mark->setAlignment(Qt::AlignCenter); mark->setFixedSize(34, 34); headerLayout->addWidget(mark);
-    auto *brand = new QLabel("NEXUS", header); brand->setObjectName("brand"); headerLayout->addWidget(brand);
+    auto *mark = new QLabel(header); mark->setObjectName("logoMark"); mark->setAlignment(Qt::AlignCenter); mark->setFixedSize(34, 34); mark->setPixmap(QPixmap(":/assets/nexus-engine.png").scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation)); headerLayout->addWidget(mark);
+    auto *brand = new QLabel("Z LAG ENGINE", header); brand->setObjectName("brand"); headerLayout->addWidget(brand);
     headerLayout->addStretch();
     auto *dock = new QFrame(header); dock->setObjectName("topDock"); auto *dockLayout = new QHBoxLayout(dock); dockLayout->setContentsMargins(4, 0, 4, 0); dockLayout->setSpacing(4);
     for (const auto &entry : {qMakePair(QString("◁  Back"), 4), qMakePair(QString("⌂  Home"), 3), qMakePair(QString("▢  Recent apps"), 187)}) {
@@ -337,7 +337,7 @@ void MainWindow::launch() {
         const QStringList args = nativeDiagnosticArguments(kernelPath, prefix + ".log", initramfsPath, prefix + ".ppm", ram);
         view->setStartupStatus("Starting native diagnostic", "Launching the experimental Rust engine with a native player and virtio-input. Android Home is not verified.", true);
         process->setProgram(enginePath); process->setArguments(args); qmp->reset(); setRunning(true); embedAttempts = 0; embedTimer->start(250); bootWait.start(); process->start();
-        setWindowTitle("Project Nexus · Native diagnostic");
+        setWindowTitle("Z LAG Engine · Native diagnostic");
         statusBar()->showMessage("Starting experimental native diagnostic; Android Home is not verified.");
         return;
     }
@@ -430,7 +430,7 @@ void MainWindow::launch() {
     view->setStartupStatus("Starting Android", "Waiting for Android through the native guest bridge, or legacy authorized ADB. Check Diagnostics if it does not become ready.", true);
     process->setProgram(qemu); process->setArguments(args); qmp->reset(); setRunning(true); embedAttempts = 0; embedTimer->start(250); bootWait.start(); process->start();
     if (!bridgePipe.isEmpty()) nativeBridge->start(bridgePipe);
-    setWindowTitle(softwareCpu ? "Project Nexus · SOFTWARE CPU (slow)" : "Project Nexus");
+    setWindowTitle(softwareCpu ? "Z LAG Engine · SOFTWARE CPU (slow)" : "Z LAG Engine");
     statusBar()->showMessage(softwareCpu ? "Starting with explicit software CPU emulation (slow)." : "Starting Android with WHPX...");
 }
 void MainWindow::findGuestWindow() {
@@ -645,7 +645,7 @@ void MainWindow::requestCloseShutdown() {
     { const QSignalBlocker blocked(keymapEnabled); keymapEnabled->setChecked(false); }
     mapper->stop(); qmp->releaseAllInputs(); overlay->hide(); fpsBadge->hide();
     if (guestTask) guestTask->kill();
-    setWindowTitle("Project Nexus · Shutting down Android…");
+    setWindowTitle("Z LAG Engine · Shutting down Android…");
     recordEvent("Close requested: asking Android to shut down; waiting for engine exit, no automatic kill.");
     if (!shutdownTimer) {
         shutdownTimer = new QTimer(this); shutdownTimer->setSingleShot(true);
@@ -707,7 +707,7 @@ void MainWindow::shutdownWaitExpired() {
     } else {
         closePending = false;
         if (shutdownTask) shutdownTask->kill();
-        setWindowTitle("Project Nexus · Shutdown not confirmed");
+        setWindowTitle("Z LAG Engine · Shutdown not confirmed");
         recordEvent("Close cancelled; guest may still be shutting down. Disk not reset.");
         updateControls();
     }
@@ -767,7 +767,7 @@ void MainWindow::pollGuest() {
             "The boot-status connection is unavailable or Android is still starting. Boot hiding has been released. Check Settings → Diagnostics. Your disk was not reset.", false);
         if (expired) {
             recordEvent("Boot display wait expired after 180 seconds. Guest display revealed; Android readiness NOT confirmed. Check ADB/debugging, guest boot and TCG slowness.");
-            setWindowTitle("Project Nexus · Android startup not confirmed");
+            setWindowTitle("Z LAG Engine · Android startup not confirmed");
             QMessageBox::warning(this, "Android startup not confirmed",
                 "Nexus has not received Android's boot-complete reply after three minutes. The guest display is now revealed instead of hiding behind an endless spinner.\n\nThis can mean missing/unauthorized ADB, a guest boot hang, or slow software CPU emulation. This timeout does not prove which one. Check Settings → Diagnostics.\n\nYour disk was preserved; no reset or automatic force-stop was performed.");
         }

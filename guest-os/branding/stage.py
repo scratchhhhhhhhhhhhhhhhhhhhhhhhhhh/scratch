@@ -50,7 +50,7 @@ def props(raw):
 def rewrite(raw, values):
     existing=props(raw)
     for key in ('ro.build.version.release','ro.build.version.sdk'):
-        if key in existing and existing[key]!=values[key]: raise ValueError(f'Conflicting Android version: {key}')
+        if key in existing and key in values and existing[key]!=values[key]: raise ValueError(f'Conflicting Android version: {key}')
     lines=raw.decode('utf-8').splitlines()
     done=set()
     for i,line in enumerate(lines):
@@ -79,7 +79,7 @@ def check_animation(path):
         if bad: raise ValueError(f'Bad animation member: {bad}')
 
 
-def stage(source, output, profile_path, animation):
+def stage(source, output, profile_path, animation, wallpaper=None):
     source=Path(source).resolve(strict=True);output=Path(output)
     if source==output.resolve() or source in output.resolve().parents: raise ValueError('Output must be outside source tree')
     profile=load(profile_path)
@@ -115,9 +115,21 @@ def stage(source, output, profile_path, animation):
     animation=Path(animation)
     if animation.is_symlink() or not animation.is_file() or animation.stat().st_size>128*1024*1024: raise ValueError('Invalid animation')
     check_animation(animation)
+    wallpaper_data = None
+    if wallpaper is not None:
+        wallpaper = Path(wallpaper)
+        if wallpaper.is_symlink() or not wallpaper.is_file() or wallpaper.stat().st_size > 16 * 1024 * 1024:
+            raise ValueError('Invalid wallpaper')
+        wallpaper_data = wallpaper.read_bytes()
+        if not wallpaper_data.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise ValueError('Wallpaper must be PNG')
+        transformed['system/build.prop'] = rewrite(transformed['system/build.prop'],
+                                                   {'ro.config.wallpaper': '/system/etc/default_wallpaper.png'})
     # Prepare every validation before exclusive output directory creation.
     output.mkdir(parents=False,exist_ok=False)
     transformed['system/media/bootanimation.zip']=animation.read_bytes()
+    if wallpaper_data is not None:
+        transformed['system/etc/default_wallpaper.png'] = wallpaper_data
     # Do not replace or regenerate upstream notices. The manifest identifies the
     # original notice but does not claim complete third-party compliance.
     files={}
@@ -128,7 +140,7 @@ def stage(source, output, profile_path, animation):
             'original_notice_sha256':hashlib.sha256(notice).hexdigest() if notice else None,
             'notice_present_in_source':notice is not None,
             'notice_preserved_in_source':notice is not None,'notice_completeness_verified':False,
-            'wallpaper_configured':False,'launcher_configured':False,'installed':False,'boot_verified':False,
+            'wallpaper_configured':wallpaper_data is not None,'wallpaper_runtime_verified':False,'launcher_configured':False,'installed':False,'boot_verified':False,
             'warning':'Overlay only; candidate-specific installer must preserve SELinux labels, validate effective properties and retain complete upstream notices.'}
     (output/'branding-manifest.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')
     return report
@@ -138,5 +150,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source',required=True);parser.add_argument('--output',required=True)
     parser.add_argument('--profile',required=True);parser.add_argument('--boot-animation',required=True)
+    parser.add_argument('--wallpaper',help='PNG default wallpaper for fresh guest data')
     args=parser.parse_args()
-    print(json.dumps(stage(args.source,args.output,args.profile,args.boot_animation),indent=2,ensure_ascii=False))
+    print(json.dumps(stage(args.source,args.output,args.profile,args.boot_animation,args.wallpaper),indent=2,ensure_ascii=False))

@@ -422,6 +422,7 @@ mod native {
         fn GetDC(h:Handle)->Handle;
         fn ReleaseDC(h:Handle,dc:Handle)->i32;
         fn LoadCursorW(instance:Handle,name:*const u16)->Handle;
+        fn LoadIconW(instance:Handle,name:*const u16)->Handle;
         fn FillRect(dc:Handle,r:*const Rect,brush:Handle)->i32;
     }
     #[link(name="gdi32")] extern "system" {
@@ -546,7 +547,7 @@ mod native {
     impl Drop for DpiGuard {fn drop(&mut self) {if self.0!=0 {unsafe {SetThreadDpiAwarenessContext(self.0);}}}}
     pub fn run(shared:Arc<Session>,ready:std::sync::mpsc::SyncSender<Result<(),String>>)->Result<(),String> {
         let null=std::ptr::null_mut();let class:Vec<u16>="NexusNativeScanout\0".encode_utf16().collect();
-        let title:Vec<u16>="Nexus — native software player (Android display not verified)\0".encode_utf16().collect();
+        let title:Vec<u16>="Z LAG Engine — native software player (Android display not verified)\0".encode_utf16().collect();
         unsafe {
             // Window, GetClientRect, mouse LPARAM and GDI viewport use the same
             // per-monitor physical coordinate space; restore it on thread exit.
@@ -554,7 +555,7 @@ mod native {
             if previous_dpi==0 {return Err("Per-monitor DPI awareness unavailable".into());}
             let _dpi_guard=DpiGuard(previous_dpi);
             let instance=GetModuleHandleW(std::ptr::null());
-            let c=Class{style:3,proc,extra:0,window_extra:0,instance,icon:null,cursor:LoadCursorW(null,32512usize as *const u16),background:GetStockObject(4),menu:std::ptr::null(),name:class.as_ptr()};
+            let c=Class{style:3,proc,extra:0,window_extra:0,instance,icon:LoadIconW(instance,1usize as *const u16),cursor:LoadCursorW(null,32512usize as *const u16),background:GetStockObject(4),menu:std::ptr::null(),name:class.as_ptr()};
             if RegisterClassW(&c)==0 {return Err("RegisterClassW failed".into());}
             let h=CreateWindowExW(0,class.as_ptr(),title.as_ptr(),0x10cf0000,i32::MIN,i32::MIN,840,660,null,null,instance,null);
             if h.is_null() {UnregisterClassW(class.as_ptr(),instance);return Err("CreateWindowExW failed".into());}

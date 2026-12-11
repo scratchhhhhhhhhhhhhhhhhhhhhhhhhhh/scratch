@@ -37,6 +37,15 @@ class PlanTests(unittest.TestCase):
         path.write_bytes(data)
         self.brand['files'][relative] = {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
 
+    def test_wallpaper_path_is_hash_checked_and_allowlisted(self):
+        self.add('system/build.prop', b'ro.build.display.id=EMU_BRAND OS 1.0\n')
+        self.add('system/etc/default_wallpaper.png', b'fixture-png')
+        result = m.plan_files('system', self.overlay, self.brand)
+        self.assertTrue(any(row[0] == 'system/etc/default_wallpaper.png' for row in result))
+        (self.overlay / 'system/etc/default_wallpaper.png').write_bytes(b'tampered')
+        with self.assertRaises(ValueError):
+            m.plan_files('system', self.overlay, self.brand)
+
     def test_set_property_overrides_are_allow_listed_and_applied(self):
         self.assertEqual(m.parse_overrides(['ro.zygote=zygote64']), {'ro.zygote': 'zygote64'})
         # A 32-bit-free ABI list is the supported way to ask for one runtime, and
@@ -244,6 +253,36 @@ class InstallTests(unittest.TestCase):
             self.assertIn('Mode:  0600', stat)
         finally:
             os.environ['PATH'] = old_path
+
+    def test_installs_wallpaper_into_existing_etc_with_label(self):
+        tree = self.root / 'tree'
+        (tree / 'etc').mkdir(parents=True)
+        (tree / 'build.prop').write_text('ro.build.display.id=upstream\n')
+        source = self.root / 'system.img'
+        source.write_bytes(bytes(16 * 1024 * 1024))
+        subprocess.run([self.mkfs, '-q', '-F', '-d', str(tree), str(source)], check=True, capture_output=True)
+        for path in ('/build.prop', '/etc'):
+            subprocess.run([self.debugfs, '-w', '-R', f'ea_set {path} security.selinux u:object_r:system_file:s0', str(source)], check=True, capture_output=True)
+        overlay = self.root / 'overlay'
+        (overlay / 'system/etc').mkdir(parents=True)
+        prop = b'ro.build.display.id=EMU_BRAND OS 1.0\nro.config.wallpaper=/system/etc/default_wallpaper.png\n'
+        image = b'\x89PNG\r\n\x1a\nfixture'
+        (overlay / 'system/build.prop').write_bytes(prop)
+        (overlay / 'system/etc/default_wallpaper.png').write_bytes(image)
+        brand = {'installed': False, 'boot_verified': False, 'files': {
+            name: {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+            for name, data in [('system/build.prop', prop), ('system/etc/default_wallpaper.png', image)]}}
+        manifest = self.root / 'brand.json'
+        manifest.write_text(json.dumps(brand))
+        result = m.install(source, self.root / 'derived.img', overlay, manifest, 'system')
+        self.assertEqual({f['overlay']: f['target'] for f in result['files']}['system/etc/default_wallpaper.png'], '/etc/default_wallpaper.png')
+        dumped = self.root / 'wallpaper.out'
+        subprocess.run([self.debugfs, '-R', f'dump /etc/default_wallpaper.png {dumped}', str(self.root / 'derived.img')], check=True, capture_output=True)
+        self.assertEqual(dumped.read_bytes(), image)
+        label = self.root / 'wallpaper.label'
+        subprocess.run([self.debugfs, '-R', f'ea_get -f {label} /etc/default_wallpaper.png security.selinux', str(self.root / 'derived.img')], check=True, capture_output=True)
+        self.assertEqual(label.read_bytes(), b'u:object_r:system_file:s0')
+        self.assertFalse(result['boot_verified'])
 
     def test_refuses_manifest_claiming_install(self):
         manifest = self.root / 'brand.json'

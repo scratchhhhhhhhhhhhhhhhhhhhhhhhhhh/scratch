@@ -29,13 +29,16 @@ INSTALL = {
         ('system/media/bootanimation.zip',
          ('/system/media/bootanimation.zip', '/media/bootanimation.zip'), 0o644,
          ('/system/media', '/media', '/system/build.prop', '/system', '')),
+        ('system/etc/default_wallpaper.png',
+         ('/system/etc/default_wallpaper.png', '/etc/default_wallpaper.png'), 0o644,
+         ('/system/etc', '/etc', '/system/build.prop', '/build.prop')),
     ),
     'vendor': (
         ('vendor/build.prop', ('/vendor/build.prop', '/build.prop'), 0o600, ('/vendor', '')),
     ),
 }
 # Directories this installer may create, always labelled from an existing parent.
-ALLOWED_DIRS = {'/system', '/system/media', '/media'}
+ALLOWED_DIRS = {'/system', '/system/media', '/media', '/system/etc', '/etc'}
 # A branded file may live directly under these existing platform directories.
 ALLOWED_PARENTS = {'/', '/system', '/vendor'} | ALLOWED_DIRS
 REQUIRED_PROPERTY = 'ro.build.display.id'
@@ -172,7 +175,8 @@ def install(source, output, overlay, manifest_path, partition, expected_property
     for _, targets, _, _ in files:
         for target in targets:
             parent = str(Path(target).parent)
-            if parent not in ALLOWED_PARENTS:
+            if parent not in ALLOWED_PARENTS or (parent in ('/etc', '/system/etc') and
+                                               target not in ('/etc/default_wallpaper.png', '/system/etc/default_wallpaper.png')):
                 raise ValueError('refusing to write outside the allow list: ' + target)
     # Validate the branded properties before creating any output.
     for relative, targets, _, _ in files:

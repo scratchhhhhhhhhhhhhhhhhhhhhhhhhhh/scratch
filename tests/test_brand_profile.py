@@ -24,6 +24,14 @@ class BrandProfileTest(unittest.TestCase):
                 self.assertTrue(all(i.compress_type==zipfile.ZIP_STORED for i in z.infolist()))
             with self.assertRaises(FileExistsError): build(out,profile)
 
+    def test_requested_icon_is_used_as_animation_badge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)/'boot.zip'
+            build(out, load('guest-tools/brand-profile.example.json'), Path('assets/nexus-engine.png'))
+            with zipfile.ZipFile(out) as z:
+                self.assertTrue(z.read('part0/00000.png').startswith(b'\x89PNG\r\n\x1a\n'))
+                self.assertEqual(len(z.namelist()),25)
+
     def test_invalid_input_never_creates_output(self):
         for field, value in [('brand','../bad'),('os_label','\n'),('schema_version',True)]:
             profile=copy.deepcopy(DEFAULT);profile[field]=value

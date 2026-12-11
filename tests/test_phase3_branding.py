@@ -49,6 +49,18 @@ class BrandingTest(unittest.TestCase):
             with self.assertRaises(ValueError):m.stage(source,root/'out',PROFILE,animation)
             with self.assertRaises(ValueError):m.stage(source,source/'overlay',PROFILE,animation)
 
+    def test_wallpaper_is_staged_for_android_default_without_claiming_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source,animation=fixtures(root)
+            image=root/'wall.png'; image.write_bytes(b'\x89PNG\r\n\x1a\nfixture')
+            result=m.stage(source,root/'overlay',PROFILE,animation,image)
+            path=root/'overlay/system/etc/default_wallpaper.png'
+            self.assertEqual(path.read_bytes(), image.read_bytes())
+            self.assertEqual(m.props((root/'overlay/system/build.prop').read_bytes())['ro.config.wallpaper'], '/system/etc/default_wallpaper.png')
+            self.assertTrue(result['wallpaper_configured'])
+            self.assertFalse(result['wallpaper_runtime_verified'])
+            self.assertFalse(result['boot_verified'])
+
     def test_missing_optional_default_prop_is_skipped_not_invented(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);source,animation=fixtures(root)

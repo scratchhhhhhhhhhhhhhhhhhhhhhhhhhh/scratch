@@ -293,8 +293,8 @@ jobs:
           python packaging/brand_engine.py package/qemu
           if ($LASTEXITCODE -ne 0) { throw 'Engine branding failed.' }
           $engine = Get-Item package/qemu/bin/NexusEngine.exe
-          if ($engine.VersionInfo.FileDescription -ne 'Nexus Engine') { throw 'Engine file description mismatch.' }
-          if ($engine.VersionInfo.ProductName -ne 'Nexus Engine (QEMU-based)') { throw 'Engine product attribution mismatch.' }
+          if ($engine.VersionInfo.FileDescription -ne 'Z LAG Engine') { throw 'Engine file description mismatch.' }
+          if ($engine.VersionInfo.ProductName -ne 'Z LAG Engine (legacy QEMU-based)') { throw 'Engine product attribution mismatch.' }
           if (Test-Path package/qemu/bin/qemu-system-x86_64.exe) { throw 'Unbranded runtime executable remains.' }
       - uses: actions/checkout@v4
         with:

@@ -335,6 +335,24 @@ HOME_DIAG_RC = b'''service nexus-home-trigger /system/bin/sh /vendor/bin/nexus-h
 on property:sys.boot_completed=1
     start nexus-home-trigger
 '''
+WAKE_DIAG_RC = b'''service nexus-wake-request /system/bin/sh /vendor/bin/nexus-wake-request.sh
+    class late_start
+    user root
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1
+    start nexus-wake-request
+'''
+WAKE_DIAG_SH = b'''#!/system/bin/sh
+# This shell-injected request never counts as virtio or dispatcher proof.
+exec >/data/nexus-wake-request.log 2>&1
+echo "NEXUS_WAKE_REQUEST_BEGIN boot=$(getprop sys.boot_completed)"
+timeout 10 input keyevent 224 2>&1
+echo "NEXUS_WAKE_SHELL_RC $?"
+timeout 10 input keyevent 3 2>&1
+echo "NEXUS_HOME_SHELL_RC $?"
+'''
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
 echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
@@ -367,7 +385,7 @@ case " $(cat /proc/cmdline) " in
     ) > /data/nexus-force-client.log 2>&1 &
     ;;
 esac
-for p in ro.build.display.id ro.product.brand ro.custom.version ro.tether.denied net.tethering.noprovider config.disable_tethering tether_dun_required ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management ro.surface_flinger.primary_display_orientation service.bootanim.exit init.svc.bootanim; do
+for p in ro.build.display.id ro.product.brand ro.custom.version ro.tether.denied net.tethering.noprovider config.disable_tethering tether_dun_required ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl ro.config.wallpaper debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management ro.surface_flinger.primary_display_orientation service.bootanim.exit init.svc.bootanim; do
     echo "NEXUS_PROPERTY $p=$(getprop $p)"
 done
 # Observe optional on-disk defaults without a Binder call. Missing files do
@@ -1819,7 +1837,7 @@ def deduplicate_allocator_interface(data):
 
 def stage(source, composer, output, manifest, source_hash, composer_hash,
           gralloc=None, gralloc_hash=None, drm_probe=None, drm_probe_hash=None, primary_order_diagnostic=False,
-          guard=None, guard_hash=None):
+          guard=None, guard_hash=None, wake_diagnostic=False):
     source,composer,output,manifest=map(Path,(source,composer,output,manifest))
     # Paths arrive from argparse as strings.
     gralloc=Path(gralloc) if gralloc is not None else None
@@ -2135,6 +2153,9 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
         install(HOME_DIAG_RC,'/etc/init/nexus-home-trigger.rc',0o644,label_rc)
         install(HOME_DIAG_SH,'/bin/nexus-home-trigger.sh',0o755,label_script)
+        if wake_diagnostic:
+            install(WAKE_DIAG_RC,'/etc/init/nexus-wake-request.rc',0o644,label_rc)
+            install(WAKE_DIAG_SH,'/bin/nexus-wake-request.sh',0o755,label_script)
         if drm_probe is not None:
             install(drm_probe.read_bytes(),'/bin/nexus-drm-probe',0o755,label_script)
     if sha(source)!=source_hash or sha(composer)!=composer_hash or (
@@ -2146,7 +2167,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             'removed_feature_xmls':removed_features,'removed_apps':removed_apps,
             'app_inventory_after_debloat':app_inventory,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
-            'primary_order_diagnostic':primary_order_diagnostic,
+            'primary_order_diagnostic':primary_order_diagnostic, 'wake_diagnostic':wake_diagnostic,
             'gralloc_master_guard_sha256':guard_hash if guard is not None else None,
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
@@ -2160,6 +2181,7 @@ def main():
     for flag in ('source','composer','output','manifest','source-sha256','composer-sha256'): p.add_argument('--'+flag,required=True)
     p.add_argument('--gralloc',help='optional matching gralloc HAL to stage with the composer')
     p.add_argument('--gralloc-sha256')
+    p.add_argument('--wake-diagnostic', action='store_true', help='Disposable shell wake request; never input verification')
     p.add_argument('--drm-probe')
     p.add_argument('--drm-probe-sha256')
     p.add_argument('--gralloc-master-guard', help='Disposable allocator preload library')
@@ -2191,7 +2213,7 @@ def main():
     try:
         result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
                      a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,a.gralloc_primary_order_diagnostic,
-                     a.gralloc_master_guard,a.gralloc_master_guard_sha256)
+                     a.gralloc_master_guard,a.gralloc_master_guard_sha256,a.wake_diagnostic)
     except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
         print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
         raise

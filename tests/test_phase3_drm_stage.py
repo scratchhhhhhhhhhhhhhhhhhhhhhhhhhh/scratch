@@ -19,6 +19,13 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_wake_shell_request_is_separate_from_input_capture(self):
+        self.assertIn(b'on property:sys.boot_completed=1', m.WAKE_DIAG_RC)
+        self.assertIn(b'input keyevent 224', m.WAKE_DIAG_SH)
+        self.assertIn(b'input keyevent 3', m.WAKE_DIAG_SH)
+        self.assertNotIn(b'NEXUS_LAUNCHER_INPUT_CAPTURE_READY', m.WAKE_DIAG_SH)
+        self.assertNotIn(b'input keyevent', m.HOME_DIAG_SH)
+
     def test_master_trace_is_diagnostic_and_filtered(self):
         self.assertIn(b'nexus.drm_owner_diagnostic=1', m.DIAG_SH)
         self.assertIn(b'NexusGrallocGuard:V hwc-drm-device:V', m.DIAG_SH)
