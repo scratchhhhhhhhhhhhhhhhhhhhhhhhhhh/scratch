@@ -19,6 +19,15 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_focus_draw_is_explicitly_opt_in_and_bounded(self):
+        script = m.HOME_DIAG_SH
+        self.assertIn(b'nexus.focus_draw_diagnostic=1', script)
+        self.assertIn(b'cat /proc/sys/kernel/random/boot_id', script)
+        self.assertIn(b'timeout 15 wm dismiss-keyguard', script)
+        self.assertIn(b'timeout 20 am start --user 0 -n com.android.launcher3/', script)
+        self.assertIn(b'window visible-apps', script)
+        self.assertIn(b'NEXUS_SF_DUMP_END rc=$?', script)
+
     def test_wake_shell_request_is_separate_from_input_capture(self):
         self.assertIn(b'on property:sys.boot_completed=1', m.WAKE_DIAG_RC)
         self.assertIn(b'input keyevent 224', m.WAKE_DIAG_SH)

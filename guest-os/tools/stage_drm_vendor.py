@@ -380,6 +380,42 @@ done
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
 echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
+# This opt-in experiment changes guest focus and is never input proof or certification.
+case " $(cat /proc/cmdline) " in
+  *" nexus.focus_draw_diagnostic=1 "*)
+    (
+      echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
+      for phase in before after; do
+        if [ "$phase" = after ]; then
+          echo "NEXUS_FOCUS_COMMAND_BEGIN bootanim_exit"
+          setprop service.bootanim.exit 1
+          echo "NEXUS_FOCUS_COMMAND_END bootanim_exit rc=$?"
+          echo "NEXUS_FOCUS_COMMAND_BEGIN dismiss_keyguard"
+          timeout 15 wm dismiss-keyguard 2>&1
+          echo "NEXUS_FOCUS_COMMAND_END dismiss_keyguard rc=$?"
+          echo "NEXUS_FOCUS_COMMAND_BEGIN explicit_launcher"
+          timeout 20 am start --user 0 -n com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher 2>&1
+          echo "NEXUS_FOCUS_COMMAND_END explicit_launcher rc=$?"
+          sleep 20
+        fi
+        echo "NEXUS_FOCUS_PHASE $phase uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server) bootanim_state=$(getprop init.svc.bootanim) bootanim_exit=$(getprop service.bootanim.exit)"
+        ps -A -o PID,NAME,ARGS 2>&1 | grep -iE 'PID|bootanim|launcher|systemui'
+        for service in 'window windows' 'window visible-apps' activity; do
+          echo "NEXUS_DUMPSYS_BEGIN $service phase=$phase"
+          timeout 15 dumpsys $service 2>&1
+          echo "NEXUS_DUMPSYS_END $service rc=$? phase=$phase"
+        done
+        echo "NEXUS_SF_DUMP_BEGIN phase=$phase"
+        timeout 20 dumpsys SurfaceFlinger 2>&1
+        echo "NEXUS_SF_DUMP_END rc=$? phase=$phase"
+        echo "NEXUS_FOCUS_LOG_BEGIN phase=$phase"
+        timeout 15 logcat -d -v threadtime -t 5000 -s RenderEngine:V EGL-SW:V hwcomposer-drm:V OpenGLRenderer:V ViewRootImpl:V SurfaceFlinger:V ActivityTaskManager:V 2>&1
+        echo "NEXUS_FOCUS_LOG_END rc=$? phase=$phase"
+      done
+      echo "NEXUS_FOCUS_DRAW_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+    ) > /data/nexus-focus-draw.log 2>&1 &
+    ;;
+esac
 # Disposable experiment only: Android's debug transaction requests client
 # composition; runtime dumps must establish whether this build honored it.
 # It does not bypass any verification and must never certify a release.

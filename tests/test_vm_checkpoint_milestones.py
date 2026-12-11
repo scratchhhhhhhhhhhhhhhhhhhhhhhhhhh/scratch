@@ -75,6 +75,14 @@ class WarmOverlayTests(unittest.TestCase):
         self.assertNotIn('continue-on-error: true', workflow)
 
 
+class FocusDrawDiagnosticTests(unittest.TestCase):
+    def test_guest_focus_intervention_is_marked_noncertifying(self):
+        source = CHECKPOINT.read_text()
+        self.assertIn("nexus.focus_draw_diagnostic=1", source)
+        self.assertIn('Focus and draw diagnostic cannot certify a release', source)
+        self.assertIn("focus_draw not in ('0', '1')", source)
+
+
 class ClientCompositionDiagnosticTests(unittest.TestCase):
     def test_opt_in_is_validated_and_non_certifying(self):
         import importlib.util

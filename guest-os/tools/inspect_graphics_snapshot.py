@@ -107,7 +107,7 @@ def window_excerpt(text, limit=2500):
         end = headers[n + 1] if n + 1 < len(headers) else len(lines)
         # Do not attribute later commands' fields to the final WindowState.
         for i in range(start + 1, end):
-            if re.match(r'NEXUS_(?:DUMPSYS|FOCUS_WALLPAPER)_(?:BEGIN|END)', lines[i]):
+            if re.match(r'NEXUS_(?:(?:DUMPSYS|FOCUS_WALLPAPER|SF_DUMP|FOCUS_LOG)_(?:BEGIN|END)|FOCUS_PHASE)', lines[i]):
                 end = i
                 break
         if not re.search(r'QuickstepLauncher|FallbackHome|ImageWallpaper', lines[start], re.I):
@@ -131,7 +131,7 @@ def launcher_window_excerpt(text):
         found = True
         end = headers[n + 1] if n + 1 < len(headers) else len(lines)
         for i in range(start + 1, end):
-            if re.match(r'NEXUS_(?:DUMPSYS|FOCUS_WALLPAPER)_(?:BEGIN|END)', lines[i]):
+            if re.match(r'NEXUS_(?:(?:DUMPSYS|FOCUS_WALLPAPER|SF_DUMP|FOCUS_LOG)_(?:BEGIN|END)|FOCUS_PHASE)', lines[i]):
                 end = i
                 break
         result.append(lines[start][:400])
@@ -296,7 +296,7 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
+                     'nexus-events.buf', 'nexus-focus-draw.log', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -320,6 +320,11 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
+            'FOCUS_DRAW_STATUS': excerpt(texts.get('nexus-focus-draw.log', ''),
+                r'NEXUS_FOCUS_(?:DRAW|COMMAND|PHASE|LOG)|NEXUS_DUMPSYS_(?:BEGIN|END)|NEXUS_SF_DUMP_(?:BEGIN|END)|bootanim|Exception|Error:', limit=6000),
+            'FOCUS_DRAW_WINDOWS': launcher_window_excerpt(texts.get('nexus-focus-draw.log', '')),
+            'FOCUS_DRAW_LAYERS': target_layers(texts.get('nexus-focus-draw.log', ''), limit=6000),
+            'FOCUS_DRAW_RENDER': traversal_log(texts.get('nexus-focus-draw.log', '')),
             'DISPLAY_CLOCK': display_clock_excerpt(texts.get('nexus-display-clock.log', '')),
             'DISPLAY_POWER': display_power_excerpt(texts.get('nexus-display-clock.log', '') + '\n' + texts.get('nexus-wake-request.log', '')),
             'WAKE_REQUEST': excerpt(texts.get('nexus-wake-request.log', ''),

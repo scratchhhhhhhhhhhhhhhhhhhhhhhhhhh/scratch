@@ -468,6 +468,9 @@ def main():
     unsafe_mount = data_mount_mode(os.environ.get('NEXUS_UNSAFE_DATA_MOUNT', '0'))
     force_client = client_composition_mode(os.environ.get('NEXUS_FORCE_CLIENT_DIAGNOSTIC', '0'))
     drm_owner = drm_owner_mode(os.environ.get('NEXUS_DRM_OWNER_DIAGNOSTIC', '0'))
+    focus_draw = os.environ.get('NEXUS_FOCUS_DRAW_DIAGNOSTIC', '0')
+    if focus_draw not in ('0', '1'):
+        raise ValueError('Invalid focus draw diagnostic')
     emit('WAYDROID_DRM_OWNER_REQUEST', 'diagnostic_not_certifiable' if drm_owner else 'standard')
     emit('WAYDROID_CLIENT_COMPOSITION_REQUEST', 'forced_diagnostic_not_certifiable' if force_client else 'standard')
     emit('WAYDROID_DATA_MOUNT_REQUEST', 'unsafe_diagnostic_not_certifiable' if unsafe_mount else 'standard')
@@ -487,6 +490,7 @@ def main():
             command[4] += unsafe_mount
             command[4] += force_client
             command[4] += drm_owner
+            if focus_draw == '1': command[4] += ' nexus.focus_draw_diagnostic=1'
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
             # A live player already installs its own virtio-input device; the
             # scripted probe backend cannot be combined with it.
@@ -614,6 +618,8 @@ def main():
         raise RuntimeError('virtio-gpu capture is invalid or black; desktop is unverified')
     if not frame.get('above_10_percent_mean_luminance'):
         raise RuntimeError('virtio-gpu capture mean luminance is at or below 10%; desktop is unverified')
+    if focus_draw == '1':
+        raise RuntimeError('Focus and draw diagnostic cannot certify a release')
     if unsafe_mount:
         raise RuntimeError('Unsafe disposable data mount cannot certify a release')
     if force_client:
