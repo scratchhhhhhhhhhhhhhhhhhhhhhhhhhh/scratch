@@ -471,6 +471,9 @@ def main():
     focus_draw = os.environ.get('NEXUS_FOCUS_DRAW_DIAGNOSTIC', '0')
     if focus_draw not in ('0', '1'):
         raise ValueError('Invalid focus draw diagnostic')
+    no_animation = os.environ.get('NEXUS_NO_ANIMATION_DIAGNOSTIC', '0')
+    if no_animation not in ('0', '1') or (no_animation == '1' and focus_draw != '1'):
+        raise ValueError('Animation diagnostic requires focus draw diagnostic')
     emit('WAYDROID_DRM_OWNER_REQUEST', 'diagnostic_not_certifiable' if drm_owner else 'standard')
     emit('WAYDROID_CLIENT_COMPOSITION_REQUEST', 'forced_diagnostic_not_certifiable' if force_client else 'standard')
     emit('WAYDROID_DATA_MOUNT_REQUEST', 'unsafe_diagnostic_not_certifiable' if unsafe_mount else 'standard')
@@ -491,6 +494,7 @@ def main():
             command[4] += force_client
             command[4] += drm_owner
             if focus_draw == '1': command[4] += ' nexus.focus_draw_diagnostic=1'
+            if no_animation == '1': command[4] += ' nexus.no_animation_diagnostic=1'
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
             # A live player already installs its own virtio-input device; the
             # scripted probe backend cannot be combined with it.

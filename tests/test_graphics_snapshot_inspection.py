@@ -8,6 +8,16 @@ spec.loader.exec_module(module)
 
 
 class GraphicsSnapshotTests(unittest.TestCase):
+    def test_animation_excerpt_preserves_write_and_readback(self):
+        text = ('NEXUS_ANIMATION_BEGIN setting=window_animation_scale uptime=1\n'
+                'NEXUS_ANIMATION_BEFORE\n1.0\nNEXUS_ANIMATION_BEFORE_RC 0\n'
+                'NEXUS_ANIMATION_PUT_RC 124\nNEXUS_ANIMATION_AFTER\n1.0\n'
+                'NEXUS_ANIMATION_AFTER_RC 0\nNEXUS_ANIMATION_END setting=window_animation_scale uptime=20\n')
+        result = module.animation_excerpt(text)
+        self.assertIn('NEXUS_ANIMATION_PUT_RC 124', result)
+        self.assertIn('1.0', result)
+        self.assertIn('not captured', module.animation_excerpt(''))
+
     def test_focus_commands_and_temporal_layers_are_separated(self):
         text = ('NEXUS_FOCUS_PHASE before uptime=1\nNEXUS_SF_DUMP_BEGIN\n'
                 '+ BufferLayer (FallbackHome)\n  activeBuffer=before\nNEXUS_SF_DUMP_END rc=0\n'

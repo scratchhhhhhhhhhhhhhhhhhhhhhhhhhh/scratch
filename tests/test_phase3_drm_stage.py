@@ -29,6 +29,16 @@ class StageTests(unittest.TestCase):
         self.assertIn('NEXUS_FOCUS_PROPERTY', m.HOME_DIAG_SH.decode())
         self.assertIn('not certification', workflow)
 
+    def test_no_animation_is_opt_in_and_records_each_result(self):
+        script = m.HOME_DIAG_SH.decode()
+        self.assertIn('nexus.no_animation_diagnostic=1', script)
+        for setting in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+            self.assertIn(setting, script)
+        for field in ('NEXUS_ANIMATION_BEFORE_RC', 'NEXUS_ANIMATION_PUT_RC', 'NEXUS_ANIMATION_AFTER_RC'):
+            self.assertIn(field, script)
+        self.assertIn('timeout 12 settings put global "$setting" 0.0', script)
+        self.assertNotIn('debug.sf.disable_backpressure', script)
+
     def test_focus_draw_is_explicitly_opt_in_and_bounded(self):
         script = m.HOME_DIAG_SH
         self.assertIn(b'nexus.focus_draw_diagnostic=1', script)

@@ -28,6 +28,10 @@ on:
         description: 'Disposable only: stop boot animation, dismiss keyguard and explicitly launch Home; never certification'
         type: boolean
         default: false
+      no_animation_diagnostic:
+        description: 'Disposable only: set global animation scales to zero; requires focus diagnostic; not certification'
+        type: boolean
+        default: false
       drm_owner_diagnostic:
         description: 'Disposable only: inspect open DRM file descriptors after an HWC master error'
         type: boolean
@@ -150,6 +154,7 @@ jobs:
           NEXUS_FORCE_CLIENT_DIAGNOSTIC: ${{ inputs.force_client_diagnostic && '1' || '0' }}
           NEXUS_DRM_OWNER_DIAGNOSTIC: ${{ inputs.drm_owner_diagnostic && '1' || '0' }}
           NEXUS_FOCUS_DRAW_DIAGNOSTIC: ${{ inputs.focus_draw_diagnostic && '1' || '0' }}
+          NEXUS_NO_ANIMATION_DIAGNOSTIC: ${{ inputs.no_animation_diagnostic && '1' || '0' }}
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
           # The observe window. The harness stops the moment the guest reaches

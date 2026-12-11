@@ -81,6 +81,8 @@ class FocusDrawDiagnosticTests(unittest.TestCase):
         self.assertIn("nexus.focus_draw_diagnostic=1", source)
         self.assertIn('Focus and draw diagnostic cannot certify a release', source)
         self.assertIn("focus_draw not in ('0', '1')", source)
+        self.assertIn("no_animation == '1' and focus_draw != '1'", source)
+        self.assertIn('nexus.no_animation_diagnostic=1', source)
 
 
 class ClientCompositionDiagnosticTests(unittest.TestCase):

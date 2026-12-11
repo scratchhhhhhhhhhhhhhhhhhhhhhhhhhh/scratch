@@ -65,6 +65,20 @@ def focus_command_excerpt(text):
     return '\n'.join(out)[:5000] or 'focus commands not captured'
 
 
+def animation_excerpt(text):
+    """Keep bounded before/write/after output and return codes."""
+    out = []
+    active = False
+    for line in text.splitlines():
+        if line.startswith('NEXUS_ANIMATION_BEGIN '):
+            active = True
+        if active:
+            out.append(line[:400])
+        if line.startswith('NEXUS_ANIMATION_END '):
+            active = False
+    return '\n'.join(out)[:4000] or 'animation diagnostic not captured'
+
+
 def focus_phase(text, phase):
     """Isolate a dump phase rather than mix layers across time."""
     start = text.find('NEXUS_FOCUS_PHASE ' + phase + ' ')
@@ -346,6 +360,8 @@ def inspect(snapshot):
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
             'FOCUS_DRAW_PROPERTIES': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PROPERTY|NEXUS_FOCUS_DRAW_BEGIN', limit=3000),
+            'ANIMATION_DIAGNOSTIC': animation_excerpt(texts.get('nexus-focus-draw.log', '')),
+            'FOCUS_DRAW_TRANSITIONS': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PHASE|mAppTransition|mOpeningApps|mClosingApps|allDrawn|mDrawn|mLastHidden|mStartingDisplayed|mWaitingToShow', limit=5000),
             'FOCUS_DRAW_COMMANDS': focus_command_excerpt(texts.get('nexus-focus-draw.log', '')),
             'FOCUS_DRAW_ACTIVITY': excerpt(texts.get('nexus-focus-draw.log', ''),
                 r'NEXUS_FOCUS_PHASE|mCurrentFocus|mFocusedApp|mResumedActivity|mHasSurface|mDrawState|mViewVisibility|QuickstepLauncher|FallbackHome|mUserId|RUNNING_LOCKED', limit=6500),

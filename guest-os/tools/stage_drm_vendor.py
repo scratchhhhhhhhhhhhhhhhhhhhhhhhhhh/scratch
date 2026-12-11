@@ -390,6 +390,24 @@ case " $(cat /proc/cmdline) " in
       done
       for phase in before after; do
         if [ "$phase" = after ]; then
+          # Opt-in settings intervention; success of a write does not prove
+          # WindowManager consumed it or that any surface was shown.
+          case " $(cat /proc/cmdline) " in
+            *" nexus.no_animation_diagnostic=1 "*)
+              for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+                echo "NEXUS_ANIMATION_BEGIN setting=$setting uptime=$(cut -d' ' -f1 /proc/uptime)"
+                echo NEXUS_ANIMATION_BEFORE
+                timeout 12 settings get global "$setting" 2>&1
+                echo "NEXUS_ANIMATION_BEFORE_RC $?"
+                timeout 12 settings put global "$setting" 0.0 2>&1
+                echo "NEXUS_ANIMATION_PUT_RC $?"
+                echo NEXUS_ANIMATION_AFTER
+                timeout 12 settings get global "$setting" 2>&1
+                echo "NEXUS_ANIMATION_AFTER_RC $?"
+                echo "NEXUS_ANIMATION_END setting=$setting uptime=$(cut -d' ' -f1 /proc/uptime)"
+              done
+              ;;
+          esac
           echo "NEXUS_FOCUS_COMMAND_BEGIN bootanim_exit"
           setprop service.bootanim.exit 1
           echo "NEXUS_FOCUS_COMMAND_END bootanim_exit rc=$?"
