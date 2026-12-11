@@ -204,6 +204,18 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
 # SystemUI/OEM settings path reads lockscreen.disabled, so both are set; the
 # remaining properties remove the prompts that would otherwise sit in front of
 # the first Home screen (setup wizard, SIM/RIL gating, encryption gate).
+# Requests only; Android or the driver may ignore unsupported properties.
+# Never infer the pipeline, blur use, or watchdog health from these values.
+LIGHTWEIGHT_HWUI_PROPERTIES = {
+    'ro.surface_flinger.supports_background_blur': '0',
+    'debug.sf.disable_blurs': '1',
+    'ro.sf.blurs_are_expensive': '1',
+    'debug.hwui.renderer': 'opengl',
+    'renderthread.skia.reduceopstasksplitting': 'true',
+    'debug.hwui.use_buffer_age': 'false',
+}
+
+
 KEYGUARD_PROPERTIES = {
     # LockSettingsService: `disableLockScreen` is the whole screen lock.
     'ro.lockscreen.disable.default': 'true',
@@ -385,7 +397,7 @@ case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-      for property in debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize; do
+      for property in debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
         echo "NEXUS_FOCUS_PROPERTY $property=$(getprop "$property")"
       done
       for phase in before after; do
@@ -2294,6 +2306,8 @@ def main():
     p.add_argument('--gralloc-master-guard-sha256')
     p.add_argument('--drm-mode', choices=('800x600', '1024x768'), default='800x600',
                    help='Disposable mode experiment; does not prove KMS or HWC selection')
+    p.add_argument('--lightweight-hwui-diagnostic', action='store_true',
+                   help='Disposable only: request reduced blur and HWUI effects; support unverified')
     p.add_argument('--hwui-gl-diagnostic', action='store_true',
                    help='Disposable only: request HWUI OpenGL and GLES 3.0; runtime support unverified')
     p.add_argument('--software-vsync-diagnostic', action='store_true',
@@ -2311,6 +2325,8 @@ def main():
         p.error('allocator diagnostics are mutually exclusive')
     if bool(a.gralloc_master_guard) != bool(a.gralloc_master_guard_sha256):
         p.error('guard and its fingerprint must be given together')
+    if a.lightweight_hwui_diagnostic:
+        PROPERTIES = dict(PROPERTIES, **LIGHTWEIGHT_HWUI_PROPERTIES)
     if a.hwui_gl_diagnostic:
         PROPERTIES = dict(PROPERTIES, **{'debug.hwui.renderer': 'opengl',
                           'ro.opengles.version': '196608', 'ro.config.low_ram': 'false'})

@@ -19,6 +19,24 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_lightweight_hwui_requests_are_opt_in_and_unverified(self):
+        expected = {
+            'ro.surface_flinger.supports_background_blur': '0',
+            'debug.sf.disable_blurs': '1', 'ro.sf.blurs_are_expensive': '1',
+            'debug.hwui.renderer': 'opengl',
+            'renderthread.skia.reduceopstasksplitting': 'true',
+            'debug.hwui.use_buffer_age': 'false',
+        }
+        self.assertEqual(m.LIGHTWEIGHT_HWUI_PROPERTIES, expected)
+        self.assertNotIn('debug.sf.disable_blurs', m.PROPERTIES)
+        source = (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text()
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
+        self.assertIn('if a.lightweight_hwui_diagnostic:', source)
+        self.assertIn('properties may be ignored, not certification', workflow)
+        for key, value in expected.items():
+            self.assertIn(key + '=' + value, workflow)
+            self.assertIn(key, m.HOME_DIAG_SH.decode())
+
     def test_hwui_gl_diagnostic_is_opt_in_and_runtime_sampled(self):
         source = (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text()
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
