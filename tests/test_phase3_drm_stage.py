@@ -19,6 +19,11 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_master_trace_is_diagnostic_and_filtered(self):
+        self.assertIn(b'nexus.drm_owner_diagnostic=1', m.DIAG_SH)
+        self.assertIn(b'NexusGrallocGuard:V hwc-drm-device:V', m.DIAG_SH)
+        self.assertIn(b'/data/nexus-master-trace.log', m.DIAG_SH)
+
     def test_composer_trace_only_added_to_guarded_override(self):
         service = m.override_composer_service(b'')
         traced = m.inject_composer_trace(service)

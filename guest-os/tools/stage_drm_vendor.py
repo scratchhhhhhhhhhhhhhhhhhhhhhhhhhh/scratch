@@ -661,6 +661,12 @@ fi
 # master error; reading fdinfo does not establish DRM master ownership.
 case " $(cat /proc/cmdline) " in
   *" nexus.drm_owner_diagnostic=1 "*)
+    # Save the small, filtered trace continuously; late snapshots may lose
+    # early records to logcat ring-buffer wrap. This does not open a DRM node.
+    if [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
+      ( timeout 600 logcat -v epoch -s NexusGrallocGuard:V hwc-drm-device:V hwc-drm-two:V '*:S' \
+          > /data/nexus-master-trace.log 2>&1 ) &
+    fi
     # This isolated render-node ioctl is not a GBM call and does not establish
     # what ioctl the allocator used. It creates at most one tiny temporary BO.
     (

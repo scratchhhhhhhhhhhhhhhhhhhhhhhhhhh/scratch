@@ -136,20 +136,19 @@ jobs:
           # Strings only identify candidate properties in the exact staged binary;
           # they do not establish which values are read or that a mode is set.
           strings hwcomposer.drm.so | grep -Ei 'debug[.](drm|hwc)|vendor[.](drm|hwc)|persist[.](drm|hwc)' | sort -u | head -50 | while IFS= read -r line; do echo "::notice::DRM_HAL_PROPERTY_STRING=$line"; done || true
-          # Do not infer that a string is used, nor that its absence means the
-          # binary cannot construct it dynamically. Preserve the exact audit.
+          # A string audit does not establish runtime behavior.
           if strings hwcomposer.drm.so | grep -Fqx 'drm.hwc.display_primary'; then
             echo '::notice::DRM_PRIMARY_HINT_LITERAL=present'
           else
             echo '::notice::DRM_PRIMARY_HINT_LITERAL=not found'
           fi
-          # Static symbol evidence is not proof that the runtime import path ran.
           readelf -Ws hwcomposer.drm.so | grep -E 'drmPrimeFDToHandle|drmModeAddFB2|drmModeAtomicCommit' | head -20 | while IFS= read -r line; do echo "::notice::DRM_HAL_IMPORT_SYMBOL=$line"; done || true
           debugfs -R 'dump /system/vendor/lib64/hw/gralloc.gbm.so gralloc.gbm.so' bliss-root/system.img
           echo 'ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642  gralloc.gbm.so' | sha256sum -c -
           mkdir candidate
           mkdir -p evidence
           python3 guest-os/tools/audit_gralloc_calls.py --elf gralloc.gbm.so --output evidence/gralloc-call-audit.txt
+          python3 guest-os/tools/audit_gralloc_calls.py --kind composer --elf hwcomposer.drm.so --output evidence/composer-call-audit.txt
           python3 - <<'PY'
           import importlib.util
           from pathlib import Path
