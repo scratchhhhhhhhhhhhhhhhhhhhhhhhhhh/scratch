@@ -75,7 +75,40 @@ def watchdog_ui_stacks(text):
     return '\n--- THREAD ---\n'.join(out)[:9000] or 'android.ui thread not captured in system_server trace'
 
 
-def inspect(snapshot):
+def inspect_ui_traces(image, tmp):
+    # Include bounded ANR/SIGQUIT trace files, but preserve their timestamps:
+    # they are samples and may predate the watchdog or be from older boots.
+    listing = tombs.command(image, 'ls -p /anr').stdout
+    trace_names = []
+    for line in listing.splitlines():
+        parts = line.split('/')
+        if len(parts) < 7:
+            continue
+        _, inode, mode, _, _, name, file_size = parts[:7]
+        if (inode.isdigit() and re.fullmatch(r'100[0-7]{3}', mode)
+                and re.fullmatch(r'(?:anr_[A-Za-z0-9_.-]+|traces[.]txt|trace_[0-9]+)', name)
+                and file_size.isdigit() and 0 < int(file_size) <= tombs.MAX_FILE):
+            trace_names.append(name)
+    emitted = 0
+    for index, name in enumerate(sorted(set(trace_names), reverse=True)[:32]):
+        dest = tmp / f'trace-{index}'
+        tombs.command(image, f'dump /anr/{name} {dest}')
+        if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
+            continue
+        text = dest.read_text(encoding='utf-8', errors='replace')
+        ui = watchdog_ui_stacks(text)
+        if ui == 'android.ui thread not captured in system_server trace':
+            continue
+        emitted += 1
+        for part in range(0, len(ui), 3000):
+            tombs.emit_notice(f'SERVER_DEATH_ANR_UI_{index}_{part // 3000}', name + '\n' + ui[part:part+3000])
+        if emitted >= 2:
+            break
+    if not emitted:
+        tombs.emit_notice('SERVER_DEATH_ANR_UI_NONE', 'No matching bounded samples captured')
+
+
+def inspect(snapshot, trace_only=False):
     with tempfile.TemporaryDirectory(prefix='system-server-death-') as directory:
         tmp = Path(directory)
         image = tmp / 'data.raw'
@@ -91,6 +124,9 @@ def inspect(snapshot):
             if f.read(2) != b'\x53\xef':
                 raise ValueError('snapshot is not ext filesystem')
         replay = tombs.replay_journal(image)
+        if trace_only:
+            inspect_ui_traces(image, tmp)
+            return
         listing = tombs.command(image, 'ls -p /system/dropbox').stdout
         names = dropbox_names(listing)
         tombs.emit_notice('SERVER_DEATH_DROPBOX_LIST', '\n'.join(names) or 'no matching bounded entries; absence is inconclusive')
@@ -123,30 +159,6 @@ def inspect(snapshot):
                 text = dest.read_text(encoding='utf-8', errors='replace')
                 if re.search(r'(?im)^(?:Cmdline:|>>>|pid:).*\bsystem_server\b', text[:12000]):
                     tombs.emit_notice(f'SERVER_DEATH_TOMBSTONE_{index}', name + '\n' + text[:3500])
-        # Include bounded ANR/SIGQUIT trace files, but preserve their timestamps:
-        # they are samples and may predate the watchdog or be from older boots.
-        listing = tombs.command(image, 'ls -p /anr').stdout
-        trace_names = []
-        for line in listing.splitlines():
-            parts = line.split('/')
-            if len(parts) < 7:
-                continue
-            _, inode, mode, _, _, name, file_size = parts[:7]
-            if (inode.isdigit() and re.fullmatch(r'100[0-7]{3}', mode)
-                    and re.fullmatch(r'(?:anr_[A-Za-z0-9_.-]+|traces[.]txt|trace_[0-9]+)', name)
-                    and file_size.isdigit() and 0 < int(file_size) <= tombs.MAX_FILE):
-                trace_names.append(name)
-        for index, name in enumerate(sorted(set(trace_names), reverse=True)[:32]):
-            dest = tmp / f'trace-{index}'
-            tombs.command(image, f'dump /anr/{name} {dest}')
-            if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
-                continue
-            text = dest.read_text(encoding='utf-8', errors='replace')
-            ui = watchdog_ui_stacks(text)
-            if ui == 'android.ui thread not captured in system_server trace':
-                continue
-            for part in range(0, len(ui), 3000):
-                tombs.emit_notice(f'SERVER_DEATH_ANR_UI_{index}_{part // 3000}', name + '\n' + ui[part:part+3000])
         logs = ('nexus-focus-draw.log', 'nexus-crash.buf', 'nexus-crash2.buf',
                 'nexus-events.buf', 'nexus-sysserver.log', 'nexus-sysserver2.log',
                 'nexus-sysserver3.log', 'nexus-graphics-diag.log')
@@ -163,7 +175,9 @@ def inspect(snapshot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
-    inspect(parser.parse_args().snapshot)
+    parser.add_argument('--trace-only', action='store_true')
+    args = parser.parse_args()
+    inspect(args.snapshot, trace_only=args.trace_only)
 
 
 if __name__ == '__main__':
