@@ -8,6 +8,15 @@ spec.loader.exec_module(module)
 
 
 class GraphicsSnapshotTests(unittest.TestCase):
+    def test_display_power_extracts_state_beyond_long_display_header(self):
+        line = 'DisplayDeviceInfo{"Built-in Screen", ' + 'x' * 600 + ', state ON, powerMode=2}'
+        result = module.display_power_excerpt('NEXUS_CLOCK_SERVICE_END display rc=0\n' + line + '\nmWakefulness=Awake\n')
+        self.assertIn('state ON', result)
+        self.assertIn('powerMode=2', result)
+        self.assertIn('mWakefulness=Awake', result)
+        self.assertIn('rc=0', result)
+        self.assertIn('not captured', module.display_power_excerpt(''))
+
     def test_clock_sample_keeps_status_despite_noisy_logcat(self):
         text = ('NEXUS_CLOCK_SF_BEGIN --dispsync\nperiod=16666666\n'
                 'NEXUS_CLOCK_SF_END --dispsync rc=0\n'

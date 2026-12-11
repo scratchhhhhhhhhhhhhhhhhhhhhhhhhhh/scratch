@@ -24,6 +24,9 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'input keyevent 224', m.WAKE_DIAG_SH)
         self.assertIn(b'input keyevent 3', m.WAKE_DIAG_SH)
         self.assertNotIn(b'NEXUS_LAUNCHER_INPUT_CAPTURE_READY', m.WAKE_DIAG_SH)
+        self.assertIn(b'kill -3 "$pid"', m.WAKE_DIAG_SH)
+        self.assertIn(b'"$wake_rc" = 124', m.WAKE_DIAG_SH)
+        self.assertNotIn(b'rm -f /data/anr', m.WAKE_DIAG_SH)
         self.assertNotIn(b'input keyevent', m.HOME_DIAG_SH)
 
     def test_master_trace_is_diagnostic_and_filtered(self):

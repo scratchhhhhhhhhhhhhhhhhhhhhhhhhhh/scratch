@@ -34,6 +34,21 @@ def display_clock_excerpt(text):
     return state + '\nCLOCK_LOG:\n' + logs
 
 
+def display_power_excerpt(text):
+    """Extract display and power fields without truncating long display records."""
+    out = []
+    fields = re.compile(r'(?:state|powerMode|mPowerState|mScreenState|mWakefulness|'
+                        r'mScreenOnEarly|mScreenOnFully)(?:\s*[=:]\s*|\s+)[^,} ]+', re.I)
+    for line in text.splitlines():
+        if 'NEXUS_CLOCK_SERVICE_' in line or 'NEXUS_WAKE_SERVICE_' in line:
+            out.append(line[:400])
+        matches = fields.findall(line)
+        if matches:
+            label = re.search(r'DisplayDeviceInfo\{[^,]+|DisplayInfo\{[^,]+', line)
+            out.append((label.group(0) + ': ' if label else '') + ', '.join(matches))
+    return '\n'.join(out[:100])[:6500] or 'display power state not captured'
+
+
 def screencap_facts(data):
     """Validate Android raw screencap bytes; this is not hardware scanout."""
     invalid = {'valid': False}
@@ -304,8 +319,9 @@ def inspect(snapshot):
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
             'DISPLAY_CLOCK': display_clock_excerpt(texts.get('nexus-display-clock.log', '')),
+            'DISPLAY_POWER': display_power_excerpt(texts.get('nexus-display-clock.log', '') + '\n' + texts.get('nexus-wake-request.log', '')),
             'WAKE_REQUEST': excerpt(texts.get('nexus-wake-request.log', ''),
-                r'NEXUS_WAKE|NEXUS_HOME|error|exception|denied', limit=2000),
+                r'NEXUS_WAKE|NEXUS_HOME|error|exception|denied', limit=3000),
             'LAUNCHER_WINDOW_0': launcher_window_excerpt(texts.get('nexus-user-home-0.log', '')),
             'LAUNCHER_WINDOW_30': launcher_window_excerpt(texts.get('nexus-user-home-30.log', '')),
             'LAUNCHER_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), limit=5000, target_pattern=r'QuickstepLauncher'),

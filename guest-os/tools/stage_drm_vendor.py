@@ -352,11 +352,29 @@ on property:sys.boot_completed=1
 WAKE_DIAG_SH = b'''#!/system/bin/sh
 # This shell-injected request never counts as virtio or dispatcher proof.
 exec >/data/nexus-wake-request.log 2>&1
-echo "NEXUS_WAKE_REQUEST_BEGIN boot=$(getprop sys.boot_completed)"
+echo "NEXUS_WAKE_REQUEST_BEGIN boot=$(getprop sys.boot_completed) epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
 timeout 10 input keyevent 224 2>&1
-echo "NEXUS_WAKE_SHELL_RC $?"
+wake_rc=$?
+echo "NEXUS_WAKE_SHELL_RC $wake_rc epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
 timeout 10 input keyevent 3 2>&1
-echo "NEXUS_HOME_SHELL_RC $?"
+home_rc=$?
+echo "NEXUS_HOME_SHELL_RC $home_rc epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
+# One SIGQUIT only after the shell requests finish and only on timeout. The
+# resulting ART trace can perturb the guest; presence and timing are not proof
+# of a deadlock. Do not remove existing traces or treat this as input evidence.
+if [ "$wake_rc" = 124 ] || [ "$home_rc" = 124 ]; then
+    for pid in $(pidof system_server 2>/dev/null); do
+        echo "NEXUS_WAKE_SIGQUIT_BEGIN pid=$pid epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
+        kill -3 "$pid" 2>&1
+        echo "NEXUS_WAKE_SIGQUIT_END rc=$?"
+        break
+    done
+fi
+for service in display power; do
+    echo "NEXUS_WAKE_SERVICE_BEGIN $service"
+    timeout 12 dumpsys "$service" 2>&1
+    echo "NEXUS_WAKE_SERVICE_END $service rc=$?"
+done
 '''
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
