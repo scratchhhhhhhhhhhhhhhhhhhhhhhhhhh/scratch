@@ -100,6 +100,8 @@ jobs:
           if len(libdrm) == 1:
               text = libdrm[0].read_text()[:35000]
               print('::notice::LIBDRM_CALL_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+              vendor_text = text[text.find('vendor:'):] if 'vendor:' in text else 'vendor audit not captured'
+              print('::notice::LIBDRM_VENDOR_STATIC_AUDIT=' + vendor_text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
           composer = list(pathlib.Path('evidence').rglob('composer-call-audit.txt'))
           if len(composer) == 1:
               text = composer[0].read_text()[:18000]
