@@ -27,6 +27,10 @@ class LauncherCrashTests(unittest.TestCase):
         self.assertIn('"owner"', result)
         self.assertIn('"RenderThread"', result)
         self.assertNotIn('"other"', result)
+        renderer = module.launcher_render_stacks(text)
+        self.assertIn('"RenderThread"', renderer)
+        self.assertNotIn('"other"', renderer)
+        self.assertNotIn('"main"', renderer)
 
     def test_anr_listing_filters_paths_and_size(self):
         data = ('/1/100600/1000/1000/anr_2026-12-10/200/\n'

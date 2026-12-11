@@ -63,6 +63,21 @@ def launcher_main_stacks(text):
     return '\n--- THREAD ---\n'.join(output)[:12000]
 
 
+def launcher_render_stacks(text):
+    """Keep only RenderThread from launcher processes, never another PID."""
+    output = []
+    for process in re.split(r'(?=----- pid \d+ at )', text):
+        if not re.match(r'^----- pid \d+ at ', process):
+            continue
+        cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
+        if not cmd or cmd.group(1).strip() != 'com.android.launcher3':
+            continue
+        process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
+        render = re.search(r'(?ms)^"RenderThread"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
+        output.append(process.splitlines()[0] + '\n' + (render.group(0)[:3500] if render else 'RenderThread not captured'))
+    return '\n---\n'.join(output)[:7000]
+
+
 def anr_files(listing):
     files = []
     for line in listing.splitlines():
@@ -100,7 +115,11 @@ def inspect(snapshot):
             tombs.command(image, f'dump /anr/{name} {dest}')
             if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
                 continue
-            selected = launcher_main_stacks(dest.read_text(encoding='utf-8', errors='replace'))
+            text = dest.read_text(encoding='utf-8', errors='replace')
+            render = launcher_render_stacks(text)
+            if render:
+                tombs.emit_notice(f'LAUNCHER_RENDER_TRACE_{i}', name + '\n' + render)
+            selected = launcher_main_stacks(text)
             if selected:
                 trace_count += 1
                 tombs.emit_notice(f'LAUNCHER_ANR_TRACE_{i}', name + '\n' + selected)
