@@ -31,6 +31,16 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'NexusGrallocGuard:V hwc-drm-device:V', m.DIAG_SH)
         self.assertIn(b'/data/nexus-master-trace.log', m.DIAG_SH)
 
+    def test_clock_sample_is_bounded_and_diagnostic_only(self):
+        script = m.DIAG_SH
+        self.assertIn(b'nexus.drm_owner_diagnostic=1', script)
+        self.assertIn(b'dumpsys SurfaceFlinger "$option"', script)
+        self.assertIn(b'for option in --dispsync --vsync', script)
+        self.assertIn(b"for service in display power 'window windows'", script)
+        self.assertIn(b'/data/nexus-display-clock.log', script)
+        self.assertNotIn(b'setprop debug.sf.no_hw_vsync', script)
+        self.assertNotIn(b'setprop debug.sf.vsync_reactor', script)
+
     def test_composer_trace_only_added_to_guarded_override(self):
         service = m.override_composer_service(b'')
         traced = m.inject_composer_trace(service)

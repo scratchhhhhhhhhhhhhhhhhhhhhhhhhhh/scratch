@@ -8,6 +8,17 @@ spec.loader.exec_module(module)
 
 
 class GraphicsSnapshotTests(unittest.TestCase):
+    def test_clock_sample_keeps_status_despite_noisy_logcat(self):
+        text = ('NEXUS_CLOCK_SF_BEGIN --dispsync\nperiod=16666666\n'
+                'NEXUS_CLOCK_SF_END --dispsync rc=0\n'
+                'NEXUS_CLOCK_SERVICE_END display rc=124\nNEXUS_CLOCK_LOG_BEGIN\n' +
+                'vsync event\n' * 300 + 'NEXUS_CLOCK_LOG_END rc=0\n')
+        out = module.display_clock_excerpt(text)
+        self.assertIn('period=16666666', out)
+        self.assertIn('display rc=124', out)
+        self.assertIn('NEXUS_CLOCK_LOG_END rc=0', out)
+        self.assertIn('logcat not captured', module.display_clock_excerpt(''))
+
     def test_launcher_window_fields_are_not_borrowed(self):
         text = ('NEXUS_DUMPSYS_BEGIN window windows\n'
                 '  Window #0 Window{a u0 com.android.launcher3/.uioverrides.QuickstepLauncher}:\n'

@@ -24,6 +24,16 @@ def excerpt(text, pattern, limit=2500):
     return '\n'.join(lines[-80:])[-limit:] or 'no matching records in captured sample'
 
 
+def display_clock_excerpt(text):
+    """Preserve timed dump results independently from the potentially noisy logcat."""
+    before, marker, after = text.partition('NEXUS_CLOCK_LOG_BEGIN')
+    state = excerpt(before, r'NEXUS_CLOCK|vsync|disp.?sync|period|phase|power.?mode|mPowerState|'
+                    r'mScreenState|mDisplayState|mWakefulness|Virtual-1', limit=6500)
+    logs = excerpt(after, r'NEXUS_CLOCK_LOG_END|vsync|RenderEngine|SwiftShader|EGL-SW|'
+                   r'power.?mode|present|composer', limit=2500) if marker else 'logcat not captured'
+    return state + '\nCLOCK_LOG:\n' + logs
+
+
 def screencap_facts(data):
     """Validate Android raw screencap bytes; this is not hardware scanout."""
     invalid = {'valid': False}
@@ -269,7 +279,7 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
+                     'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -304,6 +314,9 @@ def inspect(snapshot):
             'FORCE_CLIENT': force_client_excerpt(texts.get('nexus-force-client.log', '')),
             'DIM_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'Dim|Color'),
             'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', ''), limit=2500),
+            'DISPLAY_CLOCK': display_clock_excerpt(texts.get('nexus-display-clock.log', '')),
+            'WAKE_REQUEST': excerpt(texts.get('nexus-wake-request.log', ''),
+                r'NEXUS_WAKE|NEXUS_HOME|error|exception|denied', limit=2000),
             'REPLAY': replay_note[:1000],
             'BOOT_PROGRESS': excerpt(texts.get('local/tmp/nexus-boot-progress.log', ''), r'NEXUS_BOOT_PROGRESS'),
             'SF_HOTPLUG': sf_dump(texts.get('nexus-hotplug.log', '')),

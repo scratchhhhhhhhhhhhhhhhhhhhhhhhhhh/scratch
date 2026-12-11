@@ -133,10 +133,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # core while system_server's main thread was trying to stay inside
               # its hardcoded 60 s watchdog. Skipping it hands that back.
               'debug.sf.nobootanimation': '1',
-              # The composer is the DRM one, but nothing here has a real VSYNC
-              # source. Without this the framework waits on a vsync it never
-              # receives, which stalls WindowManagerService bring-up; software
-              # vsync keeps SurfaceFlinger's clock turning on an emulated panel.
+              # Phase offsets are configuration only; they do not establish
+              # that hardware or software VSYNC callbacks reach SurfaceFlinger.
               'debug.sf.vsync_phase_offset_ns': '0',
               'debug.cpurenderer.vsync': '1',
               'ro.surface_flinger.has_wide_color_display': 'false',
@@ -738,6 +736,31 @@ case " $(cat /proc/cmdline) " in
         echo "NEXUS_DRM_FDS_END delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime)"
       done
     ) > /data/nexus-drm-fds.log 2>&1 &
+    # Independent bounded clock and power sample, not proof of frame delivery.
+    # Wait for the services to settle rather than competing with their startup.
+    (
+      sleep 150
+      echo "NEXUS_CLOCK_SAMPLE uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed)"
+      for property in debug.sf.no_hw_vsync debug.sf.vsync_reactor debug.sf.vsync_phase_offset_ns ro.hardware.egl; do
+        echo "NEXUS_CLOCK_PROPERTY $property=$(getprop "$property")"
+      done
+      for option in --dispsync --vsync; do
+        echo "NEXUS_CLOCK_SF_BEGIN $option"
+        timeout 12 dumpsys SurfaceFlinger "$option" 2>&1
+        echo "NEXUS_CLOCK_SF_END $option rc=$?"
+      done
+      for service in display power 'window windows'; do
+        echo "NEXUS_CLOCK_SERVICE_BEGIN $service"
+        timeout 12 dumpsys $service 2>&1
+        echo "NEXUS_CLOCK_SERVICE_END $service rc=$?"
+      done
+      echo NEXUS_CLOCK_THREADS_BEGIN
+      timeout 8 ps -A -T -o PID,TID,NAME,ARGS 2>&1 | grep -iE 'PID|vsync|composer|surfaceflinger' | head -80
+      echo NEXUS_CLOCK_THREADS_END
+      echo NEXUS_CLOCK_LOG_BEGIN
+      timeout 12 logcat -d -v threadtime -t 4000 -s SurfaceFlinger:V HWComposer:V hwc-drm-two:V hwc-drm-device:V hwc-drm-compositor:V RenderEngine:V EGL-SW:V SwiftShader:V 2>&1
+      echo "NEXUS_CLOCK_LOG_END rc=$?"
+    ) > /data/nexus-display-clock.log 2>&1 &
     # An early dump can be unavailable or time out and does not certify
     # presentation. It is independent of the boot-completed property.
     (
