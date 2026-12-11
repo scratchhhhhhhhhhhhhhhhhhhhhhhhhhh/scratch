@@ -182,6 +182,7 @@ jobs:
           echo "de4e6fec225f9ab3a4e346fd55adfb616df2e8ce070bb56f9fc1c6233239c957  $system" | sha256sum -c -
           echo "8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339  $vendor" | sha256sum -c -
           debugfs -R 'dump /lib64/libgbm.so libgbm.audit.so' "$vendor" 2>/dev/null || true
+          python3 guest-os/tools/audit_libdrm_binary.py --system "$system" --vendor "$vendor" --output evidence/libdrm-call-audit.txt
           python3 - <<'PY'
           import hashlib, pathlib, re, subprocess
           output = []
@@ -207,9 +208,6 @@ jobs:
           python3 guest-os/tools/extract_branding_source.py --root branding-source \
             --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
           python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json
-          # `/media` and `/default.prop` may be absent in a given candidate; the
-          # installer creates them only from an allow list or from the overlay,
-          # and records the result in evidence/branded-system.json.
           python3 guest-os/branding/stage.py --source branding-source --output branding-overlay \
             --profile guest-tools/brand-profile.example.json --boot-animation evidence/bootanimation.zip
           python3 guest-os/tools/install_branding.py --source "$system" --output candidate/system-branded.img \
