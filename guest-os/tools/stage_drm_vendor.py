@@ -667,6 +667,27 @@ case " $(cat /proc/cmdline) " in
       ( timeout 600 logcat -v epoch -s NexusGrallocGuard:V hwc-drm-device:V hwc-drm-two:V '*:S' \
           > /data/nexus-master-trace.log 2>&1 ) &
     fi
+    # Optional debugfs: only in this disposable diagnostic, never open card0.
+    # Samples are timestamped observations, not an atomic open-time trace.
+    (
+      echo "NEXUS_DRM_CLIENTS_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      grep ' /sys/kernel/debug debugfs ' /proc/mounts || {
+        mkdir -p /sys/kernel/debug
+        mount -t debugfs debugfs /sys/kernel/debug 2>&1
+        echo "NEXUS_DEBUGFS_MOUNT_RC $?"
+      }
+      grep ' /sys/kernel/debug debugfs ' /proc/mounts || echo NEXUS_DEBUGFS_NOT_MOUNTED
+      for attempt in $(seq 1 120); do
+        echo "NEXUS_DRM_CLIENTS_SAMPLE attempt=$attempt uptime=$(cut -d' ' -f1 /proc/uptime)"
+        if [ -r /sys/kernel/debug/dri/0/clients ]; then
+          cat /sys/kernel/debug/dri/0/clients
+        else
+          echo NEXUS_DRM_CLIENTS_UNAVAILABLE
+        fi
+        sleep 1
+      done
+      echo NEXUS_DRM_CLIENTS_END
+    ) > /data/nexus-drm-clients.log 2>&1 &
     # This isolated render-node ioctl is not a GBM call and does not establish
     # what ioctl the allocator used. It creates at most one tiny temporary BO.
     (
@@ -729,6 +750,9 @@ case " $(cat /proc/cmdline) " in
         if grep -q 'DRM/KMS master access required' /data/nexus-drm-owner-check.tmp; then
           echo "NEXUS_DRM_OWNER_ERROR_SEEN uptime=$(cut -d' ' -f1 /proc/uptime)"
           cat /data/nexus-drm-owner-check.tmp
+          echo "NEXUS_DRM_OWNER_CLIENTS_IMMEDIATE_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+          cat /sys/kernel/debug/dri/0/clients 2>&1
+          echo "NEXUS_DRM_OWNER_CLIENTS_IMMEDIATE_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
           for process in /proc/[0-9]*; do
             [ -d "$process/fd" ] || continue
             for fd in "$process"/fd/*; do

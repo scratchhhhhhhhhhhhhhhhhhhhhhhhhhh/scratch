@@ -196,13 +196,14 @@ def inspect(snapshot):
         for index, name in enumerate(('nexus-composition.log', 'nexus-hotplug.log',
                                       'nexus-sysserver.log', 'nexus-sysserver2.log',
                                       'nexus-sysserver3.log', 'nexus-drm-logcat.tmp', 'nexus-render-logcat.log',
-                                      'nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log', 'nexus-render-dumb.log', 'nexus-master-trace.log',
+                                      'nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log', 'nexus-render-dumb.log', 'nexus-master-trace.log', 'nexus-drm-clients.log',
                                       'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log', 'local/tmp/nexus-primary-order.log')):
             dest = tmp / f'log-{index}'
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
         tombs.emit_notice('HWC_CONTINUOUS_MASTER_TRACE', texts.get('nexus-master-trace.log', '')[:7000] or 'not captured')
+        tombs.emit_notice('HWC_DRM_CLIENTS_TIMELINE', texts.get('nexus-drm-clients.log', '')[:18000] or 'not captured')
         # Emit high-value ownership evidence first: GitHub may retain only a
         # limited number of check annotations from a verbose diagnostic step.
         tombs.emit_notice('HWC_OWNER_DIAGNOSTIC', texts.get('nexus-drm-owner.log', '')[:7000] or 'not captured')
@@ -243,7 +244,7 @@ def inspect(snapshot):
             if name in ('nexus-composition.log', 'nexus-hotplug.log'):
                 tombs.emit_notice('HWC_DUMP_' + name.replace('.', '_'), hwc_dump(text))
                 tombs.emit_notice('HWC_DRM_STATE_' + name.replace('.', '_'), drm_state(text))
-            elif name not in ('nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log', 'nexus-render-dumb.log', 'nexus-master-trace.log', 'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log'):
+            elif name not in ('nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log', 'nexus-render-dumb.log', 'nexus-master-trace.log', 'nexus-drm-clients.log', 'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log'):
                 tombs.emit_notice('HWC_LOG_' + name.replace('.', '_'), hwc_log(text))
         tombs.emit_notice('HWC_SCOPE', 'Historical snapshots may not be simultaneous; no pixel or buffer-ownership inference. ' + replay[:300])
 

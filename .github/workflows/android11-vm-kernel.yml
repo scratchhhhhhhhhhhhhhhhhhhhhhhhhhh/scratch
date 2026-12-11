@@ -4,6 +4,11 @@ on:
     paths:
       - '.github/workflows/android11-vm-kernel.yml'
   workflow_dispatch:
+    inputs:
+      drm_debugfs_diagnostic:
+        description: 'Disposable only: enable debugfs for DRM owner observation'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -68,7 +73,13 @@ jobs:
           echo '    default y' >> drivers/android/Kconfig
           echo 'obj-$(CONFIG_ASHMEM) += ashmem.o' >> drivers/android/Makefile
           python3 ../scripts/patch_binder_debug.py
+          if [ '${{ inputs.drm_debugfs_diagnostic || false }}' = true ]; then
+            scripts/config -e DEBUG_FS
+          fi
           make olddefconfig
+          if [ '${{ inputs.drm_debugfs_diagnostic || false }}' = true ]; then
+            grep -q '^CONFIG_DEBUG_FS=y' .config || { echo '::error::debugfs not enabled'; exit 1; }
+          fi
           scripts/config --set-str ANDROID_BINDER_DEVICES "binder,hwbinder,vndbinder"
           missing=()
           for setting in FUSE_FS UNIX98_PTYS TMPFS_POSIX_ACL FS_POSIX_ACL BPF NETFILTER_NETLINK XFRM XFRM_USER INET_DIAG NET_SCH_INGRESS NET_CLS_U32 NETFILTER_XT_MATCH_MARK NETFILTER_XT_TARGET_MARK BPF_SYSCALL BPF_JIT CGROUP_BPF IA32_EMULATION SMP X86_LOCAL_APIC X86_IO_APIC PROC_FS SYSFS MULTIUSER TMPFS UNIX NET FUTEX EPOLL SIGNALFD TIMERFD EVENTFD INOTIFY_USER CGROUPS NAMESPACES EXT4_FS VIRTIO VIRTIO_MMIO VIRTIO_BLK VIRTIO_INPUT DRM DRM_VIRTIO_GPU ANDROID_BINDER_IPC ASHMEM ADVISE_SYSCALLS BINFMT_SCRIPT FILE_LOCKING MEMFD_CREATE SYNC_FILE HIGH_RES_TIMERS EXT4_FS_SECURITY EXT4_FS_POSIX_ACL NETFILTER NETFILTER_XTABLES IP_NF_IPTABLES IP6_NF_IPTABLES IP_MULTIPLE_TABLES IPV6_MULTIPLE_TABLES IP_ADVANCED_ROUTER NET_SCHED DUMMY TUN RTC_CLASS HID_GENERIC FUTEX_PI; do
@@ -92,6 +103,7 @@ jobs:
           mkdir ../android-vm-kernel
           cp arch/x86/boot/bzImage ../android-vm-kernel/
           cp .config ../android-vm-kernel/kernel.config
+          echo 'debugfs diagnostic=${{ inputs.drm_debugfs_diagnostic || false }}' >> ../android-vm-kernel/BUILD-OPTIONS.txt
           cp COPYING ../android-vm-kernel/
           echo 'Experimental Linux v6.6 ffc253263a1375a65fa6c9f62a893e9767fbebfa tinyconfig with Android options and ashmem backport. Not Android-certified.' > ../android-vm-kernel/SOURCE.txt
           cd ../android-vm-kernel
