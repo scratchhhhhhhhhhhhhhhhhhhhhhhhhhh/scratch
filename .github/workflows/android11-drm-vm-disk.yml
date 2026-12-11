@@ -51,6 +51,10 @@ on:
         description: 'Disposable only: primary allocator with master-drop interposer; not certification'
         type: boolean
         default: false
+      sf_master_guard_diagnostic:
+        description: 'Disposable only: release SurfaceFlinger implicit DRM master; requires allocator guard'
+        type: boolean
+        default: false
       gralloc_primary_order_diagnostic:
         description: 'Disposable only: start gralloc after observing composer card0 fd; not certification'
         type: boolean
@@ -147,6 +151,8 @@ jobs:
           echo 'ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642  gralloc.gbm.so' | sha256sum -c -
           mkdir candidate
           mkdir -p evidence
+          if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then bash guest-os/tools/build_gralloc_guard.sh; fi
+          if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ] && [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' != true ]; then echo '::error::SF guard requires allocator guard'; exit 1; fi
           python3 guest-os/tools/audit_gralloc_calls.py --elf gralloc.gbm.so --output evidence/gralloc-call-audit.txt
           python3 guest-os/tools/audit_gralloc_calls.py --kind composer --elf hwcomposer.drm.so --output evidence/composer-call-audit.txt
           python3 - <<'PY'
@@ -228,17 +234,7 @@ jobs:
             --set-property ro.product.cpu.abilist32= \
             --set-property ro.product.cpu.abilist64=x86_64
           e2fsck -fn candidate/system-branded.img
-          # The image ships only init.zygote64_32.rc, so with a 64-bit-only ABI
-          # list init imports init.zygote64.rc and finds no zygote service to
-          # start: the 64-bit half of the image's own script is installed.
           branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
-          # PROPERTIES in the vendor staging tool is the vendor file. The
-          # framework reads /system/build.prop for the codec gate
-          # (Codec2InfoBuilder) and for the emulator navigation-bar override
-          # (DisplayPolicy), and both are consumed inside system_server, so
-          # those two land on the system image here. The guest's own navigator
-          # (Back/Home/Recents) is the host player's buttons, so the on-screen
-          # one is redundant and would be a black bar over the desktop.
           # Hosted runners provide Android SDK build-tools; require an independent
           # parser in addition to the in-process ZIP/DEX checks.
           dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
@@ -298,6 +294,10 @@ jobs:
             printf '%s\n' '{"status":"launcher apk or aapt unavailable"}' > evidence/home-intents.json
           fi
           python3 guest-os/tools/audit_framework_wallpaper.py --image candidate/system-runtime.img --output evidence/framework-wallpaper-audit.json
+          if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
+            python3 -m unittest discover -s tests -p test_sf_guard_stage.py
+            python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json
+          fi
           e2fsck -fn candidate/system-runtime.img
           # Layers 2 and 3 of the debloat run on the system image too, so the
           # removals it made are published separately from the long manifest.
@@ -317,7 +317,6 @@ jobs:
           gcc -std=c11 -D_GNU_SOURCE -static -O2 -Wall -Wextra -Werror -I/usr/include/libdrm guest-os/tools/drm_resource_probe.c -o nexus-drm-probe
           probe_hash=$(sha256sum nexus-drm-probe | cut -d' ' -f1)
           if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then
-            bash guest-os/tools/build_gralloc_guard.sh
             guard_hash=$(sha256sum candidate/guard-android.so | cut -d' ' -f1)
             render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
           fi
