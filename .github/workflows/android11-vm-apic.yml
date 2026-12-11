@@ -56,6 +56,10 @@ on:
         type: string
         required: false
         default: '600'
+      keep_overlay:
+        description: 'Keep the disposable COW overlay at the standard deadline for a non-certifying warm diagnostic'
+        type: boolean
+        default: false
       cow_in:
         description: 'Optional run id whose kept overlay (android11-vm-apic-overlay) this run resumes from, so first-boot dexopt work is not repaid'
         type: string
@@ -128,13 +132,11 @@ jobs:
           runpy.run_path('tests/build_native_engine.py',run_name='__main__')
       - name: Recover a kept overlay, if this run resumes one
         if: inputs.cow_in
-        # Resuming is an optimisation, not a precondition: a run must still boot
-        # from the pristine base when the overlay it named was never kept, which
-        # is the case for any run that predates this step.
-        continue-on-error: true
+        # A requested resume must not silently turn into a cold boot.
         uses: actions/download-artifact@v4
         with:
           name: android11-vm-apic-overlay
+          path: resume-overlay
           run-id: ${{ inputs.cow_in }}
           github-token: ${{ github.token }}
       - name: Mount and observe Android on isolated APIC COW disks
@@ -156,7 +158,7 @@ jobs:
           # ran out. A 600 s run therefore reports real progress and simply does
           # not finish; a longer run is a diagnostic.
           NEXUS_LIVE_SETTLE: ${{ inputs.run_seconds || '600' }}
-          NEXUS_COW_IN: ${{ inputs.cow_in && 'waydroid-handoff.cow' || '' }}
+          NEXUS_COW_IN: ${{ inputs.cow_in && 'resume-overlay/waydroid-handoff.cow' || '' }}
           # The engine's own Android deadline is a separate stopwatch, and it
           # is the one that actually stops the guest: at 600 s it ended runs
           # while system_server was still inside startOtherServices, before any
@@ -167,7 +169,7 @@ jobs:
           # disposable and re-derived from the untouched base every time; what
           # it carries forward is only the output of dexopt, which is the one
           # part of a cold boot that cannot be made cheaper.
-          NEXUS_KEEP_COW: ${{ inputs.run_seconds != '600' && '1' || '0' }}
+          NEXUS_KEEP_COW: ${{ (inputs.keep_overlay || (inputs.run_seconds != '' && inputs.run_seconds != '600')) && '1' || '0' }}
           NEXUS_CPUS: ${{ inputs.cpus || '2' }}
         shell: python
         run: |
@@ -335,7 +337,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 2
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.run_seconds != '600'
+        if: always() && (inputs.keep_overlay || (inputs.run_seconds != '' && inputs.run_seconds != '600'))
         with:
           # The handoff overlay as it stood at the end of the run, so a later run
           # can resume the same first-boot work instead of repeating it.

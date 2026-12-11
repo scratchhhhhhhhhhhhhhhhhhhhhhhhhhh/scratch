@@ -24,6 +24,25 @@ def sha(path):
     return h.hexdigest()
 
 
+def copy_requested_cow(source, destination):
+    """Verify a retained diagnostic overlay before copying; never fall back cold."""
+    source, destination = Path(source), Path(destination)
+    checksum = Path(str(source) + '.sha256')
+    if not source.is_file() or not checksum.is_file():
+        raise ValueError('Requested diagnostic COW or its checksum is missing')
+    expected = checksum.read_text().strip()
+    if len(expected) != 64 or any(c not in '0123456789abcdef' for c in expected):
+        raise ValueError('Invalid diagnostic COW checksum')
+    if sha(source) != expected:
+        raise ValueError('Diagnostic COW checksum mismatch')
+    if destination.exists():
+        raise FileExistsError(destination)
+    shutil.copyfile(source, destination)
+    if sha(destination) != expected:
+        raise ValueError('Diagnostic COW copy checksum mismatch')
+    return expected
+
+
 def emit(label,text):
     print('::notice::'+label+'='+text[-3000:].replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
 
@@ -475,9 +494,10 @@ def main():
         # A previously kept overlay is fed back in as this stage's overlay, which
         # is how a diagnostic run resumes compiling where the last one stopped.
         start_cow=os.environ.get('NEXUS_COW_IN','')
-        if stage=='handoff' and start_cow and Path(start_cow).is_file():
-            shutil.copyfile(start_cow,prefix+'.cow')
+        if stage=='handoff' and start_cow:
+            cow_hash=copy_requested_cow(start_cow, prefix+'.cow')
             emit('WAYDROID_COW_RESUMED',json.dumps({'from':start_cow,
+                 'sha256':cow_hash, 'non_certifying_diagnostic':True,
                  'bytes':Path(prefix+'.cow').stat().st_size}))
         window=None
         host_timeout=None

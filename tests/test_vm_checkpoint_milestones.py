@@ -39,6 +39,38 @@ class HostTimeoutTests(unittest.TestCase):
             module.subprocess_timeout('other', '600')
 
 
+class WarmOverlayTests(unittest.TestCase):
+    def test_requested_cow_requires_verified_file_and_never_falls_back(self):
+        import hashlib
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location('checkpoint', CHECKPOINT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source, target = root / 'input.cow', root / 'copy.cow'
+            with self.assertRaises(ValueError): module.copy_requested_cow(source, target)
+            source.write_bytes(b'diagnostic overlay')
+            checksum = root / 'input.cow.sha256'
+            checksum.write_text('0' * 64)
+            with self.assertRaises(ValueError): module.copy_requested_cow(source, target)
+            self.assertFalse(target.exists())
+            expected = hashlib.sha256(source.read_bytes()).hexdigest()
+            checksum.write_text(expected)
+            self.assertEqual(module.copy_requested_cow(source, target), expected)
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            with self.assertRaises(FileExistsError): module.copy_requested_cow(source, target)
+
+    def test_keep_overlay_does_not_extend_the_standard_deadline(self):
+        workflow = (CHECKPOINT.parent.parent / '.github/workflows/android11-vm-apic.yml').read_text()
+        self.assertIn('keep_overlay:', workflow)
+        self.assertIn("NEXUS_ANDROID_RUN_SECONDS: ${{ inputs.run_seconds || '600' }}", workflow)
+        self.assertIn('non-certifying warm diagnostic', workflow)
+        self.assertIn('resume-overlay/waydroid-handoff.cow', workflow)
+        self.assertNotIn('continue-on-error: true', workflow)
+
+
 class ClientCompositionDiagnosticTests(unittest.TestCase):
     def test_opt_in_is_validated_and_non_certifying(self):
         import importlib.util
