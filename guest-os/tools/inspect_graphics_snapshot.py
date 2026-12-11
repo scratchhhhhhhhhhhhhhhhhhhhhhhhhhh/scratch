@@ -303,6 +303,9 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
+            'DISPLAY_CLOCK': display_clock_excerpt(texts.get('nexus-display-clock.log', '')),
+            'WAKE_REQUEST': excerpt(texts.get('nexus-wake-request.log', ''),
+                r'NEXUS_WAKE|NEXUS_HOME|error|exception|denied', limit=2000),
             'LAUNCHER_WINDOW_0': launcher_window_excerpt(texts.get('nexus-user-home-0.log', '')),
             'LAUNCHER_WINDOW_30': launcher_window_excerpt(texts.get('nexus-user-home-30.log', '')),
             'LAUNCHER_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), limit=5000, target_pattern=r'QuickstepLauncher'),
@@ -314,9 +317,6 @@ def inspect(snapshot):
             'FORCE_CLIENT': force_client_excerpt(texts.get('nexus-force-client.log', '')),
             'DIM_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'Dim|Color'),
             'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', ''), limit=2500),
-            'DISPLAY_CLOCK': display_clock_excerpt(texts.get('nexus-display-clock.log', '')),
-            'WAKE_REQUEST': excerpt(texts.get('nexus-wake-request.log', ''),
-                r'NEXUS_WAKE|NEXUS_HOME|error|exception|denied', limit=2000),
             'REPLAY': replay_note[:1000],
             'BOOT_PROGRESS': excerpt(texts.get('local/tmp/nexus-boot-progress.log', ''), r'NEXUS_BOOT_PROGRESS'),
             'SF_HOTPLUG': sf_dump(texts.get('nexus-hotplug.log', '')),
