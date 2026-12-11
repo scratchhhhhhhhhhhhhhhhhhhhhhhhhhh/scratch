@@ -68,6 +68,10 @@ class WarmOverlayTests(unittest.TestCase):
         self.assertIn("NEXUS_ANDROID_RUN_SECONDS: ${{ inputs.run_seconds || '600' }}", workflow)
         self.assertIn('non-certifying warm diagnostic', workflow)
         self.assertIn('resume-overlay/waydroid-handoff.cow', workflow)
+        source = CHECKPOINT.read_text()
+        self.assertIn("command[1]='probe-android-observe-open'", source)
+        engine = (CHECKPOINT.parent.parent / 'rust/nexus-engine/src/main.rs').read_text()
+        self.assertIn('plan.android_observe=matches!(command,"probe-android-observe-create"|"probe-android-observe-open")', engine)
         self.assertNotIn('continue-on-error: true', workflow)
 
 

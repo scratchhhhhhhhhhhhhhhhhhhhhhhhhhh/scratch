@@ -496,6 +496,7 @@ def main():
         start_cow=os.environ.get('NEXUS_COW_IN','')
         if stage=='handoff' and start_cow:
             cow_hash=copy_requested_cow(start_cow, prefix+'.cow')
+            command[1]='probe-android-observe-open'
             emit('WAYDROID_COW_RESUMED',json.dumps({'from':start_cow,
                  'sha256':cow_hash, 'non_certifying_diagnostic':True,
                  'bytes':Path(prefix+'.cow').stat().st_size}))
