@@ -19,11 +19,13 @@ class ServerDeathTests(unittest.TestCase):
         text = ('----- pid 519 at today -----\nCmd line: system_server\n'
                 '"android.ui" tid=2 Blocked\n - waiting to lock <0x123>\n'
                 '"owner" tid=3\n - locked <0x123>\n'
+                '"RenderThread" tid=5 Native\n at render()\n'
                 '----- pid 520 at today -----\nCmd line: other\n'
                 '"other" tid=4\n - locked <0x123>\n')
         result = module.watchdog_ui_stacks(text)
         self.assertIn('"android.ui"', result)
         self.assertIn('"owner"', result)
+        self.assertIn('"RenderThread"', result)
         self.assertNotIn('"other"', result)
         self.assertIn('not captured', module.watchdog_ui_stacks('none'))
 

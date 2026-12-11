@@ -58,6 +58,7 @@ def watchdog_ui_stacks(text):
         if not selected:
             continue
         out.append(process.splitlines()[0])
+        selected.extend(t for t in threads if t.startswith('"RenderThread"'))
         seen = set()
         while selected and len(seen) < 5:
             thread = selected.pop(0)
