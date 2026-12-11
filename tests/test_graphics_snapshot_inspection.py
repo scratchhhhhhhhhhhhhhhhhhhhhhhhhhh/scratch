@@ -8,6 +8,20 @@ spec.loader.exec_module(module)
 
 
 class GraphicsSnapshotTests(unittest.TestCase):
+    def test_focus_commands_and_temporal_layers_are_separated(self):
+        text = ('NEXUS_FOCUS_PHASE before uptime=1\nNEXUS_SF_DUMP_BEGIN\n'
+                '+ BufferLayer (FallbackHome)\n  activeBuffer=before\nNEXUS_SF_DUMP_END rc=0\n'
+                'NEXUS_FOCUS_COMMAND_BEGIN explicit_launcher\nError: denied\n'
+                'NEXUS_FOCUS_COMMAND_END explicit_launcher rc=1\n'
+                'NEXUS_FOCUS_PHASE after uptime=2\nNEXUS_SF_DUMP_BEGIN\n'
+                '+ BufferLayer (FallbackHome)\n  activeBuffer=after\nNEXUS_SF_DUMP_END rc=0\n'
+                'NEXUS_FOCUS_DRAW_END uptime=3\n')
+        self.assertIn('Error: denied', module.focus_command_excerpt(text))
+        self.assertIn('rc=1', module.focus_command_excerpt(text))
+        self.assertNotIn('activeBuffer=after', module.focus_phase(text, 'before'))
+        self.assertNotIn('activeBuffer=before', module.focus_phase(text, 'after'))
+        self.assertEqual(module.focus_phase(text, 'missing'), '')
+
     def test_display_power_extracts_state_beyond_long_display_header(self):
         line = 'DisplayDeviceInfo{"Built-in Screen", ' + 'x' * 600 + ', state ON, powerMode=2}'
         result = module.display_power_excerpt('NEXUS_CLOCK_SERVICE_END display rc=0\n' + line + '\nmWakefulness=Awake\n')

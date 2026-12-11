@@ -51,6 +51,31 @@ def display_power_excerpt(text):
     return '\n'.join(out[:100])[:6500] or 'display power state not captured'
 
 
+def focus_command_excerpt(text):
+    """Preserve command output and status, including failed or incomplete calls."""
+    out = []
+    inside = False
+    for line in text.splitlines():
+        if line.startswith('NEXUS_FOCUS_COMMAND_BEGIN '):
+            inside = True
+        if inside:
+            out.append(line[:500])
+        if line.startswith('NEXUS_FOCUS_COMMAND_END '):
+            inside = False
+    return '\n'.join(out)[:5000] or 'focus commands not captured'
+
+
+def focus_phase(text, phase):
+    """Isolate a dump phase rather than mix layers across time."""
+    start = text.find('NEXUS_FOCUS_PHASE ' + phase + ' ')
+    if start < 0:
+        return ''
+    end = text.find('NEXUS_FOCUS_COMMAND_BEGIN ', start)
+    if phase == 'after':
+        end = text.find('NEXUS_FOCUS_DRAW_END ', start)
+    return text[start:] if end < 0 else text[start:end]
+
+
 def screencap_facts(data):
     """Validate Android raw screencap bytes; this is not hardware scanout."""
     invalid = {'valid': False}
@@ -320,6 +345,11 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
+            'FOCUS_DRAW_COMMANDS': focus_command_excerpt(texts.get('nexus-focus-draw.log', '')),
+            'FOCUS_DRAW_ACTIVITY': excerpt(texts.get('nexus-focus-draw.log', ''),
+                r'NEXUS_FOCUS_PHASE|mCurrentFocus|mFocusedApp|mResumedActivity|mHasSurface|mDrawState|mViewVisibility|QuickstepLauncher|FallbackHome|mUserId|RUNNING_LOCKED', limit=6500),
+            'FOCUS_DRAW_LAYERS_BEFORE': target_layers(focus_phase(texts.get('nexus-focus-draw.log', ''), 'before'), limit=4000),
+            'FOCUS_DRAW_LAYERS_AFTER': target_layers(focus_phase(texts.get('nexus-focus-draw.log', ''), 'after'), limit=4000),
             'FOCUS_DRAW_STATUS': excerpt(texts.get('nexus-focus-draw.log', ''),
                 r'NEXUS_FOCUS_(?:DRAW|COMMAND|PHASE|LOG)|NEXUS_DUMPSYS_(?:BEGIN|END)|NEXUS_SF_DUMP_(?:BEGIN|END)|bootanim|Exception|Error:', limit=6000),
             'FOCUS_DRAW_WINDOWS': launcher_window_excerpt(texts.get('nexus-focus-draw.log', '')),
