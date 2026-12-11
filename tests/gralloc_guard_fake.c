@@ -6,6 +6,8 @@
 #include <unistd.h>
 static int drops;
 static int auth_checks;
+static int auth_errno = EACCES;
+void test_auth_errno(int value) { auth_errno = value; }
 int test_drop_count(void) { return drops; }
 int test_auth_count(void) { return auth_checks; }
 int __open_2(const char *path, int flags) {
@@ -19,15 +21,18 @@ int __openat_2(int dirfd, const char *path, int flags) {
 int ioctl(int fd, unsigned long request, ...) {
     (void)fd;
     if (request == _IO('d', 0x1f)) { drops++; return 0; }
+    if (request == _IO('d', 0x1e)) { errno = EBUSY; return -1; }
     if (request == _IOW('d', 0x11, unsigned int)) {
         va_list args; va_start(args, request);
         unsigned int *magic = va_arg(args, unsigned int *);
         if (*magic == 0) auth_checks++;
         va_end(args);
-        errno = EACCES;
+        errno = auth_errno;
         return -1;
     }
     return -1;
 }
+#ifndef FAKE_NO_DRM
 int drmSetMaster(int fd) { (void)fd; errno = EBUSY; return -1; }
 int drmIsMaster(int fd) { (void)fd; errno = EACCES; return 0; }
+#endif

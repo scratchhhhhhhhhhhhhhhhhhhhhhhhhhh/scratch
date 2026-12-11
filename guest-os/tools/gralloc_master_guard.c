@@ -131,10 +131,17 @@ DEFINE_OPENAT(openat64)
 int drmSetMaster(int fd) {
     if (trace_only()) {
         int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "drmSetMaster");
-        if (!next) { errno = ENOSYS; return -1; }
-        int rc = next(fd);
+        int rc;
+        if (next) {
+            rc = next(fd);
+        } else {
+            /* The vendor HAL may be local to a different linker namespace.
+             * Fall back to the real ioctl, never a synthetic success. */
+            do { rc = ioctl(fd, _IO('d', 0x1e), 0); }
+            while (rc < 0 && (errno == EINTR || errno == EAGAIN));
+        }
         int saved = errno;
-        LOG("composer drmSetMaster fd=%d rc=%d errno=%d", fd, rc, rc < 0 ? saved : 0);
+        LOG("composer drmSetMaster fd=%d rc=%d errno=%d fallback=%d", fd, rc, rc < 0 ? saved : 0, next == NULL);
         errno = saved;
         return rc;
     }
@@ -144,10 +151,24 @@ int drmSetMaster(int fd) {
 }
 int drmIsMaster(int fd) {
     int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "drmIsMaster");
-    if (!next) { errno = ENOSYS; return 0; }
-    int rc = next(fd);
-    int saved = errno;
-    if (trace_only()) LOG("composer drmIsMaster fd=%d rc=%d errno=%d", fd, rc, saved);
+    int rc, saved;
+    if (next) {
+        rc = next(fd);
+        saved = errno;
+    } else if (trace_only()) {
+        unsigned int magic = 0;
+        int status;
+        do { status = ioctl(fd, _IOW('d', 0x11, unsigned int), &magic); }
+        while (status < 0 && (errno == EINTR || errno == EAGAIN));
+        saved = errno;
+        /* Zero is not a valid magic. EINVAL proves master for this test;
+         * EACCES and all unexpected failures are treated as not master. */
+        rc = status == 0 || (status < 0 && saved == EINVAL);
+    } else {
+        errno = ENOSYS;
+        return 0;
+    }
+    if (trace_only()) LOG("composer drmIsMaster fd=%d rc=%d errno=%d fallback=%d", fd, rc, saved, next == NULL);
     errno = saved;
     return rc;
 }
