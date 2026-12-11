@@ -8,6 +8,14 @@ spec.loader.exec_module(module)
 
 
 class HomeStartupInspectionTests(unittest.TestCase):
+    def test_dex2oat_error_includes_nearby_context_not_only_usage(self):
+        text = ('start dex2oat pid=12\nE dex2oat32: Unknown argument --example\n'
+                'E dex2oat32: Usage: dex2oat ...\nunrelated\n')
+        out = module.dex2oat_failure_context(text)
+        self.assertIn('Unknown argument', out)
+        self.assertIn('pid=12', out)
+        self.assertEqual(module.dex2oat_failure_context('normal boot'), '')
+
     def test_home_records_require_framework_context(self):
         text = ('I/ActivityTaskManager: START u0 com.android.launcher3/.QuickstepLauncher\n'
                 'I/Other: wallpaper changed\n')

@@ -31,6 +31,22 @@ def package_records(text):
     return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[-7000:]
 
 
+def dex2oat_failure_context(text):
+    """Keep bounded error context, not the dex2oat usage banner itself."""
+    lines = text.splitlines()
+    pattern = re.compile(r'(?i)(?:dex2oat[^:]*:.*(?:error|unknown|unrecognized|invalid|failed|usage:)|'
+                         r'dex2oat invocation.*failed|dex2oat.*(?:signal|timed? out|abort))')
+    indices = [i for i, line in enumerate(lines) if pattern.search(line)]
+    out = []
+    last = -1
+    for i in indices[:20]:
+        start = max(last + 1, i - 4, 0)
+        end = min(len(lines), i + 3)
+        out.extend(line[:500] for line in lines[start:end])
+        last = end - 1
+    return '\n'.join(out)[:10000]
+
+
 def timing_records(text):
     pattern = re.compile(r'(?i)Long monitor contention|am_anr|WATCHDOG KILLING|'
                          r'(?:ActivityTaskManager|WindowManager|PackageManager|SystemServerTiming).{0,180}'
@@ -72,7 +88,7 @@ def inspect(snapshot):
             if file.read(2) != b'\x53\xef':
                 raise ValueError('snapshot is not ext filesystem')
         replay = tombs.replay_journal(image)
-        summaries = {'HOME': [], 'PACKAGE': [], 'TIMING': [], 'UNLOCK': [], 'UNLOCK_MILESTONES': []}
+        summaries = {'DEX2OAT_FAILURE': [], 'HOME': [], 'PACKAGE': [], 'TIMING': [], 'UNLOCK': [], 'UNLOCK_MILESTONES': []}
         files = ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
                  'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-graphics-diag.log')
         for i, name in enumerate(files):
@@ -81,7 +97,7 @@ def inspect(snapshot):
             if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
                 continue
             text = dest.read_text(encoding='utf-8', errors='replace')
-            for key, selector in (('HOME', home_records), ('PACKAGE', package_records), ('TIMING', timing_records), ('UNLOCK', unlock_records),
+            for key, selector in (('DEX2OAT_FAILURE', dex2oat_failure_context), ('HOME', home_records), ('PACKAGE', package_records), ('TIMING', timing_records), ('UNLOCK', unlock_records),
                                   ('UNLOCK_MILESTONES', unlock_milestones)):
                 selected = selector(text)
                 if selected:
