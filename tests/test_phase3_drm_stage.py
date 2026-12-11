@@ -19,6 +19,16 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_hwui_gl_diagnostic_is_opt_in_and_runtime_sampled(self):
+        source = (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text()
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
+        self.assertNotIn('debug.hwui.renderer', m.PROPERTIES)
+        self.assertIn('if a.hwui_gl_diagnostic:', source)
+        for value in ('debug.hwui.renderer=opengl', 'ro.opengles.version=196608', 'ro.config.low_ram=false'):
+            self.assertIn(value, workflow)
+        self.assertIn('NEXUS_FOCUS_PROPERTY', m.HOME_DIAG_SH.decode())
+        self.assertIn('not certification', workflow)
+
     def test_focus_draw_is_explicitly_opt_in_and_bounded(self):
         script = m.HOME_DIAG_SH
         self.assertIn(b'nexus.focus_draw_diagnostic=1', script)

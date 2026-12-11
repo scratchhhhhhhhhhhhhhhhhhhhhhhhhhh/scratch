@@ -385,6 +385,9 @@ case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
+      for property in debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize; do
+        echo "NEXUS_FOCUS_PROPERTY $property=$(getprop "$property")"
+      done
       for phase in before after; do
         if [ "$phase" = after ]; then
           echo "NEXUS_FOCUS_COMMAND_BEGIN bootanim_exit"
@@ -409,7 +412,7 @@ case " $(cat /proc/cmdline) " in
         timeout 20 dumpsys SurfaceFlinger 2>&1
         echo "NEXUS_SF_DUMP_END rc=$? phase=$phase"
         echo "NEXUS_FOCUS_LOG_BEGIN phase=$phase"
-        timeout 15 logcat -d -v threadtime -t 5000 -s RenderEngine:V EGL-SW:V hwcomposer-drm:V OpenGLRenderer:V ViewRootImpl:V SurfaceFlinger:V ActivityTaskManager:V 2>&1
+        timeout 15 logcat -d -v threadtime -t 5000 -s RenderEngine:V EGL-SW:V hwcomposer-drm:V OpenGLRenderer:V ViewRootImpl:V SurfaceFlinger:V ActivityTaskManager:V AndroidRuntime:V Launcher:V QuickstepLauncher:V HardwareRenderer:V RenderThread:V HWUI:V 2>&1
         echo "NEXUS_FOCUS_LOG_END rc=$? phase=$phase"
       done
       echo "NEXUS_FOCUS_DRAW_END uptime=$(cut -d' ' -f1 /proc/uptime)"
@@ -2273,6 +2276,8 @@ def main():
     p.add_argument('--gralloc-master-guard-sha256')
     p.add_argument('--drm-mode', choices=('800x600', '1024x768'), default='800x600',
                    help='Disposable mode experiment; does not prove KMS or HWC selection')
+    p.add_argument('--hwui-gl-diagnostic', action='store_true',
+                   help='Disposable only: request HWUI OpenGL and GLES 3.0; runtime support unverified')
     p.add_argument('--software-vsync-diagnostic', action='store_true',
                    help='Disposable only: request debug.sf.no_hw_vsync=1; effect is unverified')
     p.add_argument('--gralloc-render-node-diagnostic', action='store_true',
@@ -2288,6 +2293,9 @@ def main():
         p.error('allocator diagnostics are mutually exclusive')
     if bool(a.gralloc_master_guard) != bool(a.gralloc_master_guard_sha256):
         p.error('guard and its fingerprint must be given together')
+    if a.hwui_gl_diagnostic:
+        PROPERTIES = dict(PROPERTIES, **{'debug.hwui.renderer': 'opengl',
+                          'ro.opengles.version': '196608', 'ro.config.low_ram': 'false'})
     if a.software_vsync_diagnostic:
         PROPERTIES = requested_software_vsync(PROPERTIES)
     if a.gralloc_render_node_diagnostic:

@@ -19,11 +19,13 @@ class LauncherCrashTests(unittest.TestCase):
         text = ('----- pid 10 at today -----\nCmd line: com.android.launcher3\n'
                 '"main" tid=1 Blocked\n - waiting to lock <0x123>\n'
                 '"owner" tid=2\n - locked <0x123>\n'
+                '"RenderThread" tid=3\n  in renderer\n'
                 '----- pid 11 at today -----\nCmd line: com.android.systemui\n'
                 '"other" tid=1\n - locked <0x123>\n')
         result = module.launcher_main_stacks(text)
         self.assertIn('"main"', result)
         self.assertIn('"owner"', result)
+        self.assertIn('"RenderThread"', result)
         self.assertNotIn('"other"', result)
 
     def test_anr_listing_filters_paths_and_size(self):

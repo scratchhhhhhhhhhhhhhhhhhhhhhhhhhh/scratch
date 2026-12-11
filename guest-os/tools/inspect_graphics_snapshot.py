@@ -345,6 +345,7 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
+            'FOCUS_DRAW_PROPERTIES': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PROPERTY|NEXUS_FOCUS_DRAW_BEGIN', limit=3000),
             'FOCUS_DRAW_COMMANDS': focus_command_excerpt(texts.get('nexus-focus-draw.log', '')),
             'FOCUS_DRAW_ACTIVITY': excerpt(texts.get('nexus-focus-draw.log', ''),
                 r'NEXUS_FOCUS_PHASE|mCurrentFocus|mFocusedApp|mResumedActivity|mHasSurface|mDrawState|mViewVisibility|QuickstepLauncher|FallbackHome|mUserId|RUNNING_LOCKED', limit=6500),

@@ -53,12 +53,14 @@ def launcher_main_stacks(text):
             continue
         output.append(process.splitlines()[0] + '\nCmd line: com.android.launcher3')
         output.append(main[:5000])
+        render = next((thread for thread in threads if thread.startswith('"RenderThread"')), None)
+        output.append(render[:3500] if render else 'RenderThread not captured in this process sample')
         for lock in re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', main):
             owners = [thread for thread in threads if re.search(r'- locked <' + re.escape(lock) + r'>', thread)]
             output.extend(owner[:2000] for owner in owners[:2])
             if not owners:
                 output.append('No same-process owner recorded for ' + lock)
-    return '\n--- THREAD ---\n'.join(output)[:8000]
+    return '\n--- THREAD ---\n'.join(output)[:12000]
 
 
 def anr_files(listing):
@@ -102,7 +104,7 @@ def inspect(snapshot):
             if selected:
                 trace_count += 1
                 tombs.emit_notice(f'LAUNCHER_ANR_TRACE_{i}', name + '\n' + selected)
-        tombs.emit_notice('LAUNCHER_ANR_TRACE_SCOPE', f'{trace_count} launcher main stack samples; incident correlation is not automatic')
+        tombs.emit_notice('LAUNCHER_ANR_TRACE_SCOPE', f'{trace_count} launcher main and RenderThread stack samples; incident correlation is not automatic')
         listing = tombs.command(image, 'ls -p /system/dropbox').stdout
         names = dropbox_files(listing)
         tombs.emit_notice('LAUNCHER_DROPBOX_LIST', '\n'.join(names) or 'no bounded crash entries found')
