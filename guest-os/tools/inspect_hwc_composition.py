@@ -202,6 +202,10 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        # Emit high-value ownership evidence first: GitHub may retain only a
+        # limited number of check annotations from a verbose diagnostic step.
+        tombs.emit_notice('HWC_OWNER_DIAGNOSTIC', texts.get('nexus-drm-owner.log', '')[:7000] or 'not captured')
+        tombs.emit_notice('HWC_COMPOSER_SERVICE', composer_service(texts.get('nexus-composition.log', '')))
         for delay in (30, 90):
             text = texts.get(f'nexus-hwc-early-{delay}.log', '')
             metadata = '\n'.join(line[:500] for line in text.splitlines()
@@ -228,14 +232,12 @@ def inspect(snapshot):
         for name in ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-drm-logcat.tmp'):
             tombs.emit_notice('HWC_PID_LOG_' + name.replace('.', '_'),
                               composer_process_log(texts.get(name, ''), pid))
-        tombs.emit_notice('HWC_OWNER_DIAGNOSTIC', texts.get('nexus-drm-owner.log', '')[:7000] or 'not captured')
         early = texts.get('nexus-drm-early.log', '')
         tombs.emit_notice('HWC_EARLY_PROBE', '\n'.join(line[:400] for line in early.splitlines()
                           if re.search(r'NEXUS_DRM_EARLY_(?:BEGIN|READY|PROBE_END|END)', line))
                           or 'no early probe timing captured')
         tombs.emit_notice('HWC_DRM_CLIENTS', drm_clients(texts.get('nexus-hotplug.log', '')))
         tombs.emit_notice('HWC_CONNECTOR_SYSFS', sysfs_connectors(texts.get('nexus-hotplug.log', '')))
-        tombs.emit_notice('HWC_COMPOSER_SERVICE', composer_service(texts.get('nexus-composition.log', '')))
         for name, text in texts.items():
             if name in ('nexus-composition.log', 'nexus-hotplug.log'):
                 tombs.emit_notice('HWC_DUMP_' + name.replace('.', '_'), hwc_dump(text))
