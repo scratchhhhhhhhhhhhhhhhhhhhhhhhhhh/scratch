@@ -14,6 +14,7 @@ class HwcInspectionTests(unittest.TestCase):
                 'W/NexusGrallocGuard: kms atomic object_id=42 property_id=11 value=1\n')
         out = module.kms_trace(text)
         self.assertIn('name=ACTIVE', out)
+        self.assertEqual(out.count('name=ACTIVE'), 1)
         self.assertIn('errno=22', out)
         self.assertIn('property_id=11 value=1', out)
         self.assertNotIn('unrelated', out)

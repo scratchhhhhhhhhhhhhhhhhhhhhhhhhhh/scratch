@@ -61,7 +61,14 @@ static void trace_kms(unsigned long nr, uintptr_t arg, int rc, int error) {
             rc, error, f.fb_id, f.width, f.height, f.format, f.pitches[0], f.handles[0], f.offsets[0], f.flags, f.modifier[0]);
     } else if (nr == 0xaa && rc == 0) { /* DRM_IOCTL_MODE_GETPROPERTY */
         struct trace_property p;
-        if (copy_self(&p, arg, sizeof(p))) LOG("kms property id=%u name=%.32s", p.prop_id, p.name);
+        if (copy_self(&p, arg, sizeof(p)) &&
+            (strncmp(p.name, "FB_ID", sizeof(p.name)) == 0 ||
+             strncmp(p.name, "CRTC_ID", sizeof(p.name)) == 0 ||
+             strncmp(p.name, "MODE_ID", sizeof(p.name)) == 0 ||
+             strncmp(p.name, "ACTIVE", sizeof(p.name)) == 0 ||
+             strncmp(p.name, "IN_FENCE_FD", sizeof(p.name)) == 0 ||
+             strncmp(p.name, "type", sizeof(p.name)) == 0))
+            LOG("kms property id=%u name=%.32s", p.prop_id, p.name);
     } else if (nr == 0xbc) { /* DRM_IOCTL_MODE_ATOMIC */
         struct trace_atomic a;
         if (!copy_self(&a, arg, sizeof(a))) { LOG("kms atomic payload unreadable"); return; }

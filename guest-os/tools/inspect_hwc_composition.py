@@ -161,7 +161,7 @@ def kms_trace(text):
     lines = [line[:500] for line in text.splitlines() if 'NexusGrallocGuard' in line and 'kms ' in line]
     if not lines:
         return 'no KMS payload records captured; calls may bypass interposition'
-    properties = list(dict.fromkeys(line for line in lines if 'kms property id=' in line))
+    properties = list(dict.fromkeys(line[line.index('kms property id='):] for line in lines if 'kms property id=' in line))
     events = [line for line in lines if 'kms property id=' not in line]
     return ('\n'.join(properties[:80] + events[-120:]))[:18000]
 
