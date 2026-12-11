@@ -244,6 +244,13 @@ COMPOSER_SERVICE = (
     b'    writepid /dev/cpuset/system-background/tasks\n')
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n# Disposable diagnostics only: grants every app access to raw input.\n/dev/input/* 0666 system input\n'''
+def requested_software_vsync(properties_map):
+    """Request a disposable property experiment, not proof of software VSYNC."""
+    values = dict(properties_map)
+    values['debug.sf.no_hw_vsync'] = '1'
+    return values
+
+
 def requested_gralloc_render_node(properties_map):
     """Request a render node for the pinned allocator as a disposable experiment.
 
@@ -2211,6 +2218,8 @@ def main():
     p.add_argument('--gralloc-master-guard-sha256')
     p.add_argument('--drm-mode', choices=('800x600', '1024x768'), default='800x600',
                    help='Disposable mode experiment; does not prove KMS or HWC selection')
+    p.add_argument('--software-vsync-diagnostic', action='store_true',
+                   help='Disposable only: request debug.sf.no_hw_vsync=1; effect is unverified')
     p.add_argument('--gralloc-render-node-diagnostic', action='store_true',
                    help='Disposable only: request allocator render node; not a certified fix')
     p.add_argument('--gralloc-primary-order-diagnostic', action='store_true',
@@ -2224,6 +2233,8 @@ def main():
         p.error('allocator diagnostics are mutually exclusive')
     if bool(a.gralloc_master_guard) != bool(a.gralloc_master_guard_sha256):
         p.error('guard and its fingerprint must be given together')
+    if a.software_vsync_diagnostic:
+        PROPERTIES = requested_software_vsync(PROPERTIES)
     if a.gralloc_render_node_diagnostic:
         PROPERTIES = requested_gralloc_render_node(PROPERTIES)
     if a.gralloc_primary_order_diagnostic or a.gralloc_master_guard:

@@ -106,6 +106,13 @@ class StageTests(unittest.TestCase):
         self.assertIn('NEXUS_SF_CAPTURE_END delay=$delay rc=$capture_rc', script)
         self.assertIn('NEXUS_RENDER_LOG_END rc=$?', script)
 
+    def test_software_vsync_request_is_opt_in_and_does_not_claim_effect(self):
+        requested = m.requested_software_vsync(m.PROPERTIES)
+        self.assertEqual(requested['debug.sf.no_hw_vsync'], '1')
+        self.assertNotIn('debug.sf.no_hw_vsync', m.PROPERTIES)
+        self.assertEqual({k: v for k, v in requested.items() if k != 'debug.sf.no_hw_vsync'}, m.PROPERTIES)
+        self.assertIn(b'debug.sf.no_hw_vsync', m.DIAG_SH)
+
     def test_gralloc_render_node_is_opt_in_and_does_not_change_permissions(self):
         properties = m.requested_gralloc_render_node(m.PROPERTIES)
         self.assertEqual(properties['gralloc.gbm.device'], '/dev/dri/renderD128')

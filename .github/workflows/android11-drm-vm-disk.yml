@@ -43,6 +43,10 @@ on:
         description: 'Disposable only: broaden DRM/ion access and set debug.sf.hw=0'
         type: boolean
         default: false
+      software_vsync_diagnostic:
+        description: 'Disposable only: request debug.sf.no_hw_vsync=1; effect unverified'
+        type: boolean
+        default: false
       gralloc_render_node_diagnostic:
         description: 'Disposable only: request gralloc.gbm.device=/dev/dri/renderD128; not certification'
         type: boolean
@@ -172,6 +176,7 @@ jobs:
           if [ "$provisioning" = true ] && [ -n '${{ inputs.warm_overlay_run }}' ]; then echo '::error::Provisioning diagnostic requires fresh data'; exit 1; fi
           case "$render_experiment" in true) sf_hw=0; render_args=(--insecure-rendering-experiment);; false) sf_hw=1; render_args=();; *) exit 1;; esac
           case "$gralloc_render_node" in true) render_args+=(--gralloc-render-node-diagnostic);; false) ;; *) exit 1;; esac
+          case '${{ inputs.software_vsync_diagnostic || false }}' in true) render_args+=(--software-vsync-diagnostic);; false) ;; *) exit 1;; esac
           case '${{ inputs.gralloc_primary_order_diagnostic || false }}' in true) render_args+=(--gralloc-primary-order-diagnostic);; false) ;; *) exit 1;; esac
           echo "::notice::GRALLOC_RENDER_NODE_DIAGNOSTIC=${gralloc_render_node} (not certifying)"
           echo "::notice::INSECURE_RENDERING_EXPERIMENT=$render_experiment"
