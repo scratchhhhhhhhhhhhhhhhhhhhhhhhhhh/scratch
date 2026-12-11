@@ -15,6 +15,7 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertIn('powerMode=2', result)
         self.assertIn('mWakefulness=Awake', result)
         self.assertIn('rc=0', result)
+        self.assertNotIn('mAmbientLux', module.display_power_excerpt('mAmbientLuxState=0.39'))
         self.assertIn('not captured', module.display_power_excerpt(''))
 
     def test_clock_sample_keeps_status_despite_noisy_logcat(self):

@@ -37,14 +37,16 @@ def display_clock_excerpt(text):
 def display_power_excerpt(text):
     """Extract display and power fields without truncating long display records."""
     out = []
-    fields = re.compile(r'(?:state|powerMode|mPowerState|mScreenState|mWakefulness|'
-                        r'mScreenOnEarly|mScreenOnFully)(?:\s*[=:]\s*|\s+)[^,} ]+', re.I)
+    fields = re.compile(r'\b(?:powerMode|mPowerState|mScreenState|mWakefulness|'
+                        r'mScreenOnEarly|mScreenOnFully)\s*[=:]\s*[^,} ]+', re.I)
     for line in text.splitlines():
         if 'NEXUS_CLOCK_SERVICE_' in line or 'NEXUS_WAKE_SERVICE_' in line:
             out.append(line[:400])
+        label = re.search(r'DisplayDeviceInfo\{[^,]+|DisplayInfo\{[^,]+', line)
         matches = fields.findall(line)
+        if label:
+            matches += re.findall(r'\bstate(?:\s*[=:]\s*|\s+)(?:ON|OFF|DOZE|DOZE_SUSPEND|UNKNOWN)\b', line, re.I)
         if matches:
-            label = re.search(r'DisplayDeviceInfo\{[^,]+|DisplayInfo\{[^,]+', line)
             out.append((label.group(0) + ': ' if label else '') + ', '.join(matches))
     return '\n'.join(out[:100])[:6500] or 'display power state not captured'
 
