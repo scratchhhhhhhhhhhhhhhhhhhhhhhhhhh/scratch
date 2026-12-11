@@ -14,6 +14,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/uio.h>
+#include <sys/syscall.h>
+#include <inttypes.h>
 #ifdef __ANDROID__
 #include <android/log.h>
 #define LOG(...) __android_log_print(ANDROID_LOG_WARN, "NexusGrallocGuard", __VA_ARGS__)
@@ -29,6 +32,61 @@ static bool trace_ioctls(void) {
     const char *value = getenv("NEXUS_DRM_TRACE_IOCTL");
     return trace_only() || (value && strcmp(value, "1") == 0);
 }
+/* Linux DRM UAPI layouts, used for observation only. Read through the kernel
+ * so malformed or inaccessible caller pointers cannot crash the composer. */
+struct trace_atomic {
+    uint32_t flags, count_objs;
+    uint64_t objs_ptr, count_props_ptr, props_ptr, prop_values_ptr, reserved, user_data;
+};
+struct trace_fb2 {
+    uint32_t fb_id, width, height, format, flags;
+    uint32_t handles[4], pitches[4], offsets[4];
+    uint64_t modifier[4];
+};
+struct trace_property {
+    uint64_t values_ptr, enum_blob_ptr;
+    uint32_t prop_id, flags;
+    char name[32];
+    uint32_t count_values, count_enum_blobs;
+};
+static bool copy_self(void *out, uintptr_t address, size_t size) {
+    struct iovec local = {out, size}, remote = {(void *)address, size};
+    return address != 0 && syscall(SYS_process_vm_readv, getpid(), &local, 1, &remote, 1, 0) == (ssize_t)size;
+}
+static void trace_kms(unsigned long nr, uintptr_t arg, int rc, int error) {
+    if (nr == 0xb8) { /* DRM_IOCTL_MODE_ADDFB2 */
+        struct trace_fb2 f;
+        if (!copy_self(&f, arg, sizeof(f))) { LOG("kms addfb2 payload unreadable"); return; }
+        LOG("kms addfb2 rc=%d errno=%d id=%u size=%ux%u fourcc=0x%08x pitch0=%u handle0=%u offset0=%u flags=0x%x modifier0=0x%" PRIx64,
+            rc, error, f.fb_id, f.width, f.height, f.format, f.pitches[0], f.handles[0], f.offsets[0], f.flags, f.modifier[0]);
+    } else if (nr == 0xaa && rc == 0) { /* DRM_IOCTL_MODE_GETPROPERTY */
+        struct trace_property p;
+        if (copy_self(&p, arg, sizeof(p))) LOG("kms property id=%u name=%.32s", p.prop_id, p.name);
+    } else if (nr == 0xbc) { /* DRM_IOCTL_MODE_ATOMIC */
+        struct trace_atomic a;
+        if (!copy_self(&a, arg, sizeof(a))) { LOG("kms atomic payload unreadable"); return; }
+        LOG("kms atomic rc=%d errno=%d flags=0x%x objects=%u", rc, error, a.flags, a.count_objs);
+        uint32_t offset = 0;
+        for (uint32_t i = 0; i < a.count_objs && i < 8; ++i) {
+            uint32_t object, count;
+            if (!copy_self(&object, (uintptr_t)a.objs_ptr + i * sizeof(object), sizeof(object)) ||
+                !copy_self(&count, (uintptr_t)a.count_props_ptr + i * sizeof(count), sizeof(count))) {
+                LOG("kms atomic object=%u unreadable", i); break;
+            }
+            LOG("kms atomic object=%u id=%u properties=%u", i, object, count);
+            if (count > 128 || offset > 1024 - count) { LOG("kms atomic property count exceeds trace bound"); break; }
+            for (uint32_t j = 0; j < count && j < 32; ++j) {
+                uint32_t prop; uint64_t value; uint32_t n = offset + j;
+                if (!copy_self(&prop, (uintptr_t)a.props_ptr + n * sizeof(prop), sizeof(prop)) ||
+                    !copy_self(&value, (uintptr_t)a.prop_values_ptr + n * sizeof(value), sizeof(value))) {
+                    LOG("kms atomic property=%u unreadable", j); break;
+                }
+                LOG("kms atomic object_id=%u property_id=%u value=%" PRIu64, object, prop, value);
+            }
+            offset += count;
+        }
+    }
+}
 /* The diagnostic build is x86_64 only. A fixed third register preserves the
  * ioctl argument even for requests whose libc call has no explicit argument. */
 int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) __asm__("ioctl");
@@ -40,13 +98,18 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
     unsigned long nr = request & 0xff;
     if (trace_ioctls() && ((request >> 8) & 0xff) == 'd' &&
         (nr == 0x11 || nr == 0x1e || nr == 0x1f || nr == 0xa0 ||
-         nr == 0xa2 || nr == 0xa7 || nr == 0xb2 || nr == 0xbc)) {
+         nr == 0xa2 || nr == 0xa7 || nr == 0xaa || nr == 0xb2 || nr == 0xb8 || nr == 0xbc)) {
         char link[64], target[128];
         snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
         ssize_t n = readlink(link, target, sizeof(target) - 1);
         if (n < 0) strcpy(target, "unknown"); else target[n] = '\0';
         LOG("ioctl fd=%d target=%s request=0x%lx rc=%d errno=%d", fd, target,
             request, rc, rc < 0 ? saved : 0);
+        if (trace_only() && strcmp(target, "/dev/dri/card0") == 0 &&
+            ((nr == 0xb8 && request == _IOWR('d', 0xb8, struct trace_fb2)) ||
+             (nr == 0xbc && request == _IOWR('d', 0xbc, struct trace_atomic)) ||
+             (nr == 0xaa && request == _IOWR('d', 0xaa, struct trace_property))))
+            trace_kms(nr, argument, rc, rc < 0 ? saved : 0);
     }
     errno = saved;
     return rc;

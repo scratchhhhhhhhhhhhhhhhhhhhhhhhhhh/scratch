@@ -8,6 +8,17 @@ spec.loader.exec_module(module)
 
 
 class HwcInspectionTests(unittest.TestCase):
+    def test_kms_trace_preserves_property_mapping_and_commit_errors(self):
+        text = ('W/NexusGrallocGuard: kms property id=11 name=ACTIVE\n'
+                'unrelated\nW/NexusGrallocGuard: kms atomic rc=-1 errno=22 flags=0x100 objects=1\n'
+                'W/NexusGrallocGuard: kms atomic object_id=42 property_id=11 value=1\n')
+        out = module.kms_trace(text)
+        self.assertIn('name=ACTIVE', out)
+        self.assertIn('errno=22', out)
+        self.assertIn('property_id=11 value=1', out)
+        self.assertNotIn('unrelated', out)
+        self.assertIn('may bypass interposition', module.kms_trace(''))
+
     def test_hwc_dump_stays_inside_sample(self):
         text = ('-- drm_hwcomposer --\noutside\nNEXUS_SF_DUMP_BEGIN\n'
                 '-- drm_hwcomposer --\nlayer=123\n-- other --\notherdata\nNEXUS_SF_DUMP_END rc=0\noutside\n')

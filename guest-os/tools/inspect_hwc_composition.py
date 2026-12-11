@@ -156,6 +156,16 @@ def master_guard_log(text):
     return '\n'.join(selected[:40])[:7000] or 'no matching guard/master records retained'
 
 
+def kms_trace(text):
+    """Report observed KMS calls only; missing interposition proves nothing."""
+    lines = [line[:500] for line in text.splitlines() if 'NexusGrallocGuard' in line and 'kms ' in line]
+    if not lines:
+        return 'no KMS payload records captured; calls may bypass interposition'
+    properties = list(dict.fromkeys(line for line in lines if 'kms property id=' in line))
+    events = [line for line in lines if 'kms property id=' not in line]
+    return ('\n'.join(properties[:80] + events[-120:]))[:18000]
+
+
 def composer_process_log(text, pid):
     """Select exact sampled composer PID in logcat epoch or brief formats."""
     if not pid or not re.fullmatch(r'[1-9][0-9]*', pid):
@@ -202,6 +212,7 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        tombs.emit_notice('HWC_KMS_PAYLOAD_TRACE', kms_trace(texts.get('nexus-master-trace.log', '')))
         tombs.emit_notice('HWC_CONTINUOUS_MASTER_TRACE', texts.get('nexus-master-trace.log', '')[:7000] or 'not captured')
         tombs.emit_notice('HWC_DRM_CLIENTS_TIMELINE', texts.get('nexus-drm-clients.log', '')[:18000] or 'not captured')
         # Emit high-value ownership evidence first: GitHub may retain only a
