@@ -69,6 +69,8 @@ jobs:
               print('::notice::' + key + '=' + value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
           emit('LAUNCHER_DOTS_SHA256', data['apk_sha256'])
           emit('LAUNCHER_DOTS_MISSING', ','.join(data['missing_classes']))
+          diagnostic = list(pathlib.Path('evidence').rglob('launcher-software-diagnostic.json'))
+          emit('LAUNCHER_SOFTWARE_DIAGNOSTIC', diagnostic[0].read_text() if len(diagnostic) == 1 else 'not captured or ambiguous')
           for name in ('launcher-signing-audit.txt', 'launcher-badging-audit.txt'):
               found = list(pathlib.Path('evidence').rglob(name))
               emit('LAUNCHER_' + name.replace('-', '_').replace('.', '_').upper(), found[0].read_text()[:10000] if len(found) == 1 else 'not captured')
