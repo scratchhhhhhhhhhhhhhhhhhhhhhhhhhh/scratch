@@ -121,10 +121,10 @@ jobs:
           path: phase3-source
           key: waydroid18-20230902-x86-64-6877cf87-a0e79cc5-v1
       - name: Assemble isolated cross-vendor DRM compatibility experiment
+        env:
+          HWUI_GL_DIAGNOSTIC: ${{ inputs.hwui_gl_diagnostic || false }}
         run: |
           set -euo pipefail
-          # Surface the failing command as a check annotation: job logs are not
-          # retrievable from this sandbox, annotations are.
           trap 'code=$?; echo "::error::disk assembly failed: exit ${code} at: ${BASH_COMMAND}"' ERR
           sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core libdrm-dev
           python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
@@ -145,10 +145,7 @@ jobs:
           unsquashfs -d bliss-root bliss-source/system.sfs
           debugfs -R 'dump /system/vendor/lib64/hw/hwcomposer.drm.so hwcomposer.drm.so' bliss-root/system.img
           echo '515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17  hwcomposer.drm.so' | sha256sum -c -
-          # Strings only identify candidate properties in the exact staged binary;
-          # they do not establish which values are read or that a mode is set.
           strings hwcomposer.drm.so | grep -Ei 'debug[.](drm|hwc)|vendor[.](drm|hwc)|persist[.](drm|hwc)' | sort -u | head -50 | while IFS= read -r line; do echo "::notice::DRM_HAL_PROPERTY_STRING=$line"; done || true
-          # A string audit does not establish runtime behavior.
           if strings hwcomposer.drm.so | grep -Fqx 'drm.hwc.display_primary'; then
             echo '::notice::DRM_PRIMARY_HINT_LITERAL=present'
           else
@@ -175,7 +172,7 @@ jobs:
           drm_mode='${{ inputs.drm_mode || '800x600' }}'
           render_experiment='${{ inputs.insecure_rendering_experiment || false }}'
           gralloc_render_node='${{ inputs.gralloc_render_node_diagnostic || false }}'
-          case '${{ inputs.hwui_gl_diagnostic || false }}' in
+          case "$HWUI_GL_DIAGNOSTIC" in
             true) hwui_props=(--set-property debug.hwui.renderer=opengl --set-property ro.opengles.version=196608 --set-property ro.config.low_ram=false); render_hwui=(--hwui-gl-diagnostic);;
             false) hwui_props=(); render_hwui=();;
             *) exit 1;;
@@ -231,12 +228,6 @@ jobs:
             --set-property ro.product.cpu.abilist=x86_64 \
             --set-property ro.product.cpu.abilist32= \
             --set-property ro.product.cpu.abilist64=x86_64
-          # vendor/build.prop is loaded after system/build.prop, so a 32-bit ABI
-          # named there would win and init would derive zygote64_32 again. The
-          # branding overlay carries the *original* vendor properties, so this
-          # pass has to run before the HAL staging or it would reset
-          # ro.hardware.hwcomposer/gralloc and the composer service would start
-          # with no module to load.
           python3 guest-os/tools/install_branding.py --source "$vendor" \
             --output candidate/vendor-branded.img --overlay branding-overlay \
             --brand-manifest branding-overlay/branding-manifest.json --partition vendor \
@@ -247,8 +238,6 @@ jobs:
             --set-property ro.product.cpu.abilist64=x86_64
           e2fsck -fn candidate/system-branded.img
           branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
-          # Hosted runners provide Android SDK build-tools; require an independent
-          # parser in addition to the in-process ZIP/DEX checks.
           dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
           test -x "$dexdump" || { echo "::error::Android dexdump unavailable"; exit 1; }
           python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-watchdog-timeout --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
@@ -272,11 +261,8 @@ jobs:
             --set-property dalvik.vm.boot-dex2oat-cpu-set=0 "${setup_props[@]}" "${hwui_props[@]}"
           python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image candidate/system-runtime.img \
             --dexdump "$dexdump" --output evidence/watchdog-dex-audit.json
-          # Read-only audit of the exact jar; this does not change reconnect behavior.
           python3 guest-os/tools/audit_networkstack_dex.py --image candidate/system-runtime.img \
             --dexdump "$dexdump" --output evidence/networkstack-dex-audit.json
-          # Inspect the actual launcher manifest. This is not an Android runtime
-          # resolution check: record the offline filter and keep uncertainty.
           launcher_dir=/system_ext/priv-app/TrebuchetQuickStep
           launcher_apk=$(debugfs -R "ls -p $launcher_dir" candidate/system-runtime.img 2>/dev/null | awk -F/ '$6 ~ /\.apk$/ {print $6; exit}')
           aapt=$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)
@@ -311,8 +297,6 @@ jobs:
             python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json
           fi
           e2fsck -fn candidate/system-runtime.img
-          # Layers 2 and 3 of the debloat run on the system image too, so the
-          # removals it made are published separately from the long manifest.
           python3 - <<'PY'
           import json, pathlib
           data = json.loads(pathlib.Path('evidence/zygote64.json').read_text())
@@ -321,10 +305,8 @@ jobs:
               print(f'::notice::DISK_SYSTEM_{key.upper()}_count={len(values)}', flush=True)
               print(f'::notice::DISK_SYSTEM_{key.upper()}=' + json.dumps(values)[:4000], flush=True)
           PY
-          # Pin HAL staging to the branded input digest computed here.
           branded=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
           echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
-          # Independent, non-master DRM UAPI resource probe for the disposable image.
           gcc -std=c11 -D_GNU_SOURCE -static -O2 -Wall -Wextra -Werror -I/usr/include/libdrm guest-os/tools/drm_resource_probe.c -o nexus-drm-probe
           probe_hash=$(sha256sum nexus-drm-probe | cut -d' ' -f1)
           if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then
@@ -333,7 +315,6 @@ jobs:
           fi
           python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}" "${render_hwui[@]}"
           e2fsck -fn candidate/vendor-runtime.img
-          # Retain a bounded offline audit for the separate annotation step.
           python3 - <<'PY'
           import json, subprocess, re
           from pathlib import Path
@@ -356,8 +337,6 @@ jobs:
               audit[path]['content']=text[:2500]
           Path('evidence/allocator-offline.json').write_text(json.dumps(audit,indent=2))
           PY
-          # Which zygote runtime the image can actually start decides whether
-          # ro.zygote=zygote64 is honest or has to be reverted.
           python3 - <<'PY'
           import subprocess
           from pathlib import Path
@@ -409,13 +388,6 @@ jobs:
             truncate -s 1G candidate/data.img
             mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
           fi
-          # The mission allowed pre-provisioning /data as a sanctioned exception,
-          # and this is the measured reason: on a blank /data the framework's main
-          # thread spins in SettingsProvider's one-time migration
-          # (DatabaseHelper.dropDatabase -> PreparedStatementCache.evictAll ->
-          # LruCache trim over a HashMap), runnable at 100% CPU with the Watchdog
-          # counting down, and no property or HAL fix reaches it. Seeding the
-          # state files that the migration produces makes it take its documented
           # early return instead.
           if [ -z "${{ inputs.warm_overlay_run }}" ]; then
             python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
