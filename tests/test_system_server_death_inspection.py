@@ -15,6 +15,18 @@ class ServerDeathTests(unittest.TestCase):
                    '/4/100600/1000/1000/data_app_crash@400.txt/200/\n')
         self.assertEqual(module.dropbox_names(listing), ['system_server_crash@200.txt.gz', 'system_server_watchdog@100.txt'])
 
+    def test_ui_stack_and_owner_are_from_same_system_server(self):
+        text = ('----- pid 519 at today -----\nCmd line: system_server\n'
+                '"android.ui" tid=2 Blocked\n - waiting to lock <0x123>\n'
+                '"owner" tid=3\n - locked <0x123>\n'
+                '----- pid 520 at today -----\nCmd line: other\n'
+                '"other" tid=4\n - locked <0x123>\n')
+        result = module.watchdog_ui_stacks(text)
+        self.assertIn('"android.ui"', result)
+        self.assertIn('"owner"', result)
+        self.assertNotIn('"other"', result)
+        self.assertIn('not captured', module.watchdog_ui_stacks('none'))
+
     def test_context_preserves_unclassified_client_failure(self):
         self.assertIn('DeadSystemException', module.contexts('previous\nDeadSystemException\nnext'))
         self.assertIn('no matching', module.contexts('no crash was recorded'))

@@ -43,6 +43,37 @@ def contexts(text):
     return '\n---\n'.join(matches[-4:])[-10000:] or 'no matching death context retained'
 
 
+def watchdog_ui_stacks(text):
+    """Extract android.ui and monitor owners only from each system-server dump."""
+    out = []
+    for process in re.split(r'(?=----- pid \d+ at )', text):
+        if not re.match(r'^----- pid \d+ at ', process):
+            continue
+        cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
+        if not cmd or cmd.group(1).strip() != 'system_server':
+            continue
+        process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
+        threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
+        selected = [t for t in threads if t.startswith('"android.ui"')]
+        if not selected:
+            continue
+        out.append(process.splitlines()[0])
+        seen = set()
+        while selected and len(seen) < 5:
+            thread = selected.pop(0)
+            if thread in seen:
+                continue
+            seen.add(thread)
+            out.append(thread[:3500])
+            for lock in re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', thread):
+                owners = [t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t)]
+                if owners:
+                    selected.extend(owners[:2])
+                else:
+                    out.append('Owner not captured for ' + lock)
+    return '\n--- THREAD ---\n'.join(out)[:9000] or 'android.ui thread not captured in system_server trace'
+
+
 def inspect(snapshot):
     with tempfile.TemporaryDirectory(prefix='system-server-death-') as directory:
         tmp = Path(directory)
@@ -75,6 +106,10 @@ def inspect(snapshot):
             if len(data) > tombs.MAX_FILE:
                 continue
             text = data.decode('utf-8', errors='replace')
+            if name.startswith('system_server_watchdog@'):
+                ui = watchdog_ui_stacks(text)
+                for part in range(0, len(ui), 3000):
+                    tombs.emit_notice(f'SERVER_DEATH_UI_{index}_{part // 3000}', name + '\n' + ui[part:part+3000])
             for part in range(0, min(len(text), 9000), 3000):
                 tombs.emit_notice(f'SERVER_DEATH_DROPBOX_{index}_{part // 3000}', name + '\n' + text[part:part+3000])
         listing = tombs.command(image, 'ls -p /tombstones').stdout
