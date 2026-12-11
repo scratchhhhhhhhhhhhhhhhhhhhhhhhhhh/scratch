@@ -102,11 +102,12 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'dalvik.vm.dex2oat-threads': '1',
               'dalvik.vm.boot-dex2oat-threads': '1',
               'dalvik.vm.image-dex2oat-threads': '1',
-              # installd maps these to --cpu-set (comma-separated cpu ids).
-              # Four-vCPU diagnostic: allow ART processes to run on any guest
-              # core. Keep one thread per process; runtime performance is unproven.
-              'dalvik.vm.dex2oat-cpu-set': '0,1,2,3',
-              'dalvik.vm.boot-dex2oat-cpu-set': '0,1,2,3',
+              # ART rejects the entire --cpu-set if any CPU is outside the
+              # online range. A two-vCPU run failed with an invalid CPU error
+              # when this list included 2 and 3. CPU 0 is valid for every
+              # supported 1-8 vCPU configuration; performance is unmeasured.
+              'dalvik.vm.dex2oat-cpu-set': '0',
+              'dalvik.vm.boot-dex2oat-cpu-set': '0',
               'dalvik.vm.image-dex2oat-cpu-set': '0',
               # Heap sizes are per-process limits in the guest's own RAM, which
               # has well over a gigabyte free; the ART defaults are tuned for

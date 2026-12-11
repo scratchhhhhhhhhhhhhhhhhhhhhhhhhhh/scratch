@@ -116,6 +116,17 @@ class StageTests(unittest.TestCase):
         self.assertEqual({k: v for k, v in requested.items() if k != 'debug.sf.no_hw_vsync'}, m.PROPERTIES)
         self.assertIn(b'debug.sf.no_hw_vsync', m.DIAG_SH)
 
+    def test_dex2oat_cpu_set_is_valid_for_every_supported_vcpu_count(self):
+        for key in ('dalvik.vm.dex2oat-cpu-set', 'dalvik.vm.boot-dex2oat-cpu-set',
+                    'dalvik.vm.image-dex2oat-cpu-set'):
+            cpus = [int(cpu) for cpu in m.PROPERTIES[key].split(',')]
+            for online_count in range(1, 9):
+                self.assertTrue(cpus and all(0 <= cpu < online_count for cpu in cpus), key)
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
+        self.assertIn('--set-property dalvik.vm.dex2oat-cpu-set=0 ', workflow)
+        self.assertIn('--set-property dalvik.vm.boot-dex2oat-cpu-set=0 ', workflow)
+        self.assertNotIn('dex2oat-cpu-set=0,1,2,3', workflow)
+
     def test_gralloc_render_node_is_opt_in_and_does_not_change_permissions(self):
         properties = m.requested_gralloc_render_node(m.PROPERTIES)
         self.assertEqual(properties['gralloc.gbm.device'], '/dev/dri/renderD128')
