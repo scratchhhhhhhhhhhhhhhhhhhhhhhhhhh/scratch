@@ -15,6 +15,7 @@ class HomeStartupInspectionTests(unittest.TestCase):
         self.assertIn('Unknown argument', out)
         self.assertIn('pid=12', out)
         self.assertEqual(module.dex2oat_failure_context('normal boot'), '')
+        self.assertEqual(module.dex2oat_failure_context('W dex2oat32: Accessing method getError() denied'), '')
 
     def test_home_records_require_framework_context(self):
         text = ('I/ActivityTaskManager: START u0 com.android.launcher3/.QuickstepLauncher\n'

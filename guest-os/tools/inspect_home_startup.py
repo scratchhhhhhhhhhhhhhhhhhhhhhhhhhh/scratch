@@ -34,8 +34,9 @@ def package_records(text):
 def dex2oat_failure_context(text):
     """Keep bounded error context, not the dex2oat usage banner itself."""
     lines = text.splitlines()
-    pattern = re.compile(r'(?i)(?:dex2oat[^:]*:.*(?:error|unknown|unrecognized|invalid|failed|usage:)|'
-                         r'dex2oat invocation.*failed|dex2oat.*(?:signal|timed? out|abort))')
+    pattern = re.compile(r'(?i)(?:(?:\b[EF]\s+dex2oat[^:]*:|[EF]/dex2oat[^:]*:).*'
+                         r'(?:error|unknown|unrecognized|invalid|failed|usage:)|'
+                         r'dex2oat invocation.*failed|dex2oat[^\n]{0,200}(?:signal|timed? out|abort))')
     indices = [i for i, line in enumerate(lines) if pattern.search(line)]
     out = []
     last = -1
