@@ -555,7 +555,7 @@ mod native {
             if previous_dpi==0 {return Err("Per-monitor DPI awareness unavailable".into());}
             let _dpi_guard=DpiGuard(previous_dpi);
             let instance=GetModuleHandleW(std::ptr::null());
-            let c=Class{style:3,proc,extra:0,window_extra:0,instance,icon:LoadIconW(instance,1usize as *const u16),cursor:LoadCursorW(null,32512usize as *const u16),background:GetStockObject(4),menu:std::ptr::null(),name:class.as_ptr()};
+            let c=Class{style:3,proc,extra:0,window_extra:0,instance,icon:LoadIconW(instance,std::ptr::without_provenance::<u16>(1)),cursor:LoadCursorW(null,32512usize as *const u16),background:GetStockObject(4),menu:std::ptr::null(),name:class.as_ptr()};
             if RegisterClassW(&c)==0 {return Err("RegisterClassW failed".into());}
             let h=CreateWindowExW(0,class.as_ptr(),title.as_ptr(),0x10cf0000,i32::MIN,i32::MIN,840,660,null,null,instance,null);
             if h.is_null() {UnregisterClassW(class.as_ptr(),instance);return Err("CreateWindowExW failed".into());}
