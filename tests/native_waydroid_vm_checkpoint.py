@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import importlib.util
 from pathlib import Path
 import shutil
@@ -160,6 +161,17 @@ def boot_evidence(serial_path, timing_path):
     return trace.get('android_init_second_stage_ms') is not None
 
 
+def fresh_boot_completed(serial):
+    """A boot-complete observation must match this boot's diagnostic UUID."""
+    uuid = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    starts = list(re.finditer(r'NEXUS_DIAG_BOOT_ID=(' + uuid + r')(?=\s|$)', serial))
+    if not starts:
+        return False
+    start = starts[-1]
+    return bool(re.search(r'NEXUS_FRESH_BOOT_COMPLETED boot_id=' + re.escape(start.group(1)) +
+                          r' sys[.]boot_completed=1(?:\s|$)', serial[start.end():]))
+
+
 def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 ready=None, ready_timeout=150, settle=float(os.environ.get('NEXUS_LIVE_SETTLE', '110'))):
     """Open the player, wait for boot evidence, drive keys, and close it cleanly.
@@ -217,17 +229,8 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 time.sleep(0.5)
             if not facts['boot_evidence']:
                 facts['reason'] = 'no boot evidence before key injection'
-            time.sleep(1.0)
-            for code in LIVE_KEYS:
-                if not user.IsWindow(hwnd):
-                    break
-                # WM_KEYDOWN 0x100 / WM_KEYUP 0x101 with the hardware-ish lParam
-                # the synth checkpoint already uses.
-                user.SendMessageW(hwnd, 0x100, code, 0x000F0001)
-                time.sleep(0.05)
-                user.SendMessageW(hwnd, 0x101, code, 0xC00F0001)
-                facts['keys_sent'] += 1
-                time.sleep(0.4)
+            # Do not send the old pre-boot priming keys. Input probes below
+            # wait for this boot's completion marker and launcher capture gate.
             # Keep the VM running after the keys so system_server and the
             # launcher have time to start; closing now would stop the guest.
             # Progress is sampled so the evidence says what was reached.
@@ -258,7 +261,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 # collide with an overlay.
                 'system_ready': 'Making services ready',
                 'boot_phase_1000_reached': 'Starting phase 1000',
-                'boot_completed': 'sys.boot_completed=1',
+                'boot_completed': 'NEXUS_FRESH_BOOT_COMPLETED boot_id=',
                 # Tokens are plain substrings, so these are the two literal
                 # forms the framework uses: the activity task manager's
                 # `Displayed <component>` and the process start line's
@@ -285,14 +288,15 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                     if name in reached:
                         continue
                     tokens = token if isinstance(token, tuple) else (token,)
-                    if any(each in text for each in tokens):
+                    matched = fresh_boot_completed(text) if name == 'boot_completed' else any(each in text for each in tokens)
+                    if matched:
                         # Time since the window opened: the remaining-settle
                         # figure read like a boot duration and was misread once.
                         reached[name] = round(time.monotonic() - settle_start, 1)
                 # Diagnostic host messages after boot; only guest-side evdev
                 # and Android observations can prove delivery. A resumed app or
                 # SendMessage return code alone is not input verification.
-                if 'NEXUS_LAUNCHER_INPUT_CAPTURE_READY' in text and capture_ready_at is None:
+                if fresh_boot_completed(text) and 'NEXUS_LAUNCHER_INPUT_CAPTURE_READY' in text and capture_ready_at is None:
                     capture_ready_at = time.monotonic()
                     facts['launcher_input_capture_ready'] = True
                 if capture_ready_at is not None and not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 5:
@@ -506,7 +510,7 @@ def main():
             cow_hash=copy_requested_cow(start_cow, prefix+'.cow')
             command[1]='probe-android-observe-open'
             emit('WAYDROID_COW_RESUMED',json.dumps({'from':start_cow,
-                 'sha256':cow_hash, 'non_certifying_diagnostic':True,
+                 'sha256':cow_hash, 'non_certifying_diagnostic':True, 'clean_shutdown_verified':False,
                  'bytes':Path(prefix+'.cow').stat().st_size}))
         window=None
         host_timeout=None
@@ -556,6 +560,8 @@ def main():
             # RenderEngine's EGL information line, not libEGL's older banner.
             'gralloc_ready':'EGL information',
         }.items()}
+        if stage == 'handoff':
+            checks['fresh_boot_completed'] = fresh_boot_completed(serial)
         timings=timing_json(Path(str(log.resolve())+'.timing.json'))
         # The engine's deadline and the observe window are two separate
         # stopwatches, and only the engine's stops the guest. Saying which one
@@ -616,6 +622,8 @@ def main():
              'branding_verified':False, 'unsafe_data_mount':bool(unsafe_mount),
              'force_client_diagnostic':bool(force_client), 'drm_owner_diagnostic':bool(drm_owner)}
     emit('WAYDROID_HANDOFF_SUMMARY',json.dumps(summary))
+    if not handoff['checks']['fresh_boot_completed']:
+        raise RuntimeError('Fresh boot-completed marker not observed; desktop is unverified')
     if not handoff['checks']['surfaceflinger_started']:
         raise RuntimeError('SurfaceFlinger never started; no graphics evidence beyond second stage')
     if not frame.get('valid') or not frame.get('non_black_pixels'):

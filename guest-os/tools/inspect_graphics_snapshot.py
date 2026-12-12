@@ -316,6 +316,19 @@ def sf_dump(text, limit=2500):
     return evidence[:limit] or 'captured dump has no matching display or layer records'
 
 
+def boot_scoped_sample(text, marker, tag):
+    """Reject absent or mismatched boot IDs; disk marker alone is not live proof."""
+    uid = marker.strip()
+    if not re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', uid):
+        return '', 'current boot marker missing or invalid; cannot establish freshness'
+    found = re.search(r'^' + re.escape(tag) + r'\b[^\n]*\bboot_id=([0-9a-f-]+)', text, re.M)
+    if not found:
+        return '', 'sample boot ID absent; cannot establish freshness'
+    if found.group(1) != uid:
+        return '', 'sample boot ID differs from on-disk boot marker; stale sample rejected'
+    return text, 'matching on-disk boot IDs; corroborate current boot against serial marker'
+
+
 def inspect(snapshot):
     with tempfile.TemporaryDirectory(prefix='graphics-snapshot-') as directory:
         tmp = Path(directory)
@@ -335,11 +348,17 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-focus-draw.log', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
+                     'nexus-events.buf', 'nexus-current-boot.id', 'nexus-focus-draw.log', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        freshness = {}
+        marker = texts.get('nexus-current-boot.id', '')
+        for name, tag in (('nexus-focus-draw.log', 'NEXUS_FOCUS_DRAW_BEGIN'),
+                          ('nexus-user-home-0.log', 'NEXUS_USER_HOME_SAMPLE'),
+                          ('nexus-user-home-30.log', 'NEXUS_USER_HOME_SAMPLE')):
+            texts[name], freshness[name] = boot_scoped_sample(texts.get(name, ''), marker, tag)
         captures = {}
         listing = tombs.command(image, 'ls -p /').stdout
         for delay in (0, 90):
@@ -359,6 +378,7 @@ def inspect(snapshot):
             tombs.command(image, f'dump /{name} {dest}')
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
+            'BOOT_SAMPLE_FRESHNESS': json.dumps(freshness),
             'FOCUS_DRAW_PROPERTIES': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PROPERTY|NEXUS_FOCUS_DRAW_BEGIN', limit=3000),
             'ANIMATION_DIAGNOSTIC': animation_excerpt(texts.get('nexus-focus-draw.log', '')),
             'FOCUS_DRAW_TRANSITIONS': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PHASE|mAppTransition|mOpeningApps|mClosingApps|allDrawn|mDrawn|mLastHidden|mStartingDisplayed|mWaitingToShow', limit=5000),

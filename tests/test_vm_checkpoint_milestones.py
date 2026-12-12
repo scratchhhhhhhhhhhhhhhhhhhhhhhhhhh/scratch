@@ -39,6 +39,23 @@ class HostTimeoutTests(unittest.TestCase):
             module.subprocess_timeout('other', '600')
 
 
+class FreshBootTests(unittest.TestCase):
+    def test_completion_marker_must_match_latest_boot_id_and_order(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('checkpoint', CHECKPOINT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        one = '11111111-1111-1111-1111-111111111111'
+        two = '22222222-2222-2222-2222-222222222222'
+        start = 'NEXUS_DIAG_BOOT_ID=' + one + '\n'
+        done = 'NEXUS_FRESH_BOOT_COMPLETED boot_id=' + one + ' sys.boot_completed=1 system_server=123\n'
+        self.assertTrue(module.fresh_boot_completed(start + done))
+        self.assertFalse(module.fresh_boot_completed(done + start))
+        self.assertFalse(module.fresh_boot_completed(start + done + 'NEXUS_DIAG_BOOT_ID=' + two + '\n'))
+        self.assertFalse(module.fresh_boot_completed(start + 'sys.boot_completed=1\n'))
+        self.assertIn('fresh_boot_completed(text) and', CHECKPOINT.read_text())
+
+
 class WarmOverlayTests(unittest.TestCase):
     def test_requested_cow_requires_verified_file_and_never_falls_back(self):
         import hashlib
@@ -202,7 +219,7 @@ class HomeMilestoneTests(unittest.TestCase):
         # Phase 1000 is the last boot phase, immediately before Home.
         self.assertEqual(_tokens(table['boot_phase_1000_reached']), ('Starting phase 1000',))
         # Only the property write is proof the boot completed.
-        self.assertEqual(_tokens(table['boot_completed']), ('sys.boot_completed=1',))
+        self.assertEqual(_tokens(table['boot_completed']), ('NEXUS_FRESH_BOOT_COMPLETED boot_id=',))
 
     def test_home_tokens_do_match_the_framework_starting_home(self):
         launcher = _tokens(_advance_table()['launcher'])

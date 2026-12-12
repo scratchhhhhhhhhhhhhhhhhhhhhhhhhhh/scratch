@@ -8,6 +8,19 @@ spec.loader.exec_module(module)
 
 
 class GraphicsSnapshotTests(unittest.TestCase):
+    def test_focus_and_window_samples_require_matching_boot_ids(self):
+        boot = '12345678-1234-1234-1234-123456789abc'
+        other = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        text = 'NEXUS_FOCUS_DRAW_BEGIN boot_id=' + boot + ' uptime=12\n'
+        accepted, status = module.boot_scoped_sample(text, boot, 'NEXUS_FOCUS_DRAW_BEGIN')
+        self.assertEqual(accepted, text)
+        self.assertIn('corroborate', status)
+        self.assertEqual(module.boot_scoped_sample(text, other, 'NEXUS_FOCUS_DRAW_BEGIN')[0], '')
+        self.assertEqual(module.boot_scoped_sample(text, '', 'NEXUS_FOCUS_DRAW_BEGIN')[0], '')
+        self.assertEqual(module.boot_scoped_sample('old content', boot, 'NEXUS_FOCUS_DRAW_BEGIN')[0], '')
+        window = 'NEXUS_USER_HOME_SAMPLE boot_id=' + boot + ' delay=0\n'
+        self.assertEqual(module.boot_scoped_sample(window, boot, 'NEXUS_USER_HOME_SAMPLE')[0], window)
+
     def test_animation_excerpt_preserves_write_and_readback(self):
         text = ('NEXUS_ANIMATION_BEGIN setting=window_animation_scale uptime=1\n'
                 'NEXUS_ANIMATION_BEFORE\n1.0\nNEXUS_ANIMATION_BEFORE_RC 0\n'

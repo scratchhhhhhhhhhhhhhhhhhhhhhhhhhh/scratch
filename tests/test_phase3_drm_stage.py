@@ -47,6 +47,18 @@ class StageTests(unittest.TestCase):
         self.assertIn('NEXUS_FOCUS_PROPERTY', m.HOME_DIAG_SH.decode())
         self.assertIn('not certification', workflow)
 
+    def test_boot_marker_cleanup_is_limited_to_diagnostic_files(self):
+        script = m.DIAG_SH.decode()
+        self.assertIn('NEXUS_DIAG_BOOT_ID=', script)
+        self.assertIn('NEXUS_FRESH_BOOT_COMPLETED boot_id=', script)
+        self.assertIn('/data/nexus-focus-draw.log', script)
+        self.assertIn('/data/nexus-user-home-0.log', script)
+        cleanup = script[script.index('rm -f /data/nexus-current-boot.id'):script.index('LOG=/data/nexus-graphics-diag.log')]
+        self.assertNotIn('/data/system/', cleanup)
+        self.assertNotIn('/data/anr', cleanup)
+        self.assertNotIn('/data/tombstones', cleanup)
+        self.assertIn('|| exit 1', cleanup)
+
     def test_no_animation_is_opt_in_and_records_each_result(self):
         script = m.HOME_DIAG_SH.decode()
         self.assertIn('nexus.no_animation_diagnostic=1', script)

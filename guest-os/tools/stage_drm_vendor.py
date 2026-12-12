@@ -740,6 +740,20 @@ DIAG_SH = b'''#!/system/bin/sh
 # The full capture goes to /data, which the tombstone workflow captures and reads.
 # Only a few high-signal records reach the kernel console: the VM harness reads
 # that channel and a notice-based report has a small budget.
+# Remove only our own per-boot diagnostic artifacts; never guest databases,
+# DropBox, ANR traces, or tombstones. Failure prevents a freshness claim.
+boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+case "$boot_id" in
+  ????????-????-????-????-????????????) ;;
+  *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
+esac
+rm -f /data/nexus-current-boot.id || exit 1
+rm -f /data/nexus-focus-draw.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
+  /data/nexus-home-trigger.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
+  /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
+  /data/nexus-crash.done /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log || exit 1
+echo "$boot_id" > /data/nexus-current-boot.id || exit 1
+echo "<6>NEXUS_DIAG_BOOT_ID=$boot_id" > /dev/kmsg
 LOG=/data/nexus-graphics-diag.log
 exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
@@ -1346,6 +1360,7 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             booted=1
             echo NEXUS_HOME_READY
             echo NEXUS_HOME_READY >/dev/kmsg
+            echo "<6>NEXUS_FRESH_BOOT_COMPLETED boot_id=$boot_id sys.boot_completed=1 system_server=$(pidof system_server)" > /dev/kmsg
             # This marker is only sys.boot_completed, not a launcher assertion.
             # Collect bounded independent framework observations in the background
             # so an unresponsive binder cannot block this diagnostic loop. These
@@ -1355,7 +1370,7 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
                     sleep "$delay"
                     f=/data/nexus-user-home-$delay.log
                     {
-                        echo "NEXUS_USER_HOME_SAMPLE delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) sys_boot_completed=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
+                        echo "NEXUS_USER_HOME_SAMPLE boot_id=$boot_id delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) sys_boot_completed=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
                         for cmd in 'activity users' 'user' 'activity activities' 'window windows' 'mount'; do
                             echo "NEXUS_DUMPSYS_BEGIN $cmd"
                             timeout 15 dumpsys $cmd 2>&1
