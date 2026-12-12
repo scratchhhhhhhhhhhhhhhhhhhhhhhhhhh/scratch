@@ -59,6 +59,26 @@ class StageTests(unittest.TestCase):
         self.assertNotIn('/data/tombstones', cleanup)
         self.assertIn('|| exit 1', cleanup)
 
+    def test_focus_home_request_waits_for_observed_unlocked_user(self):
+        script = m.HOME_DIAG_SH.decode()
+        self.assertIn('dumpsys activity users', script)
+        self.assertIn('User #0: state=RUNNING_UNLOCKED', script)
+        self.assertIn('[ "$rc" = 0 ] && [ "$unlocked" = true ]', script)
+        self.assertIn('NEXUS_UNLOCK_HOME_REQUEST_END', script)
+        self.assertIn('"$count" -lt 20', script)
+        self.assertIn('never input proof', script.lower())
+
+    def test_postboot_monitor_records_pid_changes_and_bounded_binder_samples(self):
+        script = m.DIAG_SH.decode()
+        self.assertIn('NEXUS_POSTBOOT_BEGIN boot_id=$boot_id', script)
+        self.assertIn('NEXUS_POSTBOOT_PID_CHANGE', script)
+        self.assertIn('NEXUS_POSTBOOT_SAMPLE', script)
+        self.assertIn('for service in activity window input', script)
+        self.assertIn('timeout 5 dumpsys "$service" -h', script)
+        self.assertIn('"$tick" -lt 120', script)
+        self.assertIn('/data/nexus-postboot-monitor.log', script)
+        self.assertLess(script.index('if [ $booted -eq 0 ]'), script.index('NEXUS_POSTBOOT_BEGIN'))
+
     def test_bgra_composition_is_an_explicit_opt_in_allocation_request(self):
         workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
         self.assertIn('bgra_composition_diagnostic:', workflow)

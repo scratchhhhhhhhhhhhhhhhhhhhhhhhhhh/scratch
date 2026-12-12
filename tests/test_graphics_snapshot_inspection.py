@@ -32,6 +32,9 @@ class GraphicsSnapshotTests(unittest.TestCase):
         self.assertEqual(module.boot_scoped_sample(text, other, 'NEXUS_FOCUS_DRAW_BEGIN')[0], '')
         self.assertEqual(module.boot_scoped_sample(text, '', 'NEXUS_FOCUS_DRAW_BEGIN')[0], '')
         self.assertEqual(module.boot_scoped_sample('old content', boot, 'NEXUS_FOCUS_DRAW_BEGIN')[0], '')
+        monitor = 'NEXUS_POSTBOOT_BEGIN boot_id=' + boot + ' uptime=3\n'
+        self.assertEqual(module.boot_scoped_sample(monitor, boot, 'NEXUS_POSTBOOT_BEGIN')[0], monitor)
+        self.assertEqual(module.boot_scoped_sample(monitor, other, 'NEXUS_POSTBOOT_BEGIN')[0], '')
         window = 'NEXUS_USER_HOME_SAMPLE boot_id=' + boot + ' delay=0\n'
         self.assertEqual(module.boot_scoped_sample(window, boot, 'NEXUS_USER_HOME_SAMPLE')[0], window)
 

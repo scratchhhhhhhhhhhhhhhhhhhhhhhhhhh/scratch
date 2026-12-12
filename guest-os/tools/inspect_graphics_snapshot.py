@@ -357,7 +357,7 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-current-boot.id', 'nexus-focus-draw.log', 'nexus-launch-lifecycle.log', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
+                     'nexus-events.buf', 'nexus-current-boot.id', 'nexus-focus-draw.log', 'nexus-unlock-home.log', 'nexus-postboot-monitor.log', 'nexus-launch-lifecycle.log', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -365,6 +365,8 @@ def inspect(snapshot):
         freshness = {}
         marker = texts.get('nexus-current-boot.id', '')
         for name, tag in (('nexus-focus-draw.log', 'NEXUS_FOCUS_DRAW_BEGIN'),
+                          ('nexus-postboot-monitor.log', 'NEXUS_POSTBOOT_BEGIN'),
+                          ('nexus-unlock-home.log', 'NEXUS_UNLOCK_HOME_BEGIN'),
                           ('nexus-launch-lifecycle.log', 'NEXUS_LAUNCH_TRACE_BEGIN'),
                           ('nexus-user-home-0.log', 'NEXUS_USER_HOME_SAMPLE'),
                           ('nexus-user-home-30.log', 'NEXUS_USER_HOME_SAMPLE')):
@@ -389,6 +391,8 @@ def inspect(snapshot):
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
             'BOOT_SAMPLE_FRESHNESS': json.dumps(freshness),
+            'POSTBOOT_MONITOR': excerpt(texts.get('nexus-postboot-monitor.log', ''), r'NEXUS_POSTBOOT_', limit=10000),
+            'UNLOCK_HOME': excerpt(texts.get('nexus-unlock-home.log', ''), r'NEXUS_UNLOCK_HOME_|Starting:|Warning:|Error:', limit=4000),
             'FOCUS_HWC_BEFORE': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'before'),
             'FOCUS_HWC_AFTER': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'after'),
             'LAUNCH_LIFECYCLE': excerpt(texts.get('nexus-launch-lifecycle.log', ''),

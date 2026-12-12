@@ -481,6 +481,27 @@ case " $(cat /proc/cmdline) " in
       done
       echo "NEXUS_FOCUS_DRAW_END uptime=$(cut -d' ' -f1 /proc/uptime)"
     ) > /data/nexus-focus-draw.log 2>&1 &
+    # One non-certifying Home request only after an observed unlocked user.
+    # Never unlock the user or count this shell command as input evidence.
+    (
+      echo "NEXUS_UNLOCK_HOME_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime)"
+      count=0
+      while [ "$count" -lt 20 ]; do
+        users=$(timeout 8 dumpsys activity users 2>&1); rc=$?
+        unlocked=false
+        if [ "$rc" = 0 ] && printf '%s\n' "$users" | grep -qE 'User #0: state=RUNNING_UNLOCKED'; then unlocked=true; fi
+        echo "NEXUS_UNLOCK_HOME_CHECK uptime=$(cut -d' ' -f1 /proc/uptime) rc=$rc value=$unlocked system_server=$(pidof system_server)"
+        if [ "$rc" = 0 ] && [ "$unlocked" = true ]; then
+          echo NEXUS_UNLOCK_HOME_REQUEST_BEGIN
+          timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
+          echo "NEXUS_UNLOCK_HOME_REQUEST_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+          break
+        fi
+        sleep 30
+        count=$((count + 1))
+      done
+      echo "NEXUS_UNLOCK_HOME_END count=$count uptime=$(cut -d' ' -f1 /proc/uptime)"
+    ) > /data/nexus-unlock-home.log 2>&1 &
     ;;
 esac
 # Disposable experiment only: Android's debug transaction requests client
@@ -782,7 +803,7 @@ case "$boot_id" in
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
 rm -f /data/nexus-current-boot.id || exit 1
-rm -f /data/nexus-focus-draw.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
+rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
   /data/nexus-home-trigger.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
   /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
   /data/nexus-crash.done /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log || exit 1
@@ -1395,6 +1416,33 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             echo NEXUS_HOME_READY
             echo NEXUS_HOME_READY >/dev/kmsg
             echo "<6>NEXUS_FRESH_BOOT_COMPLETED boot_id=$boot_id sys.boot_completed=1 system_server=$(pidof system_server)" > /dev/kmsg
+            # Post-boot PID observations continue even after the pre-boot diary
+            # stops checking process death. A sample is not proof of continuity.
+            (
+                echo "NEXUS_POSTBOOT_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime)"
+                previous=unset
+                tick=0
+                while [ "$tick" -lt 120 ]; do
+                    current=$(pidof system_server 2>/dev/null | tr ' ' ',' | sed 's/,$//')
+                    [ -n "$current" ] || current=none
+                    if [ "$current" != "$previous" ]; then
+                        echo "NEXUS_POSTBOOT_PID_CHANGE uptime=$(cut -d' ' -f1 /proc/uptime) from=$previous to=$current"
+                        previous=$current
+                    fi
+                    echo "NEXUS_POSTBOOT_SAMPLE uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$current boot=$(getprop sys.boot_completed)"
+                    # Two bounded checks; Binder response is sampled only and
+                    # success does not prove the server remains stable later.
+                    if [ "$current" != none ] && { [ "$tick" = 3 ] || [ "$tick" = 12 ]; }; then
+                        for service in activity window input; do
+                            timeout 5 dumpsys "$service" -h >/dev/null 2>&1
+                            echo "NEXUS_POSTBOOT_BINDER service=$service rc=$? uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server | tr ' ' ',')"
+                        done
+                    fi
+                    sleep 10
+                    tick=$((tick + 1))
+                done
+                echo "NEXUS_POSTBOOT_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+            ) > /data/nexus-postboot-monitor.log 2>&1 &
             # This marker is only sys.boot_completed, not a launcher assertion.
             # Collect bounded independent framework observations in the background
             # so an unresponsive binder cannot block this diagnostic loop. These
