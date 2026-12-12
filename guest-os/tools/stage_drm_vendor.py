@@ -426,9 +426,33 @@ case " $(cat /proc/cmdline) " in
           echo "NEXUS_FOCUS_COMMAND_BEGIN dismiss_keyguard"
           timeout 15 wm dismiss-keyguard 2>&1
           echo "NEXUS_FOCUS_COMMAND_END dismiss_keyguard rc=$?"
+          # Disposable opt-in diagnostic only: record actual settings and, only
+          # for an explicit zero, request the user's provisioning correction.
+          for entry in global:device_provisioned secure:user_setup_complete; do
+            scope=${entry%%:*}; setting=${entry#*:}
+            value=$(timeout 12 settings --user 0 get "$scope" "$setting" 2>&1); rc=$?
+            echo "NEXUS_PROVISION_BEFORE $entry rc=$rc value=$value"
+            if [ "$rc" = 0 ] && [ "$value" = 0 ]; then
+              timeout 12 settings --user 0 put "$scope" "$setting" 1 2>&1
+              echo "NEXUS_PROVISION_PUT $entry rc=$?"
+              value=$(timeout 12 settings --user 0 get "$scope" "$setting" 2>&1); rc=$?
+              echo "NEXUS_PROVISION_AFTER $entry rc=$rc value=$value"
+            fi
+          done
           echo "NEXUS_FOCUS_COMMAND_BEGIN explicit_launcher"
           timeout 20 am start --user 0 -n com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher 2>&1
           echo "NEXUS_FOCUS_COMMAND_END explicit_launcher rc=$?"
+          # Capture main/system and crash buffers separately; -b crash alone
+          # would omit ActivityManager process lifecycle events.
+          (
+            echo "NEXUS_LAUNCH_TRACE_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
+            for buffer in main system crash; do
+              echo "NEXUS_LAUNCH_LOG_BEGIN buffer=$buffer"
+              timeout 15 logcat -b "$buffer" -d -v threadtime -t 5000 -s ActivityManager:V ActivityTaskManager:V AndroidRuntime:V Launcher:V QuickstepLauncher:V Zygote:V PackageManager:V 2>&1
+              echo "NEXUS_LAUNCH_LOG_END buffer=$buffer rc=$?"
+            done
+            echo NEXUS_LAUNCH_TRACE_END
+          ) > /data/nexus-launch-lifecycle.log 2>&1 &
           sleep 20
         fi
         echo "NEXUS_FOCUS_PHASE $phase uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server) bootanim_state=$(getprop init.svc.bootanim) bootanim_exit=$(getprop service.bootanim.exit)"
@@ -748,7 +772,7 @@ case "$boot_id" in
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
 rm -f /data/nexus-current-boot.id || exit 1
-rm -f /data/nexus-focus-draw.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
+rm -f /data/nexus-focus-draw.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
   /data/nexus-home-trigger.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
   /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
   /data/nexus-crash.done /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log || exit 1

@@ -348,7 +348,7 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-current-boot.id', 'nexus-focus-draw.log', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
+                     'nexus-events.buf', 'nexus-current-boot.id', 'nexus-focus-draw.log', 'nexus-launch-lifecycle.log', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -356,6 +356,7 @@ def inspect(snapshot):
         freshness = {}
         marker = texts.get('nexus-current-boot.id', '')
         for name, tag in (('nexus-focus-draw.log', 'NEXUS_FOCUS_DRAW_BEGIN'),
+                          ('nexus-launch-lifecycle.log', 'NEXUS_LAUNCH_TRACE_BEGIN'),
                           ('nexus-user-home-0.log', 'NEXUS_USER_HOME_SAMPLE'),
                           ('nexus-user-home-30.log', 'NEXUS_USER_HOME_SAMPLE')):
             texts[name], freshness[name] = boot_scoped_sample(texts.get(name, ''), marker, tag)
@@ -379,6 +380,9 @@ def inspect(snapshot):
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
             'BOOT_SAMPLE_FRESHNESS': json.dumps(freshness),
+            'LAUNCH_LIFECYCLE': excerpt(texts.get('nexus-launch-lifecycle.log', ''),
+                r'NEXUS_LAUNCH_|com[.]android[.]launcher3|QuickstepLauncher|AndroidRuntime|FATAL EXCEPTION|VerifyError|ClassNotFoundException|signature|Caused by:', limit=10000),
+            'PROVISIONING': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_PROVISION_', limit=3000),
             'FOCUS_DRAW_PROPERTIES': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PROPERTY|NEXUS_FOCUS_DRAW_BEGIN', limit=3000),
             'ANIMATION_DIAGNOSTIC': animation_excerpt(texts.get('nexus-focus-draw.log', '')),
             'FOCUS_DRAW_TRANSITIONS': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PHASE|mAppTransition|mOpeningApps|mClosingApps|allDrawn|mDrawn|mLastHidden|mStartingDisplayed|mWaitingToShow', limit=5000),

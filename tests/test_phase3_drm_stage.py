@@ -59,6 +59,15 @@ class StageTests(unittest.TestCase):
         self.assertNotIn('/data/tombstones', cleanup)
         self.assertIn('|| exit 1', cleanup)
 
+    def test_launch_lifecycle_buffers_and_conditional_provisioning(self):
+        script = m.HOME_DIAG_SH.decode()
+        self.assertIn('for buffer in main system crash', script)
+        self.assertIn('NEXUS_LAUNCH_TRACE_BEGIN boot_id=', script)
+        self.assertIn('NEXUS_PROVISION_BEFORE', script)
+        self.assertIn('[ "$rc" = 0 ] && [ "$value" = 0 ]', script)
+        self.assertIn('NEXUS_PROVISION_AFTER', script)
+        self.assertLess(script.index('NEXUS_FOCUS_COMMAND_END explicit_launcher'), script.index('NEXUS_LAUNCH_TRACE_BEGIN'))
+
     def test_no_animation_is_opt_in_and_records_each_result(self):
         script = m.HOME_DIAG_SH.decode()
         self.assertIn('nexus.no_animation_diagnostic=1', script)
