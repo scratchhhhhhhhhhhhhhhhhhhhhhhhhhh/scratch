@@ -71,6 +71,16 @@ class StageTests(unittest.TestCase):
         self.assertIn('"$changes" -lt 4', script)
         self.assertNotIn('logcat -c', script)
 
+    def test_watchdog_sample_trigger_is_bounded_and_boot_scoped(self):
+        script = m.DIAG_SH.decode()
+        self.assertIn('NEXUS_WATCHDOG_TRIGGER_BEGIN boot_id=$boot_id', script)
+        self.assertIn("Watchdog: WAITED_HALF", script)
+        self.assertIn('"$count" -lt 4', script)
+        self.assertIn('kill -3 "$watchdog_pid"', script)
+        self.assertIn('/proc/$watchdog_pid/cmdline', script)
+        self.assertIn('logcat -b system -T 1', script)
+        self.assertNotIn('logcat -c', script)
+
     def test_focus_home_request_waits_for_observed_unlocked_user(self):
         script = m.HOME_DIAG_SH.decode()
         self.assertIn('dumpsys activity users', script)

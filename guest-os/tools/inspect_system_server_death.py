@@ -228,6 +228,13 @@ def inspect(snapshot, trace_only=False):
             selected = text[:7000] if index == 0 else first + '\n' + primary_cause_context(text)
             for part in range(0, min(len(selected), 9000), 3000):
                 tombs.emit_notice(f'SERVER_LIFECYCLE_{index}_{part // 3000}', name + '\n' + selected[part:part + 3000])
+        trigger = tmp / 'watchdog-trigger'
+        tombs.command(image, f'dump /nexus-watchdog-trigger.log {trigger}')
+        trigger_text = trigger.read_text(errors='replace') if trigger.is_file() and trigger.stat().st_size <= tombs.MAX_FILE else ''
+        if valid_marker and trigger_text.startswith(f'NEXUS_WATCHDOG_TRIGGER_BEGIN boot_id={marker} '):
+            tombs.emit_notice('SERVER_WATCHDOG_TRIGGER', trigger_text[:7000])
+        else:
+            tombs.emit_notice('SERVER_WATCHDOG_TRIGGER', 'trigger not captured for this boot; watchdog-time stack unknown')
         listing = tombs.command(image, 'ls -p /system/dropbox').stdout
         names = dropbox_names(listing)
         tombs.emit_notice('SERVER_DEATH_DROPBOX_LIST', '\n'.join(names) or 'no matching bounded entries; absence is inconclusive')

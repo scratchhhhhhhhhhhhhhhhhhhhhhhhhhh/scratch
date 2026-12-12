@@ -805,7 +805,7 @@ case "$boot_id" in
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
 rm -f /data/nexus-current-boot.id || exit 1
-rm -f /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
+rm -f /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
 rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
   /data/nexus-home-trigger.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
   /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
@@ -860,6 +860,35 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
   done
   echo "NEXUS_SERVER_LIFECYCLE_END uptime=$(cut -d' ' -f1 /proc/uptime)"
 ) > /data/nexus-server-lifecycle.log 2>&1 &
+# Disposable diagnostic: SIGQUIT is invasive and samples a moment in time, not
+# necessarily the watchdog-kill instant. Watch only newly arriving log records;
+# the half-timeout leaves time for bounded repeated samples of the same PID.
+# Do not clear logcat or existing /data/anr records.
+(
+  echo "NEXUS_WATCHDOG_TRIGGER_BEGIN boot_id=$boot_id epoch=$(date +%s)"
+  timeout 1700 logcat -b system -T 1 -v epoch -s Watchdog:V 2>&1 |
+  while IFS= read -r line; do
+    case "$line" in *'Watchdog: WAITED_HALF'*) ;; *) continue;; esac
+    set -- $line
+    watchdog_pid=$2
+    case "$watchdog_pid" in ''|*[!0-9]*) continue;; esac
+    echo "NEXUS_WATCHDOG_HALF boot_id=$boot_id log=$line"
+    count=0
+    while [ "$count" -lt 4 ]; do
+      [ -r "/proc/$watchdog_pid/cmdline" ] || break
+      cmd=$(tr '[:cntrl:]' ' ' < "/proc/$watchdog_pid/cmdline")
+      [ "$cmd" = 'system_server ' ] || [ "$cmd" = system_server ] || break
+      echo "NEXUS_WATCHDOG_SAMPLE boot_id=$boot_id pid=$watchdog_pid sample=$count uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
+      kill -3 "$watchdog_pid" 2>&1
+      echo "NEXUS_WATCHDOG_SIGNAL_RC=$?"
+      count=$((count + 1))
+      [ "$count" -lt 4 ] && sleep 45
+    done
+    # One triggered series per boot, even if more historical events appear.
+    break
+  done
+  echo "NEXUS_WATCHDOG_TRIGGER_END boot_id=$boot_id epoch=$(date +%s)"
+) > /data/nexus-watchdog-trigger.log 2>&1 &
 # Disposable primary-node ordering probe: no extra primary fd is opened.
 if [ -f /vendor/bin/nexus-gralloc-wait.sh ]; then
     (
