@@ -276,6 +276,9 @@ jobs:
             --set-property pm.dexopt.boot=verify \
             --set-property pm.dexopt.first-boot=verify \
             --set-property pm.dexopt.install=verify \
+            --set-property dalvik.vm.dex2oat-filter=quicken \
+            --set-property dalvik.vm.image-dex2oat-filter=quicken \
+            --set-property dalvik.vm.dex2oat-minidebuginfo=false \
             --set-property dalvik.vm.dex2oat-cpu-set=0 \
             --set-property dalvik.vm.boot-dex2oat-cpu-set=0 "${setup_props[@]}" "${hwui_props[@]}" "${light_props[@]}"
           python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image candidate/system-runtime.img \

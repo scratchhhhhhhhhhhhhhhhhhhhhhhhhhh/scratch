@@ -1,5 +1,6 @@
 /* Host-only fixtures: tracing must not invoke or change a DRM device. */
 #include "../guest-os/tools/gralloc_master_guard.c"
+#include <assert.h>
 _Static_assert(sizeof(struct trace_atomic) == 56, "atomic UAPI size");
 _Static_assert(sizeof(struct trace_fb2) == 104, "framebuffer UAPI size");
 _Static_assert(sizeof(struct trace_property) == 64, "property UAPI size");
@@ -16,5 +17,11 @@ int main(void) {
     trace_kms(0xaa, (uintptr_t)&p, 0, 0);
     trace_kms(0xbc, (uintptr_t)&a, -1, EINVAL);
     trace_kms(0xbc, 1, -1, EFAULT);
+    for (int i = 0; i < 48; ++i) assert(trace_budget(0xa0));
+    assert(!trace_budget(0xa0));
+    for (int i = 0; i < 48; ++i) assert(trace_budget(0xbc));
+    assert(!trace_budget(0xbc));
+    assert(trace_budget(0x1e));
+    assert(trace_budget(0x1f));
     return 0;
 }

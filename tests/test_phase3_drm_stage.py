@@ -761,6 +761,8 @@ getevent() { /bin/sleep 0.3; }
         # and the thread that writes that info faults in 32-bit dex2oat on this
         # image, so every compile costs a crashed process and a retry.
         self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-minidebuginfo'],'false')
+        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'quicken')
+        self.assertEqual(m.PROPERTIES['dalvik.vm.image-dex2oat-filter'], 'quicken')
         self.assertEqual(m.PROPERTIES['debug.generate-debug-info'],'false')
 
     def test_the_pid_watch_is_not_behind_the_crash_drain_gate(self):

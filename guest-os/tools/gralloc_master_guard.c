@@ -94,6 +94,18 @@ static void trace_kms(unsigned long nr, uintptr_t arg, int rc, int error) {
         }
     }
 }
+/* Bound trace overhead without changing the real ioctl or return value. Master
+ * events remain unthrottled; other categories each retain their first 48 calls.
+ * A cap notice means absence of later calls cannot be inferred from the log. */
+static unsigned int resource_trace_count, frame_trace_count;
+static bool trace_budget(unsigned long nr) {
+    if (nr == 0x1e || nr == 0x1f) return true;
+    unsigned int *counter = (nr == 0xb8 || nr == 0xbc) ? &frame_trace_count : &resource_trace_count;
+    unsigned int count = __atomic_fetch_add(counter, 1, __ATOMIC_RELAXED);
+    if (count == 48) LOG("ioctl trace capped category=%s at=48; later calls omitted",
+                         counter == &frame_trace_count ? "frame" : "resource");
+    return count < 48;
+}
 /* The diagnostic build is x86_64 only. A fixed third register preserves the
  * ioctl argument even for requests whose libc call has no explicit argument. */
 int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) __asm__("ioctl");
@@ -105,7 +117,7 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
     unsigned long nr = request & 0xff;
     if (trace_ioctls() && ((request >> 8) & 0xff) == 'd' &&
         (nr == 0x11 || nr == 0x1e || nr == 0x1f || nr == 0xa0 ||
-         nr == 0xa2 || nr == 0xa7 || nr == 0xaa || nr == 0xb2 || nr == 0xb8 || nr == 0xbc)) {
+         nr == 0xa2 || nr == 0xa7 || nr == 0xaa || nr == 0xb2 || nr == 0xb8 || nr == 0xbc) && trace_budget(nr)) {
         char link[64], target[128];
         snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
         ssize_t n = readlink(link, target, sizeof(target) - 1);
