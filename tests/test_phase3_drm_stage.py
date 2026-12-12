@@ -59,6 +59,17 @@ class StageTests(unittest.TestCase):
         self.assertNotIn('/data/tombstones', cleanup)
         self.assertIn('|| exit 1', cleanup)
 
+    def test_bgra_composition_is_an_explicit_opt_in_allocation_request(self):
+        workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
+        self.assertIn('bgra_composition_diagnostic:', workflow)
+        self.assertIn('ro.surface_flinger.default_composition_pixel_format=5', workflow)
+        self.assertIn('false) composition_props=();;', workflow)
+        self.assertIn('"${composition_props[@]}"', workflow)
+        self.assertIn('ro.surface_flinger.default_composition_pixel_format', m.HOME_DIAG_SH.decode())
+        # No ioctl FourCC rewriting: changing metadata without byte conversion is unsafe.
+        guard = Path('guest-os/tools/gralloc_master_guard.c').read_text()
+        self.assertNotIn('f.format =', guard)
+
     def test_launch_lifecycle_buffers_and_conditional_provisioning(self):
         script = m.HOME_DIAG_SH.decode()
         self.assertIn('for buffer in main system crash', script)

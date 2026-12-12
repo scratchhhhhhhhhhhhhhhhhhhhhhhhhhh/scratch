@@ -399,7 +399,7 @@ case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-      for property in dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-minidebuginfo pm.dexopt.first-boot ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+      for property in ro.surface_flinger.default_composition_pixel_format dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-minidebuginfo pm.dexopt.first-boot ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
         echo "NEXUS_FOCUS_PROPERTY $property=$(getprop "$property")"
       done
       for phase in before after; do
@@ -915,7 +915,7 @@ case " $(cat /proc/cmdline) " in
       for delay in 30 90; do
         sleep "$delay"
         {
-          echo "NEXUS_HWC_EARLY_SAMPLE delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) sf=$(pidof surfaceflinger) gralloc_device=$(getprop gralloc.gbm.device)"
+          echo "NEXUS_HWC_EARLY_SAMPLE delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) sf=$(pidof surfaceflinger) gralloc_device=$(getprop gralloc.gbm.device) client_format=$(getprop ro.surface_flinger.default_composition_pixel_format)"
           echo NEXUS_HWC_EARLY_LOG_BEGIN
           timeout 8 logcat -d -v threadtime -t 2000 -s hwc-drm-device:V hwc-drm-two:V hwc-drm-compositor:V HWComposer:V 2>&1
           echo "NEXUS_HWC_EARLY_LOG_END rc=$?"
