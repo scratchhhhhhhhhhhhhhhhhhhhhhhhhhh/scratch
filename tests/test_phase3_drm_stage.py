@@ -23,6 +23,8 @@ class StageTests(unittest.TestCase):
         expected = {
             'ro.surface_flinger.supports_background_blur': '0',
             'debug.sf.disable_blurs': '1', 'ro.sf.blurs_are_expensive': '1',
+            'persist.sys.sf.disable_blurs': '1', 'ro.launcher.blur.appLaunch': '0',
+            'ro.hwui.drop_shadow_cache_size': '0',
             'debug.hwui.renderer': 'opengl',
             'renderthread.skia.reduceopstasksplitting': 'true',
             'debug.hwui.use_buffer_age': 'false',
@@ -65,6 +67,8 @@ class StageTests(unittest.TestCase):
         self.assertIn('NEXUS_SERVER_LIFECYCLE_CHANGE', script)
         self.assertIn('NEXUS_SERVER_TRANSITION_BEGIN', script)
         self.assertIn('NEXUS_OOM_DMESG_END', script)
+        self.assertIn('NEXUS_EARLY_GRAPHICS_PROPERTY', script)
+        self.assertIn('persist.sys.sf.disable_blurs', script)
         self.assertIn('NEXUS_LMKD_LOG_END', script)
         self.assertEqual(m.PROPERTIES['ro.zygote.disable_gl_preload'], 'false')
         self.assertIn('for buffer in main system crash', script)
