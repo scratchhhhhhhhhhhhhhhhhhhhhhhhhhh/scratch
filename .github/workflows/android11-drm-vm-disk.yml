@@ -132,12 +132,7 @@ jobs:
         with:
           path: phase3-source
           key: waydroid18-20230902-x86-64-6877cf87-a0e79cc5-v1
-      - name: Assemble isolated cross-vendor DRM compatibility experiment
-        env:
-          HWUI_GL_DIAGNOSTIC: ${{ inputs.hwui_gl_diagnostic || false }}
-          LIGHTWEIGHT_HWUI_DIAGNOSTIC: ${{ inputs.lightweight_hwui_diagnostic || false }}
-          BGRA_COMPOSITION_DIAGNOSTIC: ${{ inputs.bgra_composition_diagnostic || false }}
-          BGRA_RENDERSURFACE_DIAGNOSTIC: ${{ inputs.bgra_rendersurface_diagnostic || false }}
+      - name: Prepare and audit DRM image inputs
         run: |
           set -euo pipefail
           trap 'code=$?; echo "::error::disk assembly failed: exit ${code} at: ${BASH_COMMAND}"' ERR
@@ -184,6 +179,14 @@ jobs:
               path=m.extract(Path('phase3-source')/(name+'.zip'),name+'.img',Path('candidate')/(name+'.img'))
               Path('candidate/'+name+'-image-path').write_text(str(path))
           PY
+      - name: Assemble isolated cross-vendor DRM compatibility experiment
+        env:
+          HWUI_GL_DIAGNOSTIC: ${{ inputs.hwui_gl_diagnostic || false }}
+          LIGHTWEIGHT_HWUI_DIAGNOSTIC: ${{ inputs.lightweight_hwui_diagnostic || false }}
+          BGRA_COMPOSITION_DIAGNOSTIC: ${{ inputs.bgra_composition_diagnostic || false }}
+          BGRA_RENDERSURFACE_DIAGNOSTIC: ${{ inputs.bgra_rendersurface_diagnostic || false }}
+        run: |
+          set -euo pipefail
           drm_mode='${{ inputs.drm_mode || '800x600' }}'
           render_experiment='${{ inputs.insecure_rendering_experiment || false }}'
           gralloc_render_node='${{ inputs.gralloc_render_node_diagnostic || false }}'
