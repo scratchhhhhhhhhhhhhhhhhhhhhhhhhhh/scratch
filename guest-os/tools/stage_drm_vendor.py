@@ -29,6 +29,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'log.tag.InputDispatcher': 'VERBOSE',
               'vendor.hwc.drm.device': '/dev/dri/card0',
               'hwc.drm.device': '/dev/dri/card0',
+              # Request Zygote driver preload; runtime execution is unverified.
+              'ro.zygote.disable_gl_preload': 'false',
               # 32-bit dex2oat faults at an address just below 4 GiB every time
               # the optimizing compiler runs here, so a `speed-profile` boot
               # spends its whole budget restarting dexopt. Every package-manager
@@ -399,7 +401,7 @@ case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-      for property in ro.surface_flinger.default_composition_pixel_format dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-minidebuginfo pm.dexopt.first-boot ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+      for property in ro.zygote.disable_gl_preload ro.surface_flinger.default_composition_pixel_format dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-minidebuginfo pm.dexopt.first-boot ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
         echo "NEXUS_FOCUS_PROPERTY $property=$(getprop "$property")"
       done
       for phase in before after; do
@@ -817,6 +819,8 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 # continues afterwards. Sampling can miss short-lived PIDs or PID reuse.
 (
   echo "NEXUS_SERVER_LIFECYCLE_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
+  echo "NEXUS_GRAPHICS_PRELOAD_PROPERTY ro.zygote.disable_gl_preload=$(getprop ro.zygote.disable_gl_preload) debug.hwui.renderer=$(getprop debug.hwui.renderer)"
+  grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo 2>&1
   previous=none; changes=0; tick=0
   while [ "$tick" -lt 180 ]; do
     current=$(pidof system_server 2>/dev/null | tr ' ' ',' | sed 's/,$//')
@@ -834,6 +838,18 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
             timeout 15 logcat -b "$buffer" -d -v epoch -t 3000 -s AndroidRuntime:V SystemServer:V Watchdog:V ActivityManager:V ActivityTaskManager:V Zygote:V libc:V 2>&1
             echo "NEXUS_SERVER_BUFFER_END $buffer rc=$?"
           done
+          echo NEXUS_MEMORY_TRANSITION_BEGIN
+          grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo 2>&1
+          grep -E '^(oom|oom_kill|pgscan|pswp)' /proc/vmstat 2>&1
+          cat /proc/pressure/memory 2>&1
+          echo NEXUS_OOM_DMESG_BEGIN
+          timeout 8 dmesg > "/data/nexus-oom-dmesg-$changes.tmp" 2>&1; dmesg_rc=$?
+          grep -iE 'out of memory|oom.kill|killed process|lowmemorykiller|lmkd|invoked oom' "/data/nexus-oom-dmesg-$changes.tmp" | tail -50
+          echo "NEXUS_OOM_DMESG_END rc=$dmesg_rc"
+          echo NEXUS_LMKD_LOG_BEGIN
+          timeout 8 logcat -b main -b system -d -v epoch -t 1000 -s lmkd:V lowmemorykiller:V 2>&1
+          echo "NEXUS_LMKD_LOG_END rc=$?"
+          echo NEXUS_MEMORY_TRANSITION_END
           echo NEXUS_SERVER_TRANSITION_END
         ) > "/data/nexus-server-change-$changes.log" 2>&1 &
       fi

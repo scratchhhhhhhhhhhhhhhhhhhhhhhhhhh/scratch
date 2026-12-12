@@ -275,6 +275,7 @@ jobs:
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
+            --set-property ro.zygote.disable_gl_preload=false \
             --set-property debug.sf.nobootanimation=1 \
             --set-property "debug.sf.hw=${sf_hw}" \
             --set-property debug.sf.enable_gl_backpressure=1 \

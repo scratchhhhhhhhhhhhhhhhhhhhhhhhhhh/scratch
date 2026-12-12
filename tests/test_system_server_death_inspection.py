@@ -29,6 +29,14 @@ class ServerDeathTests(unittest.TestCase):
         self.assertNotIn('"other"', result)
         self.assertIn('not captured', module.watchdog_ui_stacks('none'))
 
+    def test_memory_context_does_not_infer_oom_from_missing_logs(self):
+        text = ('NEXUS_MEMORY_TRANSITION_BEGIN\nMemAvailable: 120000 kB\n'
+                'NEXUS_OOM_DMESG_END rc=0\nNEXUS_LMKD_LOG_BEGIN\n'
+                '1790 61 61 I lmkd: Kill process 3033 (system_server)\n')
+        self.assertIn('Kill process 3033', module.memory_context(text))
+        self.assertIn('MemAvailable', module.memory_context(text))
+        self.assertIn('inconclusive', module.memory_context(''))
+
     def test_cause_selection_prioritizes_server_over_client_cascade(self):
         text = 'Exit zygote because system server has terminated\n' + ('DeadSystemException\n' * 20)
         self.assertIn('Exit zygote', module.primary_cause_context(text))

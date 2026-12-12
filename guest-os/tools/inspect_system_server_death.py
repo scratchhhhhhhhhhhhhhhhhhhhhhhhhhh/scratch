@@ -56,6 +56,17 @@ def primary_cause_context(text):
                           for i in indices[:4])[:10000]
 
 
+def memory_context(text):
+    """Keep memory readbacks and OOM/LMKD records, not an absence claim."""
+    pattern = re.compile(r'(?i)NEXUS_MEMORY_|NEXUS_OOM_|NEXUS_LMKD_|'
+                         r'^\s*(?:MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):|'
+                         r'^\s*(?:oom|oom_kill|pgscan|pswp)\w*\s|'
+                         r'out of memory|oom.kill|killed process|lowmemorykiller|lmkd|invoked oom|'
+                         r'^some avg|^full avg')
+    selected = [line[:500] for line in text.splitlines() if pattern.search(line)]
+    return '\n'.join(selected[-80:])[:7000] or 'no memory/OOM sample captured; absence is inconclusive'
+
+
 def watchdog_ui_stacks(text):
     """Extract android.ui and monitor owners only from each system-server dump."""
     out = []
@@ -154,6 +165,8 @@ def inspect(snapshot, trace_only=False):
             if not valid_marker or f'boot_id={marker}' not in first:
                 tombs.emit_notice(f'SERVER_LIFECYCLE_{index}', name + ': boot ID missing or mismatched; not attributed')
                 continue
+            if index > 0:
+                tombs.emit_notice(f'SERVER_MEMORY_{index}', first + '\n' + memory_context(text))
             selected = text[:7000] if index == 0 else first + '\n' + primary_cause_context(text)
             for part in range(0, min(len(selected), 9000), 3000):
                 tombs.emit_notice(f'SERVER_LIFECYCLE_{index}_{part // 3000}', name + '\n' + selected[part:part + 3000])

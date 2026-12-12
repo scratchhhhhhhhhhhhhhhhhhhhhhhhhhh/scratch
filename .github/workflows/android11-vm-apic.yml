@@ -150,6 +150,7 @@ jobs:
       - name: Mount and observe Android on isolated APIC COW disks
         env:
           NEXUS_DRM_MODE: ${{ inputs.drm_mode || '800x600' }}
+          NEXUS_RAM_MIB: '3072'
           NEXUS_UNSAFE_DATA_MOUNT: ${{ inputs.unsafe_data_mount && '1' || '0' }}
           NEXUS_FORCE_CLIENT_DIAGNOSTIC: ${{ inputs.force_client_diagnostic && '1' || '0' }}
           NEXUS_DRM_OWNER_DIAGNOSTIC: ${{ inputs.drm_owner_diagnostic && '1' || '0' }}
