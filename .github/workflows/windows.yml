@@ -116,6 +116,39 @@ jobs:
             }
             exit $code
           }
+      - name: Keymapper .cfg tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          # `--locked` needs a Cargo.lock next to the manifest; this crate has
+          # none and is not a workspace member, so it is built on its own.
+          $output = & cargo test --manifest-path rust/nexus-keymapper/Cargo.toml 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            # A notice survives in the run summary even when the step log is not
+            # downloadable, which is the only way this failure was readable. One
+            # notice per chunk carries the *whole* output, gzip+base64, because a
+            # single error line without its file:line and note is not actionable.
+            $plain = ($output | Out-String)
+            $stream = [System.IO.MemoryStream]::new()
+            $gzip = [System.IO.Compression.GZipStream]::new(
+                $stream, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($plain)
+            $gzip.Write($bytes, 0, $bytes.Length)
+            $gzip.Dispose()
+            $b64 = [Convert]::ToBase64String($stream.ToArray())
+            $stream.Dispose()
+            $size = 3000
+            $index = 0
+            for ($offset = 0; $offset -lt $b64.Length; $offset += $size) {
+              $len = [Math]::Min($size, $b64.Length - $offset)
+              Write-Output "::notice::RUST_LOG_$($index)=$($b64.Substring($offset, $len))"
+              $index++
+            }
+            Write-Output "::notice::RUST_LOG_END chunks=$index"
+            exit $code
+          }
       - name: Rust launch policy microbenchmark (not game FPS)
         run: cargo run --locked --release --manifest-path rust/nexus-core/Cargo.toml --bin runtime-bench
       - uses: jurplel/install-qt-action@v4
@@ -138,6 +171,60 @@ jobs:
             }
             exit $code
           }
+      - name: Keymapper .cfg bridge tests (built, not just listed)
+        shell: pwsh
+        run: |
+          # `ctest -R` returns 0 when no test matches, so a suite that was never
+          # built would look like a pass. Ask CTest for the test by name first.
+          $ErrorActionPreference = 'Continue'
+          $listed = & ctest --test-dir build -C Release -N -R '^keymap_cfg_tests$' 2>&1
+          $listed | ForEach-Object { Write-Host $_ }
+          if (-not ($listed | Select-String -SimpleMatch 'keymap_cfg_tests')) {
+            Write-Output "::error::keymap_cfg_tests was not built or not registered with CTest"
+            exit 1
+          }
+          $output = & ctest --test-dir build -C Release -R '^keymap_cfg_tests$' --output-on-failure 2>&1
+          $code = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            # Carry the *whole* output, compressed, the same way the Rust job
+            # does. The filtered summary above matched only ctest's own
+            # bookkeeping lines -- "1/1 Test #5 ... ***Failed" -- and threw away
+            # the test binary's own report of which control lost which field,
+            # which is the only line worth having.
+            $all = ($output | Out-String)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($all)
+            $mem = New-Object System.IO.MemoryStream
+            $gz = New-Object System.IO.Compression.GZipStream($mem, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+            $gz.Write($bytes, 0, $bytes.Length); $gz.Dispose()
+            $packed = [Convert]::ToBase64String($mem.ToArray())
+            Write-Output "::notice::KEYMAP_CFG_C_PACKED_LEN=$($packed.Length)"
+            for ($i = 0; $i -lt [Math]::Ceiling($packed.Length / 3800); $i++) {
+              $start = $i * 3800
+              $take = [Math]::Min(3800, $packed.Length - $start)
+              Write-Output "::notice::KEYMAP_CFG_C_${i}=$($packed.Substring($start, $take))"
+            }
+            $summary = ($output | Where-Object {
+                            "$_" -match 'error|lost field|changed field|assert'
+                        } | Select-Object -First 8) -join ' | '
+            $text = $summary.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::notice::KEYMAP_CFG_C_TEST_FAILED $text"
+            Write-Output "::error::keymap_cfg_tests failed; the full output is in the KEYMAP_CFG_C_n notices"
+            exit $code
+          }
+          Write-Output "::notice::KEYMAP_CFG_C_TESTS_OK"
+      - uses: actions/upload-artifact@v4
+        if: failure() || success()
+        with:
+          # The .cfg round-trip test writes its before and after documents when
+          # they differ, so a failing comparison can be read rather than guessed
+          # at. Missing files are normal on a passing run.
+          name: keymap-cfg-round-trip
+          path: |
+            before.json
+            after.json
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Native unit and integration tests
         shell: pwsh
         run: |
@@ -206,8 +293,8 @@ jobs:
           python packaging/brand_engine.py package/qemu
           if ($LASTEXITCODE -ne 0) { throw 'Engine branding failed.' }
           $engine = Get-Item package/qemu/bin/NexusEngine.exe
-          if ($engine.VersionInfo.FileDescription -ne 'Nexus Engine') { throw 'Engine file description mismatch.' }
-          if ($engine.VersionInfo.ProductName -ne 'Nexus Engine (QEMU-based)') { throw 'Engine product attribution mismatch.' }
+          if ($engine.VersionInfo.FileDescription -ne 'Z LAG Engine') { throw 'Engine file description mismatch.' }
+          if ($engine.VersionInfo.ProductName -ne 'Z LAG Engine (legacy QEMU-based)') { throw 'Engine product attribution mismatch.' }
           if (Test-Path package/qemu/bin/qemu-system-x86_64.exe) { throw 'Unbranded runtime executable remains.' }
       - uses: actions/checkout@v4
         with:

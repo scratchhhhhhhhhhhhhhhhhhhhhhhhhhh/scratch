@@ -13,6 +13,7 @@
 #include "resourceconfig.h"
 #include "guesttelemetry.h"
 #include "nativeguestbridge.h"
+#include "nativelaunch.h"
 #include <QUuid>
 #include "fpsbadge.h"
 #include "enginepresentation.h"
@@ -104,12 +105,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), process(new QProc
     mouseLock = new MouseLock(this);
     aim = new AimController(qmp, this);
     setProperty("nexusPlayer", true); setAcceptDrops(true);
-    setWindowTitle("Project Nexus"); resize(1400, 840); setMinimumSize(1100, 600);
+    setWindowTitle("Z LAG Engine"); resize(1400, 840); setMinimumSize(1100, 600);
     auto *central = new QWidget(this); auto *root = new QVBoxLayout(central); root->setContentsMargins(0, 0, 0, 0); root->setSpacing(0);
     auto *header = new QFrame(central); header->setObjectName("header");
     auto *headerLayout = new QHBoxLayout(header); headerLayout->setContentsMargins(18, 9, 18, 9); headerLayout->setSpacing(8);
-    auto *mark = new QLabel("N", header); mark->setObjectName("logoMark"); mark->setAlignment(Qt::AlignCenter); mark->setFixedSize(34, 34); headerLayout->addWidget(mark);
-    auto *brand = new QLabel("NEXUS", header); brand->setObjectName("brand"); headerLayout->addWidget(brand);
+    auto *mark = new QLabel(header); mark->setObjectName("logoMark"); mark->setAlignment(Qt::AlignCenter); mark->setFixedSize(34, 34); mark->setPixmap(QPixmap(":/assets/nexus-engine.png").scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation)); headerLayout->addWidget(mark);
+    auto *brand = new QLabel("Z LAG ENGINE", header); brand->setObjectName("brand"); headerLayout->addWidget(brand);
     headerLayout->addStretch();
     auto *dock = new QFrame(header); dock->setObjectName("topDock"); auto *dockLayout = new QHBoxLayout(dock); dockLayout->setContentsMargins(4, 0, 4, 0); dockLayout->setSpacing(4);
     for (const auto &entry : {qMakePair(QString("◁  Back"), 4), qMakePair(QString("⌂  Home"), 3), qMakePair(QString("▢  Recent apps"), 187)}) {
@@ -303,7 +304,7 @@ void MainWindow::launch() {
     const QSettings s;
     // Native engine launch path: when the "nativeEngine" setting is enabled,
     // launch the independent Rust engine (nexus-engine.exe) with boot-kernel
-    // + --window + --gpu-probe instead of the QEMU-based NexusEngine.exe. The
+    // + --window instead of the QEMU-based NexusEngine.exe. The
     // findGuestWindow()/attach() embed mechanism is process-ID based and works
     // unchanged for the native engine's Win32 player window.
     if (s.value("nativeEngine", false).toBool()) {
@@ -316,23 +317,28 @@ void MainWindow::launch() {
         if (!QFileInfo(kernelPath).isFile()) { QMessageBox::critical(this, "Kernel unavailable", "The native engine boot kernel was not found at images/kernel. Provide the Android bzImage or disable the native engine setting."); return; }
         if (!QFileInfo(initramfsPath).isFile()) { QMessageBox::critical(this, "Initramfs unavailable", "The native engine initramfs was not found at images/android-initramfs.cpio. Provide the initramfs or disable the native engine setting."); return; }
         const auto resources = selectedResources(s);
-        const int ram = static_cast<int>(resources.memory_mb);
-        hideGuestBoot = s.value("hideBoot", true).toBool();
-        view->setGuestVisible(!hideGuestBoot);
+        const int selectedRam = static_cast<int>(resources.memory_mb);
+        const int ram = nativeDiagnosticRamMiB(selectedRam);
+        if (ram != selectedRam) recordEvent(QString("Native diagnostic RAM adjusted from %1 to %2 MiB (engine limit).").arg(selectedRam).arg(ram));
+        // This is an experimental diagnostic, not Android Home. There is no
+        // Android bridge readiness signal to reveal a hidden native window.
+        hideGuestBoot = false;
+        view->setGuestVisible(true);
         selectAppKeymap(QString());
-        runningMultiTouch = s.value("multiTouch", false).toBool();
-        runningAdbForward = s.value("adbForward", false).toBool();
+        // The diagnostic has neither QMP multitouch nor ADB forwarding.
+        runningMultiTouch = false;
+        runningAdbForward = false;
         bootReady = false; telemetryConnected = false; telemetryFailures = 0; telemetryFailureTime.invalidate();
-        const QString serialLog = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/native-engine-serial.log";
-        const QString cmdline = "earlyprintk=serial,ttyS0,115200 console=ttyS0,115200 nokaslr noapic nolapic acpi=off pci=off maxcpus=1 panic=-1";
-        QStringList args;
-        args << "boot-kernel" << kernelPath << serialLog << cmdline << initramfsPath;
-        args << QString("--ram-mib=%1").arg(ram);
-        args << "--window" << "--gpu-probe" << "--bridge-home-check";
-        view->setStartupStatus("Starting Android (native engine)", "Launching the independent Rust engine with the VirtIO-GPU device and native player window.", true);
+        const QString outputDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/native-diagnostics";
+        if (!QDir().mkpath(outputDir)) { QMessageBox::critical(this, "Native diagnostic unavailable", "Could not create the native diagnostic output directory."); return; }
+        // The engine refuses existing outputs. Unique names also preserve the
+        // serial/capture evidence from previous attempts.
+        const QString prefix = outputDir + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QStringList args = nativeDiagnosticArguments(kernelPath, prefix + ".log", initramfsPath, prefix + ".ppm", ram);
+        view->setStartupStatus("Starting native diagnostic", "Launching the experimental Rust engine with a native player and virtio-input. Android Home is not verified.", true);
         process->setProgram(enginePath); process->setArguments(args); qmp->reset(); setRunning(true); embedAttempts = 0; embedTimer->start(250); bootWait.start(); process->start();
-        setWindowTitle("Project Nexus · Native engine");
-        statusBar()->showMessage("Starting Android with the native Rust engine...");
+        setWindowTitle("Z LAG Engine · Native diagnostic");
+        statusBar()->showMessage("Starting experimental native diagnostic; Android Home is not verified.");
         return;
     }
     const QString base = root + "/images/android-base.qcow2";
@@ -424,7 +430,7 @@ void MainWindow::launch() {
     view->setStartupStatus("Starting Android", "Waiting for Android through the native guest bridge, or legacy authorized ADB. Check Diagnostics if it does not become ready.", true);
     process->setProgram(qemu); process->setArguments(args); qmp->reset(); setRunning(true); embedAttempts = 0; embedTimer->start(250); bootWait.start(); process->start();
     if (!bridgePipe.isEmpty()) nativeBridge->start(bridgePipe);
-    setWindowTitle(softwareCpu ? "Project Nexus · SOFTWARE CPU (slow)" : "Project Nexus");
+    setWindowTitle(softwareCpu ? "Z LAG Engine · SOFTWARE CPU (slow)" : "Z LAG Engine");
     statusBar()->showMessage(softwareCpu ? "Starting with explicit software CPU emulation (slow)." : "Starting Android with WHPX...");
 }
 void MainWindow::findGuestWindow() {
@@ -639,7 +645,7 @@ void MainWindow::requestCloseShutdown() {
     { const QSignalBlocker blocked(keymapEnabled); keymapEnabled->setChecked(false); }
     mapper->stop(); qmp->releaseAllInputs(); overlay->hide(); fpsBadge->hide();
     if (guestTask) guestTask->kill();
-    setWindowTitle("Project Nexus · Shutting down Android…");
+    setWindowTitle("Z LAG Engine · Shutting down Android…");
     recordEvent("Close requested: asking Android to shut down; waiting for engine exit, no automatic kill.");
     if (!shutdownTimer) {
         shutdownTimer = new QTimer(this); shutdownTimer->setSingleShot(true);
@@ -701,7 +707,7 @@ void MainWindow::shutdownWaitExpired() {
     } else {
         closePending = false;
         if (shutdownTask) shutdownTask->kill();
-        setWindowTitle("Project Nexus · Shutdown not confirmed");
+        setWindowTitle("Z LAG Engine · Shutdown not confirmed");
         recordEvent("Close cancelled; guest may still be shutting down. Disk not reset.");
         updateControls();
     }
@@ -761,7 +767,7 @@ void MainWindow::pollGuest() {
             "The boot-status connection is unavailable or Android is still starting. Boot hiding has been released. Check Settings → Diagnostics. Your disk was not reset.", false);
         if (expired) {
             recordEvent("Boot display wait expired after 180 seconds. Guest display revealed; Android readiness NOT confirmed. Check ADB/debugging, guest boot and TCG slowness.");
-            setWindowTitle("Project Nexus · Android startup not confirmed");
+            setWindowTitle("Z LAG Engine · Android startup not confirmed");
             QMessageBox::warning(this, "Android startup not confirmed",
                 "Nexus has not received Android's boot-complete reply after three minutes. The guest display is now revealed instead of hiding behind an endless spinner.\n\nThis can mean missing/unauthorized ADB, a guest boot hang, or slow software CPU emulation. This timeout does not prove which one. Check Settings → Diagnostics.\n\nYour disk was preserved; no reset or automatic force-stop was performed.");
         }

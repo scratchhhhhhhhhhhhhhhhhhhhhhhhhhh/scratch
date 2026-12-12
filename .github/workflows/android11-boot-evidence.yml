@@ -1,0 +1,83 @@
+name: Inspect Android VM boot evidence
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-boot-evidence.yml'
+  workflow_dispatch:
+    inputs:
+      boot_run:
+        description: 'Run containing android11-vm-apic-evidence'
+        required: true
+        default: '47221199612'
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-evidence
+          path: evidence
+          run-id: ${{ inputs.boot_run || '47221199612' }}
+          github-token: ${{ github.token }}
+      - name: Report selected real guest log lines
+        shell: python
+        run: |
+          import pathlib, re
+          log=pathlib.Path('evidence/waydroid-handoff.log').read_text(errors='replace')
+          terms={
+            'stages':r'init (first|second) stage started|NEXUS_VM_ANDROID_INIT_EXEC',
+            'selinux':r'(?i)selinux|avc: denied',
+            'ueventd':r'(?i)ueventd',
+            'binder_services':r"(?i)starting service '(?:hwservicemanager|servicemanager|vndservicemanager)'|binder:.*failed",
+            'startup_errors':r'(?i)boringssl|bpf|exec format error|cannot create parent ptty|/dev/cpuset',
+            'graphics':r'(?i)surfaceflinger|hwcomposer|composer|/dev/dri|virtio_gpu|drm',
+            'diagnostic':r'(?i)nexus[-_]graphics[-_]diag|hwcomposer\.drm|wayland-hwc|gralloc|swiftshader|linker:|android\.hardware\.graphics\.composer',
+            'apex_and_zygote':r'(?i)apexd|loop|dm-|zygote|icu|tzdata|i18n|virtio_input|input:',
+          }
+          def escape(s): return s.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          for category,pattern in terms.items():
+            lines=[line for line in log.splitlines() if re.search(pattern,line)]
+            print('::notice::ANDROID_VM_'+category.upper()+'='+escape('\n'.join(lines[-28:])[-6000:]),flush=True)
+      - name: Inspect framebuffer snapshot and host stderr/stdout
+        shell: python
+        run: |
+          import pathlib
+          def escape(s): return s.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          ppm=pathlib.Path('evidence/waydroid-handoff.ppm')
+          if ppm.is_file():
+            data=ppm.read_bytes()
+            tokens=[]
+            idx=0
+            while len(tokens)<4 and idx<len(data):
+              while idx<len(data) and data[idx:idx+1] in (b' ',b'\t',b'\r',b'\n'): idx+=1
+              if idx<len(data) and data[idx:idx+1]==b'#':
+                while idx<len(data) and data[idx:idx+1]!=b'\n': idx+=1
+                continue
+              start=idx
+              while idx<len(data) and data[idx:idx+1] not in (b' ',b'\t',b'\r',b'\n'): idx+=1
+              if idx>start: tokens.append(data[start:idx].decode('ascii','replace'))
+            idx+=1
+            pixels=data[idx:]
+            non_zero=sum(1 for i in range(0,len(pixels)-2,3) if pixels[i] or pixels[i+1] or pixels[i+2])
+            sample_colors=len({pixels[i:i+3] for i in range(0,min(len(pixels)-2,300000),3)})
+            print(f'::notice::FRAMEBUFFER_PPM=exists=True size={len(data)} header={tokens} non_black_pixels={non_zero} sampled_distinct_rgb={sample_colors}',flush=True)
+          else:
+            print('::notice::FRAMEBUFFER_PPM=exists=False',flush=True)
+          for name in ('waydroid-handoff.stdout','waydroid-handoff.stderr'):
+            p=pathlib.Path('evidence')/name
+            if p.is_file():
+              print(f'::notice::HOST_{name.upper()}='+escape(p.read_text(errors='replace')[-5000:]),flush=True)
+      - name: Extract bounded crash contexts from captured serial
+        run: |
+          python3 -m unittest discover -s tests -p test_phase3_crash_analysis.py
+          python3 guest-os/tools/analyze_android_crashes.py evidence/waydroid-handoff.log crash-context.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-crash-context
+          path: crash-context.json
+          retention-days: 14

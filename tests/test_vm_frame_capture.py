@@ -1,0 +1,77 @@
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location('checkpoint', Path(__file__).with_name('native_waydroid_vm_checkpoint.py'))
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class FrameCaptureTests(unittest.TestCase):
+    def read(self, data):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'capture.ppm'
+            path.write_bytes(data)
+            return module.ppm_facts(path)
+
+    def test_mode_request_is_explicit_and_bounded(self):
+        self.assertIn('800x600@60', module.handoff_drm_mode('800x600'))
+        self.assertIn('1024x768@60', module.handoff_drm_mode('1024x768'))
+        with self.assertRaises(ValueError):
+            module.handoff_drm_mode('1920x1080; inject')
+
+    def test_unsafe_mount_requires_explicit_opt_in(self):
+        self.assertEqual(module.data_mount_mode('0'), '')
+        self.assertEqual(module.data_mount_mode('1'), ' nexus.data_mount=unsafe_diagnostic')
+        for value in ('', 'true', '1 other=1'):
+            with self.assertRaises(ValueError):
+                module.data_mount_mode(value)
+
+    def test_non_default_requires_matching_system_and_vendor_manifests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            module.verify_diagnostic_mode_inventory(root, '800x600')
+            with self.assertRaises(ValueError):
+                module.verify_diagnostic_mode_inventory(root, '1024x768')
+            (root / 'derived-vendor.json').write_text(json.dumps({'properties': {'debug.drm.mode.force': '1024x768@60'}}))
+            system = root / 'zygote64.json'
+            system.write_text(json.dumps({'set_properties': ['debug.drm.mode.force=800x600@60']}))
+            with self.assertRaises(ValueError):
+                module.verify_diagnostic_mode_inventory(root, '1024x768')
+            system.write_text(json.dumps({'set_properties': ['debug.drm.mode.force=1024x768@60']}))
+            module.verify_diagnostic_mode_inventory(root, '1024x768')
+
+    def test_white_and_black_captures(self):
+        black = self.read(b'P6\n2 1\n255\n' + bytes(6))
+        self.assertTrue(black['valid'])
+        self.assertEqual(black['non_black_pixels'], 0)
+        self.assertFalse(black['above_10_percent_mean_luminance'])
+        white = self.read(b'P6\n2 1\n255\n' + bytes([255] * 6))
+        self.assertEqual(white['non_black_pixels'], 2)
+        self.assertEqual(white['mean_luminance_fraction'], 1.0)
+        self.assertTrue(white['above_10_percent_mean_luminance'])
+
+    def test_exact_boundary_and_pixel_whitespace(self):
+        exact = self.read(b'P6\n1 1\n255\n' + bytes([255, 0, 0]))
+        self.assertGreater(exact['mean_luminance_fraction'], 0.1)
+        gray = self.read(b'P6\r\n1 1\r\n255\r\n' + bytes([10, 10, 10]))
+        self.assertTrue(gray['valid'])
+        self.assertEqual(gray['non_black_pixels'], 1)
+        self.assertFalse(gray['above_10_percent_mean_luminance'])
+        boundary = self.read(b'P6\n2 1\n255\n' + bytes([51, 51, 51, 0, 0, 0]))
+        self.assertEqual(boundary['mean_luminance_fraction'], 0.1)
+        self.assertFalse(boundary['above_10_percent_mean_luminance'])
+
+    def test_malformed_capture_is_fail_closed(self):
+        for data in (b'P6\n1 1\n255\n\x01', b'P6\n1 1\n255\n\x01\x02\x03X',
+                     b'P3\n1 1\n255\n\x01\x02\x03', b'P6\n1 1\n256\n\x01\x02\x03',
+                     b'P6\n2000 1\n255\n', b'P6\n1 1\n255'):
+            facts = self.read(data)
+            self.assertFalse(facts['valid'], facts)
+            self.assertEqual(facts['non_black_pixels'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

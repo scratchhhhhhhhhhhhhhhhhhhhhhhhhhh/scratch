@@ -88,10 +88,17 @@ mod windows {
     fn check(hr:i32, operation:&str)->Result<(),String> {
         if hr < 0 { Err(format!("{operation}: HRESULT 0x{:08x}",hr as u32)) } else { Ok(()) }
     }
-    struct Partition(*mut c_void,u64,u32,bool);
+    struct Partition(*mut c_void,u64,u32,bool,bool);
     impl Drop for Partition {fn drop(&mut self) {if unsafe {WHvDeletePartition(self.0)}<0 {eprintln!("NATIVE_TEARDOWN_ERROR partition delete");}}}
     fn create()->Result<Partition,String> {create_machine(1,false)}
     fn create_machine(processors:u32,apic:bool)->Result<Partition,String> {
+        let software=if apic {select_tsc_backend()?} else {false};
+        let mut partition=create_machine_with_msr_probe(processors,apic,if software {2} else {0})?;
+        partition.4=software;Ok(partition)
+    }
+    // Probe-only until host support and architectural clock semantics have
+    // been validated; production partitions retain their existing contract.
+    fn create_machine_with_msr_probe(processors:u32,apic:bool,probe:u8)->Result<Partition,String> {
         if !(1..=8).contains(&processors)||(!apic&&processors!=1) {return Err("Invalid CPU/APIC configuration".into());}
         let mut present=0u32; let mut written=0u32;
         // WHvCapabilityCodeHypervisorPresent = 0; output is Windows BOOL.
@@ -99,7 +106,7 @@ mod windows {
         if written!=4 || present==0 { return Err("Windows hypervisor unavailable; this is not an Android boot test".into()); }
         let mut handle=std::ptr::null_mut();
         unsafe { check(WHvCreatePartition(&mut handle),"WHvCreatePartition")?; }
-        let mut partition=Partition(handle,0,processors,apic);
+        let mut partition=Partition(handle,0,processors,apic,probe==2);
         // WHvPartitionPropertyCodeProcessorCount = 0x1fff (Windows SDK).
         unsafe {
             check(WHvSetPartitionProperty(partition.0,0x1fff,(&processors as *const u32).cast(),4),"WHvSetPartitionProperty")?;
@@ -110,12 +117,28 @@ mod windows {
             if clock_written!=8 {return Err("WHP processor clock capability size mismatch".into());}
             partition.1=hz;
             let native=std::arch::x86_64::__cpuid(0);
-            let clocks=crate::tsc::frequency_leaves(hz,[native.eax,native.ebx,native.ecx,native.edx])?;
+            let mut clocks=crate::tsc::frequency_leaves(hz,[native.eax,native.ebx,native.ecx,native.edx])?;
+            if apic||probe==3 {clocks.extend(crate::tsc::hypervisor_frequency_leaves(hz)?);}
             check(WHvSetPartitionProperty(partition.0,0x1004,clocks.as_ptr().cast(),(clocks.len()*32) as u32),"WHP TSC CPUID frequency contract")?;
             let cpuid_exits=if apic {3u64} else {1u64};
             check(WHvSetPartitionProperty(partition.0,1,(&cpuid_exits as *const u64).cast(),8),"WHP CPUID exits")?;
             let leaves=crate::topology::EXIT_LEAVES;
             check(WHvSetPartitionProperty(partition.0,0x1003,leaves.as_ptr().cast(),(leaves.len()*4) as u32),"WHP topology exit leaves")?;
+            if probe==1 {
+                // Newer SDKs expose per-MSR action lists. Some supported WHP
+                // hosts lack this property entirely; never silently fall back
+                // when a caller specifically asks to test it.
+                #[repr(C)]
+                struct MsrAction {index:u32,read:u8,write:u8,reserved:u16}
+                let actions=[MsrAction{index:0x3b,read:2,write:2,reserved:0},
+                             MsrAction{index:0x10,read:0,write:2,reserved:0}];
+                check(WHvSetPartitionProperty(partition.0,0x100f,actions.as_ptr().cast(),std::mem::size_of_val(&actions) as u32),"WHP MSR action-list probe")?;
+            } else if probe==2 {
+                // Unhandled MSRs plus TSC writes. This older bitmap has no
+                // per-MSR selector for a host-implemented TSC_ADJUST.
+                let bitmap=3u64;
+                check(WHvSetPartitionProperty(partition.0,5,(&bitmap as *const u64).cast(),8),"WHP MSR bitmap probe")?;
+            }
             // APIC MMIO is owned by our explicit frontend, not WHP's opaque
             // built-in controller. Windows 10/Server 2022 cannot trap its SIPIs.
             check(WHvSetupPartition(partition.0),"WHvSetupPartition")?;
@@ -140,6 +163,7 @@ mod windows {
         unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(),memory.address.cast::<u8>().add(entry),code.len()); }
         let mut processors=Vec::new();
         for index in 0..profile.0 {unsafe {check(WHvCreateVirtualProcessor(partition.0,index,0),"WHvCreateVirtualProcessor")?;}processors.push(Processor(&partition,index));}
+        if profile.1 {initialize_tsc_baseline(&partition)?;}
         let names=[0x1c,0x1e,0x1f,0x13,0x15,0x12,0x14,0x10,0x11,0x00];
         let values=[Register::scalar(0x60000010),Register::scalar(0),Register::scalar(0),Register::segment(0x9b),Register::segment(0x93),Register::segment(0x93),Register::segment(0x93),Register::scalar(entry as u64),Register::scalar(2),Register::scalar(0)];
         set_registers(&partition,&names,&values)?;
@@ -377,7 +401,7 @@ mod windows {
         mode_fixture(crate::cpu::CpuMode::Long64,false)?;
         mode_fixture(crate::cpu::CpuMode::Long64,true)
     }
-    fn load_kernel_plan<T>(plan:&crate::kernel::KernelPlan,action:impl FnOnce(&Partition,&Mapping<'_>,Option<&Mapping<'_>>)->Result<T,String>)->Result<T,String> {
+    fn load_kernel_plan<T>(plan:&crate::kernel::KernelPlan,action:impl FnOnce(&Partition,&Mapping<'_>,Option<&Mapping<'_>>,Option<crate::virtio_gpu::SharedScanout>)->Result<T,String>)->Result<T,String> {
         use crate::kernel;
         plan.validate_regions()?;
         // Claim the capture exclusively before starting a VM or allowing disk writes.
@@ -399,156 +423,42 @@ mod windows {
                 Register::table(kernel::GDT as u64,31),Register::table(0,0),Register::scalar(plan.entry),Register::scalar(kernel::STACK),Register::scalar(2),
                 Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(0),Register::scalar(kernel::BOOT_PARAMS as u64),Register::scalar(0)])?;
             let surface=if plan.framebuffer_output.is_some() {Some(allocate_at(partition,crate::framebuffer::MAPPED_BYTES,crate::framebuffer::GPA)?)} else {None};
-            let result=action(partition,memory,surface.as_ref());
-            // The framebuffer surface is direct-mapped host RAM (WHvMapGpaRange flags=3).
-            // Guest pixel writes are direct-mapped stores executed by the vCPU; run_platform
-            // returns at the READY checkpoint with the vCPU stopped, but the x86 store buffer
-            // is not guaranteed drained at vCPU exit. Without a fence a nondeterministic subset
-            // of the earliest pixel stores can still be in flight when the host reads the surface
-            // below, yielding a zero head on scattered rows. A SeqCst fence (mfence on x86) drains
-            // all prior stores before the capture/publish reads.
+            // Android APIC uses a host-owned scanout snapshot. The legacy
+            // guest-writable simple framebuffer stays 800x600 for fallback.
+            let shared=if plan.apic_probe&&plan.android_observe&&plan.gpu_probe&&surface.is_some() {Some(std::sync::Arc::new(std::sync::Mutex::new(None)))} else {None};
+            let result=action(partition,memory,surface.as_ref(),shared.clone());
+            // The vCPU has stopped before capture. Keep the existing flush only
+            // for diagnostic framebuffer captures, never the live rendering path.
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-            // The guest mfence drains the store buffer, but on some hosts (observed on AMD EPYC)
-            // the pixel stores can still sit in a dirty, not-yet-coherent cache line when the host
-            // reads the direct-mapped surface below, so a bare fence is not enough. Flush every cache
-            // line of the surface to memory so the publish/capture reads observe the guest's stores
-            // deterministically on all CPU vendors. This is a host-side complement to the guest mfence.
-            if let Some(s)=surface.as_ref() {
+            if let (Some(_),Some(surface))=(&output,&surface) {
                 unsafe {
-                    let base=s.address.cast::<u8>();
-                    let mut p=base;
-                    let end=base.add(s.bytes);
-                    // clflush writes back AND invalidates the cache line, so it is a
-                    // memory-modifying operation. The previous `readonly` option was
-                    // wrong: it told the compiler the asm only reads memory, allowing
-                    // the capture loads in write_capture below to be reordered before
-                    // the flush and read stale zero lines (deterministic zero head on
-                    // AMD). Omitting readonly/writeonly makes the asm default to
-                    // "may read/write memory", so the compiler treats it as a memory
-                    // barrier and the capture read observes the flushed surface.
+                    let mut p=surface.address.cast::<u8>();
+                    let end=p.add(surface.bytes);
+                    // clflush modifies memory and is a compiler barrier; do not
+                    // mark this asm as readonly or omit the completing fence.
                     while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
                 }
-                // mfence after clflush to ensure all flush operations complete
-                // before the capture/publish reads. The clflush asm is a memory
-                // barrier for the compiler, but an explicit fence ensures the
-                // CPU has fully written back all cache lines.
                 std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                // Retry clflush until the surface head is non-zero. On some hosts
-                // (AMD EPYC) the mfence drains the store buffer to the cache, but
-                // the dirty cache lines may not be coherent on the first clflush.
-                // Re-flushing gives the memory subsystem time to propagate the
-                // stores, ensuring the capture/publish reads observe the guest's
-                // pixel writes deterministically.
-                if let Some(s)=surface.as_ref() {
-                    let head_check=||unsafe {
-                        let base=s.address.cast::<u8>();
-                        let mut nonzero=false;
-                        for i in 0..8usize {if std::ptr::read_volatile(base.add(i))!=0 {nonzero=true;break;}}
-                        nonzero
-                    };
-                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(2000);
-                    while !head_check()&&std::time::Instant::now()<deadline {
-                        unsafe {
-                            let base=s.address.cast::<u8>();
-                            let mut p=base;
-                            let end=base.add(s.bytes);
-                            while p<end {core::arch::asm!("clflush [{0}]",in(reg) p,options(preserves_flags,nostack));p=p.add(64);}
-                        }
-                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                }
             }
             if let (Some(session),Some(surface))=(plan.player.as_ref(),surface.as_ref()) {
                 // Publish the final stopped surface and give the presenter a bounded drain.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                // Detect 1-byte WHvMapGpaRange mapping offset via deadbeef sentinel.
-                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
-                let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
-                let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
-                    let start=expected_pos.saturating_sub(8);
-                    let end=(expected_pos+8).min(pixels.len());
-                    let mut s=0;
-                    for i in start..end {
-                        if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
-                    }
-                    s
+                // WHvMapGpaRange maps the allocated host address at GPA exactly.
+                // Guest pixels are data, never an instruction to shift the base.
+                let snapshot=shared.as_ref().map(|s|s.lock().map(|v|v.clone()).map_err(|_|"GPU snapshot lock poisoned")).transpose()?.flatten();
+                let expected=if let Some(frame)=snapshot {session.publish_gpu(&frame)?;session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)} else {
+                    session.publish(pixels)?;u64::from(!crate::image::crc32(&pixels[..crate::framebuffer::PIXEL_BYTES],!0))
                 };
-                let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
-                    let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
-                    let len=crate::framebuffer::MAPPED_BYTES;
-                    unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
-                };
-                session.publish(&adjusted)?;
-                let expected=u64::from(!crate::image::crc32(&adjusted[..crate::framebuffer::PIXEL_BYTES],!0));
                 let until=std::time::Instant::now()+std::time::Duration::from_millis(500);
                 while !session.stopped()&&session.presented_crc32.load(std::sync::atomic::Ordering::Acquire)!=expected&&std::time::Instant::now()<until {std::thread::sleep(std::time::Duration::from_millis(5));}
             }
             if let (Some(file),Some(surface))=(&mut output,&surface) {
-                // Run returned; no vCPU or worker is accessing the framebuffer during capture.
-                // The pre-capture flush above retries only until the surface HEAD is non-zero,
-                // but on some hosts a subset of later cache lines can still be propagating when
-                // the capture reads. The player publish path absorbs this with a bounded drain
-                // loop; the capture path reads immediately, so retry a full cache flush + settle
-                // until a broad sample of cache lines across the pixel area is coherent (not
-                // just the head), giving the memory subsystem time to propagate every pixel
-                // store before the capture read so the capture is deterministic on all hosts.
-                unsafe {
-                    let base=surface.address.cast::<u8>();
-                    let pixel_bytes=crate::framebuffer::PIXEL_BYTES;
-                    let line=64usize;
-                    let deadline=std::time::Instant::now()+std::time::Duration::from_millis(3000);
-                    loop {
-                        let mut coherent=true;
-                        let mut sp=base;
-                        let send=base.add(pixel_bytes);
-                        while sp<send {
-                            // Each pixel is B,G,R,X (XRGB8888). The X byte is
-                            // 0xff for written pixels (0xef for the final mmap
-                            // sentinel). A stale/zero X means that pixel's store
-                            // has not propagated, so the capture would be wrong.
-                            // Check every pixel's X byte, not just the head of each
-                            // cache line (whose first bytes are non-zero from the X
-                            // bytes of later pixels, hiding stale leading pixels).
-                            let x=std::ptr::read_volatile(sp.add(3));
-                            if x!=0xff&&x!=0xef {coherent=false;break;}
-                            sp=sp.add(4);
-                        }
-                        if coherent||std::time::Instant::now()>=deadline {break;}
-                        let mut q=base;
-                        let qend=base.add(pixel_bytes);
-                        while q<qend {core::arch::asm!("clflush [{0}]",in(reg) q,options(preserves_flags,nostack));q=q.add(line);}
-                        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                }
-                // Final settle after the coherence check passes: give the memory
-                // subsystem a last window to propagate any stores that only just
-                // drained, so the capture read observes the complete pixel area.
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                // The stopped surface is read strictly within its allocation.
+                // XRGB's X byte and padding are guest data, not a readiness or
+                // mapping-offset protocol; ordinary frames need no sentinel.
                 let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                // Compensate for a WHvMapGpaRange 1-byte mapping offset on AMD EPYC:
-                // the guest writes correct data to GPA framebuffer::GPA, but the
-                // direct-mapped host pointer may correspond to GPA+1, shifting the
-                // BGRX stream by 1 byte. Detect via the deadbeef sentinel and read
-                // from the corrected base so the capture is byte-exact on all hosts.
-                let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
-                let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
-                let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
-                    let start=expected_pos.saturating_sub(8);
-                    let end=(expected_pos+8).min(pixels.len());
-                    let mut s=0;
-                    for i in start..end {
-                        if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
-                    }
-                    s
-                };
-                let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
-                    let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
-                    let len=crate::framebuffer::MAPPED_BYTES;
-                    unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
-                };
-                let capture=crate::framebuffer::write_capture(file,&adjusted);
+                let snapshot=shared.as_ref().map(|s|s.lock().map(|v|v.clone()).map_err(|_|"GPU snapshot lock poisoned")).transpose()?.flatten();
+                let capture=if let Some(frame)=snapshot {crate::framebuffer::write_gpu_capture(file,&frame)} else {crate::framebuffer::write_capture(file,pixels)};
                 if result.is_ok() {capture?;}
             }
             result
@@ -557,7 +467,7 @@ mod windows {
     pub fn kernel_contract_smoke()->Result<(),String> {
         use crate::kernel;
         let plan=kernel::KernelPlan::build(&kernel::contract_image(),Some(b"INIT"),"nexus",kernel::DEFAULT_RAM)?;
-        load_kernel_plan(&plan,|partition,_,_| {
+        load_kernel_plan(&plan,|partition,_,_,_| {
             run_to_halt_mode(partition,&mut crate::io::TestBus::default(),crate::cpu::CpuMode::Protected32)?;
             for (name,value) in [(0,kernel::CMDLINE as u64),(3,u32::from_le_bytes(*b"nexu") as u64),
                 (1,plan.entry),(2,u32::from_le_bytes(*b"INIT") as u64),(7,plan.initrd_address.unwrap() as u64),(5,3),(6,kernel::BOOT_PARAMS as u64)] {
@@ -615,14 +525,23 @@ mod windows {
     #[allow(clippy::too_many_arguments)]
     fn run_platform(partition:&Partition,platform:&mut crate::platform::EarlyPlatform,
         serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,
-        run:(RunGoal,Option<(&Mapping<'_>,&crate::player::Session)>),mut disk:Option<&mut LiveBlock>,mut net:Option<&mut LiveNet>,mut audio:Option<&mut LiveAudio>,mut gpu:Option<&mut LiveGpu>,mut null:Option<&mut LiveNull>)->Result<(),String> {
+        run:(RunGoal,Option<(&Mapping<'_>,&crate::player::Session)>),mut disk:Option<&mut LiveBlock>,mut net:Option<&mut LiveNet>,mut audio:Option<&mut LiveAudio>,mut gpu:Option<&mut LiveGpu>,mut input:Option<&mut LiveInput>,mut null:Option<&mut LiveNull>)->Result<(),String> {
         let (goal,display)=run;let mut last_frame=std::time::Instant::now();
         let fixture=goal==RunGoal::TimerFixture;
         // Diagnostic wall budgets. Android/APK runs need room for CI scheduling variance;
         // they still terminate via this global deadline and the bridge's completion exit.
-        let limit=if goal==RunGoal::AndroidHome {460000} else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::AndroidObserve|RunGoal::NativeBridge) {180000} else {30000};
+        //
+        // The observe budget is 600 s of wall time. The framework does not start
+        // until ~260-450 s of guest uptime on this emulated CPU, so a 300 s cap
+        // cut runs while services were still initialising and said nothing about
+        // the framework. Ten minutes covers a cold first boot without restoring
+        // the forty-five minute stall.
+        let limit=if matches!(goal,RunGoal::AndroidHome|RunGoal::AndroidObserve) {
+            // Same source as the APIC loop's bound, so the two cannot disagree.
+            crate::timing::apic_run_deadline_seconds(true,true)*1000
+        } else if goal==RunGoal::NativeApk {420000} else if matches!(goal,RunGoal::AndroidInit|RunGoal::NativeBridge) {180000} else {30000};
         let elapsed_ms=||start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-        let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);
+        let mut halted=false;let mut runs=0;let mut last=(0u32,0u64,0u16);let mut input_irq_high=false;
         timer_pump(partition,|| {
             let (result,timed_out)=bounded(partition,limit,|| {
                 loop {
@@ -631,24 +550,7 @@ mod windows {
                         if last_frame.elapsed()>=std::time::Duration::from_millis(33) {
                             // vCPU is stopped here. No worker accesses guest RAM.
                             let pixels=unsafe {std::slice::from_raw_parts(surface.address.cast::<u8>(),surface.bytes)};
-                            // Compensate for 1-byte WHvMapGpaRange mapping offset on AMD EPYC.
-                            let deadbeef:[u8;4]=[0xde,0xad,0xbe,0xef];
-                            let expected_pos=crate::framebuffer::PIXEL_BYTES-4;
-                            let shift:i64=if expected_pos+4<=pixels.len()&&pixels[expected_pos..expected_pos+4]==deadbeef {0} else {
-                                let start=expected_pos.saturating_sub(8);
-                                let end=(expected_pos+8).min(pixels.len());
-                                let mut s=0;
-                                for i in start..end {
-                                    if i+4<=pixels.len()&&pixels[i..i+4]==deadbeef {s=(expected_pos-i) as i64;break;}
-                                }
-                                s
-                            };
-                            let adjusted:Vec<u8>=if shift==0 {pixels.to_vec()} else {
-                                let base=unsafe {surface.address.cast::<u8>().offset(-(shift as isize))};
-                                let len=crate::framebuffer::MAPPED_BYTES;
-                                unsafe {std::slice::from_raw_parts(base,len)}.to_vec()
-                            };
-                            session.publish(&adjusted)?;last_frame=std::time::Instant::now();
+                            session.publish(pixels)?;last_frame=std::time::Instant::now();
                         }
                     }
                     if elapsed_ms()>=limit {return Err("Platform wall deadline exceeded".into());}
@@ -694,9 +596,28 @@ mod windows {
                     if let Some(net)=net.as_ref() {platform.pic.set_irq6(net.context.device.irq_asserted());}
                     if let Some(audio)=audio.as_ref() {platform.pic.set_irq7(audio.context.device.irq_asserted());}
                     if let Some(gpu)=gpu.as_ref() {platform.pic.set_irq8(gpu.context.device.irq_asserted());}
+                    // Input IRQ9 is set AFTER service() (see below) so the IRQ
+                    // reflects the post-injection state. Setting it before
+                    // service() causes a 1-iteration delay where the kernel sees
+                    // IRQ9 but the used ring hasn't been written yet.
                     if let Some(vector)=queue_interrupt(partition,platform)? {match vector&7 {0=>trace.irq0_injections+=1,1=>trace.irq1_injections+=1,3=>trace.irq3_injections+=1,4=>trace.irq4_injections+=1,_=>trace.irq5_injections+=1}halted=false;}
                     trace.pit0_programs=platform.pit0.programs;trace.pit0_edges=platform.pit0.edges;
-                    if halted {std::thread::sleep(std::time::Duration::from_millis(1));continue;}
+                    // Service input events every iteration BEFORE run_once so the
+                    // kernel can process IRQ9 and make events available to the
+                    // evdev read() path. The guest's O_NONBLOCK read() + nanosleep
+                    // retry loop produces IO exits (reason 2), not HLT (reason 8).
+                    // Injecting events before the vCPU runs lets the kernel process
+                    // them and queue them for the next read() syscall.
+                    if let Some(input_dev)=input.as_mut() {input_dev.service()?;}
+                    if let Some(input)=input.as_ref() {
+                        let high=input.context.device.irq_asserted();
+                        if high!=input_irq_high {eprintln!("NEXUS_INPUT_IRQ high={}",u8::from(high));input_irq_high=high;}
+                        platform.pic.set_irq9(high);
+                    }
+                    if halted {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        continue;
+                    }
                     if runs>=if goal==RunGoal::NativeApk||goal==RunGoal::AndroidHome {2_000_000} else if goal==RunGoal::NativeBridge {1_000_000} else {250000} {break;}
                     if trace.vcpu_run_requested_ms.is_none() {trace.vcpu_run_requested_ms=Some(elapsed_ms());}
                     let context=run_once(partition)?;trace.exits+=1;runs+=1;
@@ -717,6 +638,9 @@ mod windows {
                             }
                             if let Some(gpu)=gpu.as_mut() {
                                 if (MMIO_GPU_BASE..MMIO_GPU_BASE+4096).contains(&gpa) {gpu.access(&context)?;continue;}
+                            }
+                            if let Some(input)=input.as_mut() {
+                                if (MMIO_INPUT_BASE..MMIO_INPUT_BASE+4096).contains(&gpa) {input.access(&context)?;continue;}
                             }
                             if let Some(disk)=disk.as_mut() {
                                 if (MMIO_BASE..MMIO_BASE+4096).contains(&gpa) {disk.access(&context)?;continue;}
@@ -747,14 +671,22 @@ mod windows {
                             let response=platform.access(io,io_ns);
                             trace.pit_programs=platform.pit.programs;trace.pit_accesses=platform.pit.accesses;
                             trace.pic_accesses=platform.pic.accesses;trace.pic_initializations=platform.pic.initializations;
-                            let input=response.map_err(|e|format!("{e}; mode={mode:?}, RIP=0x{:x}",io.rip))?;
+                            let input_resp=response.map_err(|e|format!("{e}; mode={mode:?}, RIP=0x{:x}",io.rip))?;
                             let emitted=&platform.uart.output[before..];
                             if !emitted.is_empty() {
                                 serial.write_all(emitted).map_err(|e|e.to_string())?;
                                 trace.observe_serial(emitted,elapsed_ms());
+                                if let Some(input_dev)=input.as_mut() {input_dev.backend.observe_probe_serial(emitted);}
+                                // Put the evdev open milestone on the same diagnostic stream
+                                // as event injection and ISR acknowledgements. UART exits may
+                                // deliver one byte at a time, so inspect the accumulated output.
+                                if input.is_some()&&platform.uart.output.ends_with(b"NEXUS_VIRTIO_INPUT_OPEN_OK") {
+                                    eprintln!("NEXUS_INPUT_DIAG guest opened evdev");
+                                }
                                 if emitted.contains(&b'\n') {serial.flush().map_err(|e|e.to_string())?;}
+
                             }
-                            if let Some(rax)=input {set_registers(partition,&[0,0x10],&[Register::scalar(rax),rip])?;}
+                            if let Some(rax)=input_resp {set_registers(partition,&[0,0x10],&[Register::scalar(rax),rip])?;}
                             else {set_registers(partition,&[0x10],&[rip])?;}
                             if (goal==RunGoal::Diagnostic&&trace.linux_userspace_ready_ms.is_some())||(goal==RunGoal::AndroidInit&&trace.android_init_second_stage_ms.is_some()) {return Ok(Ok(()));}
                         }
@@ -773,8 +705,8 @@ mod windows {
     }
     pub fn boot_kernel(plan:&crate::kernel::KernelPlan,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant)->Result<(),String> {
         if plan.dma_failure.is_some() {return Err("DMA failure injection requires disk-create, not initramfs-only boot".into());}
-        load_kernel_plan(plan,|partition,memory,surface| {
-            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,(None,plan.bridge_probe,plan.dma_failure));}
+        load_kernel_plan(plan,|partition,memory,surface,shared| {
+            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{android_init:false,android_observe:false,disk:None,bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes)),shared});}
 
             let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             trace.vm_ready_ms=Some(start.elapsed().as_millis() as u64);
@@ -795,17 +727,22 @@ mod windows {
                 gpu=Some(LiveGpu{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
                     device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
             }
+            let mut input:Option<LiveInput>=None;
+            if plan.input_probe||plan.player.is_some() {
+                input=Some(LiveInput{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:if let Some(session)=&plan.player {InputSource::Player(session.clone())} else {InputSource::Script(crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script()))}});
+            }
             let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
                 device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
-            run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_home_check {RunGoal::AndroidHome} else if plan.bridge_probe {RunGoal::NativeBridge} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),None,net.as_mut(),audio.as_mut(),gpu.as_mut(),Some(&mut null))
+            run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_home_check {RunGoal::AndroidHome} else if plan.bridge_probe {RunGoal::NativeBridge} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),None,net.as_mut(),audio.as_mut(),gpu.as_mut(),input.as_mut(),Some(&mut null))
         })
     }
     pub fn boot_kernel_disk(plan:&crate::kernel::KernelPlan,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,base:&std::path::Path,cow:&std::path::Path,create:bool)->Result<(),String> {
         if plan.dma_failure.is_some()&&(!create||!plan.apic_probe||plan.cpu_count<2||plan.bridge_probe) {return Err("DMA failure test requires a NEW disposable APIC SMP overlay".into());}
-        if plan.apic_probe&&(plan.android_init_probe||plan.bridge_apk.is_some()||plan.player.is_some()||plan.framebuffer_output.is_some()) {return Err("APIC disk requires headless Linux, no Android/APK/player".into());}
+        if plan.apic_probe&&(plan.bridge_apk.is_some()||plan.bridge_home_check) {return Err("APIC Android APK/Home bridge is not implemented".into());}
         let backend=if create {crate::overlay::Overlay::create(base,cow)?} else {crate::overlay::Overlay::open(base,cow)?};
-        load_kernel_plan(plan,|partition,memory,surface| {
-            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,(Some(backend),plan.bridge_probe,plan.dma_failure));}
+        load_kernel_plan(plan,|partition,memory,surface,shared| {
+            if plan.apic_probe {return run_apic_os(partition,memory,serial,trace,start,ApicDevices{android_init:plan.android_init_probe,android_observe:plan.android_observe,disk:Some(backend),bridge:plan.bridge_probe,dma_failure:plan.dma_failure,gpu:plan.gpu_probe,input:plan.input_probe,player:plan.player.clone(),surface:surface.map(|m|(m.address as usize,m.bytes)),shared});}
             let surface_ptr=surface.map(|m|m.address.cast::<u8>()).unwrap_or(std::ptr::null_mut());
             let capacity=backend.disk_bytes()/512;
             let mut disk=LiveBlock{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
@@ -829,9 +766,14 @@ mod windows {
                 gpu=Some(LiveGpu{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
                     device:MmioDevice::Gpu(crate::virtio_gpu_mmio::GpuMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:crate::virtio_gpu::ScanoutBackend{surface:crate::virtio_gpu::Surface{width:0,height:0,format:crate::virtio_gpu::FORMAT_XRGB8888,pitch:0,data:Vec::new()}}});
             }
+            let mut input:Option<LiveInput>=None;
+            if plan.input_probe||plan.player.is_some() {
+                input=Some(LiveInput{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
+                    device:MmioDevice::Input(crate::virtio_input_mmio::InputMmio::new()),error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?,backend:if let Some(session)=&plan.player {InputSource::Player(session.clone())} else {InputSource::Script(crate::virtio_input::ScriptedInputBackend::awaiting_guest_open(crate::virtio_input::ScriptedInputBackend::default_script()))}});
+            }
             let mut null=LiveNull{context:MmioContext{partition:partition.0,ram:memory.address.cast(),bytes:memory.bytes,
                 device:MmioDevice::Null,error:None,translations:0,accesses:0,surface:surface_ptr},emulator:Emulator::new()?};
-            run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_home_check {RunGoal::AndroidHome} else if plan.bridge_probe {RunGoal::NativeBridge} else if plan.android_observe {RunGoal::AndroidObserve} else if plan.android_init_probe {RunGoal::AndroidInit} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),Some(&mut disk),net.as_mut(),audio.as_mut(),gpu.as_mut(),Some(&mut null))
+            run_platform(partition,&mut platform,serial,trace,start,(if plan.bridge_apk.is_some() {RunGoal::NativeApk} else if plan.bridge_home_check {RunGoal::AndroidHome} else if plan.bridge_probe {RunGoal::NativeBridge} else if plan.android_observe {RunGoal::AndroidObserve} else if plan.android_init_probe {RunGoal::AndroidInit} else {RunGoal::Diagnostic},surface.zip(plan.player.as_deref())),Some(&mut disk),net.as_mut(),audio.as_mut(),gpu.as_mut(),input.as_mut(),Some(&mut null))
         })
     }
     pub fn ata_pio_smoke(path:&std::path::Path)->Result<(),String> {ata_fixture(path,None)}
@@ -1034,7 +976,7 @@ mod windows {
             platform.pit0.access(0x43,true,control,0)?;
             platform.pit0.access(0x40,true,0,0)?;platform.pit0.access(0x40,true,0,0)?;
             let mut trace=crate::timing::BootTrace::default();let start=std::time::Instant::now();
-            run_platform(partition,&mut platform,&mut std::io::sink(),&mut trace,start,(RunGoal::TimerFixture,None),None,None,None,None,None)?;
+            run_platform(partition,&mut platform,&mut std::io::sink(),&mut trace,start,(RunGoal::TimerFixture,None),None,None,None,None,None,None)?;
             let count=unsafe {std::ptr::read_unaligned(memory.address.cast::<u8>().add(cpu::INTERRUPT_COUNT).cast::<u32>())};
             if count!=1||trace.irq0_injections!=1||trace.halt_waits!=1||scalar_register(partition,4)?!=cpu::STACK {
                 return Err(format!("Timer IRQ/HLT/IRETD mismatch count={count}, trace={}",trace.json()));

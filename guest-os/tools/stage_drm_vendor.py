@@ -1,0 +1,2538 @@
+"""Create a disposable vendor image for a DRM HAL compatibility experiment.
+
+This cross-vendor experiment is NOT an ABI, graphics, SELinux, license or boot
+certification. The supplied HAL is not bundled or redistributed by this tool.
+Inputs are never modified; failures leave an explicitly named partial output.
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
+              'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160',
+              # Diagnostic mode filter: string found in the exact hashed HAL;
+              # runtime selection and KMS commit must still be observed.
+              'debug.drm.mode.force': '800x600@60',
+              # User-requested connector hint: exact HAL support is unverified.
+              'drm.hwc.display_primary': 'Virtual-1',
+              'debug.sf.hw': '1',
+              'debug.sf.enable_gl_backpressure': '1',
+              # Disposable fence diagnostic: may latch an unfinished buffer.
+              'debug.sf.latch_unsignaled': '1',
+              # Experimental logging only; Android may compile dispatch tracing out.
+              'log.tag.InputDispatcher': 'VERBOSE',
+              'vendor.hwc.drm.device': '/dev/dri/card0',
+              'hwc.drm.device': '/dev/dri/card0',
+              # Request Zygote driver preload; runtime execution is unverified.
+              'ro.zygote.disable_gl_preload': 'false',
+              # 32-bit dex2oat faults at an address just below 4 GiB every time
+              # the optimizing compiler runs here, so a `speed-profile` boot
+              # spends its whole budget restarting dexopt. Every package-manager
+              # dexopt stages still use verify. The requested quicken defaults
+              # also optimize interpreted dex; speed impact is unmeasured.
+              'dalvik.vm.dex2oat-filter': 'quicken',
+              'dalvik.vm.image-dex2oat-filter': 'quicken',
+              # JIT is what replaces ahead-of-time compilation once the filter
+              # is `extract`. Profiles are off because nothing here runs long
+              # enough to accumulate a useful one, and a profile would only add
+              # another dex2oat pass.
+              'dalvik.vm.usejit': 'true',
+              'dalvik.vm.usejitprofiles': 'false',
+              # Zygote compiles services.jar before it forks system_server, and
+              # reads this one property to choose the filter
+              # (ZygoteInit.performSystemServerDexOpt). A measured boot went
+              # silent for 2360 s right here, in
+              # performSystemServerDexOpt -> IInstalld.dexopt, so the last
+              # ahead-of-time compile on the path to system_server is the one
+              # that has to be turned off: none of the pm.dexopt.* stages
+              # touch it.
+              # `verify` compiles no machine code, so it costs dex2oat nothing
+              # on the critical path, but unlike `extract` it verifies the
+              # bytecode up front. With `extract` a measured boot spent the
+              # whole framework start verifying classes on first use --
+              # "Verification of void ... startOtherServices() took 3.8s (8.36
+              # bytecodes/s)", method after method -- and died before the
+              # package scan. JIT still produces code on demand.
+              'dalvik.vm.systemservercompilerfilter': 'verify',
+              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
+              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
+              'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
+              'pm.dexopt.cmdline': 'verify',
+              # The watchdog aborts a compilation that is merely slow, and the
+              # compiler is genuinely slow on emulated cores.
+              # dex2oat's in-process watchdog aborts with SIGALRM when a
+              # compilation overruns. The guest here runs roughly ten times
+              # slower than the hardware those timeouts were chosen for, and
+              # "Untracked pid N received signal 14" appears immediately before
+              # every dex2oat abort, so the watchdog is firing on work that is
+              # merely slow rather than hung.
+              'dalvik.vm.dex2oat-flags': '--no-watch-dog',
+              'dalvik.vm.image-dex2oat-flags': '--no-watch-dog',
+              'dalvik.vm.boot-dex2oat-flags': '--no-watch-dog',
+              # Nothing here is debugged, so JNI checking and debug info are
+              # pure cost on a core this slow.
+              'dalvik.vm.checkjni': 'false', 'dalvik.vm.check-jni': 'false',
+              'ro.kernel.android.checkjni': '0',
+              'debug.generate-debug-info': 'false',
+              # The other half of the same switch. installd adds
+              # `--generate-mini-debug-info` to every dex2oat invocation when
+              # `dalvik.vm.dex2oat-minidebuginfo` is true, and on this image it
+              # is: 32-bit dex2oat then faults in the thread that compresses the
+              # mini debug info ("Mini-debug-info" in the tombstone) on every
+              # single compile. Boot 47613206599 lost nine dex2oat processes to
+              # it before the framework had finished starting, which is a large
+              # part of why app starts were slow enough to ANR. The debug info
+              # buys nothing on a disposable guest; the backtraces it exists for
+              # are not needed here.
+              'dalvik.vm.dex2oat-minidebuginfo': 'false',
+              # 32-bit dex2oat faults just below 4 GiB, and every compiler
+              # thread costs a stack out of that same space while competing with
+              # the package scan for vCPUs, so two is the ceiling here.
+              # The framework watchdog in this release hardcodes a 60 s
+              # timeout (Watchdog.DEFAULT_TIMEOUT, no property override), so a
+              # boot thread blocked behind compilers loses the whole framework.
+              # One compile thread per process, pinned off the framework's
+              # core, is the only way two vCPUs keep a framework thread
+              # scheduled inside that 60 s.
+              'dalvik.vm.dex2oat-threads': '1',
+              'dalvik.vm.boot-dex2oat-threads': '1',
+              'dalvik.vm.image-dex2oat-threads': '1',
+              # ART rejects the entire --cpu-set if any CPU is outside the
+              # online range. A two-vCPU run failed with an invalid CPU error
+              # when this list included 2 and 3. CPU 0 is valid for every
+              # supported 1-8 vCPU configuration; performance is unmeasured.
+              'dalvik.vm.dex2oat-cpu-set': '0',
+              'dalvik.vm.boot-dex2oat-cpu-set': '0',
+              'dalvik.vm.image-dex2oat-cpu-set': '0',
+              # Heap sizes are per-process limits in the guest's own RAM, which
+              # has well over a gigabyte free; the ART defaults are tuned for
+              # much smaller devices than this one.
+              'dalvik.vm.heapgrowthlimit': '256m', 'dalvik.vm.heapsize': '512m',
+              'dalvik.vm.heapstartsize': '16m',
+              'dalvik.vm.heaptargetutilization': '0.75',
+              'dalvik.vm.heapminfree': '512k', 'dalvik.vm.heapmaxfree': '8m',
+              # system_server's Watchdog aborts the boot when a handler misses
+              # its deadline, and on emulated cores it does: run 47407569948
+              # died in startOtherServices with `system_server_watchdog`, and
+              # boot 47600254535 died with `*** WATCHDOG KILLING SYSTEM PROCESS:
+              # Blocked in handler on main thread (main)`.
+              # This property is Build.HW_TIMEOUT_MULTIPLIER, which is the
+              # documented multiplier for ANR and service timeouts. It is kept
+              # because those paths do read it, but it is *not* a fix for the
+              # watchdog: this release's Watchdog uses a constant 60 s
+              # (DEFAULT_TIMEOUT) and never consults the multiplier, so the only
+              # cure is not leaving the main thread blocked that long.
+              'ro.hw_timeout_multiplier': '10',
+              # Nobody watches this guest, and the boot animation renders
+              # through SwiftShader on the same two vCPUs the framework needs.
+              # A measured boot put bootanimation first in CPU at 38.5% of a
+              # core while system_server's main thread was trying to stay inside
+              # its hardcoded 60 s watchdog. Skipping it hands that back.
+              'debug.sf.nobootanimation': '1',
+              # Phase offsets are configuration only; they do not establish
+              # that hardware or software VSYNC callbacks reach SurfaceFlinger.
+              'debug.sf.vsync_phase_offset_ns': '0',
+              'debug.cpurenderer.vsync': '1',
+              'ro.surface_flinger.has_wide_color_display': 'false',
+              'ro.surface_flinger.has_HDR_display': 'false',
+              'ro.surface_flinger.primary_display_orientation': 'ORIENTATION_0',
+              'ro.surface_flinger.use_color_management': 'false',
+              'ro.surface_flinger.protected_contents': 'false',
+              # The only sensor HAL in this vendor image exits immediately, so
+              # its VINTF declaration is dropped (see drop_unserviceable_hals).
+              # SensorService itself must still publish "sensorservice": with it
+              # unpublished, SensorManager::assertStateLocked() -- reached from
+              # DisplayRotation -> WindowOrientationListener ->
+              # SystemSensorManager.nativeCreate -- loops on getService() for 60
+              # tries of one second each and then LOG_ALWAYS_FATAL. That 60 s
+              # block is exactly what the framework watchdog reported.
+              # SensorService::publish() is just `new SensorService()`, so it
+              # does not need a HAL: with the declaration gone it lists zero
+              # sensors and registers in milliseconds. AOSP's default is already
+              # 1; it is set explicitly so the intent is visible in the manifest.
+              'system_init.startsensorservice': '1',
+              # This image targets gaming plus WebView/Chrome and Google account
+              # sign-in. Telephony, camera, bluetooth and consumer IR are not
+              # present as hardware, so the framework is told so up front: each
+              # of these stops a framework service from initialising a subsystem
+              # that can only fail.
+              'ro.radio.noril': 'yes', 'hw.nophone': 'true',
+              'ro.telephony.sim_slots.count': '0',
+              'config.disable_cameraservice': 'true',
+              'config.disable_bluetooth': 'true',
+              'config.disable_consumerir': 'true',
+              # Nothing on this VM can allocate the codec2 Ion memory that the
+              # software codecs ask for, and the framework dies when a codec
+              # thread asks for it. Measured on run 47686693691: system_server
+              # took a SIGSEGV (fault addr 0x0) in a thread named
+              # 'NDK MediaCodec_', in
+              # C2AllocatorIon::setUsageMapper ->
+              # UseComponentStoreForIonAllocator -> fetchIonAllocator, reached
+              # from CCodec::start(). Nothing in a bare boot needs a codec, so
+              # Codec2 components are removed from the codec list instead of
+              # being offered and failing:
+              # `debug.stagefright.ccodec=0` is documented in
+              # Codec2InfoBuilder::buildMediaCodecList as "No Codec 2.0
+              # components are available", and it is read while the list is
+              # built, before any component can be created.
+              #
+              # OMX is left in place on purpose. The same function's ladder
+              # shows OMX entries are only removed when Codec2 is enabled, so
+              # the VM falls back to the OMX software codecs -- which run in
+              # mediaserver, not in system_server -- rather than losing media
+              # playback. The variant properties are also not set: they are
+              # only consulted for files under /vendor/etc (see
+              # MediaCodecsXmlParser::getDefaultXmlNames), so an empty value
+              # such as `_empty` would name a file that does not exist.
+              'debug.stagefright.ccodec': '0',
+              # PackageManagerService enforces privileged permissions at boot.
+              # In enforce mode a `priv-app` whose permission it cannot grant --
+              # or a permission XML this debloat removed while a remaining APK
+              # still asked for the feature -- aborts system_server with
+              # `System.exit()`, and the whole framework restarts forever.
+              # `log` keeps the exact same audit trail in logcat and lets the
+              # boot continue, which is what a disposable experiment wants.
+              'ro.control_privapp_permissions': 'log'}
+# No lock screen, keyguard, PIN/pattern or biometric prompt: this is a single
+# user, never-locked gaming guest, and the point of the boot is to reach
+# Launcher3. LockSettingsService reads ro.lockscreen.disable.default and the
+# SystemUI/OEM settings path reads lockscreen.disabled, so both are set; the
+# remaining properties remove the prompts that would otherwise sit in front of
+# the first Home screen (setup wizard, SIM/RIL gating, encryption gate).
+# Requests only; Android or the driver may ignore unsupported properties.
+# Never infer the pipeline, blur use, or watchdog health from these values.
+LIGHTWEIGHT_HWUI_PROPERTIES = {
+    'ro.surface_flinger.supports_background_blur': '0',
+    'debug.sf.disable_blurs': '1',
+    'ro.sf.blurs_are_expensive': '1',
+    'debug.hwui.renderer': 'opengl',
+    'renderthread.skia.reduceopstasksplitting': 'true',
+    'debug.hwui.use_buffer_age': 'false',
+}
+
+
+KEYGUARD_PROPERTIES = {
+    # LockSettingsService: `disableLockScreen` is the whole screen lock.
+    'ro.lockscreen.disable.default': 'true',
+    # Settings.Secure-backed flag the framework and SystemUI both consult.
+    'lockscreen.disabled': '1',
+    'sys.lockscreen.disabled': '1',
+    # KeyguardManager.isKeyguardSecure() and the SIM/PIN path: with no radio
+    # there is no SIM to unlock, so the gate must not wait for one.
+    'keyguard.no_require_sim': 'true',
+    'ro.radio.noradio': '1',
+    'ro.carrier': 'wifi-only',
+    'ro.com.android.dataroaming': 'false',
+    # The setup wizard would otherwise run before Home; DISABLED is the AOSP
+    # value that skips it entirely (EMULATOR also works but leaves the wizard
+    # installed and occasionally re-armed).
+    'ro.setupwizard.mode': 'DISABLED',
+    # Nothing here encrypts the data partition; being explicit keeps the
+    # `vold.decrypt` gate from holding the boot at the keyguard.
+    'ro.crypto.state': 'unencrypted',
+    'ro.crypto.type': 'none',
+    'vold.has_adoptable': '0',
+    # Let the screen come up already awake: no power key exists to wake it, and
+    # a dozing display is rendered as a blank frame.
+    'ro.boot.wakeup_keys_only': 'false',
+    'persist.sys.disable_rescue': 'true',
+}
+PROPERTIES.update(KEYGUARD_PROPERTIES)
+# Reported, never rewritten here: they are set explicitly by the installer.
+ABI_PROPERTIES = {'ro.product.cpu.abilist', 'ro.product.cpu.abilist32',
+                  'ro.product.cpu.abilist64', 'ro.zygote'}
+# Waydroid's surfaceflinger patch resolves V1_0::IWaydroidDisplay during
+# Composer::registerCallback(). Leaving vendor.waydroid.* declared in the vendor
+# VINTF manifest makes that blocking getService() wait forever for a HAL that
+# this experiment replaced, so the framework never reaches the boot animation.
+WAYDROID_HAL = re.compile(rb'<hal\b[^>]*>.*?</hal>', re.S)
+HAL_NAME = re.compile(rb'<name>\s*vendor\.waydroid\.[A-Za-z0-9_.]*\s*</name>')
+# AOSP composer service identity: no Waydroid desktop hint, no host user.
+COMPOSER_SERVICE = (
+    b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service\n'
+    b'    override\n    class hal animation\n    user system\n    group graphics drmrpc readproc\n'
+    b'    capabilities SYS_ADMIN SYS_NICE\n    onrestart restart surfaceflinger\n'
+    b'    writepid /dev/cpuset/system-background/tasks\n')
+SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
+UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n# Disposable diagnostics only: grants every app access to raw input.\n/dev/input/* 0666 system input\n'''
+def requested_software_vsync(properties_map):
+    """Request a disposable property experiment, not proof of software VSYNC."""
+    values = dict(properties_map)
+    values['debug.sf.no_hw_vsync'] = '1'
+    return values
+
+
+def requested_gralloc_render_node(properties_map):
+    """Request a render node for the pinned allocator as a disposable experiment.
+
+    The exact ELF contains this property name and node path, but the runtime
+    must establish that the option is read, honored, and compatible with GBM.
+    """
+    values = dict(properties_map)
+    values['gralloc.gbm.device'] = '/dev/dri/renderD128'
+    return values
+
+
+def requested_gralloc_primary_node(properties_map):
+    """Request primary-node gralloc for a disposable ordering experiment."""
+    values = dict(properties_map)
+    values['gralloc.gbm.device'] = '/dev/dri/card0'
+    return values
+
+
+GRALLOC_WAIT_SH = b'''#!/system/bin/sh
+# A card fd is only an ordering observation, not a master or allocation proof.
+count=0
+while [ "$count" -lt 120 ]; do
+    if [ -f /data/local/tmp/nexus-composer-card-ready ]; then
+        exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
+    fi
+    sleep 1
+    count=$((count + 1))
+done
+echo "NEXUS_GRALLOC_WAIT_TIMEOUT uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+exit 1
+'''
+
+
+def wrap_allocator_for_primary(data):
+    """Replace only the exact allocator executable; fail closed on drift."""
+    pattern = re.compile(rb'(?m)^service[ \t]+vendor[.]gralloc-2-0[ \t]+/vendor/bin/hw/android[.]hardware[.]graphics[.]allocator@2[.]0-service[ \t]*$')
+    result, count = pattern.subn(b'service vendor.gralloc-2-0 /vendor/bin/nexus-gralloc-wait.sh', data)
+    if count != 1:
+        raise ValueError('expected exactly one pinned allocator service command')
+    return result
+
+
+def inject_allocator_guard(data):
+    """Add an opt-in preload to the exact allocator service only."""
+    pattern = re.compile(rb'(?m)^service[ \t]+vendor[.]gralloc-2-0[ \t]+/vendor/bin/hw/android[.]hardware[.]graphics[.]allocator@2[.]0-service[ \t]*$')
+    match = list(pattern.finditer(data))
+    if len(match) != 1:
+        raise ValueError('expected exactly one pinned allocator service command')
+    start = match[0].end()
+    end_match = re.search(rb'(?m)^(?:service|on)[ \t]', data[start:])
+    block_end = start + end_match.start() if end_match else len(data)
+    if b'LD_PRELOAD' in data[start:block_end]:
+        raise ValueError('allocator already has a preload setting')
+    return data[:start] + b'\n    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so' + data[start:]
+
+
+def requested_rendering_experiment(properties_map, ueventd):
+    """Apply the requested insecure settings only to a disposable diagnostic image.
+
+    Property support, effective permissions and rendering are runtime questions;
+    this configuration is not a production security policy or a verified fix.
+    """
+    values = dict(properties_map)
+    values.update({'debug.sf.hw': '0', 'persist.sys.setupwizard': 'DISABLED'})
+    ueventd = ueventd.replace(b'/dev/dri/* 0660 system graphics',
+                             b'/dev/dri/* 0666 root graphics')
+    ueventd = ueventd.replace(b'/dev/dri/card0 0666 system graphics',
+                             b'/dev/dri/card0 0666 root graphics')
+    ueventd = ueventd.replace(b'/dev/dri/renderD128 0666 system graphics',
+                             b'/dev/dri/renderD128 0666 root graphics\n'
+                             b'/dev/dri/controlD64 0666 root graphics\n'
+                             b'/dev/ion 0666 system system')
+    return values, ueventd
+
+
+DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nservice nexus-graphics-diag /system/bin/sh /vendor/bin/nexus-graphics-diag.sh\n    class late_start\n    user root\n    group root system log graphics input\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-graphics-diag\n'''
+# This service is started directly by init's boot-complete property trigger,
+# independently of the slower periodic collector. It is a diagnostic Home
+# request, not evidence that an activity drew, accepted input, or was unlocked.
+HOME_DIAG_RC = b'''service nexus-home-trigger /system/bin/sh /vendor/bin/nexus-home-trigger.sh
+    class late_start
+    user root
+    group root system log graphics input
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1
+    start nexus-home-trigger
+'''
+WAKE_DIAG_RC = b'''service nexus-wake-request /system/bin/sh /vendor/bin/nexus-wake-request.sh
+    class late_start
+    user root
+    disabled
+    oneshot
+
+on property:sys.boot_completed=1
+    start nexus-wake-request
+'''
+WAKE_DIAG_SH = b'''#!/system/bin/sh
+# This shell-injected request never counts as virtio or dispatcher proof.
+exec >/data/nexus-wake-request.log 2>&1
+echo "NEXUS_WAKE_REQUEST_BEGIN boot=$(getprop sys.boot_completed) epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
+timeout 10 input keyevent 224 2>&1
+wake_rc=$?
+echo "NEXUS_WAKE_SHELL_RC $wake_rc epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
+timeout 10 input keyevent 3 2>&1
+home_rc=$?
+echo "NEXUS_HOME_SHELL_RC $home_rc epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
+# One SIGQUIT only after the shell requests finish and only on timeout. The
+# resulting ART trace can perturb the guest; presence and timing are not proof
+# of a deadlock. Do not remove existing traces or treat this as input evidence.
+if [ "$wake_rc" = 124 ] || [ "$home_rc" = 124 ]; then
+    for pid in $(pidof system_server 2>/dev/null); do
+        echo "NEXUS_WAKE_SIGQUIT_BEGIN pid=$pid epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
+        kill -3 "$pid" 2>&1
+        echo "NEXUS_WAKE_SIGQUIT_END rc=$?"
+        break
+    done
+fi
+for service in display power; do
+    echo "NEXUS_WAKE_SERVICE_BEGIN $service"
+    timeout 12 dumpsys "$service" 2>&1
+    echo "NEXUS_WAKE_SERVICE_END $service rc=$?"
+done
+'''
+HOME_DIAG_SH = b'''#!/system/bin/sh
+exec >/data/nexus-home-trigger.log 2>&1
+echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
+# This opt-in experiment changes guest focus and is never input proof or certification.
+case " $(cat /proc/cmdline) " in
+  *" nexus.focus_draw_diagnostic=1 "*)
+    (
+      echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
+      for property in ro.zygote.disable_gl_preload ro.surface_flinger.default_composition_pixel_format dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-minidebuginfo pm.dexopt.first-boot ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+        echo "NEXUS_FOCUS_PROPERTY $property=$(getprop "$property")"
+      done
+      for phase in before after; do
+        if [ "$phase" = after ]; then
+          # Opt-in settings intervention; success of a write does not prove
+          # WindowManager consumed it or that any surface was shown.
+          case " $(cat /proc/cmdline) " in
+            *" nexus.no_animation_diagnostic=1 "*)
+              for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+                echo "NEXUS_ANIMATION_BEGIN setting=$setting uptime=$(cut -d' ' -f1 /proc/uptime)"
+                echo NEXUS_ANIMATION_BEFORE
+                timeout 12 settings get global "$setting" 2>&1
+                echo "NEXUS_ANIMATION_BEFORE_RC $?"
+                timeout 12 settings put global "$setting" 0.0 2>&1
+                echo "NEXUS_ANIMATION_PUT_RC $?"
+                echo NEXUS_ANIMATION_AFTER
+                timeout 12 settings get global "$setting" 2>&1
+                echo "NEXUS_ANIMATION_AFTER_RC $?"
+                echo "NEXUS_ANIMATION_END setting=$setting uptime=$(cut -d' ' -f1 /proc/uptime)"
+              done
+              ;;
+          esac
+          echo "NEXUS_FOCUS_COMMAND_BEGIN bootanim_exit"
+          setprop service.bootanim.exit 1
+          echo "NEXUS_FOCUS_COMMAND_END bootanim_exit rc=$?"
+          echo "NEXUS_FOCUS_COMMAND_BEGIN dismiss_keyguard"
+          timeout 15 wm dismiss-keyguard 2>&1
+          echo "NEXUS_FOCUS_COMMAND_END dismiss_keyguard rc=$?"
+          # This explicit setting request runs only on disposable focus probes;
+          # a successful write/readback does not establish keyguard behavior.
+          echo NEXUS_LOCKSCREEN_SETTING_BEGIN
+          timeout 12 settings --user 0 put secure lockscreen.disabled 1 2>&1
+          echo "NEXUS_LOCKSCREEN_PUT_RC $?"
+          timeout 12 settings --user 0 get secure lockscreen.disabled 2>&1
+          echo "NEXUS_LOCKSCREEN_GET_RC $?"
+          echo NEXUS_LOCKSCREEN_SETTING_END
+          # Disposable opt-in diagnostic only: record actual settings and, only
+          # for an explicit zero, request the user's provisioning correction.
+          for entry in global:device_provisioned secure:user_setup_complete; do
+            scope=${entry%%:*}; setting=${entry#*:}
+            value=$(timeout 12 settings --user 0 get "$scope" "$setting" 2>&1); rc=$?
+            echo "NEXUS_PROVISION_BEFORE $entry rc=$rc value=$value"
+            if [ "$rc" = 0 ] && [ "$value" = 0 ]; then
+              timeout 12 settings --user 0 put "$scope" "$setting" 1 2>&1
+              echo "NEXUS_PROVISION_PUT $entry rc=$?"
+              value=$(timeout 12 settings --user 0 get "$scope" "$setting" 2>&1); rc=$?
+              echo "NEXUS_PROVISION_AFTER $entry rc=$rc value=$value"
+            fi
+          done
+          echo "NEXUS_FOCUS_COMMAND_BEGIN explicit_launcher"
+          timeout 20 am start --user 0 -n com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher 2>&1
+          echo "NEXUS_FOCUS_COMMAND_END explicit_launcher rc=$?"
+          # Capture main/system and crash buffers separately; -b crash alone
+          # would omit ActivityManager process lifecycle events.
+          (
+            echo "NEXUS_LAUNCH_TRACE_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
+            for buffer in main system crash; do
+              echo "NEXUS_LAUNCH_LOG_BEGIN buffer=$buffer"
+              timeout 15 logcat -b "$buffer" -d -v threadtime -t 5000 -s ActivityManager:V ActivityTaskManager:V AndroidRuntime:V Launcher:V QuickstepLauncher:V Zygote:V PackageManager:V 2>&1
+              echo "NEXUS_LAUNCH_LOG_END buffer=$buffer rc=$?"
+            done
+            echo NEXUS_LAUNCH_TRACE_END
+          ) > /data/nexus-launch-lifecycle.log 2>&1 &
+          sleep 20
+        fi
+        echo "NEXUS_FOCUS_PHASE $phase uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server) bootanim_state=$(getprop init.svc.bootanim) bootanim_exit=$(getprop service.bootanim.exit)"
+        ps -A -o PID,NAME,ARGS 2>&1 | grep -iE 'PID|bootanim|launcher|systemui'
+        for service in 'window windows' 'window visible-apps' activity; do
+          echo "NEXUS_DUMPSYS_BEGIN $service phase=$phase"
+          timeout 15 dumpsys $service 2>&1
+          echo "NEXUS_DUMPSYS_END $service rc=$? phase=$phase"
+        done
+        echo "NEXUS_SF_DUMP_BEGIN phase=$phase"
+        timeout 20 dumpsys SurfaceFlinger 2>&1
+        echo "NEXUS_SF_DUMP_END rc=$? phase=$phase"
+        echo "NEXUS_FOCUS_LOG_BEGIN phase=$phase"
+        timeout 15 logcat -d -v threadtime -t 5000 -s RenderEngine:V EGL-SW:V hwcomposer-drm:V hwcomposer.drm:V hwc-drm-device:V hwc-drm-two:V hwc-drm-compositor:V OpenGLRenderer:V ViewRootImpl:V SurfaceFlinger:V ActivityTaskManager:V AndroidRuntime:V Launcher:V QuickstepLauncher:V HardwareRenderer:V RenderThread:V HWUI:V 2>&1
+        echo "NEXUS_FOCUS_LOG_END rc=$? phase=$phase"
+      done
+      echo "NEXUS_FOCUS_DRAW_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+    ) > /data/nexus-focus-draw.log 2>&1 &
+    # One non-certifying Home request only after an observed unlocked user.
+    # Never unlock the user or count this shell command as input evidence.
+    (
+      echo "NEXUS_UNLOCK_HOME_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime)"
+      count=0
+      while [ "$count" -lt 20 ]; do
+        users=$(timeout 8 dumpsys activity users 2>&1); rc=$?
+        unlocked=false
+        if [ "$rc" = 0 ] && printf '%s\n' "$users" | grep -qE 'User #0: state=RUNNING_UNLOCKED'; then unlocked=true; fi
+        echo "NEXUS_UNLOCK_HOME_CHECK uptime=$(cut -d' ' -f1 /proc/uptime) rc=$rc value=$unlocked system_server=$(pidof system_server)"
+        if [ "$rc" = 0 ] && [ "$unlocked" = true ]; then
+          echo NEXUS_UNLOCK_HOME_REQUEST_BEGIN
+          timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
+          echo "NEXUS_UNLOCK_HOME_REQUEST_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+          break
+        fi
+        sleep 30
+        count=$((count + 1))
+      done
+      echo "NEXUS_UNLOCK_HOME_END count=$count uptime=$(cut -d' ' -f1 /proc/uptime)"
+    ) > /data/nexus-unlock-home.log 2>&1 &
+    ;;
+esac
+# Disposable experiment only: Android's debug transaction requests client
+# composition; runtime dumps must establish whether this build honored it.
+# It does not bypass any verification and must never certify a release.
+case " $(cat /proc/cmdline) " in
+  *" nexus.force_client_diagnostic=1 "*)
+    (
+      echo "NEXUS_FORCE_CLIENT_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      timeout 10 service call SurfaceFlinger 1008 i32 1 2>&1
+      echo "NEXUS_FORCE_CLIENT_CALL_RC $?"
+      sleep 10
+      echo NEXUS_FORCE_CLIENT_SF_BEGIN
+      timeout 20 dumpsys SurfaceFlinger 2>&1
+      echo "NEXUS_FORCE_CLIENT_SF_END rc=$?"
+      # These screenshots observe SurfaceFlinger capture, not KMS scanout or
+      # individual layer buffers. The diagnostic must remain non-certifying.
+      for delay in 0 90; do
+        [ "$delay" = 0 ] || sleep "$delay"
+        echo "NEXUS_SF_CAPTURE_BEGIN delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime)"
+        timeout 25 screencap > "/data/nexus-sf-capture-$delay.raw" 2> "/data/nexus-sf-capture-$delay.err"
+        capture_rc=$?
+        echo "NEXUS_SF_CAPTURE_END delay=$delay rc=$capture_rc uptime=$(cut -d' ' -f1 /proc/uptime)"
+        cat "/data/nexus-sf-capture-$delay.err"
+      done
+      echo NEXUS_RENDER_LOG_BEGIN
+      timeout 15 logcat -d -v threadtime -t 4000 -s SurfaceFlinger:V RenderEngine:V SwiftShader:V gralloc.gbm:V hwcomposer.drm:V > /data/nexus-render-logcat.log 2>&1
+      echo "NEXUS_RENDER_LOG_END rc=$?"
+    ) > /data/nexus-force-client.log 2>&1 &
+    ;;
+esac
+for p in ro.build.display.id ro.product.brand ro.custom.version ro.tether.denied net.tethering.noprovider config.disable_tethering tether_dun_required ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl ro.config.wallpaper debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled debug.sf.nobootanimation ro.surface_flinger.has_HDR_display ro.surface_flinger.use_color_management ro.surface_flinger.primary_display_orientation service.bootanim.exit init.svc.bootanim; do
+    echo "NEXUS_PROPERTY $p=$(getprop $p)"
+done
+# Observe optional on-disk defaults without a Binder call. Missing files do
+# not prove wallpaper failure: Android can use a framework resource instead.
+echo NEXUS_WALLPAPER_FILES_BEGIN
+ls -lZ /system/etc/default_wallpaper.png /product/etc/default_wallpaper.png /system/framework/framework-res.apk 2>&1
+echo NEXUS_WALLPAPER_FILES_END
+# Raw evdev and Android dispatcher observations are independent: a shell
+# `input` command would bypass virtio-input and is not used as proof.
+(
+    {
+        echo "NEXUS_INPUT_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        ls -lZ /dev/input /dev/input/event* 2>&1
+        ls -lZ /system/usr/keylayout/Generic.kl /system/usr/idc/virtio_input.idc /vendor/usr/idc/virtio_input.idc /system/usr/idc/Nexus_Input.idc /vendor/usr/idc/Nexus_Input.idc 2>&1
+        echo NEXUS_INPUT_DEVICES_BEGIN
+        timeout 10 getevent -lp 2>&1
+        echo "NEXUS_INPUT_DEVICES_END rc=$?"
+        # init terminates a oneshot service's process group when its main
+        # process exits. The parent waits for this collector below so retries
+        # survive the Home request and the FallbackHome-to-launcher handoff.
+        # Bound by guest uptime, not iteration count: dumpsys may time out.
+        # Only visible error dialogs reject the gate; stale window records do
+        # not. A focused application alone never substitutes for focus.
+        gate_no_error_dialog() {
+            ! grep -qE "name=.*(Application Not Responding|Application Error|Application Crash).*visible=true" "$1"
+        }
+        ready=0
+        attempt=0
+        # Diagnostic load experiment: repeated synchronous Binder dumps can
+        # contend with SystemUI startup. Keep every verification predicate, but
+        # leave more time between samples; causation remains unproven.
+        poll_delay=10
+        deadline=$(( $(cut -d. -f1 /proc/uptime) + 600 ))
+        while [ "$(cut -d. -f1 /proc/uptime)" -lt "$deadline" ]; do
+            attempt=$((attempt + 1))
+            echo "NEXUS_LAUNCHER_GATE_SAMPLE attempt=$attempt uptime=$(cut -d' ' -f1 /proc/uptime)"
+            timeout 8 dumpsys window windows > /data/nexus-launcher-window.tmp 2>&1
+            win_rc=$?
+            timeout 8 dumpsys input > /data/nexus-launcher-input.tmp 2>&1
+            input_rc=$?
+            dialog=unknown
+            if [ "$input_rc" = 0 ]; then
+                if gate_no_error_dialog /data/nexus-launcher-input.tmp; then dialog=absent; else dialog=visible; fi
+            fi
+            # Avoid repeatedly issuing binder dumps at the fast cadence after
+            # a timeout. A successful pair restores the 10-second pause.
+            if [ "$win_rc" = 124 ] || [ "$input_rc" = 124 ]; then poll_delay=20; else poll_delay=10; fi
+            echo "NEXUS_LAUNCHER_GATE_RESULT attempt=$attempt window_rc=$win_rc input_rc=$input_rc error_dialog=$dialog next_sleep=$poll_delay"
+            if [ "$win_rc" = 0 ] && [ "$input_rc" = 0 ] && [ "$dialog" = absent ] &&
+               grep -qE 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-window.tmp &&
+               awk '/^[[:space:]]*FocusedWindows:/ {section=1; next} section && /^  [^ ]/ {section=0} section && /displayId=0,.*com[.]android[.]launcher3\/.*QuickstepLauncher/ {found=1} END {exit !found}' /data/nexus-launcher-input.tmp; then
+                # A Displayed log is framework evidence, not proof of pixels.
+                timeout 3 logcat -d -v brief -t 3000 > /data/nexus-launcher-displayed.tmp 2>&1
+                log_rc=$?
+                echo "NEXUS_LAUNCHER_GATE_DISPLAY_LOG_RC $log_rc"
+                if [ "$log_rc" = 0 ] && grep -qE 'Displayed com[.]android[.]launcher3/[.]uioverrides[.]QuickstepLauncher' /data/nexus-launcher-displayed.tmp; then
+                    echo NEXUS_INPUT_EVENTS_BEGIN
+                    ( timeout 75 getevent -lt 2>&1; echo "NEXUS_INPUT_EVENTS_END rc=$?" ) &
+                    input_reader=$!
+                    sleep 2
+                    # The host injects through virtio only after this signal.
+                    timeout 8 dumpsys window windows > /data/nexus-launcher-focus-recheck.tmp 2>&1
+                    recheck_win_rc=$?
+                    timeout 8 dumpsys input > /data/nexus-launcher-input-recheck.tmp 2>&1
+                    recheck_input_rc=$?
+                    echo "NEXUS_LAUNCHER_GATE_RECHECK window_rc=$recheck_win_rc input_rc=$recheck_input_rc"
+                    if [ "$recheck_win_rc" = 0 ] && [ "$recheck_input_rc" = 0 ] &&
+                       kill -0 "$input_reader" 2>/dev/null &&
+                       gate_no_error_dialog /data/nexus-launcher-input-recheck.tmp &&
+                       awk '/^[[:space:]]*FocusedWindows:/ {section=1; next} section && /^  [^ ]/ {section=0} section && /displayId=0,.*com[.]android[.]launcher3\/.*QuickstepLauncher/ {found=1} END {exit !found}' /data/nexus-launcher-input-recheck.tmp &&
+                       grep -qE 'mCurrentFocus=.*com[.]android[.]launcher3/.*QuickstepLauncher' /data/nexus-launcher-focus-recheck.tmp; then
+                        ready=1
+                        echo '<6>NEXUS_LAUNCHER_INPUT_CAPTURE_READY' > /dev/kmsg
+                        wait "$input_reader"
+                        break
+                    fi
+                    echo NEXUS_LAUNCHER_FOCUS_LOST_BEFORE_CAPTURE
+                    kill "$input_reader" 2>/dev/null
+                    wait "$input_reader" 2>/dev/null
+                fi
+            fi
+            sleep "$poll_delay"
+        done
+        if [ "$ready" != 1 ]; then
+            echo NEXUS_LAUNCHER_GATE_NOT_REACHED
+            echo NEXUS_INPUT_END
+            exit 0
+        fi
+        echo NEXUS_INPUT_DUMPSYS_BEGIN
+        timeout 20 dumpsys input 2>&1
+        echo "NEXUS_INPUT_DUMPSYS_END rc=$?"
+        echo NEXUS_INPUT_DISPATCH_LOG_BEGIN
+        timeout 15 logcat -d -v monotonic -t 6000 > /data/nexus-input-dispatch.tmp 2>&1
+        rc=$?
+        grep -iE 'InputDispatcher|InputReader|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -150
+        echo "NEXUS_INPUT_DISPATCH_LOG_END rc=$rc"
+        echo NEXUS_INPUT_END
+        echo '<6>NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' > /dev/kmsg
+    } > /data/nexus-input-diag.log 2>&1
+) &
+input_collector=$!
+# Run connector evidence independently of allocator/lshal, so a slow binder
+# query cannot suppress the device and KMS state observations.
+(
+    {
+        echo "NEXUS_HOTPLUG_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        echo "NEXUS_HOTPLUG_COMPOSER_STATE $(getprop init.svc.vendor.hwcomposer-2-1)"
+        echo "NEXUS_HOTPLUG_CMDLINE $(cat /proc/cmdline)"
+        echo NEXUS_HOTPLUG_MODESET_PARAMETER_BEGIN
+        cat /sys/module/virtio_gpu/parameters/modeset /sys/module/drm/parameters/modeset 2>&1
+        echo NEXUS_HOTPLUG_MODESET_PARAMETER_END
+        ls -lZ /dev/dri 2>&1
+        for f in /sys/class/drm/card*-*/status /sys/class/drm/card*-*/enabled /sys/class/drm/card*-*/modes /sys/kernel/debug/dri/0/state /sys/kernel/debug/dri/0/clients; do
+            [ -f "$f" ] || continue
+            echo "NEXUS_DRM_FILE $f"
+            timeout 5 head -c 16384 "$f" 2>&1
+        done
+        echo NEXUS_HOTPLUG_RESOURCE_PROBE_BEGIN
+        if [ -f /vendor/bin/nexus-gralloc-wait.sh ] || [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
+            echo NEXUS_HOTPLUG_RESOURCE_PROBE_SKIPPED_ALLOCATOR_DIAGNOSTIC
+        else
+            timeout 15 /vendor/bin/nexus-drm-probe 2>&1
+            echo "NEXUS_HOTPLUG_RESOURCE_PROBE_END rc=$?"
+        fi
+        echo NEXUS_HOTPLUG_LOG_BEGIN
+        timeout 10 logcat -d -v brief -t 3000 > /data/nexus-hotplug-logcat.tmp 2>&1
+        echo "NEXUS_HOTPLUG_LOG_RC $?"
+        grep -iE 'hotplug|hwcomposer|hwc-drm|DrmDevice|DrmConnector|DrmCrtc|drmMode|drmSet|pipeline|primary plane|plane resources|universal plane|atomic cap|master access|PresentDisplay|CommitFrame|display.*(disconnected|connected)' /data/nexus-hotplug-logcat.tmp | tail -100
+        echo NEXUS_HOTPLUG_SF_BEGIN
+        timeout 15 dumpsys SurfaceFlinger 2>&1
+        echo "NEXUS_HOTPLUG_SF_END rc=$?"
+        echo NEXUS_HOTPLUG_END
+    } > /data/nexus-hotplug.log 2>&1
+) &
+# A bounded, read-only snapshot: unsupported HWC metadata calls alone do not
+# establish whether layers were client-composed or a KMS commit succeeded.
+(
+    {
+        echo "NEXUS_COMPOSITION_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
+        for p in ro.hardware.egl ro.hardware.hwcomposer ro.hardware.gralloc gralloc.gbm.device debug.drm.mode.force drm.hwc.display_primary vendor.hwc.drm.device hwc.drm.device debug.sf.hw debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled; do
+            echo "NEXUS_COMPOSITION_PROPERTY $p=$(getprop $p)"
+        done
+        echo NEXUS_ALLOCATOR_SERVICE_BEGIN
+        echo "NEXUS_ALLOCATOR_INIT_STATE $(getprop init.svc.vendor.gralloc-2-0)"
+        timeout 10 ps -A -o USER,PID,PPID,ARGS 2>&1 | grep -iE 'PID|allocator|gralloc|hwservicemanager'
+        for f in /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service /vendor/lib64/hw/gralloc.gbm.so /vendor/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so /vendor/lib64/hw/android.hardware.graphics.mapper@2.1-impl.so /system/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so /system/lib64/hw/android.hardware.graphics.mapper@2.1-impl.so /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc; do
+            ls -lZ "$f" 2>&1
+        done
+        for pid in $(pidof android.hardware.graphics.allocator@2.0-service 2>/dev/null); do
+            echo "NEXUS_ALLOCATOR_PID $pid"
+            grep -E '^(Uid|Gid|Groups|Cap(Inh|Prm|Eff|Bnd|Amb)):' /proc/$pid/status 2>&1
+            grep -iE 'allocator|mapper|gralloc|libdrm|libgbm|linker' /proc/$pid/maps 2>&1 | head -40
+        done
+        for pid in $(pidof surfaceflinger 2>/dev/null); do
+            echo "NEXUS_ALLOCATOR_SF_PID $pid"
+            grep -iE 'allocator|mapper|gralloc|libdrm|libgbm|linker' /proc/$pid/maps 2>&1 | head -60
+        done
+        echo NEXUS_ALLOCATOR_LSHAL_BEGIN
+        timeout 15 lshal > /data/nexus-allocator-lshal.tmp 2>&1
+        rc=$?
+        grep -iE 'graphics.(allocator|mapper|composer)' /data/nexus-allocator-lshal.tmp
+        echo "NEXUS_ALLOCATOR_LSHAL_END rc=$rc"
+        echo NEXUS_ALLOCATOR_MANIFEST_BEGIN
+        for f in /vendor/etc/vintf/manifest.xml /vendor/etc/vintf/manifest/*.xml; do
+            [ -f "$f" ] || continue
+            grep -i -B 2 -A 12 -E 'android.hardware.graphics.(allocator|mapper)' "$f" | head -100
+        done
+        echo NEXUS_ALLOCATOR_MANIFEST_END
+        echo NEXUS_ALLOCATOR_SERVICE_END
+        echo NEXUS_COMPOSER_SERVICE_BEGIN
+        echo "NEXUS_COMPOSER_INIT_STATE $(getprop init.svc.vendor.hwcomposer-2-1)"
+        timeout 10 ps -A -o USER,PID,PPID,ARGS 2>&1 | grep -iE 'PID|composer|hwservicemanager|surfaceflinger'
+        for bin in /vendor/bin/hw/android.hardware.graphics.composer@2.1-service /vendor/bin/hw/android.hardware.graphics.composer@2.2-service /vendor/lib64/hw/hwcomposer.drm.so /vendor/lib64/hw/gralloc.gbm.so; do
+            ls -lZ "$bin" 2>&1
+        done
+        for pid in $(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null); do
+            echo "NEXUS_COMPOSER_PID $pid"
+            grep -E '^(Uid|Gid|Groups|Cap(Inh|Prm|Eff|Bnd|Amb)):' /proc/$pid/status 2>&1
+            ls -l /proc/$pid/fd 2>&1 | grep -E '/dev/dri| -> ' | head -50
+            grep -iE 'composer|mapper|allocator|gralloc|libdrm|libgbm|libsync|linker' /proc/$pid/maps 2>&1 | head -40
+        done
+        echo NEXUS_COMPOSER_LSHAL_BEGIN
+        timeout 15 lshal 2>&1 | grep -iE 'composer|hwservicemanager'
+        echo NEXUS_COMPOSER_LSHAL_END
+        echo NEXUS_COMPOSER_MANIFEST_BEGIN
+        for f in /vendor/etc/vintf/manifest.xml /vendor/etc/vintf/manifest/*.xml; do
+            [ -f "$f" ] || continue
+            grep -i -B 2 -A 12 'android.hardware.graphics.composer' "$f" | head -60
+        done
+        echo NEXUS_COMPOSER_MANIFEST_END
+        echo NEXUS_COMPOSER_SERVICE_END
+        echo NEXUS_DMESG_BEGIN
+        timeout 10 dmesg > /data/nexus-drm-dmesg.tmp 2>&1
+        rc=$?
+        grep -iE 'virtio_gpu|\[drm\]|drm_hwcomposer' /data/nexus-drm-dmesg.tmp | tail -150
+        echo "NEXUS_DMESG_END rc=$rc"
+        echo NEXUS_HWC_LOG_BEGIN
+        timeout 15 logcat -d -v brief -t 4000 > /data/nexus-drm-logcat.tmp 2>&1
+        rc=$?
+        grep -iE 'hwcomposer|drm.?hwc|drm.?composer|drm.?connector|drm.?crtc|drm.?plane|drm.?atomic|drmMode|PresentDisplay|CommitFrame|GRALLOC-GBM|bootanim' /data/nexus-drm-logcat.tmp | tail -150
+        echo "NEXUS_HWC_LOG_END rc=$rc"
+        echo NEXUS_SF_DUMP_BEGIN
+        timeout 20 dumpsys SurfaceFlinger 2>&1
+        echo "NEXUS_SF_DUMP_END rc=$?"
+        echo NEXUS_DRM_NODES_BEGIN
+        ls -lZ /dev/dri 2>&1
+        for f in /sys/class/drm/card*-*/status /sys/class/drm/card*-*/enabled /sys/class/drm/card*-*/modes; do
+            [ -f "$f" ] || continue
+            echo "NEXUS_DRM_FILE $f"
+            cat "$f" 2>&1
+        done
+        for f in /sys/kernel/debug/dri/0/state /sys/kernel/debug/dri/0/clients; do
+            [ -r "$f" ] || continue
+            echo "NEXUS_DRM_FILE $f"
+            timeout 10 head -c 32768 "$f" 2>&1
+        done
+        echo NEXUS_COMPOSITION_END
+    } > /data/nexus-composition.log 2>&1
+) &
+# The shell command is a request to the real user controller, not a synthetic
+# USER_UNLOCKED broadcast. Start-user may report success without proving an
+# unlock; record the actual state independently before and after the request.
+echo NEXUS_USER_BEFORE_BEGIN
+timeout 15 dumpsys activity users > /data/nexus-user-before.log 2>&1
+user_rc=$?
+cat /data/nexus-user-before.log
+echo "NEXUS_USER_BEFORE_END rc=$user_rc"
+if [ "$user_rc" = 0 ] && grep -qE 'User #0: state=RUNNING_LOCKED' /data/nexus-user-before.log; then
+    # Disposable unencrypted guest only: ask the real UserController to unlock.
+    # Null token/secret are a diagnostic request, not a security guarantee;
+    # rc=0 is not evidence of an unlocked state or completed broadcast.
+    if [ "$(getprop ro.crypto.state)" = unencrypted ] && [ "$(getprop ro.crypto.type)" = none ]; then
+        echo "NEXUS_USER_UNLOCK_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        timeout 15 am unlock-user 0 '!' '!'
+        echo "NEXUS_USER_UNLOCK_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+        echo NEXUS_USER_UNLOCK_STATE_BEGIN
+        timeout 15 dumpsys activity users
+        echo "NEXUS_USER_UNLOCK_STATE_END rc=$?"
+    else
+        echo NEXUS_USER_UNLOCK_SKIPPED_CRYPTO
+        echo NEXUS_USER_START_BEGIN
+        timeout 15 am start-user -w 0
+        echo "NEXUS_USER_START_END rc=$?"
+    fi
+fi
+echo NEXUS_HOME_START_BEGIN
+timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
+echo "NEXUS_HOME_START_END rc=$?"
+for service in 'activity users' 'activity activities' 'window windows'; do
+    echo "NEXUS_HOME_DUMPSYS_BEGIN $service"
+    timeout 15 dumpsys $service
+    echo "NEXUS_HOME_DUMPSYS_END $service rc=$?"
+done
+# Do not let init reap the input collector at the end of this oneshot service.
+wait "$input_collector"
+echo "NEXUS_HOME_TRIGGER_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+'''
+DIAG_SH = b'''#!/system/bin/sh
+# The full capture goes to /data, which the tombstone workflow captures and reads.
+# Only a few high-signal records reach the kernel console: the VM harness reads
+# that channel and a notice-based report has a small budget.
+# Remove only our own per-boot diagnostic artifacts; never guest databases,
+# DropBox, ANR traces, or tombstones. Failure prevents a freshness claim.
+boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+case "$boot_id" in
+  ????????-????-????-????-????????????) ;;
+  *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
+esac
+rm -f /data/nexus-current-boot.id || exit 1
+rm -f /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
+rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
+  /data/nexus-home-trigger.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
+  /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
+  /data/nexus-crash.done /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log || exit 1
+echo "$boot_id" > /data/nexus-current-boot.id || exit 1
+echo "<6>NEXUS_DIAG_BOOT_ID=$boot_id" > /dev/kmsg
+LOG=/data/nexus-graphics-diag.log
+exec >$LOG 2>&1
+echo NEXUS_GRAPHICS_DIAG_BEGIN
+# A separate lightweight lifecycle diary starts before boot completion and
+# continues afterwards. Sampling can miss short-lived PIDs or PID reuse.
+(
+  echo "NEXUS_SERVER_LIFECYCLE_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
+  echo "NEXUS_GRAPHICS_PRELOAD_PROPERTY ro.zygote.disable_gl_preload=$(getprop ro.zygote.disable_gl_preload) debug.hwui.renderer=$(getprop debug.hwui.renderer)"
+  grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo 2>&1
+  previous=none; changes=0; tick=0
+  while [ "$tick" -lt 180 ]; do
+    current=$(pidof system_server 2>/dev/null | tr ' ' ',' | sed 's/,$//')
+    [ -n "$current" ] || current=none
+    if [ "$current" != "$previous" ]; then
+      echo "NEXUS_SERVER_LIFECYCLE_CHANGE boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s) from=$previous to=$current boot=$(getprop sys.boot_completed)"
+      if [ "$previous" != none ] && [ "$changes" -lt 4 ]; then
+        changes=$((changes + 1))
+        # No logcat clearing; historical entries require timestamp and PID
+        # correlation, and a missing event does not establish a cause.
+        (
+          echo "NEXUS_SERVER_TRANSITION_BEGIN boot_id=$boot_id from=$previous to=$current uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
+          for buffer in main system crash; do
+            echo "NEXUS_SERVER_BUFFER_BEGIN $buffer"
+            timeout 15 logcat -b "$buffer" -d -v epoch -t 3000 -s AndroidRuntime:V SystemServer:V Watchdog:V ActivityManager:V ActivityTaskManager:V Zygote:V libc:V 2>&1
+            echo "NEXUS_SERVER_BUFFER_END $buffer rc=$?"
+          done
+          echo NEXUS_MEMORY_TRANSITION_BEGIN
+          grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo 2>&1
+          grep -E '^(oom|oom_kill|pgscan|pswp)' /proc/vmstat 2>&1
+          cat /proc/pressure/memory 2>&1
+          echo NEXUS_OOM_DMESG_BEGIN
+          timeout 8 dmesg > "/data/nexus-oom-dmesg-$changes.tmp" 2>&1; dmesg_rc=$?
+          grep -iE 'out of memory|oom.kill|killed process|lowmemorykiller|lmkd|invoked oom' "/data/nexus-oom-dmesg-$changes.tmp" | tail -50
+          echo "NEXUS_OOM_DMESG_END rc=$dmesg_rc"
+          echo NEXUS_LMKD_LOG_BEGIN
+          timeout 8 logcat -b main -b system -d -v epoch -t 1000 -s lmkd:V lowmemorykiller:V 2>&1
+          echo "NEXUS_LMKD_LOG_END rc=$?"
+          echo NEXUS_MEMORY_TRANSITION_END
+          echo NEXUS_SERVER_TRANSITION_END
+        ) > "/data/nexus-server-change-$changes.log" 2>&1 &
+      fi
+      previous=$current
+    fi
+    sleep 10
+    tick=$((tick + 1))
+  done
+  echo "NEXUS_SERVER_LIFECYCLE_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+) > /data/nexus-server-lifecycle.log 2>&1 &
+# Disposable diagnostic: SIGQUIT is invasive and samples a moment in time, not
+# necessarily the watchdog-kill instant. Watch only newly arriving log records;
+# the half-timeout leaves time for bounded repeated samples of the same PID.
+# Do not clear logcat or existing /data/anr records.
+(
+  echo "NEXUS_WATCHDOG_TRIGGER_BEGIN boot_id=$boot_id epoch=$(date +%s)"
+  timeout 1700 logcat -b system -T 1 -v epoch -s Watchdog:V 2>&1 |
+  while IFS= read -r line; do
+    case "$line" in *'Watchdog: WAITED_HALF'*) ;; *) continue;; esac
+    set -- $line
+    watchdog_pid=$2
+    case "$watchdog_pid" in ''|*[!0-9]*) continue;; esac
+    echo "NEXUS_WATCHDOG_HALF boot_id=$boot_id log=$line"
+    count=0
+    while [ "$count" -lt 4 ]; do
+      if [ ! -r "/proc/$watchdog_pid/cmdline" ]; then
+        echo "NEXUS_WATCHDOG_SAMPLE_SKIP pid=$watchdog_pid reason=cmdline_unavailable"
+        break
+      fi
+      # Android pads argv with NUL bytes; compare only the first argument.
+      cmd=$(tr '[:cntrl:]' ' ' < "/proc/$watchdog_pid/cmdline")
+      set -f
+      set -- $cmd
+      set +f
+      if [ "${1:-}" != system_server ]; then
+        echo "NEXUS_WATCHDOG_SAMPLE_SKIP pid=$watchdog_pid reason=cmdline_mismatch first=${1:-empty}"
+        break
+      fi
+      echo "NEXUS_WATCHDOG_SAMPLE boot_id=$boot_id pid=$watchdog_pid sample=$count uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
+      kill -3 "$watchdog_pid" 2>&1
+      echo "NEXUS_WATCHDOG_SIGNAL_RC=$?"
+      count=$((count + 1))
+      [ "$count" -lt 4 ] && sleep 45
+    done
+    # One triggered series per boot, even if more historical events appear.
+    break
+  done
+  echo "NEXUS_WATCHDOG_TRIGGER_END boot_id=$boot_id epoch=$(date +%s)"
+) > /data/nexus-watchdog-trigger.log 2>&1 &
+# Disposable primary-node ordering probe: no extra primary fd is opened.
+if [ -f /vendor/bin/nexus-gralloc-wait.sh ]; then
+    (
+      count=0
+      echo "NEXUS_PRIMARY_MONITOR_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+      while [ "$count" -lt 120 ]; do
+        if [ $((count % 10)) -eq 0 ]; then
+          echo "NEXUS_PRIMARY_MONITOR_SAMPLE count=$count composer=$(pidof android.hardware.graphics.composer@2.1-service) allocator=$(getprop init.svc.vendor.gralloc-2-0) uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+        fi
+        for pid in $(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null); do
+          for fd in /proc/$pid/fd/*; do
+            if [ "$(readlink "$fd" 2>/dev/null)" = /dev/dri/card0 ]; then
+              echo "NEXUS_PRIMARY_COMPOSER_FD pid=$pid fd=${fd##*/} uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+              : > /data/local/tmp/nexus-composer-card-ready
+              chmod 0644 /data/local/tmp/nexus-composer-card-ready
+              exit 0
+            fi
+          done
+        done
+        sleep 1
+        count=$((count + 1))
+      done
+      echo "NEXUS_PRIMARY_COMPOSER_WAIT_TIMEOUT uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+    ) &
+fi
+# Disposable-only monitoring. Inspect existing file descriptors after the HWC
+# master error; reading fdinfo does not establish DRM master ownership.
+case " $(cat /proc/cmdline) " in
+  *" nexus.drm_owner_diagnostic=1 "*)
+    # Save the small, filtered trace continuously; late snapshots may lose
+    # early records to logcat ring-buffer wrap. This does not open a DRM node.
+    if [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
+      ( timeout 600 logcat -v epoch -s NexusGrallocGuard:V hwc-drm-device:V hwc-drm-two:V '*:S' \
+          > /data/nexus-master-trace.log 2>&1 ) &
+    fi
+    # Optional debugfs: only in this disposable diagnostic, never open card0.
+    # Samples are timestamped observations, not an atomic open-time trace.
+    (
+      echo "NEXUS_DRM_CLIENTS_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      grep ' /sys/kernel/debug debugfs ' /proc/mounts || {
+        mkdir -p /sys/kernel/debug
+        mount -t debugfs debugfs /sys/kernel/debug 2>&1
+        echo "NEXUS_DEBUGFS_MOUNT_RC $?"
+      }
+      grep ' /sys/kernel/debug debugfs ' /proc/mounts || echo NEXUS_DEBUGFS_NOT_MOUNTED
+      for attempt in $(seq 1 120); do
+        echo "NEXUS_DRM_CLIENTS_SAMPLE attempt=$attempt uptime=$(cut -d' ' -f1 /proc/uptime)"
+        if [ -r /sys/kernel/debug/dri/0/clients ]; then
+          cat /sys/kernel/debug/dri/0/clients
+        else
+          echo NEXUS_DRM_CLIENTS_UNAVAILABLE
+        fi
+        sleep 1
+      done
+      echo NEXUS_DRM_CLIENTS_END
+    ) > /data/nexus-drm-clients.log 2>&1 &
+    # This isolated render-node ioctl is not a GBM call and does not establish
+    # what ioctl the allocator used. It creates at most one tiny temporary BO.
+    (
+      n=0
+      while [ ! -e /dev/dri/renderD128 ] && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done
+      echo "NEXUS_RENDER_DUMB_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      timeout 15 /vendor/bin/nexus-drm-probe --render-dumb
+      echo "NEXUS_RENDER_DUMB_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+    ) > /data/nexus-render-dumb.log 2>&1 &
+    # Sample only the three graphics processes; fd presence does not establish
+    # which open happened first or which client owns DRM master.
+    (
+      for delay in 0 30 60; do
+        [ "$delay" = 0 ] || sleep "$delay"
+        echo "NEXUS_DRM_FDS_SAMPLE delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) gralloc_device=$(getprop gralloc.gbm.device)"
+        for process_name in android.hardware.graphics.allocator@2.0-service android.hardware.graphics.composer@2.1-service surfaceflinger; do
+          for pid in $(pidof "$process_name" 2>/dev/null); do
+            echo "NEXUS_DRM_FDS_PROCESS name=$process_name pid=$pid"
+            for fd in /proc/$pid/fd/*; do
+              target=$(readlink "$fd" 2>/dev/null)
+              case "$target" in
+                /dev/dri/card0|/dev/dri/renderD128)
+                  echo "NEXUS_DRM_FDS_FD pid=$pid fd=${fd##*/} target=$target"
+                  cat "/proc/$pid/fdinfo/${fd##*/}" 2>&1
+                  ;;
+              esac
+            done
+          done
+        done
+        echo "NEXUS_DRM_FDS_END delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime)"
+      done
+    ) > /data/nexus-drm-fds.log 2>&1 &
+    # Independent bounded clock and power sample, not proof of frame delivery.
+    # Wait for the services to settle rather than competing with their startup.
+    (
+      sleep 150
+      echo "NEXUS_CLOCK_SAMPLE uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed)"
+      for property in debug.sf.no_hw_vsync debug.sf.vsync_reactor debug.sf.vsync_phase_offset_ns ro.hardware.egl; do
+        echo "NEXUS_CLOCK_PROPERTY $property=$(getprop "$property")"
+      done
+      for option in --dispsync --vsync; do
+        echo "NEXUS_CLOCK_SF_BEGIN $option"
+        timeout 12 dumpsys SurfaceFlinger "$option" 2>&1
+        echo "NEXUS_CLOCK_SF_END $option rc=$?"
+      done
+      for service in display power 'window windows'; do
+        echo "NEXUS_CLOCK_SERVICE_BEGIN $service"
+        timeout 12 dumpsys $service 2>&1
+        echo "NEXUS_CLOCK_SERVICE_END $service rc=$?"
+      done
+      echo NEXUS_CLOCK_THREADS_BEGIN
+      timeout 8 ps -A -T -o PID,TID,NAME,ARGS 2>&1 | grep -iE 'PID|vsync|composer|surfaceflinger' | head -80
+      echo NEXUS_CLOCK_THREADS_END
+      echo NEXUS_CLOCK_LOG_BEGIN
+      timeout 12 logcat -d -v threadtime -t 4000 -s SurfaceFlinger:V HWComposer:V hwc-drm-two:V hwc-drm-device:V hwc-drm-compositor:V RenderEngine:V EGL-SW:V SwiftShader:V 2>&1
+      echo "NEXUS_CLOCK_LOG_END rc=$?"
+    ) > /data/nexus-display-clock.log 2>&1 &
+    # An early dump can be unavailable or time out and does not certify
+    # presentation. It is independent of the boot-completed property.
+    (
+      count=0
+      while [ -z "$(pidof surfaceflinger 2>/dev/null)" ] && [ "$count" -lt 90 ]; do
+        sleep 2
+        count=$((count + 1))
+      done
+      for delay in 30 90; do
+        sleep "$delay"
+        {
+          echo "NEXUS_HWC_EARLY_SAMPLE delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) sf=$(pidof surfaceflinger) gralloc_device=$(getprop gralloc.gbm.device) client_format=$(getprop ro.surface_flinger.default_composition_pixel_format)"
+          echo NEXUS_HWC_EARLY_LOG_BEGIN
+          timeout 8 logcat -d -v threadtime -t 2000 -s hwc-drm-device:V hwc-drm-two:V hwc-drm-compositor:V HWComposer:V 2>&1
+          echo "NEXUS_HWC_EARLY_LOG_END rc=$?"
+          echo NEXUS_SF_DUMP_BEGIN
+          timeout 20 dumpsys SurfaceFlinger 2>&1
+          echo "NEXUS_SF_DUMP_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+        } > "/data/nexus-hwc-early-$delay.log" 2>&1
+      done
+    ) &
+    (
+      echo "NEXUS_DRM_OWNER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      attempt=0
+      while [ "$attempt" -lt 60 ]; do
+        attempt=$((attempt + 1))
+        timeout 3 logcat -d -v brief -t 1000 -s hwc-drm-device:E > /data/nexus-drm-owner-check.tmp 2>&1
+        if grep -q 'DRM/KMS master access required' /data/nexus-drm-owner-check.tmp; then
+          echo "NEXUS_DRM_OWNER_ERROR_SEEN uptime=$(cut -d' ' -f1 /proc/uptime)"
+          cat /data/nexus-drm-owner-check.tmp
+          echo "NEXUS_DRM_OWNER_CLIENTS_IMMEDIATE_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+          cat /sys/kernel/debug/dri/0/clients 2>&1
+          echo "NEXUS_DRM_OWNER_CLIENTS_IMMEDIATE_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+          for process in /proc/[0-9]*; do
+            [ -d "$process/fd" ] || continue
+            for fd in "$process"/fd/*; do
+              [ "$(readlink "$fd" 2>/dev/null)" = /dev/dri/card0 ] || continue
+              echo "NEXUS_DRM_OWNER_FD pid=${process##*/} fd=${fd##*/} uptime=$(cut -d' ' -f1 /proc/uptime)"
+              tr '\\0' ' ' < "$process/cmdline" 2>/dev/null; echo
+              cat "$process/fdinfo/${fd##*/}" 2>&1
+            done
+          done
+          echo NEXUS_DRM_OWNER_CLIENTS_BEGIN
+          cat /sys/kernel/debug/dri/0/clients 2>&1
+          echo "NEXUS_DRM_OWNER_CLIENTS_END rc=$?"
+          break
+        fi
+        sleep 2
+      done
+      echo "NEXUS_DRM_OWNER_END attempt=$attempt uptime=$(cut -d' ' -f1 /proc/uptime)"
+    ) > /data/nexus-drm-owner.log 2>&1 &
+    ;;
+esac
+# Capture resource availability without waiting for Android boot complete.
+# This probe opens its own fd and does not request DRM master or modeset.
+# Linux may grant master implicitly to the first primary-node opener.
+(
+    {
+        echo "NEXUS_DRM_EARLY_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+        count=0
+        while [ ! -e /dev/dri/card0 ] && [ "$count" -lt 120 ]; do
+            sleep 1
+            count=$((count + 1))
+        done
+        echo "NEXUS_DRM_EARLY_READY uptime=$(cut -d' ' -f1 /proc/uptime)"
+        echo "NEXUS_DRM_EARLY_CMDLINE $(cat /proc/cmdline)"
+        ls -lZ /dev/dri 2>&1
+        for f in /sys/module/virtio_gpu/parameters/modeset /sys/module/drm/parameters/modeset; do
+            echo "NEXUS_DRM_EARLY_PARAMETER $f"
+            cat "$f" 2>&1
+        done
+        if [ -f /vendor/bin/nexus-gralloc-wait.sh ] || [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
+            echo NEXUS_DRM_EARLY_PROBE_SKIPPED_PRIMARY_ORDER
+        else
+            timeout 15 /vendor/bin/nexus-drm-probe 2>&1
+            echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
+        fi
+        echo NEXUS_DRM_EARLY_END
+    } > /data/nexus-drm-early.log 2>&1
+) &
+# This collector competes with the boot it is watching. A full `logcat -d` dump
+# every ten seconds starves two emulated vCPUs badly enough that zygote starts
+# and system_server never arrives, so during the boot the diary only mirrors
+# fatal records, from the small crash buffer, and keeps quiet otherwise.
+i=0
+booted=0
+while [ $i -lt 90 ]; do
+    i=$((i+1))
+    sleep 10
+    # Append bounded boot progress while the VM is running; do not wait for
+    # boot completion. No Binder call, synthetic focus or forced state change.
+    if [ -d /data/local/tmp ]; then
+        echo "NEXUS_BOOT_PROGRESS tick=$i uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server) surfaceflinger=$(pidof surfaceflinger)" >> /data/local/tmp/nexus-boot-progress.log
+    fi
+    # One cheap line per five ticks (50 s) proves the diary is still alive and
+    # says how far into wall time the boot actually got. Every tick would be
+    # costly; a shifted tick would be invisible.
+    if [ $((i % 5)) -eq 0 ]; then
+        # Uptime and load are the guest's own account of health: a guest whose
+        # uptime keeps rising is running even when it prints nothing, and a
+        # guest whose ksoftirqd saturates is livelocked rather than idle.
+        up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+        load=$(cut -d' ' -f1-2 /proc/loadavg 2>/dev/null)
+        # pidof says whether the framework is alive at this instant; two
+        # consecutive ticks with an empty value and the boot has already died.
+        sp=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+        echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$sp" > /dev/kmsg
+        # What is the framework's own main thread blocked on, right now? Two
+        # runs were ended by a Watchdog kill that named a stack
+        # (PackageInstallerService$Callbacks.register) while the same buffer
+        # said `StartRollbackManagerService took to complete: 2703ms` -- i.e.
+        # the call had returned, so the annotated stack may describe an earlier
+        # moment than the kill. A blocked *monitor* and a blocked *binder reply*
+        # look identical from outside, and they need opposite fixes: a futex
+        # wait is a lock held by someone in this process, an ioctl wait is a
+        # reply owed by another process. The kernel answers that for free:
+        # `wchan` and `syscall` are a read each, need no logcat, and cost
+        # nothing next to the 35 s a full drain was measured to cost.
+        if [ -n "$sp" ]; then
+            echo "NEXUS_MAIN wchan=$(cat /proc/$sp/task/$sp/wchan 2>/dev/null) \
+syscall=$(cut -c1-80 /proc/$sp/task/$sp/syscall 2>/dev/null) \
+state=$(cut -d' ' -f3 /proc/$sp/task/$sp/stat 2>/dev/null)" > /dev/kmsg
+            # Every thread in the framework, by the kernel function it is
+            # parked in. A thread waiting on another process shows as
+            # binder_ioctl/unix_stream_read; one waiting on a lock shows as
+            # futex_wait; one doing the boot shows its own syscalls.
+            for tid in $(ls /proc/$sp/task 2>/dev/null | head -60); do
+                echo "$(cat /proc/$sp/task/$tid/comm 2>/dev/null)|\
+$(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
+            done | sort | uniq -c | sort -rn | head -8 \
+                | sed 's/^/NEXUS_THREAD /' > /dev/kmsg
+        fi
+        if [ -n "$sp" ] && [ "$sp" != "$pinned_sp" ]; then
+            pinned_sp=$sp
+            # When the framework appeared, so the stack dumps can be scheduled
+            # against its own age rather than the diary's tick count.
+            date +%s > /data/nexus-ssborn 2>/dev/null
+            # Keep Android's four-vCPU boot from being accidentally serialized by
+            # this diagnostic collector. Do not repin services or system_server:
+            # ART and Binder workers need to run concurrently with the main
+            # thread, particularly while PackageManager holds its package lock.
+            # Use the actual online set, so two-vCPU diagnostics remain valid.
+            online=$(cat /sys/devices/system/cpu/online 2>/dev/null)
+            case "$online" in
+                ''|*[!0-9,-]*) echo "NEXUS_PIN invalid-online-cpus=$online" > /dev/kmsg ;;
+                *)
+                    for cg in system foreground top-app; do
+                        f=/dev/cpuset/$cg/cpus
+                        if [ -w "$f" ]; then
+                            before=$(cat "$f" 2>/dev/null)
+                            if echo "$online" > "$f" 2>/dev/null; then
+                                echo "NEXUS_PIN cpuset=$cg before=$before after=$(cat "$f" 2>/dev/null) online=$online" > /dev/kmsg
+                            else
+                                echo "NEXUS_PIN cpuset=$cg write-failed online=$online" > /dev/kmsg
+                            fi
+                        fi
+                    done ;;
+            esac
+        fi
+    fi
+    # Why did that process die? Three independent senders are possible: the
+    # kernel OOM killer, lmkd, and ActivityManager's own low-memory kill, and
+    # only the last one names itself -- in the *events* buffer, as am_kill /
+    # am_proc_died with an explicit reason. That buffer is separate from the
+    # main one the boot is writing, so reading it does not disturb the boot.
+    # A death is reported the moment it appears rather than six ticks later.
+    timeout 10 logcat -b events -d -v brief 2>/dev/null > /data/nexus-events.buf || true
+    grep -E 'am_kill|am_proc_died|am_low_memory|lmkd' /data/nexus-events.buf \
+        > /data/nexus-events.kills 2>/dev/null || true
+    if [ -s /data/nexus-events.kills ]; then
+        if ! cmp -s /data/nexus-events.kills /data/nexus-kills.last; then
+            cp /data/nexus-events.kills /data/nexus-kills.last
+            cut -c1-150 /data/nexus-events.kills | tail -6 | sed 's/^/NEXUS_KILL /' > /dev/kmsg
+            # A launcher crash does not kill system_server, so the death-side
+            # drain above can never run for it. Capture the framework's own
+            # AndroidRuntime dump at the moment the event buffer records the
+            # launcher going down; the stack is the whole difference between
+            # a resource fault and a code fault.
+            if grep -qE 'am_kill.*com.android.launcher3.*crash' /data/nexus-events.kills \
+                    && [ ! -e /data/nexus-app-exception.done ]; then
+                touch /data/nexus-app-exception.done
+                timeout 15 logcat -d -v brief -s AndroidRuntime 2>/dev/null \
+                    | grep -A46 -E 'FATAL EXCEPTION' | cut -c1-190 | head -52 \
+                    | sed 's/^/NEXUS_APP_EXCEPTION /' > /dev/kmsg
+            fi
+        fi
+    fi
+    # The kernel's own record: an OOM kill is printed here with the task and the
+    # reclaim state. Only new lines are mirrored.
+    # `out of memory` and `invoked oom` are the kernel OOM killer's own words;
+    # matching the bare words `kill`/`oom` instead pulls in init's
+    # "Successfully killed process cgroup" cleanup lines and this script's own
+    # markers, which dmesg reads back out of the ring.
+    dmesg 2>/dev/null | grep -E 'invoked oom-killer|Out of memory: Killed process|oom_reaper' \
+        > /data/nexus-dmesg.kills 2>/dev/null || true
+    if [ -s /data/nexus-dmesg.kills ] && ! cmp -s /data/nexus-dmesg.kills /data/nexus-dmesg.last; then
+        cp /data/nexus-dmesg.kills /data/nexus-dmesg.last
+        cut -c1-150 /data/nexus-dmesg.kills | tail -4 | sed 's/^/NEXUS_OOM /' > /dev/kmsg
+    fi
+    # The crash buffer was drained on every tick, and measured guest time says
+    # each pass cost about 35 s under this load, so the watcher was starving the
+    # boot it watches. A crash is only interesting once, so the buffer is read
+    # every sixth tick (60 s) and skipped entirely in between.
+    #
+    # That `continue` used to skip everything below it, including the pid watch
+    # for system_server and zygote, which is how a boot that lost zygote between
+    # two of those ticks produced no death record at all. Only the drains are
+    # gated now; the watch runs on every tick, because a pid lookup costs
+    # milliseconds and a missed death costs the whole run.
+    crash_tick=0
+    if [ $((i % 6)) -eq 0 ]; then
+        crash_tick=1
+    fi
+    if [ "$crash_tick" = 1 ]; then
+    timeout 10 logcat -b crash -d -v brief 2>&1 > /data/nexus-crash.buf
+    grep -E 'Fatal signal|Abort message|Runtime aborting' /data/nexus-crash.buf \
+        | sort -u > /data/nexus-fatal.new
+    touch /data/nexus-fatal.old
+    sort -u /data/nexus-fatal.old > /data/nexus-fatal.sorted
+    # Each fatal line reaches the console once: the mirror is a signal, not a
+    # stream, and repeated lines eat the harness's small report budget.
+    comm -13 /data/nexus-fatal.sorted /data/nexus-fatal.new > /data/nexus-fresh
+    sed 's/^/NEXUS_FATAL /' /data/nexus-fresh > /dev/kmsg
+    # The faulting frame is what makes a crash actionable. debuggerd sends the
+    # same dump to the tombstone file and to the crash buffer; the file is
+    # preferred, and the buffer is the fallback because on this image the
+    # tombstone directory is often empty. Only the first crash is mirrored.
+    if [ -s /data/nexus-fresh ] && [ ! -e /data/nexus-trace.done ]; then
+        t=$(ls -t /data/tombstones/tombstone_* 2>/dev/null | head -1)
+        if [ -n "$t" ]; then
+            touch /data/nexus-trace.done
+            echo "NEXUS_TRACE source=file" > /dev/kmsg
+            grep -E '^(Cmdline|pid:|signal |Abort message|backtrace| *cause:| *#[0-9])' "$t" \
+                | cut -c1-170 | head -45 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
+        elif grep -q 'F DEBUG' /data/nexus-crash.buf; then
+            touch /data/nexus-trace.done
+            echo "NEXUS_TRACE source=crash-buffer" > /dev/kmsg
+            # `logcat -v brief` prefixes each line with level and tag, so the
+            # frames are matched anywhere in the line rather than at its start.
+            # head, not tail: the Abort message and the faulting frames are the
+            # first lines of a debuggerd dump, and system_server's own fatal
+            # message is logged before the dump, so a tail drops the cause.
+            sed 's/^F DEBUG   : //' /data/nexus-crash.buf \
+                | grep -E '^(Cmdline|pid:|signal |Abort message|backtrace| *cause:| *#[0-9])' \
+                | cut -c1-170 | head -24 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
+            # Whatever the crashing process said about itself, in the main
+            # buffer, just before the dump.
+            timeout 15 logcat -d -v brief -s AndroidRuntime SystemServer ActivityManager \
+                2>/dev/null | grep -E 'FATAL EXCEPTION|Aborted|Shutting down|Recovering|crash' \
+                | cut -c1-165 | tail -12 | sed 's/^/NEXUS_CRASHLOG /' > /dev/kmsg || true
+        fi
+    fi
+    cat /data/nexus-fatal.new >> /data/nexus-fatal.old
+    rm -f /data/nexus-fatal.new /data/nexus-fatal.sorted /data/nexus-fresh
+    fi
+    # system_server appears and then disappears before any boot-complete
+    # property is set. Its own log is the only place that says why, so it is
+    # taken exactly once, after zygote has started, which is late enough not to
+    # starve early init and early enough to catch the framework's first death.
+    if [ ! -e /data/nexus-sysserver.done ]; then
+        # init creates this socket in the same action that starts zygote, and
+        # unlike the crash buffer it is proof the boot got that far.
+        if [ -S /dev/socket/zygote ]; then
+            touch /data/nexus-sysserver.done
+            echo NEXUS_SYSSERVER began > /dev/kmsg
+            grep -E '^(MemTotal|MemFree|MemAvailable|CmaFree)' /proc/meminfo \
+                | sed 's/^/NEXUS_MEMORY /' > /dev/kmsg
+            # logd's buffers are read to disk here, once, so the framework's own
+            # account of the boot exists somewhere readable; the diary's file
+            # only holds stdout and cannot see a message the process never
+            # printed. Reading it costs one drain at a moment that matters.
+            timeout 45 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log || true
+            total=$(wc -l < /data/nexus-sysserver.log)
+            echo "NEXUS_SYSSERVER lines=$total" > /dev/kmsg
+            grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote' \
+                /data/nexus-sysserver.log | cut -c1-150 | head -30 \
+                | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
+        fi
+    fi
+    # system_server starts after the first drain, so a second one, well after
+    # zygote, is what carries its own account of the boot. Two drains per boot
+    # are affordable; the loop is not.
+    upnow=$(cut -d' ' -f1 /proc/uptime 2>/dev/null | cut -d. -f1)
+    if [ ! -e /data/nexus-sysserver2.done ] && [ -e /data/nexus-sysserver.done ] \
+            && [ "$i" -ge 8 ]; then
+        touch /data/nexus-sysserver2.done
+        timeout 45 logcat -d -v epoch -t 8000 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
+        echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
+        # The last records before the guest went quiet are the ones that matter,
+        # and their epoch stamps say whether it went quiet at all.
+        grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote|ActivityManager' \
+            /data/nexus-sysserver2.log | cut -c1-150 | tail -22 \
+            | sed 's/^/NEXUS_SYSSERVER2 /' > /dev/kmsg
+        echo "NEXUS_LOGSPAN first=$(head -1 /data/nexus-sysserver2.log | cut -c1-19) \
+last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
+    fi
+    # Ask ART itself where the framework is. `kill -3` makes the target dump
+    # every thread's Java stack to its own log (/data/anr/traces.txt on this
+    # image), which is the one thing no passive probe has been able to show: a
+    # boot that is merely slow and a boot that is blocked on a binder call look
+    # identical from outside, and the difference decides whether the fix is a
+    # property or a missing service. ART handles SIGQUIT even when the process is
+    # not debuggable, and it needs no tool on the image, which is why this is
+    # used instead of a stack sampler that would have to be shipped.
+    #
+    # Taken twice: once while the package scan owns the boot, and once late. A
+    # dump is expensive and perturbs what it measures, so twice is the budget.
+    sp_dump=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+    if [ -n "$sp_dump" ]; then
+        # Ticks are counted from the diary starting, but what matters is how long
+        # system_server has been alive: the busy window is 18-30 s after it
+        # appears, and every fixed tick number missed it by 8-9 ticks because the
+        # diary starts before init reaches the framework. Measured: zygote64 at
+        # 54.7% CPU and no dex2oat at all at tick 15, with the phase counter
+        # stopped at StartInstaller.
+        for when in 2 5 9; do
+            if [ ! -e /data/nexus-ssborn ]; then
+                date +%s > /data/nexus-ssborn 2>/dev/null
+            fi
+            born=$(cat /data/nexus-ssborn 2>/dev/null)
+            age=$(( $(date +%s) - ${born:-0} ))
+            # 18, 30 and 60 s into the framework's life.
+            need=$(( when == 2 ? 18 : (when == 5 ? 30 : 60) ))
+            if [ "$age" -ge "$need" ] && [ ! -e /data/nexus-dump-$when.done ]; then
+                touch /data/nexus-dump-$when.done
+                rm -f /data/anr/traces.txt 2>/dev/null
+                kill -3 "$sp_dump" 2>/dev/null
+                # The dump is written asynchronously and is large; give it time
+                # and then take only the main thread's frames plus the top of the
+                # file, which is where ART puts the timestamp and the reason.
+                n=0
+                while [ $n -lt 12 ] && [ ! -s /data/anr/traces.txt ]; do
+                    sleep 1
+                    n=$((n+1))
+                done
+                echo "NEXUS_USTACK when=$when pid=$sp_dump bytes=$(wc -c < /data/anr/traces.txt 2>/dev/null) wait=$n" > /dev/kmsg
+                cp /data/anr/traces.txt /data/nexus-ustack-$when.txt 2>/dev/null || true
+                # The "main" thread is the one that runs startOtherServices and
+                # finishBooting, so its frames are the whole question. ART writes
+                # it as: "main" prio=5 tid=1 <state> then at/  - frames.
+                awk '/^"main"/{f=1} f{print; c++} c>28{exit}' \
+                    /data/nexus-ustack-$when.txt 2>/dev/null \
+                    | cut -c1-150 | sed "s/^/NEXUS_UMAIN$when /" > /dev/kmsg
+                # Every distinct Java frame the process is sitting in, so a
+                # blocked service is visible even when it is not main.
+                grep -hoE 'at (android|com|java)\.[A-Za-z0-9_.$]+\.[A-Za-z0-9_$]+' \
+                    /data/nexus-ustack-$when.txt 2>/dev/null | sort | uniq -c | sort -rn \
+                    | head -12 | cut -c1-140 | sed "s/^/NEXUS_WHERE$when /" > /dev/kmsg
+                # Native frames matter too: a thread parked in a binder ioctl is
+                # waiting on another process, not spinning.
+                grep -hE 'native: #0[0-4] ' /data/nexus-ustack-$when.txt 2>/dev/null \
+                    | cut -c1-140 | sort | uniq -c | sort -rn | head -8 \
+                    | sed "s/^/NEXUS_UNATIVE$when /" > /dev/kmsg
+            fi
+        done
+    fi
+    # A third drain late in the boot, counted rather than read: by then the
+    # package scan is the whole boot, and the tag histogram says what it is
+    # spending the vCPUs on. One drain per 300 s is affordable; a loop is not.
+    if [ ! -e /data/nexus-sysserver3.done ] && [ "$i" -ge 15 ]; then
+        touch /data/nexus-sysserver3.done
+        timeout 45 logcat -d -v epoch -t 8000 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
+        echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
+retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
+        # Who is holding the locks the boot is waiting on. The framework does not
+        # name the monitor it is blocked on until it is already dead, but ART
+        # logs every long contention with the owning thread and frame, and that
+        # pair of names decides whether the stall is a deadlock or a vCPU
+        # shared with dex2oat.
+        grep -hE 'Long monitor contention with owner' /data/nexus-sysserver3.log \
+            2>/dev/null | sed 's/.*owner \([^(]*([0-9]*)\) at /owner=\1 at /' \
+            | sort | uniq -c | sort -rn | head -8 | cut -c1-170 \
+            | sed 's/^/NEXUS_SS_MONITOR /' > /dev/kmsg
+        awk '{print $5}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
+            | head -8 | sed 's/^/NEXUS_BUSY /' > /dev/kmsg
+        # Why system_server died, if it did: zygote kills itself with SIGKILL
+        # when its child dies, and init then restarts the whole framework, so
+        # this one line names the cause of an otherwise silent restart loop.
+        grep -hE 'Zygote failed to write|Exit zygote because|WATCHDOG KILLING|Blocked in|Watchdog:     at|FATAL EXCEPTION|Process .* has died' \
+            /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log \
+            | cut -c1-165 | head -26 | sed 's/^/NEXUS_DEATH /' > /dev/kmsg
+        grep -E 'SystemServerTiming|PackageManager' /data/nexus-sysserver3.log \
+            | cut -c1-140 | tail -14 | sed 's/^/NEXUS_SYSSERVER3 /' > /dev/kmsg
+        # Why an app that mattered died, in full. The previous drain emitted only
+        # the `FATAL EXCEPTION` header line, which names the failure without
+        # naming the cause; the frames that follow it are the whole answer.
+        grep -A14 -E 'FATAL EXCEPTION' /data/nexus-sysserver3.log \
+            | cut -c1-190 | head -60 | sed 's/^/NEXUS_EXCEPTION /' > /dev/kmsg
+        grep -E 'Displayed |Starting phase 1000' /data/nexus-sysserver3.log \
+            | cut -c1-170 | head -8 | sed 's/^/NEXUS_MILESTONE /' > /dev/kmsg
+        # A `verify` filter never creates a compiler thread, so the crash means
+        # some caller passes its own filter. installd logs the real command line.
+        grep -oE -- '--compiler-filter=[a-z-]+' /data/nexus-sysserver3.log | sort -u \
+            | sed 's/^/NEXUS_DEXOPT_FILTER /' > /dev/kmsg
+        # NEXUS_BUSY counts log tags, which says who is logging but not who is
+        # running. The watchdog kills system_server after 60 s of a blocked
+        # thread, so the question behind every restart is simply what is using
+        # both vCPUs. This is the guest's own answer, taken once at 900 s.
+        # Every declared-but-unserviceable HAL is the same failure mode as the
+        # sensors one: hwservicemanager retries an interface whose service exits,
+        # and any framework client that blocks on it inherits a 60 s watchdog
+        # death. Count them by interface so the next one is visible instead of
+        # inferred.
+        grep -hoE "Could not find '[^']*'" /data/nexus-sysserver.log \
+            /data/nexus-sysserver2.log /data/nexus-sysserver3.log 2>/dev/null \
+            | sed "s/Could not find '//;s/'$//" | sort | uniq -c | sort -rn \
+            | head -10 | sed 's/^/NEXUS_UNSERVICED /' > /dev/kmsg
+        # A service that starts and exits on its own is the other half of the
+        # same problem, and init records it verbatim.
+        grep -hoE "Service '[^']*' .pid [0-9]+. exited with status [0-9]+" \
+            /data/nexus-sysserver.log 2>/dev/null \
+            | sed 's/ (pid [0-9]*)//' | sort | uniq -c | sort -rn | head -8 \
+            | sed 's/^/NEXUS_EXITED /' > /dev/kmsg
+        # The complete inventory of HALs nobody serves, taken from the one
+        # source that knows: hwservicemanager's own answers to init's
+        # ctl.interface_start. Every entry here is a blocking lookup waiting to
+        # become the watchdog's next victim, so the full list is printed rather
+        # than a truncated count -- this is the sweep the fix works from.
+        cat /data/nexus-sysserver.log /data/nexus-sysserver2.log 2>/dev/null \
+            | grep -hoE "Could not find '[^']*'" | sed "s/Could not find '//;s/'$//" \
+            | sort -u | sed 's/^/NEXUS_DEAD_HAL /' > /dev/kmsg
+        # A service that init started and that then exited is the same failure
+        # seen from init's side, and it names the binary that cannot run here.
+        cat /data/nexus-sysserver.log /data/nexus-sysserver2.log 2>/dev/null \
+            | grep -hoE "Service '[^']*' \(pid [0-9]+\) exited with status [0-9]+" \
+            | sed -E "s/Service '([^']*)'.*/\1/" | sort -u \
+            | sed 's/^/NEXUS_DEAD_SERVICE /' > /dev/kmsg
+        echo NEXUS_PS_BEGIN > /dev/kmsg
+        ps -A -o pid,ppid,stat,pcpu,args 2>/dev/null | sort -k4 -rn | head -12 \
+            | cut -c1-150 | sed 's/^/NEXUS_PS /' > /dev/kmsg
+        echo NEXUS_PS_END > /dev/kmsg
+        # The watchdog's own dump names every thread and where it is blocked,
+        # but it goes to DropBox and /data/anr, and on this image DropBox starts
+        # yet never commits the entry, so /data/anr/traces.txt is never written.
+        # The whole log is kept to /data (the artifact uploader reads it) and the
+        # blocked threads are mirrored to the kernel console.
+        grep -E 'WATCHDOG KILLING|Blocked in|Watchdog:     at ' \
+            /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log \
+            2>/dev/null > /data/nexus-watchdog.log || true
+        echo "NEXUS_WATCHDOG lines=$(wc -l < /data/nexus-watchdog.log 2>/dev/null || echo 0)" > /dev/kmsg
+        # The thread names the watchdog reports for are the ones that matter:
+        # main, android.fg, android.ui, and the AMS/WMS handlers.
+        grep -E 'Blocked in .*(main|android\.fg|android\.ui|ActivityManager|WindowManager)' \
+            /data/nexus-watchdog.log 2>/dev/null | cut -c1-190 | tail -6 \
+            | sed 's/^/NEXUS_BLOCKED /' > /dev/kmsg
+        grep -E 'Watchdog:     at ' /data/nexus-watchdog.log 2>/dev/null \
+            | cut -c1-150 | head -22 | sed 's/^/NEXUS_STACK /' > /dev/kmsg
+        # A live stack of every thread in the framework is stronger evidence
+        # than a Watchdog frame when the framework is alive but stuck, so it is
+        # taken once, from the kernel, which cannot itself block on the JVM.
+        sp_now=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+        if [ -n "$sp_now" ] && [ ! -e /data/nexus-stack.done ]; then
+            touch /data/nexus-stack.done
+            for t in /proc/$sp_now/task/*; do
+                comm=$(cat $t/comm 2>/dev/null)
+                state=$(cut -d' ' -f3 $t/stat 2>/dev/null)
+                case "$comm" in
+                    main|android.fg|android.ui|Binder*|Watchdog*|ActivityManager*|WindowManager*)
+                        wchan=$(cat $t/wchan 2>/dev/null)
+                        echo "NEXUS_TSTACK $comm state=$state wchan=$wchan" > /dev/kmsg ;;
+                esac
+            done
+        fi
+        echo "NEXUS_PROCS total=$(ls /proc | grep -c '^[0-9]') \
+running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
+    fi
+    # A native crash in system_server prints its backtrace to the crash buffer
+    # and never to /data (tombstones are not written on this image), so the
+    # frames have to be read while the tracer's record is still in memory. The
+    # last boot died in `NDK MediaCodec_` at fault addr 0x0 during framework
+    # start-up, so this mirrors the newest native crash once, and only once so
+    # the log does not fill with the same trace every tick.
+    if [ ! -e /data/nexus-crash.done ]; then
+        timeout 10 logcat -b crash -d -v brief 2>/dev/null > /data/nexus-crash.buf || true
+        if grep -qE 'Fatal signal|SIGSEGV|SIGABRT' /data/nexus-crash.buf; then
+            grep -E 'Fatal signal|signal [0-9]+|backtrace:|#0[0-9]|pid: [0-9]+, tid: [0-9]+' \
+                /data/nexus-crash.buf | cut -c1-190 | head -45 \
+                | sed 's/^/NEXUS_CRASH_FRAME /' > /dev/kmsg
+            # The signal line names the thread and the fault; the frames name the
+            # code. Both are needed to tell a stale null handle from a bad ABI.
+            grep -E 'Fatal signal' /data/nexus-crash.buf | cut -c1-190 \
+                | sed 's/^/NEXUS_CRASH_SIGNAL /' > /dev/kmsg
+            touch /data/nexus-crash.done
+        fi
+    fi
+    if [ $booted -eq 0 ]; then
+        if [ "$(getprop sys.boot_completed)" = "1" ]; then
+            booted=1
+            echo NEXUS_HOME_READY
+            echo NEXUS_HOME_READY >/dev/kmsg
+            echo "<6>NEXUS_FRESH_BOOT_COMPLETED boot_id=$boot_id sys.boot_completed=1 system_server=$(pidof system_server)" > /dev/kmsg
+            # Post-boot PID observations continue even after the pre-boot diary
+            # stops checking process death. A sample is not proof of continuity.
+            (
+                echo "NEXUS_POSTBOOT_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime)"
+                previous=unset
+                tick=0
+                while [ "$tick" -lt 120 ]; do
+                    current=$(pidof system_server 2>/dev/null | tr ' ' ',' | sed 's/,$//')
+                    [ -n "$current" ] || current=none
+                    if [ "$current" != "$previous" ]; then
+                        echo "NEXUS_POSTBOOT_PID_CHANGE uptime=$(cut -d' ' -f1 /proc/uptime) from=$previous to=$current"
+                        previous=$current
+                    fi
+                    echo "NEXUS_POSTBOOT_SAMPLE uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$current boot=$(getprop sys.boot_completed)"
+                    # Two bounded checks; Binder response is sampled only and
+                    # success does not prove the server remains stable later.
+                    if [ "$current" != none ] && { [ "$tick" = 3 ] || [ "$tick" = 12 ]; }; then
+                        for service in activity window input; do
+                            timeout 5 dumpsys "$service" -h >/dev/null 2>&1
+                            echo "NEXUS_POSTBOOT_BINDER service=$service rc=$? uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server | tr ' ' ',')"
+                        done
+                    fi
+                    sleep 10
+                    tick=$((tick + 1))
+                done
+                echo "NEXUS_POSTBOOT_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+            ) > /data/nexus-postboot-monitor.log 2>&1 &
+            # This marker is only sys.boot_completed, not a launcher assertion.
+            # Collect bounded independent framework observations in the background
+            # so an unresponsive binder cannot block this diagnostic loop. These
+            # commands observe state; they do not force unlock or start an activity.
+            (
+                for delay in 0 30; do
+                    sleep "$delay"
+                    f=/data/nexus-user-home-$delay.log
+                    {
+                        echo "NEXUS_USER_HOME_SAMPLE boot_id=$boot_id delay=$delay uptime=$(cut -d' ' -f1 /proc/uptime) sys_boot_completed=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
+                        for cmd in 'activity users' 'user' 'activity activities' 'window windows' 'mount'; do
+                            echo "NEXUS_DUMPSYS_BEGIN $cmd"
+                            timeout 15 dumpsys $cmd 2>&1
+                            echo "NEXUS_DUMPSYS_END $cmd rc=$?"
+                        done
+                        # Bounded, sequential probes limit Binder pressure. A
+                        # timeout or unsupported subcommand is not an idle state.
+                        for cmd in 'window displays' 'window transitions' 'window wallpaper' 'wallpaper'; do
+                            echo "NEXUS_FOCUS_WALLPAPER_BEGIN $cmd uptime=$(cut -d' ' -f1 /proc/uptime)"
+                            timeout 5 dumpsys $cmd 2>&1
+                            echo "NEXUS_FOCUS_WALLPAPER_END $cmd rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+                        done
+                        echo "NEXUS_IMAGEWALLPAPER_PROCESSES uptime=$(cut -d' ' -f1 /proc/uptime)"
+                        ps -A | grep -iE 'systemui|wallpaper' || true
+                        echo 'NEXUS_DEVICE_PERMISSIONS_BEGIN'
+                        ls -lZ /dev/dri /dev/graphics 2>&1
+                        echo "NEXUS_DEVICE_PERMISSIONS_END rc=$?"
+                        echo 'NEXUS_RESOLVE_HOME_BEGIN'
+                        timeout 15 cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
+                        echo "NEXUS_RESOLVE_HOME_END rc=$?"
+                    } > "$f" 2>&1
+                done
+            ) &
+            continue
+        fi
+        # Until now every diagnostic lived behind the in-loop `if`, so a boot
+        # whose framework came up and then died took all of it to the grave: the
+        # tick that would have reported the death needed a lagging counter, and
+        # /data was never read. The cheap death watch below runs on every tick.
+        sp_now=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+        if [ -n "$sp_now" ]; then
+            if [ -z "$ss_seen" ]; then
+                ss_seen=$sp_now
+                echo "NEXUS_SS_SEEN pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            fi
+        elif [ -n "$ss_seen" ]; then
+            # It was here and it is not now. Read the buffers once, so the reason
+            # is captured before the next restart overwrites it.
+            echo "NEXUS_SS_DIED pid=$ss_seen uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            # A dead framework answers its own cause before zigote is consulted:
+            # DropBox is where a Watchdog or an uncaught exception leaves a file,
+            # and `anr` is where a blocked-thread dump lands. Both are cheap to
+            # list and they name the death even when logcat has already been
+            # recycled by the restart cascade.
+            for d in /data/system/dropbox /data/anr /data/tombstones; do
+                echo "NEXUS_DEATH_DIR $d files=$(ls $d 2>/dev/null | wc -l) \
+newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
+            done
+            grep -hoE '(Watchdog|WATCHDOG KILLING|Blocked in [^ ]+|FATAL EXCEPTION|SystemServer.*exit)' \
+                /data/system/dropbox/* /data/anr/* 2>/dev/null \
+                | sort -u | cut -c1-150 | head -12 | sed 's/^/NEXUS_DEATH_CAUSE /' > /dev/kmsg
+            # The watchdog's own dump names the blocked thread and the frame it
+            # is stuck in; DropBox never commits it on this image, but the same
+            # text is written to /data/anr and to logcat. Both are read here,
+            # because that stack is the difference between "the boot is slow"
+            # and "this call never returns".
+            timeout 20 logcat -d -v brief -t 6000 2>/dev/null \
+                | grep -A14 'WATCHDOG KILLING' | cut -c1-190 | head -20 \
+                | sed 's/^/NEXUS_WATCHDOG_FRAME /' > /dev/kmsg
+            anr=$(ls -t /data/anr/anr_* 2>/dev/null | head -1)
+            if [ -n "$anr" ]; then
+                echo "NEXUS_ANR_FILE ${anr} lines=$(wc -l < $anr)" > /dev/kmsg
+                head -6 "$anr" | cut -c1-170 | sed 's/^/NEXUS_ANR /' > /dev/kmsg
+                # The blocked thread's stack, from its name to the first blank
+                # line, is the whole answer.
+                sed -n '/^"main"/,/^$/p' "$anr" | cut -c1-170 | head -26 \
+                    | sed 's/^/NEXUS_ANR_MAIN /' > /dev/kmsg
+            fi
+            timeout 20 logcat -b crash -d -v brief 2>/dev/null > /data/nexus-crash2.buf || true
+            grep -E 'Fatal signal|Abort message|backtrace:|#0[0-9]|pid: [0-9]+, tid: [0-9]+' \
+                /data/nexus-crash2.buf | cut -c1-190 | head -40 \
+                | sed 's/^/NEXUS_SS_CRASH /' > /dev/kmsg
+            # Zygote's own account of the death, and the line that explains the
+            # SIGKILL on it: Init.kt's zygote child-death path logs
+            # `Exit zygote because system server (pid N) has terminated
+            # unexpectedly`, then zygote kills itself. That line is in logcat
+            # only, so without this grep the kill looks unexplained.
+            timeout 25 logcat -d -v brief -t 6000 2>/dev/null \
+                | grep -E 'FATAL|Fatal signal|WATCHDOG|Abort message|SystemServer|died|has terminated|Exit zygote|Sending signal' \
+                | cut -c1-190 | tail -25 | sed 's/^/NEXUS_SS_LAST /' > /dev/kmsg
+            # WatchdogDiagnostics writes the annotated frames to logcat's
+            # system buffer one line at a time. The generic -A14 capture above
+            # mixes unrelated tags and cuts off the actual stack. Filter by the
+            # Watchdog tag first, then capture the main trace and its frames.
+            timeout 25 logcat -b system -d -v brief -t 12000 2>/dev/null \
+                | grep -E '^[A-Z]/Watchdog[[:space:]]*\(' \
+                > /data/nexus-watchdog-system.log || true
+            awk '/main (annotated )?stack trace:/{capture=1; count=0} \
+                 capture {print; count++} \
+                 capture && (/\*\*\* GOODBYE/ || count>=65){capture=0}' \
+                /data/nexus-watchdog-system.log \
+                | cut -c1-220 | sed 's/^/NEXUS_WATCHDOG_MAIN /' > /dev/kmsg
+            # Android 11 creates multiple anr_* files: the newest can be only
+            # waiting channels, so look in every recent file for a Java main.
+            # A missing stack remains missing evidence, not a guessed blocker.
+            for trace in $(ls -t /data/anr/anr_* 2>/dev/null | head -8); do
+                if grep -q '^"main"' "$trace"; then
+                    echo "NEXUS_WATCHDOG_ANR_SOURCE $trace" > /dev/kmsg
+                    awk '/^"main"/{capture=1; count=0} capture {print; count++} \
+                         capture && (count>=45 || /^$/){exit}' "$trace" \
+                        | cut -c1-220 | sed 's/^/NEXUS_WATCHDOG_ANR_MAIN /' > /dev/kmsg
+                    break
+                fi
+            done
+            touch /data/nexus-ss-died.done
+            ss_seen=
+        fi
+        # The framework's *parent* can also be the one that dies. On the last
+        # boot zygote was SIGKILLed while system_server was still alive and
+        # working (StartPackageManagerService had just taken 82 s), and init
+        # then restarted the whole framework for no reason the console records.
+        # Watch zygote itself, and when its pid changes, read what zygote said
+        # about itself: its own tag, on its own buffer, which is where a
+        # self-inflicted kill or a parent-side timeout is written down.
+        zy_now=$(pidof zygote64 2>/dev/null | cut -d' ' -f1)
+        [ -z "$zy_now" ] && zy_now=$(pidof zygote 2>/dev/null | cut -d' ' -f1)
+        if [ -n "$zy_seen" ] && [ "$zy_now" != "$zy_seen" ]; then
+            echo "NEXUS_ZYGOTE_DIED pid=$zy_seen now=${zy_now:-none} \
+sysserver=$(pidof system_server 2>/dev/null | cut -d' ' -f1) \
+uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            timeout 25 logcat -d -v brief -t 8000 2>/dev/null \
+                | grep -E 'Zygote|zygote' \
+                | grep -vE 'Could not find' | cut -c1-190 | tail -18 \
+                | sed 's/^/NEXUS_ZYGOTE_LAST /' > /dev/kmsg
+            timeout 20 logcat -b crash -d -v brief 2>/dev/null \
+                | grep -E 'Fatal signal|Abort message' | cut -c1-190 | tail -6 \
+                | sed 's/^/NEXUS_ZYGOTE_CRASH /' > /dev/kmsg
+        fi
+        [ -n "$zy_now" ] && zy_seen=$zy_now
+        # What the framework is doing, sampled while it is alive: the tail of the
+        # main buffer names the last thing that happened, which is what a boot
+        # that dies without a crash report has to be diagnosed from.
+        if [ -n "$sp_now" ] && [ $((i % 3)) -eq 0 ]; then
+            echo "NEXUS_SS_ALIVE pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            # A full `logcat -d` costs about 35 s of guest time under this load,
+            # which is a third of a tick and more than the framework can spare.
+            # One narrow dump answers the only question that matters -- how far
+            # startOtherServices got and what it is waiting on -- for a fraction
+            # of that. `-t` bounds it from the tail so a growing buffer does not
+            # grow the cost.
+            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+                | grep -E 'SystemServerTiming|Start[A-Z][A-Za-z]+(Service|Manager)|Watchdog|Blocked in|SystemServer: ' \
+                | cut -c1-150 | tail -12 | sed 's/^/NEXUS_SS_PHASE /' > /dev/kmsg
+            # The phase sample above is behind the once-a-minute gate, and an
+            # early boot spends its whole budget inside two minutes: the phases
+            # that matter were never printed because the gate opened at 60 s.
+            # `-t 400` over the same buffer is a small fraction of that cost and
+            # runs on every tick while the framework is alive.
+            timeout 15 logcat -d -v brief -t 400 2>/dev/null \
+                | grep -oE 'SystemServerTiming\([^)]*\): [A-Za-z_0-9]+' \
+                | sed 's/.*: //' | tail -6 | tr '\n' ' ' \
+                | sed 's/^/NEXUS_SS_STEP /' > /dev/kmsg
+            # A watchdog warning names the one subsystem that blocks the
+            # framework, and it is cheap to ask for by name. WAITED_HALF means
+            # half of the (multiplied) timeout has already gone by, so this line
+            # arrives before the kill, while a stack can still be taken.
+            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+                | grep -E 'WAITED_HALF|Watchdog.*(Blocked|blocked)|Watchdog: ' \
+                | cut -c1-190 | tail -10 | sed 's/^/NEXUS_WATCHDOG /' > /dev/kmsg
+            # PackageManager is where a privileged-permission abort happens; its
+            # last words are worth their own line, before the abort.
+            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+                | grep -E 'PackageManager|privapp|Priv-app|permission' \
+                | cut -c1-150 | tail -8 | sed 's/^/NEXUS_SS_PKG /' > /dev/kmsg
+        fi
+        continue
+    fi
+    # Post-boot the diary can afford the expensive part: the framework's own
+    # timeline is the answer to "how far did it get", so it is captured whole.
+    for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl \
+             ro.build.display.id ro.product.brand ro.custom.version ro.product.cpu.abilist; do
+        echo "NEXUS_PROPERTY $p=$(getprop $p)" >/dev/kmsg
+    done
+    ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
+    echo "NEXUS_SAMPLE $i" >/dev/kmsg
+    timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' \
+        'ActivityTaskManager:*' 'WindowManager:*' 'PackageManager:*' 'Launcher3:*' \
+        'Zygote:*' 'SurfaceFlinger:*' 'Composer:*' '*:F' '*:E' 2>&1 | tail -400
+done
+echo NEXUS_GRAPHICS_DIAG_END
+'''
+
+
+DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
+TYPE = re.compile(r'Type:\s*(\w+)')
+LINK = re.compile(r'Fast link dest:\s*"([^"]+)"')
+
+
+def _stat_text(image, guest):
+    """`debugfs stat` output for one path, or '' when the path is not there.
+
+    debugfs exits non-zero for a missing path *and* for some parseable answers,
+    so stdout decides: an `Inode:` line means the entry exists.
+    """
+    proc = subprocess.run([DEBUGFS, '-R', 'stat ' + guest, str(image)], capture_output=True,
+                          text=True, timeout=300, stdin=subprocess.DEVNULL)
+    return proc.stdout if 'Inode:' in proc.stdout else ''
+
+
+def kind(image, guest):
+    text = _stat_text(image, guest)
+    if not text:
+        return 'absent'
+    match = TYPE.search(text)
+    if not match:
+        return 'other'
+    if match.group(1) == 'symlink':
+        link = LINK.search(text)
+        return 'symlink:' + (link.group(1) if link else '')
+    return match.group(1)
+
+
+def resolve(image, guest, mapping=None):
+    """Map a guest path onto where the image actually stores it.
+
+    Returns (path, via_symlink) for a regular file, or None. Optional mappings
+    are tried in order; one in-image symlink hop is followed, never guessed.
+    """
+    for candidate in (mapping or (guest,)):
+        found = kind(image, candidate)
+        if found == 'regular':
+            return (candidate, None)
+        if found.startswith('symlink:') and found[len('symlink:'):]:
+            dest = found[len('symlink:'):]
+            if not dest.startswith('/'):
+                dest = str(Path(candidate).parent / dest)
+            if kind(image, dest) == 'regular':
+                return (dest, candidate)
+    return None
+
+
+# Layers 2 and 3 of the debloat live in debloat.py because the system image has
+# the same feature XMLs and most of the APKs, and one rule must govern both.
+_DEBLOAT = Path(__file__).resolve().parent / 'debloat.py'
+_spec = importlib.util.spec_from_file_location('nexus_debloat', _DEBLOAT)
+_debloat = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_debloat)
+parse_ls_p = _debloat.parse_ls_p
+list_dir = _debloat.list_dir
+find_removals = _debloat.find_removals
+remove_tree = _debloat.remove_tree
+unwanted_feature_file = _debloat.unwanted_feature_file
+unwanted_app_dir = _debloat.unwanted_app_dir
+# Re-exported so the staging tool's own surface still names the lists it applies.
+UNWANTED_APPS = _debloat.UNWANTED_APPS
+KEPT_APPS = _debloat.KEPT_APPS
+PERMISSION_DIRS = _debloat.PERMISSION_DIRS
+APP_DIRS = _debloat.APP_DIRS
+def sha(path):
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for b in iter(lambda: f.read(1024*1024), b''): h.update(b)
+    return h.hexdigest()
+
+
+def properties(data):
+    text=data.decode('utf-8')
+    if '\0' in text: raise ValueError('invalid property file')
+    lines=text.splitlines(); found=set(); result=[]
+    for line in lines:
+        key=line.split('=',1)[0].strip() if '=' in line and not line.lstrip().startswith('#') else ''
+        if key in PROPERTIES:
+            if key in found: raise ValueError('duplicate graphics property: '+key)
+            found.add(key); result.append(key+'='+PROPERTIES[key])
+        else: result.append(line)
+    for key,value in PROPERTIES.items():
+        if key not in found: result.append(key+'='+value)
+    # The runtime ABI properties decide which zygote init starts; if the vendor
+    # file names a 32-bit ABI it is loaded after system and wins, so report the
+    # effective values instead of assuming the framework file decides.
+    abi={}
+    for line in result:
+        key=line.split('=',1)[0].strip()
+        if key in ABI_PROPERTIES: abi[key]=line.split('=',1)[1] if '=' in line else ''
+    # The ABI report goes to the build log: comment lines in a property file are
+    # read as comments, so the file itself stays exactly as Android expects.
+    for key,value in abi.items(): print(f'NEXUS_VENDOR_ABI {key}={value}')
+    return ('\n'.join(result)+'\n').encode()
+
+
+def strip_waydroid_hals(data, removed=None):
+    """Remove every vendor.waydroid.* <hal> entry from a VINTF device manifest.
+
+    The exact set differs between builds (this candidate declares three of the
+    four), so the count is reported rather than assumed.
+    """
+    if b'vendor.waydroid.' not in data:
+        raise ValueError('manifest declares no vendor.waydroid HAL')
+    found=[]
+    def drop(match):
+        block=match.group(0)
+        name=HAL_NAME.search(block)
+        if not name: return block
+        found.append(name.group(0).decode('utf-8','replace'))
+        return b''
+    result=WAYDROID_HAL.sub(drop,data)
+    if not found: raise ValueError('no vendor.waydroid <hal> block matched')
+    if b'vendor.waydroid.' in result:
+        raise ValueError('vendor.waydroid HAL declaration survived stripping')
+    if removed is not None: removed.extend(found)
+    return result
+
+
+UNSERVICEABLE_HAL = re.compile(rb'<hal\b[^>]*>.*?</hal>', re.S)
+# Declared HALs whose implementations cannot run in this container, so the
+# frameworks that wait on them block instead of degrading. Each is dropped from
+# the manifest rather than left declared: a declared-but-absent service is what
+# makes a client wait, and AOSP treats an undeclared HAL as "the device has
+# none", which every one of these callers already handles.
+#
+# sensors   - the HAL exits at once; SensorService's client-side wait is 60 s
+#             (SensorManager::assertStateLocked) and ends in LOG_ALWAYS_FATAL.
+# camera    - the provider exits with status 1 and cameraserver loops.
+# radio     - no modem behind it; this is a gaming/WebView image, not a phone.
+# bluetooth - no controller; the stack would retry forever.
+# gnss/nfc/biometrics/ir/vibrator/thermal/vr - no hardware, and each one either
+#             blocks a framework thread or spins a service for nothing.
+UNSERVICEABLE_NAMES = (
+    b'android\\.hardware\\.sensors',
+    b'android\\.hardware\\.camera\\.provider',
+    b'android\\.hardware\\.radio(\\.[a-z]+)?',
+    b'android\\.hardware\\.bluetooth(\\.[a-z]+)?',
+    b'android\\.hardware\\.gnss',
+    b'android\\.hardware\\.nfc',
+    b'android\\.hardware\\.biometrics\\.[a-z]+',
+    b'android\\.hardware\\.ir',
+    b'android\\.hardware\\.vibrator',
+    b'android\\.hardware\\.thermal',
+    b'android\\.hardware\\.vr',
+)
+UNSERVICEABLE_NAME = re.compile(
+    rb'<name>\s*(' + b'|'.join(UNSERVICEABLE_NAMES) + rb')\s*</name>')
+
+
+def drop_unserviceable_hals(data, removed=None):
+    """Remove HAL declarations whose only implementation cannot run here.
+
+    The sensors HAL in this vendor image starts and exits immediately, and
+    SensorDevice::connectHidlService() only *waits* for a sensors HAL when the
+    device manifest declares one. Declared-but-dead is therefore worse than
+    absent: SensorService never finishes connecting, so system_server's main
+    thread blocks in SystemSensorManager.nativeCreate until the hardcoded 60 s
+    watchdog kills it. Dropping the declaration is the documented outcome for a
+    device without sensors, and it is what lets the boot continue without one.
+
+    Returns the rewritten manifest, appending dropped names to ``removed``.
+    """
+    found = []
+    def drop(match):
+        block = match.group(0)
+        if not UNSERVICEABLE_NAME.search(block):
+            return block
+        found.append(UNSERVICEABLE_NAME.search(block).group(0).decode('utf-8', 'replace'))
+        return b''
+    result = UNSERVICEABLE_HAL.sub(drop, data)
+    if removed is not None:
+        removed.extend(found)
+    return result
+
+
+POWER_HAL_NAME = re.compile(
+    rb'<name>\s*android\.hardware\.power(\.[a-z]+)?\s*</name>')
+HEALTH_HAL_NAME = re.compile(
+    rb'<name>\s*android\.hardware\.health(\.[a-z]+)?\s*</name>')
+
+
+def drop_hal_if_binary_missing(data, name_pattern, binary_present, removed=None):
+    """Drop one HAL declaration when its binary is not in the image.
+
+    The framework blocks on a HAL that is declared but never served, and that
+    block is what its watchdog kills it for. A binary that exists is the better
+    outcome and is left declared; this only removes the declaration when init
+    provably has nothing to start, which is the case AOSP treats as "this
+    device has no such HAL". Returns (manifest, dropped names).
+    """
+    if binary_present:
+        return data, []
+    found = []
+    def drop(match):
+        block = match.group(0)
+        if not name_pattern.search(block):
+            return block
+        found.append(name_pattern.search(block).group(0).decode('utf-8', 'replace'))
+        return b''
+    result = UNSERVICEABLE_HAL.sub(drop, data)
+    if removed is not None:
+        removed.extend(found)
+    return result, found
+
+
+def drop_power_hal_if_binary_missing(data, binary_present, removed=None):
+    """PowerManagerService's IPower binding; see drop_hal_if_binary_missing."""
+    return drop_hal_if_binary_missing(data, POWER_HAL_NAME, binary_present, removed)
+
+
+def override_composer_service(data):
+    """Install an init override in the actual composer rc, retaining other blocks."""
+    lines = data.splitlines()
+    starts = [i for i, line in enumerate(lines) if SERVICE.match(line)]
+    if len(starts) > 1:
+        raise ValueError('duplicate composer definitions in composer rc')
+    if starts:
+        start = starts[0]
+        end = start + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end][:1] in (b' ', b'\t', b'#')):
+            end += 1
+        lines[start:end] = COMPOSER_SERVICE.rstrip(b'\n').split(b'\n')
+    else:
+        lines.extend(COMPOSER_SERVICE.rstrip(b'\n').split(b'\n'))
+    return b'\n'.join(lines) + b'\n'
+
+
+def inject_composer_trace(data):
+    """Trace composer DRM calls only in the disposable guarded experiment."""
+    marker = b'    override\n    class hal animation\n'
+    if data.count(marker) != 1:
+        raise ValueError('unexpected composer service block')
+    return data.replace(marker, marker + b'    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so\n'
+                        b'    setenv NEXUS_DRM_TRACE_ONLY 1\n', 1)
+
+
+def rewrite_composer_service(data):
+    """Normalise the Waydroid composer service block for an AOSP composer HAL."""
+    if b'--desktop_file_hint' not in data: raise ValueError('init.waydroid.rc already normalised or unexpected')
+    if b'user host' not in data: raise ValueError('init.waydroid.rc does not use the Waydroid host user')
+    lines=data.split(b'\n'); start=None
+    for index,line in enumerate(lines):
+        if SERVICE.fullmatch(line):
+            start=index; break
+    if start is None: raise ValueError('missing vendor.hwcomposer-2-1 service in init.waydroid.rc')
+    end=start+1
+    while end<len(lines) and lines[end][:1] in (b' ',b'\t') and lines[end].strip():
+        end+=1
+    result=b'\n'.join(lines[:start]+COMPOSER_SERVICE.rstrip(b'\n').split(b'\n')+lines[end:])
+    if b'--desktop_file_hint' in result or b'user host\n    group system graphics' in result:
+        raise ValueError('composer service rewrite incomplete')
+    return result
+
+
+# Waydroid's own HAL processes drive the Waydroid container: they talk to a
+# host service this experiment does not provide, so the task HAL exits 1 and is
+# restarted immediately, thousands of times, on two emulated vCPUs. That churn
+# is what starves zygote and system_server. The services are left defined but
+# marked `disabled`, which keeps the image's own definitions intact and stops
+# init from starting them; the HAL-declaring vendor.waydroid.* entries are
+# already removed from the VINTF manifest.
+# Every service this sweep disables is one the framework can do without, or one
+# whose HAL cannot run here. Two are exceptions and both are excluded by name so
+# the reason survives:
+#
+#   vendor.hwcomposer-2-1  the composer is rewritten into AOSP's own, and
+#                          SurfaceFlinger cannot start without it.
+#   *power@1.0-service*    PowerManagerService binds IPower/default during
+#                          startOtherServices and takes a wakelock before any
+#                          display work. With it disabled, hwservicemanager asks
+#                          init for the interface and init answers "Could not
+#                          find 'android.hardware.power@1.0::IPower/default' for
+#                          ctl.interface_start" forever, while the framework's
+#                          main thread sits in StartPowerManager. The HAL itself
+#                          is a small /sys/power/state writer that runs fine in
+#                          this VM, so it is started normally rather than
+#                          replaced by a stub.
+WAYDROID_SERVICES = re.compile(
+    rb'^service\s+(?!vendor\.hwcomposer-2-1\b)([A-Za-z0-9_.@-]+)\s+\S*waydroid[^\n]*\n'
+    rb'(?:[ \t]+[^\n]*\n)*', re.M)
+# Kept out of that sweep: the composer (rewritten into AOSP's own) and the power
+# HAL (PowerManagerService binds android.hardware.power@1.0::IPower/default
+# during startOtherServices and waits on it before any display work; with it
+# disabled, hwservicemanager asks init for the interface and init answers
+# "Could not find ... for ctl.interface_start" forever while the framework's
+# main thread sits in StartPowerManager). The power HAL is a small
+# /sys/power/state writer that runs fine in this VM, so it is started normally
+# rather than replaced by a stub.
+KEPT_WAYDROID_SERVICES = ('vendor.hwcomposer-2-1',)
+# `IHealth` is the same trap as `IPower`. BatteryService is started in
+# startCoreServices and its constructor obtains
+# android.hardware.health@2.0::IHealth/default with a blocking lookup, so a
+# health HAL that this sweep disabled leaves hwservicemanager answering
+# "Could not find 'android.hardware.health@2.0::IHealth/default' for
+# ctl.interface_start" while the framework's main thread waits -- which is the
+# state the watchdog killed the boot in. `ILight` is kept for the same class of
+# reason and because LightsService is on the path to a lit display. All three
+# implementations are thin /sys writers that run unmodified in this VM.
+KEPT_WAYDROID_HINTS = (b'power@1.0-service', b'health@2.0-service',
+                       b'light@2.0-service')
+
+
+def disable_waydroid_services(data):
+    """Mark the container's own HAL services `disabled`; return (data, names).
+
+    A service that is already disabled is left alone, so the rewrite is
+    idempotent and reports exactly which services it changed.
+    """
+    names = []
+
+    def mark(match):
+        block = match.group(0)
+        if any(hint in block for hint in KEPT_WAYDROID_HINTS):
+            return block
+        if re.search(rb'^[ \t]+disabled[ \t]*$', block, re.M):
+            return block
+        names.append(match.group(1).decode())
+        lines = block.split(b'\n')
+        # `disabled` belongs with the other service options: the indented lines
+        # that follow the `service` line, before the first section keyword.
+        head = lines[0]
+        body = lines[1:]
+        for index, line in enumerate(body):
+            if line.startswith(b'on ') or not line.strip():
+                body = body[:index] + [b'    disabled'] + body[index:]
+                break
+        else:
+            body = [line for line in body if line.strip()] + [b'    disabled', b'']
+        return b'\n'.join([head] + body)
+
+    return WAYDROID_SERVICES.sub(mark, data), names
+
+
+CAMERA_PROVIDER = b'vendor.camera-provider-2-4'
+CAMERA_SERVICE = re.compile(
+    rb'^service\s+vendor\.camera-provider-2-4\s+\S*[^\n]*\n(?:[ \t]+[^\n]*\n)*', re.M)
+
+
+CAMERA_HAL_NAME = re.compile(rb'<name>\s*android\.hardware\.camera\.provider\s*</name>')
+
+
+def drop_camera_hals(data, removed=None):
+    """Remove the camera provider declaration; return (manifest, dropped)."""
+    found = []
+
+    def drop(match):
+        block = match.group(0)
+        if not CAMERA_HAL_NAME.search(block):
+            return block
+        found.append(CAMERA_HAL_NAME.search(block).group(0).decode('utf-8', 'replace'))
+        return b''
+
+    result = UNSERVICEABLE_HAL.sub(drop, data)
+    if removed is not None:
+        removed.extend(found)
+    return result, found
+
+
+def disable_camera_provider(data):
+    """Mark the camera provider service `disabled`; return (data, changed).
+
+    The service exits with status 1 three seconds after start, so cameraserver
+    restarts in a loop and its cgroup is missing on this kernel. Marking the
+    definition `disabled` stops the start without deleting the declaration, so
+    the manifest and the service stay consistent.
+    """
+    changed = []
+
+    def mark(match):
+        block = match.group(0)
+        if re.search(rb'^[ \t]+disabled[ \t]*$', block, re.M):
+            return block
+        changed.append('vendor.camera-provider-2-4')
+        lines = block.split(b'\n')
+        head, body = lines[0], lines[1:]
+        for index, line in enumerate(body):
+            if line.startswith(b'on ') or not line.strip():
+                body = body[:index] + [b'    disabled'] + body[index:]
+                break
+        else:
+            body = [line for line in body if line.strip()] + [b'    disabled', b'']
+        return b'\n'.join([head] + body)
+
+    return CAMERA_SERVICE.sub(mark, data), changed
+
+
+def check_hal(path):
+    """A replacement HAL must be a 64-bit little-endian x86-64 shared object."""
+    with Path(path).open('rb') as f: head=f.read(20)
+    if len(head)<20 or head[:5]!=b'\x7fELF\x02' or head[5]!=1 or head[18:20]!=b'\x3e\0':
+        raise ValueError(f'{Path(path).name} must be a 64-bit little-endian x86-64 ELF')
+
+
+def deduplicate_allocator_interface(data):
+    """Remove repeated allocator interface options only within its service block."""
+    lines = data.splitlines(keepends=True)
+    active = False
+    seen = False
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not line[:1].isspace() and not stripped.startswith(b'#'):
+            active = stripped.split()[:2] == [b'service', b'vendor.gralloc-2-0']
+            seen = False
+        if active and stripped == b'interface android.hardware.graphics.allocator@2.0::IAllocator default':
+            if seen:
+                continue
+            seen = True
+        out.append(line)
+    return b''.join(out)
+
+
+def stage(source, composer, output, manifest, source_hash, composer_hash,
+          gralloc=None, gralloc_hash=None, drm_probe=None, drm_probe_hash=None, primary_order_diagnostic=False,
+          guard=None, guard_hash=None, wake_diagnostic=False):
+    source,composer,output,manifest=map(Path,(source,composer,output,manifest))
+    # Paths arrive from argparse as strings.
+    gralloc=Path(gralloc) if gralloc is not None else None
+    drm_probe=Path(drm_probe) if drm_probe is not None else None
+    guard=Path(guard) if guard is not None else None
+    if guard is not None and primary_order_diagnostic: raise ValueError('allocator experiments are mutually exclusive')
+    inputs=[source,composer]+([gralloc] if gralloc is not None else [])+([drm_probe] if drm_probe is not None else [])+([guard] if guard is not None else [])
+    if any(p.is_symlink() or not p.is_file() for p in inputs):
+        raise ValueError('source, composer and gralloc must be regular files, not symlinks')
+    if len({p.resolve() for p in inputs}|{output.resolve(),manifest.resolve()})!=len(inputs)+2:
+        raise ValueError('inputs and outputs must be distinct')
+    if sha(source)!=source_hash or sha(composer)!=composer_hash:
+        raise ValueError('input fingerprint mismatch')
+    if gralloc is not None:
+        if not gralloc_hash or sha(gralloc)!=gralloc_hash:
+            raise ValueError('gralloc fingerprint mismatch')
+    if drm_probe is not None and (not drm_probe_hash or sha(drm_probe)!=drm_probe_hash):
+        raise ValueError('DRM probe fingerprint mismatch')
+    if guard is not None and (not guard_hash or sha(guard)!=guard_hash):
+        raise ValueError('allocator guard fingerprint mismatch')
+    check_hal(composer)
+    if gralloc is not None: check_hal(gralloc)
+    if drm_probe is not None: check_hal(drm_probe)
+    if guard is not None: check_hal(guard)
+    with source.open('rb') as src, output.open('xb') as dst: shutil.copyfileobj(src,dst,1024*1024)
+    def debug(cmd,write=False):
+        p=subprocess.run([DEBUGFS,*(['-w'] if write else []),'-R',cmd,str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
+        if any(x in p.stderr.lower() for x in ('file not found','no such file','error','filesystem full','not enough space')):
+            raise ValueError('debugfs failed: '+p.stderr.strip())
+        return p.stdout
+    with tempfile.TemporaryDirectory(prefix='nexus-drm-') as td:
+        tmp=Path(td)
+        def exists(path):
+            return kind(output,path)!='absent'
+        def list_scripts(directory):
+            """Guest paths of the init scripts directly inside a directory.
+
+            `debugfs -R "ls -p <dir>"` prints one `/inode/mode/uid/gid/name/size/`
+            record per entry; `parse_ls_p` reads the mode and the name
+            positionally. Only regular files are rewritten here -- symlinks are
+            followed by the caller so the target keeps its own label.
+            """
+            names=[]
+            for line in debug('ls -p '+directory).splitlines():
+                parsed=parse_ls_p(line)
+                if parsed is None:
+                    continue
+                mode,name=parsed
+                if not name.endswith('.rc'):
+                    continue
+                kind_of={'10':'regular','12':'symlink'}.get(mode.zfill(6)[0:2])
+                if kind_of is None:
+                    continue
+                if name in ('.','..'):
+                    continue
+                names.append((name, kind_of))
+            base=directory.rstrip('/')
+            return [(base+'/'+name, found) for name, found in names]
+
+        def get_label(path,name):
+            dest=tmp/name
+            p=subprocess.run([DEBUGFS,'-R',f'ea_get -f {dest} {path} security.selinux',str(output)],capture_output=True,text=True,timeout=300,stdin=subprocess.DEVNULL,check=True)
+            if not dest.is_file() or not dest.read_bytes(): raise ValueError('missing source SELinux label for '+path+': '+p.stderr)
+            return dest
+        def install(payload,target,mode,label,replace=False):
+            # A replaced HAL keeps the label taken from the image, which is what
+            # makes the pairing verifiable: same module name, same policy.
+            if exists(target) and not replace:
+                raise ValueError('refusing existing path: '+target)
+            if exists(target):
+                debug('rm '+target,True)
+            input_file=tmp/('payload'+str(len(files)));input_file.write_bytes(payload)
+            debug(f'write {input_file} {target}',True)
+            debug(f'set_inode_field {target} mode 0{0o100000|mode:o}',True)
+            debug(f'ea_set -f {label} {target} security.selinux',True)
+            verify=tmp/('check'+str(len(files)))
+            debug(f'dump {target} {verify}')
+            if verify.read_bytes()!=payload: raise ValueError('readback differs: '+target)
+            check=get_label(target,'label'+str(len(files)))
+            if check.read_bytes()!=label.read_bytes(): raise ValueError('label readback differs: '+target)
+            info=debug('stat '+target)
+            if not re.search(r'Mode:\s*0?'+format(mode,'o')+r'\b',info): raise ValueError('mode mismatch: '+target)
+            files.append({'target':target,'sha256':hashlib.sha256(payload).hexdigest(),'mode':oct(mode)})
+        files=[];skipped=[];removed_hals=[];disabled_services=[]
+        label_hal=get_label('/lib64/hw/hwcomposer.waydroid.so','hal-label')
+        label_rc=get_label('/etc/init/android.hardware.graphics.composer@2.1-service.rc','rc-label')
+        label_script=get_label('/bin/sh','script-label')
+        label_vintf=get_label('/etc/vintf/manifest.xml','vintf-label')
+        # init.waydroid.rc is often a symlink into /vendor/etc/init/hw; the
+        # override has to be rewritten at its target or it silently survives.
+        waydroid_rc=resolve(output,'/etc/init/init.waydroid.rc',
+                            ('/etc/init/init.waydroid.rc','/vendor/etc/init/hw/init.waydroid.rc',
+                             '/system/etc/init/hw/init.waydroid.rc'))
+        waydroid_rc_path=waydroid_rc[0] if waydroid_rc else None
+        label_waydroid_rc=None
+        if waydroid_rc_path:
+            label_waydroid_rc=get_label(waydroid_rc_path,'waydroid-rc-label')
+        # The graphics properties belong in the image's own property file. When
+        # /build.prop is an Android compatibility symlink (e.g. -> /system/build.prop)
+        # it is followed, not replaced, so the image keeps its original layout.
+        prop=resolve(output,'/build.prop',('/build.prop','/system/build.prop','/vendor/build.prop'))
+        if prop is None: raise ValueError('no property file at /build.prop, /system/build.prop or /vendor/build.prop')
+        prop_path,prop_via=prop
+        label_prop=get_label(prop_path,'prop-label')
+        for replaced in (prop_path,'/etc/vintf/manifest.xml',waydroid_rc_path):
+            if replaced is None:
+                continue
+            found=kind(output,replaced)
+            if found=='absent':
+                if replaced=='/etc/vintf/manifest.xml':
+                    raise ValueError('vendor VINTF manifest is required to remove the Waydroid HAL declarations')
+                skipped.append({'path':replaced,'reason':'absent in this image'})
+                continue
+            if found!='regular':
+                raise ValueError('unexpected file type for '+replaced+': '+found)
+            original=tmp/('original'+replaced.replace('/','_'));debug(f'dump {replaced} {original}')
+            if not original.is_file() or not original.read_bytes():
+                raise ValueError('cannot read guest file for in-place update: '+replaced)
+            if replaced==prop_path: updated=properties(original.read_bytes())
+            elif replaced=='/etc/vintf/manifest.xml':
+                updated=strip_waydroid_hals(original.read_bytes(),removed_hals)
+                # ...and the sensors declaration, whose HAL cannot run here.
+                # Keeping the declaration is what makes SensorService wait for
+                # it; removing it is how the framework boots without sensors.
+                updated=drop_unserviceable_hals(updated,removed_hals)
+                # The camera provider crashes with status 1 three seconds after
+                # start, so its declared interface is never registered and
+                # cameraserver loops. Same reasoning as sensors: an undeclared
+                # HAL is better than a declared one that cannot answer.
+                updated,removed_camera=drop_camera_hals(updated,removed_hals)
+                # The power HAL is the one Waydroid HAL this image keeps, so its
+                # declaration is only dropped when its binary is provably absent
+                # -- see drop_power_hal_if_binary_missing for the wait it avoids.
+                power_bins=('/bin/hw/android.hardware.power@1.0-service.waydroid',
+                            '/lib64/hw/android.hardware.power@1.0-service.waydroid.so')
+                updated,removed_power=drop_power_hal_if_binary_missing(
+                    updated,any(exists(b) for b in power_bins),removed_hals)
+                # BatteryService blocks on IHealth the same way
+                # PowerManagerService blocks on IPower.
+                health_bins=('/bin/hw/android.hardware.health@2.0-service.waydroid',
+                             '/lib64/hw/android.hardware.health@2.0-service.waydroid.so')
+                updated,removed_health=drop_hal_if_binary_missing(
+                    updated,HEALTH_HAL_NAME,
+                    any(exists(b) for b in health_bins),removed_hals)
+            else:
+                updated=rewrite_composer_service(original.read_bytes())
+                updated,disabled=disable_waydroid_services(updated)
+                disabled_services.extend(disabled)
+            debug('rm '+replaced,True)
+            install(updated,replaced,0o600 if replaced==prop_path else 0o644,
+                    {prop_path:label_prop,'/etc/vintf/manifest.xml':label_vintf,
+                     waydroid_rc_path:label_waydroid_rc}[replaced])
+        # Vendor image root is /vendor in the guest. If default.prop exists,
+        # preserve its label and replace only the three requested crypto keys.
+        default_prop=resolve(output,'/default.prop',('/default.prop','/vendor/default.prop'))
+        if default_prop and default_prop[0] != prop_path:
+            path=default_prop[0]
+            original=tmp/'vendor-default-original'
+            debug(f'dump {path} {original}')
+            if not original.is_file(): raise ValueError('cannot read vendor default.prop')
+            values={'ro.crypto.state':'unencrypted','ro.crypto.type':'none','vold.has_adoptable':'0'}
+            lines=original.read_text(encoding='utf-8').splitlines()
+            seen=set(); rewritten=[]
+            for line in lines:
+                key=line.split('=',1)[0].strip() if '=' in line and not line.lstrip().startswith('#') else ''
+                if key in values:
+                    if key in seen: raise ValueError('duplicate vendor default property: '+key)
+                    seen.add(key); rewritten.append(key+'='+values[key])
+                else: rewritten.append(line)
+            rewritten.extend(k+'='+v for k,v in values.items() if k not in seen)
+            label_default=get_label(path,'default-prop-label')
+            install(('\n'.join(rewritten)+'\n').encode(),path,0o644,label_default,replace=True)
+        elif not default_prop:
+            skipped.append({'path':'/vendor/default.prop','reason':'absent; values are set in vendor build.prop'})
+        # Waydroid's HAL services are not all in init.waydroid.rc: the task HAL
+        # has its own file under /system/etc/init, so every init directory is
+        # scanned and each script that still starts a waydroid service has that
+        # service marked `disabled`. Definitions stay; only the start is stopped.
+        # The camera provider's rc lives in /vendor/etc/init, and this image
+        # also keeps scripts under /system/etc/init/hw and /odm, so every init
+        # directory is scanned rather than a fixed shortlist.
+        scanned_scripts=[]
+        # This image's root is the guest's /vendor, so its vendor init scripts
+        # are at /etc/init -- a list that only names the /vendor/etc/init spelling
+        # scans nothing at all and reports an empty set of scripts.
+        for directory in ('/etc/init','/etc/init/hw','/system/etc/init','/system/etc/init/hw',
+                          '/vendor/etc/init','/vendor/etc/init/hw','/odm/etc/init'):
+            if kind(output,directory)!='directory':
+                continue
+            scanned_scripts.extend(script for script,_ in list_scripts(directory))
+            for script, entry in list_scripts(directory):
+                if script==waydroid_rc_path:
+                    continue
+                found=entry
+                # kind() returns 'symlink:<target>' for a link, so an equality
+                # test against 'symlink' never matched and every symlinked init
+                # script was silently skipped.
+                if found.startswith('symlink'):
+                    resolved=resolve(output,script,(script,))
+                    script=resolved[0] if resolved else script
+                    if kind(output,script)!='regular':
+                        continue
+                elif found!='regular':
+                    continue
+                original=tmp/('scan'+script.replace('/','_'))
+                debug(f'dump {script} {original}')
+                if not original.is_file():
+                    continue
+                rewritten,names=disable_waydroid_services(original.read_bytes())
+                # The camera provider is not a waydroid service, but it fails
+                # the same way: it exits with status 1 and takes cameraserver
+                # into a restart loop. It is marked `disabled` here so the
+                # definition and its manifest entry stay consistent.
+                rewritten,camera=disable_camera_provider(rewritten)
+                names.extend(camera)
+                if not names:
+                    continue
+                label_scan=get_label(script,'scan-label-'+str(len(files)))
+                debug('rm '+script,True)
+                install(rewritten,script,0o644,label_scan)
+                disabled_services.extend(names)
+        # The camera provider's script is named after the HAL, so it is found by
+        # path rather than by listing a directory: the guest parses it from
+        # /vendor/etc/init and the image also keeps an /odm copy, and it is
+        # defined twice (init warns "ignored duplicate definition"), so every
+        # copy that exists is disabled.
+        camera_scripts=[]
+        # Paths here are image paths, and this image's root is the guest's
+        # /vendor (its manifest is /etc/vintf/manifest.xml, not
+        # /vendor/etc/vintf/...), so the rc is at /etc/init, without the prefix.
+        for candidate in ('/etc/init/android.hardware.camera.provider@2.4-service.rc',
+                          '/etc/init/hw/android.hardware.camera.provider@2.4-service.rc',
+                          '/odm/etc/init/android.hardware.camera.provider@2.4-service.rc',
+                          '/vendor/etc/init/android.hardware.camera.provider@2.4-service.rc'):
+            located=resolve(output,candidate,(candidate,))
+            path=located[0] if located else None
+            if path is None or path in camera_scripts or kind(output,path)!='regular':
+                continue
+            camera_scripts.append(path)
+            payload=tmp/('camera'+path.replace('/','_'));debug(f'dump {path} {payload}')
+            if not payload.is_file():
+                continue
+            rewritten,changed=disable_camera_provider(payload.read_bytes())
+            if not changed:
+                continue
+            label_camera=get_label(path,'camera-label-'+str(len(files)))
+            debug('rm '+path,True)
+            install(rewritten,path,0o644,label_camera)
+            disabled_services.extend(changed)
+        if not camera_scripts:
+            skipped.append({'path':'camera provider rc','reason':'no known path exists in this image'})
+        if waydroid_rc_path is None:
+            skipped.append({'path':'/etc/init/init.waydroid.rc','reason':'absent in this image'})
+        elif waydroid_rc[1] and waydroid_rc[1]!=waydroid_rc_path:
+            skipped.append({'path':waydroid_rc[1],'reason':'symlink kept; rewritten at '+waydroid_rc_path})
+        if prop_via and prop_via!=prop_path:
+            skipped.append({'path':prop_via,'reason':'symlink kept; properties written to '+prop_path})
+        # This file is parsed under /vendor/etc/init even when the image has no
+        # vendor init.waydroid.rc. Its stock duplicate was ignored; explicitly
+        # override the earlier definition so requested groups/caps can apply.
+        composer_rc='/etc/init/android.hardware.graphics.composer@2.1-service.rc'
+        source_rc=tmp/'composer-service-original'
+        debug(f'dump {composer_rc} {source_rc}')
+        if not source_rc.is_file(): raise ValueError('cannot read composer service rc')
+        composer_data=override_composer_service(source_rc.read_bytes())
+        if guard is not None:
+            composer_data=inject_composer_trace(composer_data)
+        install(composer_data,composer_rc,0o644,label_rc,replace=True)
+        allocator_rc='/etc/init/android.hardware.graphics.allocator@2.0-service.rc'
+        if kind(output,allocator_rc)=='regular':
+            original_allocator=tmp/'allocator-service-original'
+            debug(f'dump {allocator_rc} {original_allocator}')
+            allocator_data=original_allocator.read_bytes()
+            cleaned=deduplicate_allocator_interface(allocator_data)
+            if primary_order_diagnostic:
+                cleaned=wrap_allocator_for_primary(cleaned)
+                install(GRALLOC_WAIT_SH,'/bin/nexus-gralloc-wait.sh',0o755,label_script)
+            if guard is not None:
+                cleaned=inject_allocator_guard(cleaned)
+                install(guard.read_bytes(),'/lib64/libnexus_gralloc_guard.so',0o644,label_hal)
+            if cleaned!=allocator_data:
+                label_allocator=get_label(allocator_rc,'allocator-rc-label')
+                install(cleaned,allocator_rc,0o644,label_allocator,replace=True)
+        else:
+            if primary_order_diagnostic or guard is not None: raise ValueError('allocator diagnostic needs allocator rc')
+            skipped.append({'path':allocator_rc,'reason':'allocator rc absent or not a regular file'})
+        install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
+        # The foreign composer imports client handles through the gralloc module
+        # the *same* build ships: pairing it with Waydroid's gralloc.gbm segfaults
+        # at 0x0 inside the HAL, so the collaborator is staged with it.
+        if gralloc is not None:
+            # The pairing replaces the image's own gralloc.gbm; its label is the
+            # one the composer's gralloc module is expected under.
+            label_gralloc=get_label('/lib64/hw/gralloc.gbm.so','gralloc-label')
+            install(gralloc.read_bytes(),'/lib64/hw/gralloc.gbm.so',0o644,label_gralloc,replace=True)
+        # Layers 2 and 3: stop advertising features this container cannot serve,
+        # and drop the APKs that implement them. Removal happens after every
+        # rewrite so the report lists exactly what a boot is missing.
+        features, apps = find_removals(output, debug)
+        removed_features, removed_apps = [], []
+        for path in features:
+            if remove_tree(output, path, debug):
+                removed_features.append(path)
+        for path in apps:
+            if remove_tree(output, path, debug):
+                removed_apps.append(path)
+        for path in removed_features + removed_apps:
+            if kind(output, path) != 'absent':
+                raise ValueError('removal did not take effect: ' + path)
+        app_inventory = _debloat.inventory_apps(output, debug)
+        install(UEVENTD,'/ueventd.rc',0o644,label_rc)
+        install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
+        install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
+        install(HOME_DIAG_RC,'/etc/init/nexus-home-trigger.rc',0o644,label_rc)
+        install(HOME_DIAG_SH,'/bin/nexus-home-trigger.sh',0o755,label_script)
+        if wake_diagnostic:
+            install(WAKE_DIAG_RC,'/etc/init/nexus-wake-request.rc',0o644,label_rc)
+            install(WAKE_DIAG_SH,'/bin/nexus-wake-request.sh',0o755,label_script)
+        if drm_probe is not None:
+            install(drm_probe.read_bytes(),'/bin/nexus-drm-probe',0o755,label_script)
+    if sha(source)!=source_hash or sha(composer)!=composer_hash or (
+            gralloc is not None and sha(gralloc)!=gralloc_hash) or (
+            drm_probe is not None and sha(drm_probe)!=drm_probe_hash) or (
+            guard is not None and sha(guard)!=guard_hash):
+        raise ValueError('input changed during staging')
+    result={'schema':1,'source_vendor_sha256':source_hash,'foreign_hal_sha256':composer_hash,
+            'removed_feature_xmls':removed_features,'removed_apps':removed_apps,
+            'app_inventory_after_debloat':app_inventory,
+            'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
+            'primary_order_diagnostic':primary_order_diagnostic, 'wake_diagnostic':wake_diagnostic,
+            'gralloc_master_guard_sha256':guard_hash if guard is not None else None,
+            'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
+            'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
+    with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')
+    return result
+
+
+def main():
+    global PROPERTIES, UEVENTD
+    p=argparse.ArgumentParser(description=__doc__)
+    for flag in ('source','composer','output','manifest','source-sha256','composer-sha256'): p.add_argument('--'+flag,required=True)
+    p.add_argument('--gralloc',help='optional matching gralloc HAL to stage with the composer')
+    p.add_argument('--gralloc-sha256')
+    p.add_argument('--wake-diagnostic', action='store_true', help='Disposable shell wake request; never input verification')
+    p.add_argument('--drm-probe')
+    p.add_argument('--drm-probe-sha256')
+    p.add_argument('--gralloc-master-guard', help='Disposable allocator preload library')
+    p.add_argument('--gralloc-master-guard-sha256')
+    p.add_argument('--drm-mode', choices=('800x600', '1024x768'), default='800x600',
+                   help='Disposable mode experiment; does not prove KMS or HWC selection')
+    p.add_argument('--lightweight-hwui-diagnostic', action='store_true',
+                   help='Disposable only: request reduced blur and HWUI effects; support unverified')
+    p.add_argument('--hwui-gl-diagnostic', action='store_true',
+                   help='Disposable only: request HWUI OpenGL and GLES 3.0; runtime support unverified')
+    p.add_argument('--software-vsync-diagnostic', action='store_true',
+                   help='Disposable only: request debug.sf.no_hw_vsync=1; effect is unverified')
+    p.add_argument('--gralloc-render-node-diagnostic', action='store_true',
+                   help='Disposable only: request allocator render node; not a certified fix')
+    p.add_argument('--gralloc-primary-order-diagnostic', action='store_true',
+                   help='Disposable only: wait for composer card fd before starting allocator')
+    p.add_argument('--insecure-rendering-experiment', action='store_true',
+                   help='Disposable only: world-accessible DRM and ion, and requested rendering properties')
+    a=p.parse_args()
+    if a.insecure_rendering_experiment:
+        PROPERTIES, UEVENTD = requested_rendering_experiment(PROPERTIES, UEVENTD)
+    if sum(bool(x) for x in (a.gralloc_render_node_diagnostic, a.gralloc_primary_order_diagnostic, a.gralloc_master_guard)) > 1:
+        p.error('allocator diagnostics are mutually exclusive')
+    if bool(a.gralloc_master_guard) != bool(a.gralloc_master_guard_sha256):
+        p.error('guard and its fingerprint must be given together')
+    if a.lightweight_hwui_diagnostic:
+        PROPERTIES = dict(PROPERTIES, **LIGHTWEIGHT_HWUI_PROPERTIES)
+    if a.hwui_gl_diagnostic:
+        PROPERTIES = dict(PROPERTIES, **{'debug.hwui.renderer': 'opengl',
+                          'ro.opengles.version': '196608', 'ro.config.low_ram': 'false'})
+    if a.software_vsync_diagnostic:
+        PROPERTIES = requested_software_vsync(PROPERTIES)
+    if a.gralloc_render_node_diagnostic:
+        PROPERTIES = requested_gralloc_render_node(PROPERTIES)
+    if a.gralloc_primary_order_diagnostic or a.gralloc_master_guard:
+        PROPERTIES = requested_gralloc_primary_node(PROPERTIES)
+    PROPERTIES['debug.drm.mode.force'] = a.drm_mode + '@60'
+    if bool(a.gralloc)!=bool(a.gralloc_sha256):
+        p.error('--gralloc and --gralloc-sha256 must be given together')
+    if bool(a.drm_probe)!=bool(a.drm_probe_sha256):
+        p.error('--drm-probe and --drm-probe-sha256 must be given together')
+    try:
+        result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
+                     a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,a.gralloc_primary_order_diagnostic,
+                     a.gralloc_master_guard,a.gralloc_master_guard_sha256,a.wake_diagnostic)
+    except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
+        print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
+        raise
+    print(json.dumps(result,indent=2),flush=True)
+
+
+if __name__=='__main__': main()

@@ -1,0 +1,360 @@
+name: Experimental Android 11 APIC VM boot
+on:
+  push:
+    paths:
+      # Only real changes to the guest's entry point belong here. Listing this
+      # workflow in its own trigger made every push that touched the observe
+      # window start two boots at once, and the second one raced the first for
+      # the disk artifact and failed without booting anything.
+      - 'guest-os/tools/vm_init.c'
+      - 'guest-os/tools/build_vm_initramfs.py'
+      - 'tests/native_waydroid_vm_checkpoint.py'
+  workflow_dispatch:
+    inputs:
+      drm_mode:
+        description: 'Disposable mode request; use a disk built with the same mode'
+        type: choice
+        options: ['800x600', '1024x768']
+        default: '800x600'
+      unsafe_data_mount:
+        description: 'Disposable only: disable ext4 barriers; never certifies release'
+        type: boolean
+        default: false
+      force_client_diagnostic:
+        description: 'Disposable only: request SurfaceFlinger client composition; never certifies release'
+        type: boolean
+        default: false
+      focus_draw_diagnostic:
+        description: 'Disposable only: stop boot animation, dismiss keyguard and explicitly launch Home; never certification'
+        type: boolean
+        default: false
+      no_animation_diagnostic:
+        description: 'Disposable only: set global animation scales to zero; requires focus diagnostic; not certification'
+        type: boolean
+        default: false
+      drm_owner_diagnostic:
+        description: 'Disposable only: inspect open DRM file descriptors after an HWC master error'
+        type: boolean
+        default: false
+      disk_run:
+        description: 'Optional run containing android11-drm-experimental-disk and evidence'
+        type: string
+        required: false
+      collect_data:
+        description: 'Export disposable data partition to recover crash evidence (not for user disks)'
+        type: boolean
+        required: false
+        default: false
+      android_kernel_run:
+        description: 'Run containing android-vm-linux-kernel; leave empty to use the pinned Android kernel run'
+        type: string
+        required: false
+      window:
+        description: 'Open the live Win32 player and drive synthesiser-confirmed virtio-input keys'
+        type: boolean
+        required: false
+        default: false
+      cpus:
+        description: 'APIC vCPUs (1-8); 2 is the default because 4 measured slower'
+        type: string
+        required: false
+        default: '2'
+      run_seconds:
+        description: 'Guest run budget in seconds (600 is the agreed default; a longer run is a diagnostic, and the cold boot debt needs about 1300)'
+        type: string
+        required: false
+        default: '600'
+      keep_overlay:
+        description: 'Keep the disposable COW overlay at the standard deadline for a non-certifying warm diagnostic'
+        type: boolean
+        default: false
+      cow_in:
+        description: 'Optional run id whose kept overlay (android11-vm-apic-overlay) this run resumes from, so first-boot dexopt work is not repaid'
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  initramfs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate framebuffer capture evidence parser
+        run: |
+          python3 -m unittest discover -s tests -p test_vm_frame_capture.py
+          python3 -m unittest discover -s tests -p test_vm_checkpoint_milestones.py
+          gcc -std=c11 -O2 -Wall -Wextra -Werror tests/vm_init_options_test.c -o vm-init-options-test
+          ./vm-init-options-test
+      - name: Compile and package experimental static PID1
+        run: |
+          gcc -std=c11 -static -O2 -Wall -Wextra -Werror guest-os/tools/vm_init.c -o phase3-vm-init
+          mkdir vm-init
+          python3 guest-os/tools/build_vm_initramfs.py phase3-vm-init vm-init/phase3-vm-init.cpio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase3-vm-initramfs
+          path: vm-init/
+  boot:
+    needs: initramfs
+    runs-on: windows-2022
+    # Setup and artifact download take about three minutes and the reporting
+    # steps are seconds. The default 600 s run therefore costs about 13 minutes.
+    # A diagnostic run of up to 1800 s needs about 35 minutes, so the cap is
+    # forty; the harness also stops the moment the launcher appears, so a boot
+    # that works never costs the cap.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase3-vm-initramfs
+          path: vm-init
+      - uses: actions/download-artifact@v4
+        with:
+          # Always the Android-configured kernel. The previous default was a
+          # Phase 2 *test* kernel built from tinyconfig, which has no MULTIUSER,
+          # TMPFS or NAMESPACES: handing it to an Android image stops the boot
+          # in init's first stage, and the failure looks like an image problem.
+          name: android-vm-linux-kernel
+          path: apic-kernel
+          run-id: ${{ inputs.android_kernel_run || '47300729095' }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.disk_run != '' && 'android11-drm-experimental-disk' || 'experimental-android11-unbootable-disk' }}
+          path: android-disk
+          run-id: ${{ inputs.disk_run || '47162022187' }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.disk_run != '' && 'android11-drm-disk-evidence' || 'waydroid-android11-inventory' }}
+          path: inventory
+          run-id: ${{ inputs.disk_run || '47162022187' }}
+          github-token: ${{ github.token }}
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build native engine and run host tests
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/build_native_engine.py',run_name='__main__')
+      - name: Recover a kept overlay, if this run resumes one
+        if: inputs.cow_in
+        # A requested resume must not silently turn into a cold boot.
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-overlay
+          path: resume-overlay
+          run-id: ${{ inputs.cow_in }}
+          github-token: ${{ github.token }}
+      - name: Mount and observe Android on isolated APIC COW disks
+        env:
+          NEXUS_DRM_MODE: ${{ inputs.drm_mode || '800x600' }}
+          NEXUS_RAM_MIB: '3072'
+          NEXUS_UNSAFE_DATA_MOUNT: ${{ inputs.unsafe_data_mount && '1' || '0' }}
+          NEXUS_FORCE_CLIENT_DIAGNOSTIC: ${{ inputs.force_client_diagnostic && '1' || '0' }}
+          NEXUS_DRM_OWNER_DIAGNOSTIC: ${{ inputs.drm_owner_diagnostic && '1' || '0' }}
+          NEXUS_FOCUS_DRAW_DIAGNOSTIC: ${{ inputs.focus_draw_diagnostic && '1' || '0' }}
+          NEXUS_NO_ANIMATION_DIAGNOSTIC: ${{ inputs.no_animation_diagnostic && '1' || '0' }}
+          NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
+          NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
+          # The observe window. The harness stops the moment the guest reaches
+          # the launcher, so a boot that works is never held to this cap; only a
+          # boot that is still going costs the full window.
+          #
+          # 600 s was the engine's own bound and was chosen when a boot died
+          # long before it. The framework now boots stably -- no watchdog kill,
+          # no zygote restart, no dex2oat crash -- and the last run was inside
+          # first-boot dexopt, 54 SystemServerTiming phases in, when that budget
+          # ran out. A 600 s run therefore reports real progress and simply does
+          # not finish; a longer run is a diagnostic.
+          NEXUS_LIVE_SETTLE: ${{ inputs.run_seconds || '600' }}
+          NEXUS_COW_IN: ${{ inputs.cow_in && 'resume-overlay/waydroid-handoff.cow' || '' }}
+          # The engine's own Android deadline is a separate stopwatch, and it
+          # is the one that actually stops the guest: at 600 s it ended runs
+          # while system_server was still inside startOtherServices, before any
+          # of the observe window was used, so raising the window alone changed
+          # nothing. Both now follow the same input.
+          NEXUS_ANDROID_RUN_SECONDS: ${{ inputs.run_seconds || '600' }}
+          # Carry the compiled state across runs when asked. The overlay is
+          # disposable and re-derived from the untouched base every time; what
+          # it carries forward is only the output of dexopt, which is the one
+          # part of a cold boot that cannot be made cheaper.
+          NEXUS_KEEP_COW: ${{ (inputs.keep_overlay || (inputs.run_seconds != '' && inputs.run_seconds != '600')) && '1' || '0' }}
+          NEXUS_CPUS: ${{ inputs.cpus || '2' }}
+        shell: python
+        run: |
+          import runpy, traceback
+          try:
+              runpy.run_path('tests/native_waydroid_vm_checkpoint.py',run_name='__main__')
+          except BaseException as error:
+              # The harness raises its summary as an exception; the type and
+              # message are the only record of why the run stopped.
+              import pathlib
+              text=f'{type(error).__name__}: {error}'
+              print('::notice::APIC_STOP='+text.replace('%','%25').replace('\n','%0A'),flush=True)
+              for name in ('waydroid-handoff.stderr','waydroid-handoff.stdout'):
+                  path=pathlib.Path(name)
+                  if path.is_file():
+                      tail=path.read_text(errors='replace')[-1500:]
+                      if tail.strip():
+                          print('::notice::APIC_'+name.split('.')[-1].upper()+'='+
+                                tail.replace('%','%25').replace('\n','%0A'),flush=True)
+              raise
+      - name: Report why the observe run ended
+        if: always()
+        shell: bash
+        run: |
+          # The harness's exit status alone does not say where the guest stopped.
+          for name in waydroid-handoff.stderr waydroid-handoff.stdout; do
+            if [ -s "$name" ]; then
+              echo "::notice::APIC_${name##*.}=$(tail -c 1200 "$name" | tr '%\r\n' '~~|' | tr -s '|')"
+            fi
+          done
+          python3 - <<'PY'
+          import json, pathlib
+          path = pathlib.Path('waydroid-checkpoint.json')
+          if path.is_file():
+              data = json.loads(path.read_text())
+              handoff = data.get('samples', [{}, {}])[-1]
+              facts = {'live_window': handoff.get('live_window'),
+                       'checks': handoff.get('checks'),
+                       'framebuffer': handoff.get('framebuffer'),
+                       'host_timings': handoff.get('host_timings')}
+              text = json.dumps(facts)[:3000]
+              print('::notice::APIC_HANDOFF_FACTS=' +
+                    text.replace('%', '%25').replace('\n', '%0A'), flush=True)
+          PY
+      - name: Refuse to boot Android on a non-Android kernel
+        shell: bash
+        run: |
+          # The test kernel's provenance file names it as such. Failing here is
+          # louder and cheaper than diagnosing a tinyconfig boot as if the image
+          # were broken.
+          source=apic-kernel/SOURCE.txt
+          if grep -qi 'TEST KERNEL ONLY' "$source"; then
+            echo "::error::apic-kernel is the Phase 2 test kernel, not the Android kernel"
+            cat "$source"
+            exit 1
+          fi
+          echo "::notice::KERNEL_ANDROID_OK $(head -c 200 "$source")"
+
+      - name: Report exactly which kernel image was booted
+        if: always()
+        shell: bash
+        run: |
+          echo "::notice::APIC_INPUTS=disk_run=[${{ inputs.disk_run }}] kernel_run=[${{ inputs.android_kernel_run }}] window=[${{ inputs.window }}] collect=[${{ inputs.collect_data }}]"
+          echo "::notice::APIC_ZLAG_SHA256=$(sha256sum android-disk/phase3-guest.zlag | cut -d' ' -f1)"
+          echo "::notice::APIC_INVENTORY=$(find inventory -maxdepth 1 -mindepth 1 | tr '\n' ' ' | cut -c1-300)"
+          echo "::notice::KERNEL_PROVENANCE_SHA256=$(sha256sum apic-kernel/bzImage 2>/dev/null | cut -d' ' -f1)"
+          echo "::notice::KERNEL_PROVENANCE_SUMS=$(tr '\n' ' ' < apic-kernel/SHA256SUMS.txt 2>/dev/null)"
+          echo "::notice::KERNEL_PROVENANCE_SOURCE=$(tr '\n' ' ' < apic-kernel/SOURCE.txt 2>/dev/null | cut -c1-200)"
+          ls -l apic-kernel | head -5
+      - name: Report relevant kernel configuration
+        if: always()
+        shell: python
+        run: |
+          import pathlib
+          cfg = pathlib.Path('apic-kernel/kernel.config')
+          if not cfg.is_file():
+            print('::notice::KERNEL_CONFIG=unavailable', flush=True)
+          else:
+            keys = ('SHMEM','TMPFS','DEVTMPFS','POSIX_ACL','MULTIUSER','SECCOMP',
+                    'USER_NS','FS_POSIX_ACL','TMPFS_XATTR','TMPFS_POSIX_ACL')
+            lines = [l for l in cfg.read_text().splitlines()
+                     if l.startswith('CONFIG_') and any(k in l.split('=')[0] for k in keys)]
+            print('::notice::KERNEL_CONFIG=' + ' %0A'.join(lines), flush=True)
+      - name: Report boot milestones from the serial log
+        if: always()
+        shell: python
+        run: |
+          import base64, gzip, json, pathlib
+          def escape(t): return t.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          STAGES = {
+            'vm_init_begin': 'NEXUS_VM_INIT_BEGIN',
+            'mounts_complete': 'NEXUS_VM_MOUNTS_COMPLETE',
+            'init_exec': 'NEXUS_VM_ANDROID_INIT_EXEC',
+            'linkerconfig': 'linkerconfig',
+            'ueventd': "starting service 'ueventd'",
+            'apexd_bootstrap': 'apexd-bootstrap',
+            'selinux_load': 'SELinux:',
+            'vold': "starting service 'vold'",
+            'servicemanager': "starting service 'servicemanager'",
+            'hwservicemanager': 'hwservicemanager',
+            'surfaceflinger': 'surfaceflinger',
+            'bootanim': 'bootanim',
+            'zygote': 'zygote',
+            # SystemServer announces itself from its own process, which is the
+            # only milestone that distinguishes "zygote forked it" from "init
+            # started the zygote service": the second had been read as the first.
+            'system_server': 'com.android.server.SystemServer',
+            'system_server_enter': 'SystemServer: Enter',
+            'launcher': 'Launcher',
+            'launcher3_start': 'Launcher3',
+            'second_stage': 'init second stage started',
+            'home_ready': 'android_home_ready',
+            'diag_sampled': 'NEXUS_SAMPLE',
+            'logcat_mirrored': 'NEXUS_FATAL',
+            'zygote_crash': 'Fatal signal',
+          }
+          FAILURES = ('FATAL', 'Fatal', 'panic', 'signal 6', 'signal 11', 'reboot:',
+                      'aborting', 'Refusing', 'No such file', 'failed', 'Failed',
+                      'error', 'Error', 'Unable', 'cannot')
+          # One compressed annotation per log: the job allows only a handful of
+          # notice annotations, so the whole trace is carried in a single token.
+          for log in sorted(pathlib.Path('.').glob('waydroid-*.log')):
+            text = log.read_text(errors='replace'); lines = text.splitlines()
+            name = log.stem.upper()
+            found = {k: (v in text) for k, v in STAGES.items()}
+            errors = [l for l in lines if any(f in l for f in FAILURES)]
+            print(f'::notice::TRACE_{name}_STAGES=' + escape(json.dumps(found)), flush=True)
+            print(f'::notice::TRACE_{name}_ERRORS={len(errors)}', flush=True)
+            print('::notice::TRACE_' + name + '_FIRST_ERRORS=' + escape('\n'.join(errors[:18])), flush=True)
+            print('::notice::TRACE_' + name + '_TAIL=' + escape('\n'.join(lines[-30:])), flush=True)
+            packed = base64.b64encode(gzip.compress(text.encode('utf-8', 'replace'), 9)).decode()
+            print(f'::notice::TRACE_{name}_LINES={len(lines)}', flush=True)
+            print(f'::notice::TRACE_{name}_PACKED={len(packed)}', flush=True)
+      - name: Carry compressed serial logs
+        if: always()
+        shell: python
+        run: |
+          import base64, gzip, pathlib
+          # A notice annotation is cut at 4096 characters including its label,
+          # so the trace travels as base64 chunks well under that limit.
+          for log in sorted(pathlib.Path('.').glob('waydroid-*.log')):
+            text = log.read_text(errors='replace')
+            name = log.stem.upper().replace('WAYDROID-', '')
+            packed = base64.b64encode(gzip.compress(text.encode('utf-8', 'replace'), 9)).decode()
+            print(f'::notice::GZ_{name}_LEN={len(packed)}', flush=True)
+            for index, start in enumerate(range(0, len(packed), 3800)):
+              print(f'::notice::GZ_{name}_{index}=' + packed[start:start + 3800], flush=True)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-vm-apic-evidence
+          path: |
+            waydroid-*.log
+            waydroid-*.stdout
+            waydroid-*.stderr
+            waydroid-*.json
+            waydroid-*.ppm
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.collect_data
+        with:
+          name: android11-disposable-data-snapshot
+          path: waydroid-data.img.gz
+          if-no-files-found: warn
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always() && (inputs.keep_overlay || (inputs.run_seconds != '' && inputs.run_seconds != '600'))
+        with:
+          # The handoff overlay as it stood at the end of the run, so a later run
+          # can resume the same first-boot work instead of repeating it.
+          name: android11-vm-apic-overlay
+          path: |
+            waydroid-handoff.cow
+            waydroid-handoff.cow.sha256
+          if-no-files-found: warn
+          retention-days: 3

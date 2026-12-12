@@ -34,6 +34,30 @@ def unpack_archive(blob):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_combined_fixture_composes_devices_without_duplicate_mount_or_labels(self):
+        # Structural coverage only: this does not start a guest, a GPU, or live input.
+        for count in (1,2,4):
+            for write in (False,True):
+                options=dict(disk_write=write,filesystem=True,display=True,gpu=True,
+                             binder_ashmem=True,virtio_input=True,expected_cpus=count)
+                elf=init_elf(**options);archive=unpack_archive(initramfs(**options))
+                self.assertEqual(archive['init'][1],elf)
+                self.assertIn('mnt',archive)
+                # Exactly one devtmpfs mount plus the ext4 mount.
+                self.assertEqual(elf.count(b'\xb8\xa5\x00\x00\x00'),2)
+                self.assertEqual(elf.count(b'devtmpfs\0'),1)
+                self.assertEqual(elf.count(b'ERRNOHEX:'),1)
+                # Binder's reopened kmsg fd survives the input fragment, which
+                # reuses and closes r12; READY must use the saved EBP descriptor.
+                self.assertIn(b'\x44\x89\xe5',elf)
+                ready=struct.pack('<I',0x400000+elf.index(b'NEXUS_USERSPACE_READY\n'))
+                self.assertIn(b'\xb8\x01\x00\x00\x00\x89\xef\x48\xc7\xc6'+ready,elf)
+                for marker in (b'NEXUS_EXT4_',b'NEXUS_FB0_PATTERN_WRITTEN',
+                               b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK',b'NEXUS_BINDER_ASHMEM_DEVICES_OK',
+                               b'NEXUS_VIRTIO_INPUT_OK',b'NEXUS_CLOCK_INTERVAL_BEGIN',
+                               f'NEXUS_SMP_AFFINITY_OK cpus={count}'.encode()):
+                    self.assertIn(marker,elf)
+
     def test_concurrent_direct_io_fixture_alignment_and_readonly_recovery(self):
         for count in (4,8):
             for readonly in (False,True):
@@ -58,10 +82,22 @@ class FixtureTests(unittest.TestCase):
             elf=init_elf(expected_cpus=count)
             self.assertEqual(elf,init_elf(expected_cpus=count))
             self.assertIn(f'NEXUS_SMP_AFFINITY_OK cpus={count}'.encode(),elf)
+            self.assertIn(f'NEXUS_SMP_RDTSC_NONDECREASING cpus={count}'.encode(),elf)
+            self.assertEqual(elf.count(b'\x4c\x39\xe0\x0f\x82'),count+1)
             self.assertEqual(struct.unpack_from('<I',elf,68)[0],7)
             self.assertEqual(unpack_archive(initramfs(expected_cpus=count))['init'][1],elf)
         for count in (0,9,-1):
             with self.assertRaises(ValueError):init_elf(expected_cpus=count)
+
+    def test_smp_clock_failure_branches_have_distinct_diagnostics(self):
+        elf=init_elf(disk_write=True,filesystem=True,clean_unmount=False,expected_cpus=8,bridge=True)
+        for marker in (b'NEXUS_CLOCK_SYSCALL_FAILED\n',b'NEXUS_CLOCK_WENT_BACKWARD\n',b'NEXUS_CLOCK_NO_SUBMS_DELTA\n'):
+            self.assertEqual(elf.count(marker),1)
+            # Every handler writes its own marker and jumps to the failure trap.
+            ptr=struct.pack('<I',0x400000+elf.index(marker))
+            self.assertIn(b'\x48\xc7\xc6'+ptr,elf)
+        self.assertIn(b'NEXUS_MONOTONIC_4096_NO_BACKWARD_SUBMS_DELTA\n',elf)
+        self.assertNotIn(b'NEXUS_CLOCK_NO_SUBMS_DELTA',init_elf())
 
     def test_private_bridge_fixture_is_separate_from_default_guest(self):
         default=unpack_archive(initramfs())
@@ -117,15 +153,54 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'/dev/fb0\0',blob)
         self.assertIn(b'\xbe\x00\x46\x00\x00',blob)  # FBIOGET_VSCREENINFO
         self.assertIn(b'\x41\xbd\x58\x02\x00\x00',blob)  # 600 rows
-        self.assertIn(b'\xb9\x20\x03\x00\x00',blob)  # mov ecx, 0x320 (800-pixel copy loop)
-        self.assertIn(b'\x44\x8b\x0e',blob)  # movl r9d,[rsi] (mmap surface mov-store copy load, not fbdev write)
-        self.assertIn(b'\x44\x89\x0f',blob)  # movl [rdi],r9d (mmap surface mov-store copy store)
+        # Four 16-byte stores plus the rep-movsb count must cover the row.
+        # In particular, 0xc20 is 3104, not 3136; it leaves eight pixels blank.
+        row_copy=b'\xb9'+struct.pack('<I',800*4-64)+b'\xf3\xa4'
+        self.assertIn(row_copy,blob)
+        self.assertEqual(struct.unpack('<I',row_copy[1:5])[0]+4*16,800*4)
+        self.assertNotIn(b'\xb9\x20\x0c\x00\x00\xf3\xa4',blob)
+        self.assertIn(b'\xf0\x83\x07\x00',blob)  # lock addl $0,[rdi] (force write-allocate, cannot be dropped)
+        self.assertIn(b'\xf3\x0f\x6f\x06',blob)  # movdqu [rsi],xmm0 (load 16 bytes from source)
+        self.assertIn(b'\xf3\x0f\x7f\x07',blob)  # movdqu [rdi],xmm0 (store 16 bytes — regular SSE store, goes through cache)
+        self.assertIn(b'\x0f\xae\xf0',blob)  # mfence (drain store buffer before SSE stores)
+        self.assertIn(b'\xf3\xa4',blob)  # rep movsb
+        self.assertIn(b'\xb9\x80\x0c\x00\x00\xfc\xf3\xa6',blob)  # compare the entire copied row
+        self.assertIn(b'\x81\x3b\x5d\x9b\xd9\xff',blob)  # check the initial source's final pixel
+        self.assertIn(b'NEXUS_FB_SOURCE_MISMATCH\n',blob)
+        self.assertIn(b'NEXUS_FB_COPY_MISMATCH remaining=00000000 source=00000000 dest=00000000\n',blob)
         self.assertIn(b'NEXUS_FB0_PATTERN_WRITTEN\n',blob)
         self.assertIn(b'\x49\x89\xc6',blob)  # mov r14, rax (mmap surface base)
+        self.assertIn(b'\x48\x8b\x07',blob)  # mov rax,[rdi] (read-back loop forces write-back)
         self.assertIn(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef',blob)
         self.assertIn(bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,255)),blob)
         self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
         self.assertEqual(unpack_archive(initramfs(display=True))['init'][1],blob)
+
+    def test_display_fixture_supports_arbitrary_pixels_and_no_sentinel(self):
+        from native_display_checkpoint import display_reference
+        normal,_=display_reference(0,255)
+        original=b'P6\n800 600\n255\n'+bytes(component for y in range(600) for x in range(800)
+                                             for component in ((x*7)%256,(x*5+y)%256,(x*3)%256))
+        self.assertEqual(normal,original[:-3]+b'\xbe\xad\xde')
+        before,before_bgrx=display_reference(-4,255)
+        padding,_=display_reference(8,255)
+        plain,plain_bgrx=display_reference(None,0)
+        self.assertEqual(before[-6:-3],b'\xbe\xad\xde')
+        self.assertEqual(before_bgrx[-5],0xef)
+        self.assertEqual(padding,plain)  # padding and X bytes do not affect RGB
+        self.assertEqual(plain_bgrx[-1],0)
+        for delta in (-4, 0, 8):
+            with self.subTest(delta=delta):
+                blob=init_elf(display=True,display_sentinel_delta=delta)
+                sentinel=b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4+delta)+b'\xde\xad\xbe\xef'
+                self.assertIn(sentinel,blob)
+                self.assertEqual(unpack_archive(initramfs(display=True,display_sentinel_delta=delta))['init'][1],blob)
+        blob=init_elf(display=True,display_sentinel_delta=None,display_x=0)
+        self.assertNotIn(b'\x41\xc7\x86'+struct.pack('<I',800*600*4-4)+b'\xde\xad\xbe\xef',blob)
+        self.assertIn(bytes(component for x in range(800) for component in ((x*3)%256,(x*5)%256,(x*7)%256,0)),blob)
+        for kwargs in ({'display_sentinel_delta':1},{'display_x':256},{'display_x':-1}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                init_elf(display=True,**kwargs)
 
     def test_gpu_fixture_opens_drm_device_and_runs_version_ioctl(self):
         blob=init_elf(gpu=True)
@@ -144,6 +219,28 @@ class FixtureTests(unittest.TestCase):
         self.assertIn(b'NEXUS_DRM_VIRTIO_GPU_VERSION_OK\n',combined)
         self.assertEqual(unpack_archive(initramfs(display=True,gpu=True))['init'][1],combined)
 
+    def test_virtio_input_fixture_opens_evdev_and_reads_events(self):
+        blob=init_elf(virtio_input=True)
+        self.assertIn(b'/dev/input/event0',blob)
+        self.assertIn(b'NEXUS_VIRTIO_INPUT_OPEN_OK',blob)
+        self.assertIn(b'NEXUS_VIRTIO_INPUT_OK',blob)
+        # open() syscall (number 2)
+        self.assertIn(b'\xb8\x02\x00\x00\x00',blob)
+        # O_RDONLY flag (0x0) in open flags — blocking read, no O_NONBLOCK
+        self.assertIn(b'\xbe\x00\x00\x00\x00',blob)
+        # read() syscall (number 0)
+        self.assertIn(b'\xb8\x00\x00\x00\x00',blob)
+        # movzx ecx, word [rsi+16] — load event type from struct input_event
+        self.assertIn(b'\x0f\xb6\x4e\x10',blob)
+        # jmp instruction (e9) after all three types verified — skip to close/exit
+        self.assertIn(b'\x0f\x85', blob)  # jne (retry loop on missing types)
+        self.assertIn(b'\xe9', blob)  # jmp (past retry loop on success)
+        self.assertEqual(struct.unpack_from('<I',blob,68)[0],7)
+        self.assertEqual(unpack_archive(initramfs(virtio_input=True))['init'][1],blob)
+        # Without virtio_input the markers must not leak.
+        plain=init_elf()
+        self.assertNotIn(b'NEXUS_VIRTIO_INPUT_OK',plain)
+        self.assertNotIn(b'/dev/input/event0',plain)
     def test_unclean_stop_does_not_unmount_but_still_fsyncs(self):
         clean = init_elf(True, True, True)
         unclean = init_elf(True, True, False)

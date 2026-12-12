@@ -1,0 +1,385 @@
+name: Inspect disposable Android tombstones
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-tombstones.yml'
+  workflow_dispatch:
+    inputs:
+      boot_run:
+        description: 'Diagnostic run with collect_data enabled'
+        required: false
+        type: string
+      audit_run:
+        description: 'Optional disk run containing networkstack-dex-audit.json'
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect ext4 tombstones without mounting or journal replay
+        run: |
+          python3 -m unittest discover -s tests -p test_phase3_tombstone_inspection.py
+          python3 guest-os/tools/inspect_android_tombstones.py snapshot/waydroid-data.img.gz crash-raw
+      - name: Inspect disposable copy after userspace ext4 journal_only replay
+        run: |
+          python3 guest-os/tools/inspect_android_tombstones.py --replay-journal snapshot/waydroid-data.img.gz crash-report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-disposable-tombstones
+          path: |
+            crash-report/tombstones/
+            crash-report/graphics-diag.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  inspect-system-server-death:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect server death evidence on a disposable snapshot copy
+        run: |
+          python3 -m unittest discover -s tests -p test_system_server_death_inspection.py
+          python3 guest-os/tools/inspect_system_server_death.py snapshot/waydroid-data.img.gz
+      - name: Inspect separate bounded UI trace samples
+        run: python3 guest-os/tools/inspect_system_server_death.py --trace-only snapshot/waydroid-data.img.gz
+
+  inspect-launcher-dots:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Report exact launcher dot-rendering methods
+        run: |
+          python3 - <<'PYCODE'
+          import json, pathlib
+          files = list(pathlib.Path('evidence').rglob('launcher-dots-audit.json'))
+          if len(files) != 1:
+              raise SystemExit('Expected exactly one launcher DEX audit')
+          data = json.loads(files[0].read_text())
+          def emit(key, value):
+              print('::notice::' + key + '=' + value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('LAUNCHER_DOTS_SHA256', data['apk_sha256'])
+          emit('LAUNCHER_DOTS_MISSING', ','.join(data['missing_classes']))
+          diagnostic = list(pathlib.Path('evidence').rglob('launcher-software-diagnostic.json'))
+          emit('LAUNCHER_SOFTWARE_DIAGNOSTIC', diagnostic[0].read_text() if len(diagnostic) == 1 else 'not captured or ambiguous')
+          for name in ('launcher-signing-audit.txt', 'launcher-badging-audit.txt'):
+              found = list(pathlib.Path('evidence').rglob(name))
+              emit('LAUNCHER_' + name.replace('-', '_').replace('.', '_').upper(), found[0].read_text()[:10000] if len(found) == 1 else 'not captured')
+          for i, item in enumerate(data['methods']):
+              emit('LAUNCHER_DOTS_METHOD_' + str(i), (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:14000])
+          PYCODE
+
+  inspect-gralloc-node:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Report allocator static audit
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          paths = list(pathlib.Path('evidence').rglob('gralloc-node-audit.txt'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one allocator audit')
+          text = paths[0].read_text()[:12000]
+          print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          libdrm = list(pathlib.Path('evidence').rglob('libdrm-call-audit.txt'))
+          if len(libdrm) == 1:
+              text = libdrm[0].read_text()[:35000]
+              print('::notice::LIBDRM_CALL_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+              vendor_text = text[text.find('vendor:'):] if 'vendor:' in text else 'vendor audit not captured'
+              print('::notice::LIBDRM_VENDOR_STATIC_AUDIT=' + vendor_text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          composer = list(pathlib.Path('evidence').rglob('composer-call-audit.txt'))
+          if len(composer) == 1:
+              text = composer[0].read_text()[:18000]
+              print('::notice::COMPOSER_CALL_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          calls = list(pathlib.Path('evidence').rglob('gralloc-call-audit.txt'))
+          if len(calls) == 1:
+              text = calls[0].read_text()[:18000]
+              print('::notice::GRALLOC_CALL_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          PY
+
+  inspect-launcher-crashes:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect retained launcher crash entries
+        run: |
+          python3 -m unittest discover -s tests -p test_launcher_crash_inspection.py
+          python3 guest-os/tools/inspect_launcher_crashes.py snapshot/waydroid-data.img.gz
+
+  inspect-home-startup:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect Home startup observations
+        run: |
+          python3 -m unittest discover -s tests -p test_home_startup_inspection.py
+          python3 guest-os/tools/inspect_home_startup.py snapshot/waydroid-data.img.gz
+
+  inspect-hwc-composition:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect HWC and DRM samples
+        run: |
+          python3 -m unittest discover -s tests -p test_hwc_composition_inspection.py
+          python3 guest-os/tools/inspect_hwc_composition.py snapshot/waydroid-data.img.gz
+
+  inspect-surfaceflinger-restart:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect SurfaceFlinger lifecycle and crash evidence
+        run: |
+          python3 -m unittest discover -s tests -p test_surfaceflinger_restart_inspection.py
+          python3 guest-os/tools/inspect_surfaceflinger_restart.py snapshot/waydroid-data.img.gz
+
+  inspect-graphics-snapshot:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect bounded graphics and contention evidence
+        run: |
+          python3 -m unittest discover -s tests -p test_graphics_snapshot_inspection.py
+          python3 guest-os/tools/inspect_graphics_snapshot.py snapshot/waydroid-data.img.gz
+
+  inspect-networkstack-dex:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish bounded class and method evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          paths = list(pathlib.Path('evidence').rglob('networkstack-dex-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one networkstack DEX audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, text):
+              print('::notice::' + tag + '=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('NETWORKSTACK_DEX_JARS', json.dumps(report['jars'])[:2000])
+          emit('NETWORKSTACK_DEX_MISSING', json.dumps(report['missing_classes'])[:2000])
+          for item in report['classes']:
+              emit('NETWORKSTACK_DEX_CLASS', item['jar'] + ':' + item['dex'] + ':' + item['class'] + ' truncated=' + str(item['truncated']))
+              lines = item['disassembly'].splitlines()
+              for i, line in enumerate(lines):
+                  if re.search(r"name\s*:\s*'(?:onServiceDisconnected|onServiceConnected|maybeCrashWithTerribleFailure|startModuleService|registerNetworkStackService)'", line):
+                      emit('NETWORKSTACK_DEX_METHOD', (item['class'] + '\n' + '\n'.join(lines[i:i+50]))[:2800])
+          PY
+
+  inspect-systemui-dex:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish SystemUI bubble resource and DEX evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('systemui-bubbles-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one SystemUI bubble audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, text):
+              print('::notice::' + tag + '=' + str(text).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('SYSTEMUI_APK', report.get('apk', report['status']))
+          emit('SYSTEMUI_APK_SHA256', report.get('apk_sha256', 'unavailable'))
+          emit('SYSTEMUI_BUBBLE_RESOURCES', report.get('bubble_resources', '')[:2000] or 'not found')
+          emit('FRAMEWORK_BUBBLE_RESOURCES', str(report.get('framework_bubble_resources'))[:2000])
+          emit('SYSTEMUI_STARTUP_RESOURCES', report.get('startup_resources', '')[:3500] or 'not captured')
+          emit('SYSTEMUI_BUBBLE_MISSING_CLASSES', json.dumps(report.get('missing_classes', [])))
+          for item in report['methods']:
+              if ('/keyguard/' in item['class'] or item['class'].endswith(('/SystemUIApplication;', '/SystemUIFactory;', '/ImageWallpaper;', '/BatteryControllerImpl;', '/MagnetizedObject$Companion;'))):
+                  emit('SYSTEMUI_KEYGUARD_METHOD', (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:2800])
+          for item in [entry for entry in report['methods'] if '/bubbles/' in entry['class']][:5]:
+              emit('SYSTEMUI_BUBBLE_METHOD', (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:2800])
+          PY
+
+  inspect-framework-wallpaper:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish packaged wallpaper audit
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('framework-wallpaper-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one framework wallpaper audit')
+          report = json.loads(paths[0].read_text())
+          text = json.dumps(report)[:4000].replace('%', '%25').replace('\n', '%0A')
+          print('::notice::FRAMEWORK_WALLPAPER_AUDIT=' + text, flush=True)
+          PY
+
+  inspect-host-run:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-evidence
+          path: evidence
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Publish host termination evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          root = pathlib.Path('evidence')
+          def emit(tag, value):
+              text = str(value)[:3500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice::' + tag + '=' + text, flush=True)
+          checkpoints = list(root.rglob('waydroid-checkpoint.json'))
+          if len(checkpoints) != 1:
+              raise SystemExit('Expected exactly one checkpoint')
+          report = json.loads(checkpoints[0].read_text())
+          for sample in report.get('samples', []):
+              if sample.get('stage') == 'handoff':
+                  emit('HOST_HANDOFF', json.dumps({k: sample.get(k) for k in
+                      ('returncode', 'wall_ms', 'host_timeout_s', 'host_timed_out', 'host_timings', 'framebuffer')}))
+          for filename in ('waydroid-handoff.stdout', 'waydroid-handoff.stderr'):
+              paths = list(root.rglob(filename))
+              if len(paths) != 1:
+                  emit('HOST_' + filename.rsplit('.', 1)[-1].upper(), 'not captured')
+                  continue
+              lines = paths[0].read_text(errors='replace').splitlines()
+              relevant = [line for line in lines if re.search(r'panic|fatal|error|deadline|timeout|exit|snapshot|framebuffer', line, re.I)]
+              emit('HOST_' + filename.rsplit('.', 1)[-1].upper(), '\n'.join(relevant[-12:]) or 'no matching records')
+          PY
+
+  inspect-systemui-anr:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Report retained SystemUI ANR traces and events
+        run: python3 guest-os/tools/inspect_systemui_anr.py snapshot/waydroid-data.img.gz
+
+  inspect-launcher-theme:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish bounded launcher theme resources
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('launcher-theme-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one launcher theme audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, value):
+              print('::notice::' + tag + '=' + str(value).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('LAUNCHER_APK_SHA256', report['apk_sha256'])
+          emit('LAUNCHER_THEME_RESOURCES', report['theme_resources'][:3500] or 'not captured')
+          emit('LAUNCHER_THEME_NOTE', report['note'])
+          PY

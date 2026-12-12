@@ -1,0 +1,510 @@
+name: Build experimental Android DRM test disk
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-drm-vm-disk.yml'
+      - 'guest-os/tools/stage_drm_vendor.py'
+      - 'guest-os/tools/audit_framework_wallpaper.py'
+      - 'guest-os/tools/audit_launcher_theme.py'
+      - 'tests/test_launcher_theme_audit.py'
+      - 'tests/test_framework_wallpaper_audit.py'
+      - 'guest-os/tools/drm_resource_probe.c'
+      - 'guest-os/tools/install_branding.py'
+      - 'guest-os/tools/stage_zygote64.py'
+      - 'guest-os/tools/audit_networkstack_dex.py'
+      - 'guest-os/tools/audit_systemui_bubbles.py'
+      - 'tests/test_systemui_bubble_audit.py'
+      - 'tests/test_networkstack_dex_audit.py'
+      - 'guest-os/tools/audit_home_intents.py'
+      - 'tests/test_audit_home_intents.py'
+      - 'guest-os/tools/patch_services_jar.py'
+      - 'guest-os/tools/seed_user_state.py'
+      - 'guest-os/branding/stage.py'
+      - 'guest-tools/brand_profile.py'
+      - 'guest-tools/brand-profile.example.json'
+      - 'guest-tools/make_boot_animation.py'
+      - 'tests/test_phase3_drm_stage.py'
+      - 'tests/test_phase3_zygote_stage.py'
+      - 'tests/test_services_jar_patch.py'
+      - 'tests/services_jar_fixture.py'
+      - 'tests/test_seed_user_state.py'
+      - 'tests/test_phase3_branding.py'
+      - 'tests/test_phase3_brand_install.py'
+      - 'guest-os/tools/extract_branding_source.py'
+      - 'tests/test_phase3_branding_source.py'
+  workflow_dispatch:
+    inputs:
+      drm_mode:
+        description: 'Disposable DRM mode experiment; 800x600 remains the default'
+        type: choice
+        options: ['800x600', '1024x768']
+        default: '800x600'
+      insecure_rendering_experiment:
+        description: 'Disposable only: broaden DRM/ion access and set debug.sf.hw=0'
+        type: boolean
+        default: false
+      software_vsync_diagnostic:
+        description: 'Disposable only: request debug.sf.no_hw_vsync=1; effect unverified'
+        type: boolean
+        default: false
+      gralloc_render_node_diagnostic:
+        description: 'Disposable only: request gralloc.gbm.device=/dev/dri/renderD128; not certification'
+        type: boolean
+        default: false
+      gralloc_master_guard_diagnostic:
+        description: 'Disposable only: primary allocator with master-drop interposer; not certification'
+        type: boolean
+        default: false
+      sf_master_guard_diagnostic:
+        description: 'Disposable only: release SurfaceFlinger implicit DRM master; requires allocator guard'
+        type: boolean
+        default: false
+      gralloc_primary_order_diagnostic:
+        description: 'Disposable only: start gralloc after observing composer card0 fd; not certification'
+        type: boolean
+        default: false
+      lightweight_hwui_diagnostic:
+        description: 'Disposable only: request reduced blur and HWUI effects; properties may be ignored, not certification'
+        type: boolean
+        default: false
+      bgra_rendersurface_diagnostic:
+        description: 'Disposable only: patch audited RenderSurface initial buffer request to BGRA; color/presentation unverified'
+        type: boolean
+        default: false
+      bgra_composition_diagnostic:
+        description: 'Disposable only: request BGRA_8888 SurfaceFlinger client-target allocation; not certification'
+        type: boolean
+        default: false
+      hwui_gl_diagnostic:
+        description: 'Disposable only: request OpenGL HWUI, GLES 3.0 and non-low-RAM configuration; not certification'
+        type: boolean
+        default: false
+      launcher_software_bitmap_diagnostic:
+        description: 'Disposable only: platform-resign launcher and force its software bitmap path; not certification'
+        type: boolean
+        default: false
+      provisioning_diagnostic:
+        description: 'Disposable only: seed device and user setup completion; not certification'
+        type: boolean
+        default: false
+      warm_overlay_run:
+        description: 'Optional APIC boot run whose kept overlay should be baked into /data (e.g. 47741655522)'
+        type: string
+        required: false
+      warm_base_run:
+        description: 'Disk build run that produced the base the overlay was written against (e.g. 47741032019)'
+        type: string
+        required: false
+      warm_base_sha256:
+        description: 'SHA-256 of that base phase3-guest.zlag, as printed by the disk build'
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  disk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the warm /data overlay, only when requested
+        if: ${{ inputs.warm_overlay_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-overlay
+          path: warm-overlay
+          run-id: ${{ inputs.warm_overlay_run }}
+          github-token: ${{ github.token }}
+      - name: Download the base disk the overlay was written against
+        if: ${{ inputs.warm_overlay_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: warm-base
+          run-id: ${{ inputs.warm_base_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: android11.iso
+          key: bliss14-foss-44e4144a3d31f823-v1
+      - uses: actions/cache/restore@v4
+        with:
+          path: phase3-source
+          key: waydroid18-20230902-x86-64-6877cf87-a0e79cc5-v1
+      - name: Prepare and audit DRM image inputs
+        run: |
+          set -euo pipefail
+          trap 'code=$?; echo "::error::disk assembly failed: exit ${code} at: ${BASH_COMMAND}"' ERR
+          sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core libdrm-dev
+          python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
+          python3 -m unittest discover -s tests -p test_framework_wallpaper_audit.py
+          python3 -m unittest discover -s tests -p test_launcher_theme_audit.py
+          python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
+          python3 -m unittest discover -s tests -p test_services_jar_patch.py
+          python3 -m unittest discover -s tests -p test_audit_home_intents.py
+          python3 -m unittest discover -s tests -p test_seed_user_state.py
+          python3 -m unittest discover -s tests -p test_phase3_branding.py
+          python3 -m unittest discover -s tests -p test_phase3_brand_install.py
+          python3 -m unittest discover -s tests -p test_phase3_branding_source.py
+          python3 -m unittest discover -s tests -p test_brand_profile.py
+          echo '44e4144a3d31f8233a5826b6a5079c4514589286a2f9b59bdf8d303d10e8f577  android11.iso' | sha256sum -c -
+          echo '6877cf870ecd7c1552015c2b88a1efc9fab55e570cb0695dd8f1a5a7f6d2110e  phase3-source/system.zip' | sha256sum -c -
+          echo 'a0e79cc5b347ef14bf333f3c72e0e5a9603140f4bdf2d46836c05dcdb338520c  phase3-source/vendor.zip' | sha256sum -c -
+          7z x android11.iso system.sfs -obliss-source
+          unsquashfs -d bliss-root bliss-source/system.sfs
+          debugfs -R 'dump /system/vendor/lib64/hw/hwcomposer.drm.so hwcomposer.drm.so' bliss-root/system.img
+          echo '515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17  hwcomposer.drm.so' | sha256sum -c -
+          strings hwcomposer.drm.so | grep -Ei 'debug[.](drm|hwc)|vendor[.](drm|hwc)|persist[.](drm|hwc)' | sort -u | head -50 | while IFS= read -r line; do echo "::notice::DRM_HAL_PROPERTY_STRING=$line"; done || true
+          if strings hwcomposer.drm.so | grep -Fqx 'drm.hwc.display_primary'; then
+            echo '::notice::DRM_PRIMARY_HINT_LITERAL=present'
+          else
+            echo '::notice::DRM_PRIMARY_HINT_LITERAL=not found'
+          fi
+          readelf -Ws hwcomposer.drm.so | grep -E 'drmPrimeFDToHandle|drmModeAddFB2|drmModeAtomicCommit' | head -20 | while IFS= read -r line; do echo "::notice::DRM_HAL_IMPORT_SYMBOL=$line"; done || true
+          debugfs -R 'dump /system/vendor/lib64/hw/gralloc.gbm.so gralloc.gbm.so' bliss-root/system.img
+          echo 'ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642  gralloc.gbm.so' | sha256sum -c -
+          mkdir candidate
+          mkdir -p evidence
+          if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then bash guest-os/tools/build_gralloc_guard.sh; fi
+          if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ] && [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' != true ]; then echo '::error::SF guard requires allocator guard'; exit 1; fi
+          python3 guest-os/tools/audit_gralloc_calls.py --elf gralloc.gbm.so --output evidence/gralloc-call-audit.txt
+          python3 guest-os/tools/audit_gralloc_calls.py --kind composer --elf hwcomposer.drm.so --output evidence/composer-call-audit.txt
+          python3 - <<'PY'
+          import importlib.util
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('inventory','guest-os/tools/inspect_waydroid.py')
+          m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          for name in ('system','vendor'):
+              path=m.extract(Path('phase3-source')/(name+'.zip'),name+'.img',Path('candidate')/(name+'.img'))
+              Path('candidate/'+name+'-image-path').write_text(str(path))
+          PY
+      - name: Assemble isolated cross-vendor DRM compatibility experiment
+        env:
+          HWUI_GL_DIAGNOSTIC: ${{ inputs.hwui_gl_diagnostic || false }}
+          LIGHTWEIGHT_HWUI_DIAGNOSTIC: ${{ inputs.lightweight_hwui_diagnostic || false }}
+          BGRA_COMPOSITION_DIAGNOSTIC: ${{ inputs.bgra_composition_diagnostic || false }}
+          BGRA_RENDERSURFACE_DIAGNOSTIC: ${{ inputs.bgra_rendersurface_diagnostic || false }}
+        run: |
+          set -euo pipefail
+          drm_mode='${{ inputs.drm_mode || '800x600' }}'
+          render_experiment='${{ inputs.insecure_rendering_experiment || false }}'
+          gralloc_render_node='${{ inputs.gralloc_render_node_diagnostic || false }}'
+          case "$HWUI_GL_DIAGNOSTIC" in
+            true) hwui_props=(--set-property debug.hwui.renderer=opengl --set-property ro.opengles.version=196608 --set-property ro.config.low_ram=false); render_hwui=(--hwui-gl-diagnostic);;
+            false) hwui_props=(); render_hwui=();;
+            *) exit 1;;
+          esac
+          case "$LIGHTWEIGHT_HWUI_DIAGNOSTIC" in
+            true) light_props=(--set-property ro.surface_flinger.supports_background_blur=0 --set-property debug.sf.disable_blurs=1 --set-property ro.sf.blurs_are_expensive=1 --set-property debug.hwui.renderer=opengl --set-property renderthread.skia.reduceopstasksplitting=true --set-property debug.hwui.use_buffer_age=false); render_light=(--lightweight-hwui-diagnostic);;
+            false) light_props=(); render_light=();;
+            *) exit 1;;
+          esac
+          if [ "$LIGHTWEIGHT_HWUI_DIAGNOSTIC" = true ] && [ "$HWUI_GL_DIAGNOSTIC" = true ]; then
+            echo '::error::Choose only one HWUI diagnostic to avoid duplicate system properties'; exit 1
+          fi
+          case "$BGRA_COMPOSITION_DIAGNOSTIC" in
+            true) composition_props=(--set-property ro.surface_flinger.default_composition_pixel_format=5);;
+            false) composition_props=();;
+            *) exit 1;;
+          esac
+          provisioning='${{ inputs.provisioning_diagnostic || false }}'
+          case "$provisioning" in true) setup_args=(--provisioning-diagnostic); setup_props=(--set-property persist.sys.setupwizard=DISABLED);; false) setup_args=(); setup_props=();; *) exit 1;; esac
+          if [ "$provisioning" = true ] && [ -n '${{ inputs.warm_overlay_run }}' ]; then echo '::error::Provisioning diagnostic requires fresh data'; exit 1; fi
+          case "$render_experiment" in true) sf_hw=0; render_args=(--insecure-rendering-experiment);; false) sf_hw=1; render_args=();; *) exit 1;; esac
+          case "$gralloc_render_node" in true) render_args+=(--gralloc-render-node-diagnostic);; false) ;; *) exit 1;; esac
+          case '${{ inputs.software_vsync_diagnostic || false }}' in true) render_args+=(--software-vsync-diagnostic);; false) ;; *) exit 1;; esac
+          case '${{ inputs.gralloc_primary_order_diagnostic || false }}' in true) render_args+=(--gralloc-primary-order-diagnostic);; false) ;; *) exit 1;; esac
+          echo "::notice::GRALLOC_RENDER_NODE_DIAGNOSTIC=${gralloc_render_node} (not certifying)"
+          echo "::notice::INSECURE_RENDERING_EXPERIMENT=$render_experiment"
+          case "$drm_mode" in 800x600|1024x768) ;; *) echo '::error::invalid DRM mode'; exit 1;; esac
+          echo "::notice::DISK_REQUESTED_DRM_MODE=${drm_mode}@60"
+          system=$(cat candidate/system-image-path)
+          vendor=$(cat candidate/vendor-image-path)
+          echo "de4e6fec225f9ab3a4e346fd55adfb616df2e8ce070bb56f9fc1c6233239c957  $system" | sha256sum -c -
+          echo "8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339  $vendor" | sha256sum -c -
+          debugfs -R 'dump /lib64/libgbm.so libgbm.audit.so' "$vendor" 2>/dev/null || true
+          python3 guest-os/tools/audit_libdrm_binary.py --system "$system" --vendor "$vendor" --output evidence/libdrm-call-audit.txt
+          python3 - <<'PY'
+          import hashlib, pathlib, re, subprocess
+          output = []
+          for name in ('gralloc.gbm.so', 'libgbm.audit.so'):
+              path = pathlib.Path(name)
+              if not path.is_file() or not path.stat().st_size:
+                  output.append(name + ': not captured')
+                  continue
+              output.append(name + ' sha256=' + hashlib.sha256(path.read_bytes()).hexdigest())
+              for command in (['readelf', '-d', name], ['readelf', '-Ws', name], ['strings', name]):
+                  result = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=30)
+                  if result.returncode:
+                      output.append(' '.join(command) + ' rc=' + str(result.returncode))
+                      continue
+                  pattern = re.compile(r'(?i)needed|drm(open|Get|Set|Is|Drop)|gbm_create|renderD|/dev/dri|gralloc.*(?:device|node)|(?:device|node).*gralloc|DRM_DEVICE|GBM_BACKEND')
+                  output.extend(line[:300] for line in result.stdout.splitlines() if pattern.search(line))
+          value = '\n'.join(output)[:12000]
+          pathlib.Path('evidence').mkdir(exist_ok=True)
+          pathlib.Path('evidence/gralloc-node-audit.txt').write_text(value + '\n')
+          print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          PY
+          mkdir -p evidence
+          python3 guest-os/tools/extract_branding_source.py --root branding-source \
+            --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
+          python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json --icon assets/nexus-engine.png
+          python3 guest-os/branding/stage.py --source branding-source --output branding-overlay \
+            --profile guest-tools/brand-profile.example.json --boot-animation evidence/bootanimation.zip --wallpaper assets/nexus-wallpaper.png
+          python3 guest-os/tools/install_branding.py --source "$system" --output candidate/system-branded.img \
+            --overlay branding-overlay --brand-manifest branding-overlay/branding-manifest.json \
+            --partition system --manifest evidence/branded-system.json --require-property 'EMU_BRAND OS 1.0' \
+            --set-property ro.zygote=zygote64 \
+            --set-property ro.product.cpu.abilist=x86_64 \
+            --set-property ro.product.cpu.abilist32= \
+            --set-property ro.product.cpu.abilist64=x86_64
+          python3 guest-os/tools/install_branding.py --source "$vendor" \
+            --output candidate/vendor-branded.img --overlay branding-overlay \
+            --brand-manifest branding-overlay/branding-manifest.json --partition vendor \
+            --manifest evidence/vendor-runtime.json \
+            --set-property ro.zygote=zygote64 \
+            --set-property ro.product.cpu.abilist=x86_64 \
+            --set-property ro.product.cpu.abilist32= \
+            --set-property ro.product.cpu.abilist64=x86_64
+          e2fsck -fn candidate/system-branded.img
+          branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
+          dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
+          test -x "$dexdump" || { echo "::error::Android dexdump unavailable"; exit 1; }
+          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-watchdog-timeout --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
+            --output candidate/system-runtime.img --manifest evidence/zygote64.json \
+            --source-sha256 "$branded_system" \
+            --set-property debug.stagefright.ccodec=0 \
+            --set-property ro.zygote.disable_gl_preload=false \
+            --set-property debug.sf.nobootanimation=1 \
+            --set-property "debug.sf.hw=${sf_hw}" \
+            --set-property debug.sf.enable_gl_backpressure=1 \
+            --set-property debug.sf.latch_unsignaled=1 \
+            --set-property "debug.drm.mode.force=${drm_mode}@60" \
+            --set-property drm.hwc.display_primary=Virtual-1 \
+            --set-property ro.surface_flinger.has_HDR_display=false \
+            --set-property ro.surface_flinger.primary_display_orientation=ORIENTATION_0 \
+            --set-property ro.surface_flinger.use_color_management=false \
+            --set-property ro.radio.noradio=1 \
+            --set-property ro.carrier=wifi-only \
+            --set-property keyguard.no_require_sim=true \
+            --set-property ro.lockscreen.disable.default=true \
+            --set-property lockscreen.disabled=1 \
+            --set-property sys.lockscreen.disabled=1 \
+            --set-property qemu.hw.mainkeys=1 \
+            --set-property pm.dexopt.boot=verify \
+            --set-property pm.dexopt.first-boot=verify \
+            --set-property pm.dexopt.install=verify \
+            --set-property dalvik.vm.dex2oat-filter=quicken \
+            --set-property dalvik.vm.image-dex2oat-filter=quicken \
+            --set-property dalvik.vm.dex2oat-minidebuginfo=false \
+            --set-property dalvik.vm.dex2oat-cpu-set=0 \
+            --set-property dalvik.vm.boot-dex2oat-cpu-set=0 "${setup_props[@]}" "${hwui_props[@]}" "${light_props[@]}" "${composition_props[@]}"
+          python3 -m unittest discover -s tests -p test_sf_client_format_audit.py
+          python3 guest-os/tools/audit_sf_client_format.py --image candidate/system-runtime.img --output evidence/sf-client-format-audit.txt
+          python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --output evidence/watchdog-dex-audit.json
+          python3 guest-os/tools/audit_networkstack_dex.py --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --output evidence/networkstack-dex-audit.json
+          launcher_dir=/system_ext/priv-app/TrebuchetQuickStep
+          launcher_apk=$(debugfs -R "ls -p $launcher_dir" candidate/system-runtime.img 2>/dev/null | awk -F/ '$6 ~ /\.apk$/ {print $6; exit}')
+          aapt=$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          test -x "$aapt" || { echo "::error::Android aapt unavailable"; exit 1; }
+          python3 -m unittest discover -s tests -p test_systemui_bubble_audit.py
+          python3 guest-os/tools/audit_systemui_bubbles.py --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --aapt "$aapt" --output evidence/systemui-bubbles-audit.json
+          if [ -n "$launcher_apk" ] && [ -x "$aapt" ]; then
+            debugfs -R "dump $launcher_dir/$launcher_apk candidate/launcher.apk" candidate/system-runtime.img
+            "$aapt" dump xmltree candidate/launcher.apk AndroidManifest.xml > evidence/launcher-manifest.xmltree
+            python3 guest-os/tools/audit_launcher_theme.py --apk candidate/launcher.apk --aapt "$aapt" --output evidence/launcher-theme-audit.json
+            python3 -m unittest discover -s tests -p test_launcher_dots_audit.py
+            python3 guest-os/tools/audit_launcher_dots.py --apk candidate/launcher.apk --dexdump "$dexdump" --output evidence/launcher-dots-audit.json
+            # This is a read-only signature/manifest audit, not a re-signing step.
+            apksigner=$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+            test -x "$apksigner" || { echo "::error::Android apksigner unavailable"; exit 1; }
+            "$apksigner" verify --verbose --print-certs candidate/launcher.apk > evidence/launcher-signing-audit.txt
+            "$aapt" dump badging candidate/launcher.apk > evidence/launcher-badging-audit.txt
+            python3 guest-os/tools/audit_home_intents.py evidence/launcher-manifest.xmltree > evidence/home-intents.json
+            if [ '${{ inputs.launcher_software_bitmap_diagnostic || false }}' = true ]; then
+              GH_TOKEN='${{ github.token }}' bash guest-os/tools/stage_launcher_experiment.sh candidate/system-runtime.img "$launcher_dir" "$launcher_apk" "$dexdump" "$apksigner" > evidence/launcher-experiment.log 2>&1 || {
+                python3 -c "import pathlib; t=pathlib.Path('evidence/launcher-experiment.log').read_text()[-5000:]; print('::error::LAUNCHER_EXPERIMENT '+t.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))"
+                exit 1
+              }
+            fi
+          else
+            printf '%s\n' '{"status":"launcher apk or aapt unavailable"}' > evidence/home-intents.json
+          fi
+          python3 guest-os/tools/audit_framework_wallpaper.py --image candidate/system-runtime.img --output evidence/framework-wallpaper-audit.json
+          if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
+            python3 -m unittest discover -s tests -p test_sf_guard_stage.py
+            python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json
+          fi
+          if [ "$BGRA_RENDERSURFACE_DIAGNOSTIC" = true ]; then
+            if [ "$BGRA_COMPOSITION_DIAGNOSTIC" != true ]; then echo '::error::BGRA RenderSurface diagnostic requires BGRA composition property'; exit 1; fi
+            python3 -m unittest discover -s tests -p test_sf_bgra_client.py
+            python3 guest-os/tools/stage_sf_bgra_client.py --image candidate/system-runtime.img --manifest evidence/sf-bgra-client.json
+          fi
+          e2fsck -fn candidate/system-runtime.img
+          python3 - <<'PY'
+          import json, pathlib
+          data = json.loads(pathlib.Path('evidence/zygote64.json').read_text())
+          for key in ('removed_feature_xmls', 'removed_apps'):
+              values = data.get(key, [])
+              print(f'::notice::DISK_SYSTEM_{key.upper()}_count={len(values)}', flush=True)
+              print(f'::notice::DISK_SYSTEM_{key.upper()}=' + json.dumps(values)[:4000], flush=True)
+          PY
+          branded=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
+          echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
+          gcc -std=c11 -D_GNU_SOURCE -static -O2 -Wall -Wextra -Werror -I/usr/include/libdrm guest-os/tools/drm_resource_probe.c -o nexus-drm-probe
+          probe_hash=$(sha256sum nexus-drm-probe | cut -d' ' -f1)
+          if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then
+            guard_hash=$(sha256sum candidate/guard-android.so | cut -d' ' -f1)
+            render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
+          fi
+          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}" "${render_hwui[@]}" "${render_light[@]}"
+          e2fsck -fn candidate/vendor-runtime.img
+          python3 - <<'PY'
+          import json, subprocess, re
+          from pathlib import Path
+          image='candidate/vendor-runtime.img'
+          paths=('/bin/hw/android.hardware.graphics.allocator@2.0-service',
+                 '/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so',
+                 '/lib64/hw/gralloc.gbm.so',
+                 '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
+                 '/etc/vintf/manifest.xml')
+          audit={}
+          for path in paths:
+              result=subprocess.run(['debugfs','-R','stat '+path,image],capture_output=True,text=True)
+              audit[path]={'stat': (result.stdout+' '+result.stderr).strip()[:1200]}
+          for path in paths[-2:]:
+              result=subprocess.run(['debugfs','-R','cat '+path,image],capture_output=True,text=True)
+              text=result.stdout
+              if path.endswith('manifest.xml'):
+                  text='\n'.join(block for block in re.findall(r'<hal\b[^>]*>.*?</hal>',text,re.S)
+                                 if 'android.hardware.graphics.allocator' in block or 'android.hardware.graphics.mapper' in block)
+              audit[path]['content']=text[:2500]
+          Path('evidence/allocator-offline.json').write_text(json.dumps(audit,indent=2))
+          PY
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          image = Path('candidate/system-branded.img')
+          probes = ['/system/etc/init/hw/init.zygote64.rc', '/system/etc/init/hw/init.zygote64_32.rc',
+                    '/etc/init/hw/init.zygote64.rc', '/system/bin/app_process64', '/system/bin/app_process',
+                    '/system/bin/app_process32']
+          found = {}
+          for guest in probes:
+              proc = subprocess.run(['debugfs', '-R', 'stat ' + guest, str(image)],
+                                    capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+              size = ''
+              for line in proc.stdout.splitlines():
+                  if line.startswith('Size:'):
+                      size = line.split()[-1]
+              found[guest] = ('inode' if 'Inode:' in proc.stdout else 'absent') + (':' + size if size else '')
+              if 'Fast link dest' in proc.stdout:
+                  found[guest] += ' -> ' + proc.stdout.split('"')[1]
+          print('::notice::DISK_ZYGOTE_PROBE=' + str(found), flush=True)
+          PY
+          if [ -n "${{ inputs.warm_overlay_run }}" ]; then
+            test -n "${{ inputs.warm_base_run }}"
+            test -n "${{ inputs.warm_base_sha256 }}"
+            python3 guest-os/tools/export_cow_partition.py warm-base/phase3-guest.zlag \
+              warm-overlay/waydroid-handoff.cow candidate/data.img.gz \
+              --base-sha256 "${{ inputs.warm_base_sha256 }}" --partition 3
+            gzip -dc candidate/data.img.gz > candidate/data.img
+            rm candidate/data.img.gz
+            debugfs -R 'stats' candidate/data.img > evidence/warm-data-stats.txt
+            python3 - > evidence/warm-data.json <<'PYW'
+          import hashlib, json, pathlib
+          p = pathlib.Path('candidate/data.img')
+          h = hashlib.sha256()
+          with p.open('rb') as f:
+              for block in iter(lambda: f.read(1024*1024), b''):
+                  h.update(block)
+          print(json.dumps({'schema': 1,
+                  'source_overlay_run': '${{ inputs.warm_overlay_run }}',
+                  'base_run': '${{ inputs.warm_base_run }}',
+                  'base_sha256': '${{ inputs.warm_base_sha256 }}',
+                  'partition': 3,
+                  'data_sha256': h.hexdigest(),
+                  'bytes': p.stat().st_size,
+                  'note': ('warm /data baked from a completed first-boot overlay; a sanctioned '
+                           'pre-provisioning exception, not host state and not a release artifact')},
+                 indent=2))
+          PYW
+          else
+            truncate -s 1G candidate/data.img
+            mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
+          fi
+          # early return instead.
+          if [ -z "${{ inputs.warm_overlay_run }}" ]; then
+            python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
+              --manifest evidence/seeded-user-state.json "${setup_args[@]}"
+          fi
+          python3 guest-os/tools/assemble_disk.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
+          cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
+          rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
+          rust/nexus-engine/target/release/nexus-engine verify phase3-guest.zlag
+          sha256sum phase3-guest.zlag > evidence/zlag-sha256.txt
+          printf '%s\n' 'Experimental cross-vendor HAL compatibility test only. No ABI, graphics, SELinux, licensing, Android boot or Home certification.' > evidence/NOT-A-RELEASE.txt
+      - name: Publish build evidence as check annotations
+        if: always()
+        shell: python
+        run: |
+          import json, pathlib
+          def escape(text): return text.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          def show(label, path, limit=1500):
+            file = pathlib.Path(path)
+            if not file.is_file():
+              print(f'::notice::{label}=unavailable', flush=True); return
+            try:
+              data = json.loads(file.read_text())
+            except ValueError:
+              print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
+            print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
+          show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
+          show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 3000)
+          show('SF_CLIENT_FORMAT_AUDIT', 'evidence/sf-client-format-audit.txt', 12000)
+          show('SF_BGRA_CLIENT', 'evidence/sf-bgra-client.json', 1500)
+          show('HOME_INTENT_AUDIT', 'evidence/home-intents.json', 2000)
+          try:
+              network = json.loads(pathlib.Path('evidence/zygote64.json').read_text())['networkstack_audit']
+              print('::notice::NETWORKSTACK_AUDIT=' + escape(json.dumps(network)[:3000]), flush=True)
+          except Exception as error:
+              print('::notice::NETWORKSTACK_AUDIT=unavailable: ' + escape(str(error)), flush=True)
+          zlag = pathlib.Path('evidence/zlag-sha256.txt')
+          if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
+          show('DISK_BRANDING_SOURCE', 'evidence/branding-source.json', 2000)
+          show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
+          show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
+          show('DISK_ZYGOTE64', 'evidence/zygote64.json', 600)
+          try:
+              zygote = json.loads(pathlib.Path('evidence/zygote64.json').read_text())
+              print('::notice::DISK_SERVICES_JAR=' +
+                    escape(json.dumps(zygote.get('services_jar', {}))[:1600]), flush=True)
+          except Exception as error:
+              print('::notice::DISK_SERVICES_JAR=unavailable: ' +
+                    escape(f'{type(error).__name__}: {error}'), flush=True)
+          for name, path in (('SYSTEM_APP_AUDIT', 'evidence/zygote64.json'),
+                             ('VENDOR_APP_AUDIT', 'evidence/derived-vendor.json')):
+              try:
+                  audit = json.loads(pathlib.Path(path).read_text()).get('app_inventory_after_debloat', {})
+                  for directory, entries in audit.items():
+                      print('::notice::' + name + '=' + escape(json.dumps({'directory': directory, 'entries': entries})), flush=True)
+              except Exception as error:
+                  print('::notice::' + name + '=unavailable: ' + escape(str(error)), flush=True)
+          show('DISK_WARM_DATA', 'evidence/warm-data.json', 900)
+          show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: android11-drm-experimental-disk
+          path: phase3-guest.zlag
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-drm-disk-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7

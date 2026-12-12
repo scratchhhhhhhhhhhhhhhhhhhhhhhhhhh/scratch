@@ -9,6 +9,22 @@ on:
         description: 'Reuse native-apic-linux-kernel artifact from this run (optional)'
         required: false
         type: string
+      diagnostic_clock_matrix:
+        description: 'Diagnostic only: collect 1/2/4/6/8 CPU clocks; 6/8 stress and run never certify'
+        type: boolean
+        default: false
+      diagnostic_live_devices:
+        description: 'Diagnostic only: combined live player/device matrix; AP-target IRQ verification still separate'
+        type: boolean
+        default: false
+      diagnostic_devices:
+        description: 'Diagnostic only: combined scripted-input device bring-up, not certification'
+        type: boolean
+        default: false
+      diagnostic_noaux:
+        description: 'Diagnostic only: disable probing the unimplemented legacy PS/2 AUX port; not certification'
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -30,12 +46,22 @@ jobs:
         run: |
           set -o pipefail
           cd kernel-source
+          mkdir -p drivers/android/uapi
+          cp -r ../guest-kernel/ashmem/* drivers/android/
           make tinyconfig
-          scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -d RANDOMIZE_BASE -e SMP -e X86_MPPARSE -e X86_LOCAL_APIC -e X86_IO_APIC -d HYPERV -d PARAVIRT -d X86_5LEVEL
+          scripts/config -e 64BIT -e PRINTK -e TTY -e EARLY_PRINTK -e SERIAL_8250 -e SERIAL_8250_CONSOLE -e BINFMT_ELF -e BLK_DEV_INITRD -e RD_GZIP -e DEVTMPFS -e PROC_FS -e SYSFS -e DEBUG_KERNEL -e X86_IOPL_IOPERM -e BLOCK -e PARTITION_ADVANCED -e MSDOS_PARTITION -e VIRTIO_MENU -e VIRTIO -e VIRTIO_MMIO -e VIRTIO_MMIO_CMDLINE_DEVICES -e VIRTIO_BLK -e VIRTIO_INPUT -e INPUT -e INPUT_EVDEV -e DRM -e DRM_VIRTIO_GPU -e EXT4_FS -e FB -e FB_SIMPLE -e SYSFB_SIMPLEFB -e SHMEM -e ANDROID_BINDER_IPC -d ANDROID_BINDERFS -e STAGING -d RANDOMIZE_BASE -e SMP -e X86_MPPARSE -e X86_LOCAL_APIC -e X86_IO_APIC -d HYPERV -d PARAVIRT -d X86_5LEVEL
+          echo 'config ASHMEM' >> drivers/android/Kconfig
+          echo '    bool "Enable the Anonymous Shared Memory Subsystem"' >> drivers/android/Kconfig
+          echo '    depends on SHMEM' >> drivers/android/Kconfig
+          echo '    default y' >> drivers/android/Kconfig
+          echo 'obj-$(CONFIG_ASHMEM) += ashmem.o' >> drivers/android/Makefile
+          python3 ../scripts/patch_binder_debug.py
           make olddefconfig
-          for setting in SMP X86_LOCAL_APIC X86_IO_APIC X86_MPPARSE BLOCK MSDOS_PARTITION VIRTIO VIRTIO_MMIO VIRTIO_MMIO_CMDLINE_DEVICES VIRTIO_BLK EXT4_FS FB FB_SIMPLE SYSFB_SIMPLEFB; do
+          scripts/config --set-str ANDROID_BINDER_DEVICES "binder,hwbinder,vndbinder"
+          for setting in SMP X86_LOCAL_APIC X86_IO_APIC X86_MPPARSE X86_IOPL_IOPERM PROC_FS BLOCK MSDOS_PARTITION VIRTIO VIRTIO_MMIO VIRTIO_MMIO_CMDLINE_DEVICES VIRTIO_BLK VIRTIO_INPUT INPUT INPUT_EVDEV DRM DRM_VIRTIO_GPU EXT4_FS FB FB_SIMPLE SYSFB_SIMPLEFB ANDROID_BINDER_IPC ASHMEM; do
             grep -q "CONFIG_${setting}=y" .config || { echo "Missing $setting"; exit 1; }
           done
+          grep -q 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' .config || { echo "Missing binder devices"; exit 1; }
           if ! make -j4 bzImage 2>&1 | tee ../kernel-build.log; then
             tail -8 ../kernel-build.log | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
@@ -44,7 +70,7 @@ jobs:
           cp arch/x86/boot/bzImage ../apic-kernel-artifact/
           cp .config ../apic-kernel-artifact/kernel.config
           cp COPYING ../apic-kernel-artifact/
-          echo 'Linux v6.6 source: https://github.com/torvalds/linux/tree/ffc253263a1375a65fa6c9f62a893e9767fbebfa; tinyconfig + explicit flags in native-kernel.yml. TEST KERNEL ONLY; no Android certification.' > ../apic-kernel-artifact/SOURCE.txt
+          echo 'Linux v6.6 source: https://github.com/torvalds/linux/tree/ffc253263a1375a65fa6c9f62a893e9767fbebfa; tinyconfig + explicit flags in native-apic.yml, plus backported ashmem. TEST KERNEL ONLY; no Android certification.' > ../apic-kernel-artifact/SOURCE.txt
           cd ../apic-kernel-artifact
           truncate -s 32M filesystem.ext4
           mkfs.ext4 -F -b 4096 -L NEXUSTEST -O ^64bit,^metadata_csum_seed,^orphan_file filesystem.ext4
@@ -54,9 +80,23 @@ jobs:
         with:
           name: native-apic-linux-kernel
           path: apic-kernel-artifact/
+  live-helper:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build static exact evdev helper (no host stream bypass)
+        run: |
+          sudo apt-get update && sudo apt-get install -y libdrm-dev
+          mkdir -p apic-live-helper
+          cc -std=c11 -D_GNU_SOURCE -DNEXUS_INPUT_CHILD -DNEXUS_GPU_KMS_CHILD -I/usr/include/libdrm -static -O2 -Wall -Wextra -Werror tests/guest/native_input_init.c -o apic-live-helper/native-input-helper
+          (cd apic-live-helper && sha256sum native-input-helper > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apic-live-helper
+          path: apic-live-helper/
   apic-os:
-    needs: kernel
-    if: ${{ always() && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
+    needs: [kernel, live-helper]
+    if: ${{ always() && needs.live-helper.result == 'success' && (needs.kernel.result == 'success' || inputs.kernel_run != '') }}
     runs-on: windows-2022
     timeout-minutes: 10
     steps:
@@ -67,13 +107,42 @@ jobs:
           path: apic-kernel-artifact
           run-id: ${{ inputs.kernel_run || github.run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.diagnostic_live_devices }}
+        with:
+          name: apic-live-helper
+          path: apic-live-helper
       - uses: ilammy/msvc-dev-cmd@v1
+      - name: Clock and interrupt evidence oracle unit tests
+        run: |
+          python -m unittest discover -s tests -p test_native_apic_clock_checks.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_native_apic_irq_checks.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_certify_native_apic.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build strict native engine
         shell: python
         run: |
           import runpy
           runpy.run_path('tests/build_native_engine.py',run_name='__main__')
+      - name: Combined APIC live player diagnostic (not certification)
+        if: ${{ inputs.diagnostic_live_devices }}
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_apic_live_devices_checkpoint.py',run_name='__main__')
+      - name: Scripted combined APIC device diagnostic (not live-input certification)
+        if: ${{ inputs.diagnostic_devices }}
+        shell: python
+        run: |
+          import runpy
+          runpy.run_path('tests/native_apic_devices_diagnostic.py',run_name='__main__')
       - name: Real Linux APIC enumeration and PID1 clock checkpoint
+        if: ${{ !inputs.diagnostic_devices && !inputs.diagnostic_live_devices }}
+        env:
+          NEXUS_APIC_DIAGNOSTIC_NOAUX: ${{ inputs.diagnostic_noaux && '1' || '0' }}
+          NEXUS_APIC_DIAGNOSTIC_CLOCK_MATRIX: ${{ inputs.diagnostic_clock_matrix && '1' || '0' }}
         shell: python
         run: |
           import runpy
@@ -86,4 +155,5 @@ jobs:
             apic-*.log
             apic-*.json
             apic-*.cpio
+            apic-*.ppm
             native-engine-*.log

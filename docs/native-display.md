@@ -70,6 +70,38 @@ padding/length rejection and overwrite refusal. Fixture/oracle tests cover the
 ELF/archive, geometry ioctl and exact write/mmap sentinel instructions. They do
 not substitute for real guest execution.
 
+## Capture and live-snapshot safety
+
+The WHP allocation's original host address is the mapping base. Framebuffer
+bytes are never interpreted as an address offset: an arbitrary pixel or padding
+pattern must not change the bounds of a capture or player snapshot. The X byte
+is ignored by RGB conversion and has no readiness meaning. Capture occurs after
+execution returns; a guest-provided magic value is not required and cannot prove
+that an arbitrary guest finished drawing a frame.
+
+The current display checkpoint retains three exact-pattern runs and also exercises
+sentinel-like data immediately before and after the last pixel, plus an all-zero
+X channel without a padding handshake. These are software scanout tests, not
+Android or accelerated graphics certification.
+
+## Baseline and remaining uncertainty
+
+At engine commit `90b15a6ba9e4d498367c803e6e655e90db638cc7`, native-kernel
+runs [695](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47058521154),
+[696](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47059265885),
+and [697](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47059270136)
+passed consecutively, including the six display variants above. The separate
+[Emulator CI run](https://github.com/scratchhhhhhhhhhhhhhhhhhhhhhhhhhh/scratch/actions/runs/47058521081)
+also passed at that commit. These results do not certify later uncommitted work.
+
+The recovered diagnostics for native-kernel run 589 at commit
+`461e371d18f847c313379a80c42bd8cd9ad1aa55` show a successful engine exit and
+readiness marker, but the first eight pixels of each of rows 0–15 were zero in
+its capture; the reason is **not established**. A later, distinct missing-row-tail
+failure was traced to a guest copy-length arithmetic error and corrected. The
+later fix and fbcon configuration do not establish the cause of run 589.
+Capture still lacks an explicit guest-draw/host-capture frame-complete handshake.
+
 ## Outstanding work
 
 Continuous frame presentation and input, an actual virtual GPU protocol and

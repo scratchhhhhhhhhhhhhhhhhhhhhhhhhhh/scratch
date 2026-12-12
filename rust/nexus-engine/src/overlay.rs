@@ -2,7 +2,7 @@
 //! Strict reopen rejects incomplete tails; explicit recover_incomplete_tail truncates only
 //! a short last record after validating every complete record. No automatic repair of CRC errors.
 use crate::image::{self,Image};
-use std::{collections::BTreeMap,fs::{File,OpenOptions},io::{Read,Write,Seek,SeekFrom},path::Path};
+use std::{collections::BTreeMap,fs::{File,OpenOptions},io::{Read,Write,Seek,SeekFrom},path::Path,time::Instant};
 const HEADER:usize=64;
 const RECORD:usize=536;
 fn crc(bytes:&[u8])->u32 {!image::crc32(bytes,!0)}
@@ -21,8 +21,21 @@ fn open_exclusive(path:&Path,create:bool)->Result<File,String> {
     }
     Ok(file)
 }
+#[derive(Debug,Default,Clone,Copy)]
+pub struct SyncMetrics {
+    pub write_sync_count:u64,pub write_sync_total_ns:u64,pub write_sync_max_ns:u64,
+    pub flush_sync_count:u64,pub flush_sync_total_ns:u64,pub flush_sync_max_ns:u64,
+}
+impl SyncMetrics {
+    fn record(&mut self,write:bool,elapsed_ns:u64) {
+        let (count,total,max)=if write {
+            (&mut self.write_sync_count,&mut self.write_sync_total_ns,&mut self.write_sync_max_ns)
+        } else {(&mut self.flush_sync_count,&mut self.flush_sync_total_ns,&mut self.flush_sync_max_ns)};
+        *count=count.saturating_add(1);*total=total.saturating_add(elapsed_ns);*max=(*max).max(elapsed_ns);
+    }
+}
 pub struct Overlay {
-    base:Image,file:File,index:BTreeMap<u64,u64>,sequence:u64,poisoned:bool,
+    base:Image,file:File,index:BTreeMap<u64,u64>,sequence:u64,poisoned:bool,sync_metrics:SyncMetrics,
 }
 impl Overlay {
     fn header(base:&Image)->[u8;HEADER] {
@@ -34,7 +47,7 @@ impl Overlay {
         let mut base=Image::open(base_path).map_err(|e|e.to_string())?;base.verify().map_err(|e|e.to_string())?;
         let mut file=open_exclusive(path,true)?;file.write_all(&Self::header(&base)).map_err(|e|e.to_string())?;
         file.sync_all().map_err(|e|e.to_string())?;
-        Ok(Self{base,file,index:BTreeMap::new(),sequence:0,poisoned:false})
+        Ok(Self{base,file,index:BTreeMap::new(),sequence:0,poisoned:false,sync_metrics:SyncMetrics::default()})
     }
     pub fn open(base_path:&Path,path:&Path)->Result<Self,String> {Self::load(base_path,path,false)}
     pub fn recover_incomplete_tail(base_path:&Path,path:&Path)->Result<Self,String> {Self::load(base_path,path,true)}
@@ -59,9 +72,10 @@ impl Overlay {
             file.set_len(HEADER as u64+complete*RECORD as u64).map_err(|e|e.to_string())?;
             file.sync_all().map_err(|e|e.to_string())?;
         }
-        Ok(Self{base,file,index,sequence:complete,poisoned:false})
+        Ok(Self{base,file,index,sequence:complete,poisoned:false,sync_metrics:SyncMetrics::default()})
     }
     pub fn disk_bytes(&self)->u64 {self.base.disk_bytes}
+    pub fn sync_metrics(&self)->SyncMetrics {self.sync_metrics}
     fn bounds(&self,lba:u64,length:usize)->Result<(),String> {
         if length==0||length%512!=0||lba.checked_add((length/512) as u64).is_none_or(|end|end>self.disk_bytes()/512) {
             return Err(error("unaligned, empty or out-of-range request"));
@@ -70,7 +84,9 @@ impl Overlay {
     }
     pub fn read_sectors(&mut self,lba:u64,data:&mut [u8])->Result<(),String> {
         self.bounds(lba,data.len())?;
-        for (n,sector) in data.chunks_exact_mut(512).enumerate() {
+        let sectors=data.len()/512;
+        let mut n=0;
+        while n<sectors {
             let sector_lba=lba+n as u64;
             if let Some(&offset)=self.index.get(&sector_lba) {
                 // Revalidate on every read; don't silently serve subsequently damaged records.
@@ -79,27 +95,68 @@ impl Overlay {
                 if crc(&record[..528])!=u32::from_le_bytes(record[528..532].try_into().unwrap())||&record[532..]!=b"CMIT"||u64::from_le_bytes(record[8..16].try_into().unwrap())!=sector_lba {
                     return Err(error("record changed or corrupt during read"));
                 }
-                sector.copy_from_slice(&record[16..528]);
-            } else {self.base.read_sectors(sector_lba,sector).map_err(|e|e.to_string())?;}
+                data[n*512..(n+1)*512].copy_from_slice(&record[16..528]);
+                n+=1;
+            } else {
+                // Adjacent unmodified sectors are contiguous in the verified
+                // base; one bounded read avoids a seek/read pair per sector.
+                let start=n;n+=1;
+                while n<sectors && !self.index.contains_key(&(lba+n as u64)) {n+=1;}
+                self.base.read_sectors(lba+start as u64,&mut data[start*512..n*512]).map_err(|e|e.to_string())?;
+            }
         }Ok(())
     }
     pub fn write_sectors(&mut self,lba:u64,data:&[u8])->Result<(),String> {
         self.bounds(lba,data.len())?;
-        // Per-sector commit, not a multi-sector transaction. Caller must use filesystem journaling.
-        for (n,sector) in data.chunks_exact(512).enumerate() {
-            let sector_lba=lba+n as u64;let next=self.sequence.checked_add(1).ok_or_else(||error("sequence exhausted"))?;
-            let mut record=[0;RECORD];record[..8].copy_from_slice(&next.to_le_bytes());record[8..16].copy_from_slice(&sector_lba.to_le_bytes());
-            record[16..528].copy_from_slice(sector);let sum=crc(&record[..528]);record[528..532].copy_from_slice(&sum.to_le_bytes());record[532..].copy_from_slice(b"CMIT");
-            let result=(|| {
-                let offset=self.file.seek(SeekFrom::End(0)).map_err(|e|e.to_string())?;
-                self.file.write_all(&record).map_err(|e|e.to_string())?;self.file.sync_data().map_err(|e|e.to_string())?;Ok::<u64,String>(offset)
-            })();
-            match result {Ok(offset)=>{self.index.insert(sector_lba,offset);self.sequence=next;},Err(e)=>{self.poisoned=true;return Err(e);}}
-        }Ok(())
+        // Durability remains per request: success is returned only after every
+        // appended record is on stable storage. A failed request may leave a
+        // complete or partial tail, just as before; the overlay is poisoned and
+        // reopening still validates each record. This is not request atomicity.
+        let sectors=data.len()/512;
+        let final_sequence=self.sequence.checked_add(sectors as u64)
+            .ok_or_else(||error("sequence exhausted"))?;
+        let result=(|| {
+            let first_offset=self.file.seek(SeekFrom::End(0)).map_err(|e|e.to_string())?;
+            let total=(sectors as u64).checked_mul(RECORD as u64).ok_or_else(||error("record size overflow"))?;
+            first_offset.checked_add(total).ok_or_else(||error("overlay offset overflow"))?;
+            // Bound temporary memory and issue one host write per batch instead
+            // of one write and one sync for every 512-byte sector.
+            const BATCH:usize=128;
+            let mut batch=Vec::with_capacity(BATCH*RECORD);
+            for (n,sector) in data.chunks_exact(512).enumerate() {
+                let mut record=[0;RECORD];
+                record[..8].copy_from_slice(&(self.sequence+n as u64+1).to_le_bytes());
+                record[8..16].copy_from_slice(&(lba+n as u64).to_le_bytes());
+                record[16..528].copy_from_slice(sector);
+                let sum=crc(&record[..528]);record[528..532].copy_from_slice(&sum.to_le_bytes());
+                record[532..].copy_from_slice(b"CMIT");
+                batch.extend_from_slice(&record);
+                if batch.len()==BATCH*RECORD {
+                    self.file.write_all(&batch).map_err(|e|e.to_string())?;
+                    batch.clear();
+                }
+            }
+            if !batch.is_empty() {self.file.write_all(&batch).map_err(|e|e.to_string())?;}
+            let started=Instant::now();
+            let sync_result=self.file.sync_data();
+            self.sync_metrics.record(true,started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+            sync_result.map_err(|e|e.to_string())?;
+            Ok::<u64,String>(first_offset)
+        })();
+        match result {
+            Ok(first_offset)=>{
+                for n in 0..sectors {self.index.insert(lba+n as u64,first_offset+n as u64*RECORD as u64);}
+                self.sequence=final_sequence;Ok(())
+            },
+            Err(e)=>{self.poisoned=true;Err(e)}
+        }
     }
     pub fn flush(&mut self)->Result<(),String> {
         if self.poisoned {return Err(error("cannot flush poisoned overlay"));}
-        if let Err(e)=self.file.sync_all() {self.poisoned=true;return Err(e.to_string());}Ok(())
+        let started=Instant::now();
+        let sync_result=self.file.sync_all();
+        self.sync_metrics.record(false,started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+        if let Err(e)=sync_result {self.poisoned=true;return Err(e.to_string());}Ok(())
     }
 }
 #[cfg(test)]
@@ -122,6 +179,54 @@ mod tests {
         let mut o=Overlay::open(&t.base,&t.cow).unwrap();let mut data=[0;2048];o.read_sectors(0,&mut data).unwrap();
         assert_eq!(&data[..512],&[7;512]);assert_eq!(&data[512..1024],&[11;512]);assert_eq!(&data[1024..1536],&[9;512]);assert_eq!(&data[1536..],&[7;512]);
         assert_eq!(std::fs::read(&t.base).unwrap(),before);
+    }
+    #[test] fn sync_metrics_count_durable_writes_and_flushes() {
+        let t=Temp::new();let mut overlay=Overlay::create(&t.base,&t.cow).unwrap();
+        assert_eq!(overlay.sync_metrics().write_sync_count,0);
+        overlay.write_sectors(1,&[9;1024]).unwrap();
+        overlay.flush().unwrap();
+        let stats=overlay.sync_metrics();
+        assert_eq!(stats.write_sync_count,1);assert_eq!(stats.flush_sync_count,1);
+        assert!(stats.write_sync_total_ns>=stats.write_sync_max_ns);
+        assert!(stats.flush_sync_total_ns>=stats.flush_sync_max_ns);
+    }
+    #[test] fn mixed_base_runs_and_overlay_records_preserve_integrity() {
+        let t=Temp::new();
+        let raw=t.root.join("runs.raw");let base=t.root.join("runs.zlag");
+        let original:Vec<u8>=(0..16).flat_map(|n|vec![n as u8;512]).collect();
+        std::fs::write(&raw,&original).unwrap();image::import_raw(&raw,&base).unwrap();
+        let mut overlay=Overlay::create(&base,&t.cow).unwrap();
+        overlay.write_sectors(3,&[31;512]).unwrap();
+        overlay.write_sectors(9,&[91;512]).unwrap();
+        let mut expected=original.clone();
+        expected[3*512..4*512].fill(31);expected[9*512..10*512].fill(91);
+        let mut actual=vec![0;original.len()];overlay.read_sectors(0,&mut actual).unwrap();
+        assert_eq!(actual,expected);
+        let mut partial=vec![0;8*512];overlay.read_sectors(2,&mut partial).unwrap();
+        assert_eq!(partial,expected[2*512..10*512]);
+        // Batching base runs must not bypass CRC validation of overlay sectors.
+        let offset=overlay.index[&9];
+        overlay.file.seek(SeekFrom::Start(offset+16)).unwrap();overlay.file.write_all(&[0]).unwrap();
+        assert!(overlay.read_sectors(2,&mut partial).is_err());
+    }
+    #[test] fn multi_batch_write_is_durable_before_success_and_reopens() {
+        let t=Temp::new();
+        let raw=t.root.join("large.raw");let base=t.root.join("large.zlag");
+        std::fs::write(&raw,vec![7;512*300]).unwrap();image::import_raw(&raw,&base).unwrap();
+        let original=std::fs::read(&base).unwrap();
+        let mut data=vec![0u8;512*257];
+        for (i,sector) in data.chunks_exact_mut(512).enumerate() {sector.fill((i%251) as u8);}
+        {
+            let mut o=Overlay::create(&base,&t.cow).unwrap();
+            o.write_sectors(10,&data).unwrap();
+            assert_eq!(o.sequence,257);
+            assert_eq!(std::fs::metadata(&t.cow).unwrap().len(),(HEADER+257*RECORD) as u64);
+            let mut readback=vec![0u8;data.len()];o.read_sectors(10,&mut readback).unwrap();
+            assert_eq!(readback,data);
+        }
+        let mut o=Overlay::open(&base,&t.cow).unwrap();
+        let mut readback=vec![0u8;data.len()];o.read_sectors(10,&mut readback).unwrap();
+        assert_eq!(readback,data);assert_eq!(std::fs::read(&base).unwrap(),original);
     }
     #[test] fn single_writer_no_overwrite_and_bounds() {
         let t=Temp::new();let mut o=Overlay::create(&t.base,&t.cow).unwrap();
