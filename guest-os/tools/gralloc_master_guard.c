@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/syscall.h>
 #include <inttypes.h>
@@ -34,6 +35,8 @@ static bool trace_ioctls(void) {
 }
 /* Linux DRM UAPI layouts, used for observation only. Read through the kernel
  * so malformed or inaccessible caller pointers cannot crash the composer. */
+struct trace_prime { uint32_t handle, flags; int32_t fd; };
+struct trace_gem_close { uint32_t handle, pad; };
 struct trace_atomic {
     uint32_t flags, count_objs;
     uint64_t objs_ptr, count_props_ptr, props_ptr, prop_values_ptr, reserved, user_data;
@@ -53,12 +56,24 @@ static bool copy_self(void *out, uintptr_t address, size_t size) {
     struct iovec local = {out, size}, remote = {(void *)address, size};
     return address != 0 && syscall(SYS_process_vm_readv, getpid(), &local, 1, &remote, 1, 0) == (ssize_t)size;
 }
-static void trace_kms(unsigned long nr, uintptr_t arg, int rc, int error) {
-    if (nr == 0xb8) { /* DRM_IOCTL_MODE_ADDFB2 */
+static void trace_kms(int drm_fd, unsigned long nr, uintptr_t arg, int rc, int error) {
+    if (nr == 0x2e) { /* DRM_IOCTL_PRIME_FD_TO_HANDLE */
+        struct trace_prime p;
+        if (!copy_self(&p, arg, sizeof(p))) { LOG("kms prime_import drm_fd=%d payload unreadable", drm_fd); return; }
+        struct stat st;
+        int stat_rc = fstat(p.fd, &st);
+        LOG("kms prime_import drm_fd=%d dmabuf_fd=%d dev=%" PRIu64 " ino=%" PRIu64 " stat_rc=%d handle=%u rc=%d errno=%d",
+            drm_fd, p.fd, stat_rc == 0 ? (uint64_t)st.st_dev : 0,
+            stat_rc == 0 ? (uint64_t)st.st_ino : 0, stat_rc, rc == 0 ? p.handle : 0, rc, error);
+    } else if (nr == 0x09) { /* DRM_IOCTL_GEM_CLOSE */
+        struct trace_gem_close c;
+        if (!copy_self(&c, arg, sizeof(c))) { LOG("kms gem_close drm_fd=%d payload unreadable", drm_fd); return; }
+        LOG("kms gem_close drm_fd=%d handle=%u rc=%d errno=%d", drm_fd, c.handle, rc, error);
+    } else if (nr == 0xb8) { /* DRM_IOCTL_MODE_ADDFB2 */
         struct trace_fb2 f;
         if (!copy_self(&f, arg, sizeof(f))) { LOG("kms addfb2 payload unreadable"); return; }
-        LOG("kms addfb2 rc=%d errno=%d id=%u size=%ux%u fourcc=0x%08x pitch0=%u handle0=%u offset0=%u flags=0x%x modifier0=0x%" PRIx64,
-            rc, error, f.fb_id, f.width, f.height, f.format, f.pitches[0], f.handles[0], f.offsets[0], f.flags, f.modifier[0]);
+        LOG("kms addfb2 rc=%d errno=%d id=%u size=%ux%u fourcc=0x%08x pitch0=%u handle0=%u offset0=%u flags=0x%x modifier0=0x%" PRIx64 " drm_fd=%d",
+            rc, error, f.fb_id, f.width, f.height, f.format, f.pitches[0], f.handles[0], f.offsets[0], f.flags, f.modifier[0], drm_fd);
     } else if (nr == 0xaa && rc == 0) { /* DRM_IOCTL_MODE_GETPROPERTY */
         struct trace_property p;
         if (copy_self(&p, arg, sizeof(p)) &&
@@ -97,13 +112,14 @@ static void trace_kms(unsigned long nr, uintptr_t arg, int rc, int error) {
 /* Bound trace overhead without changing the real ioctl or return value. Master
  * events remain unthrottled; other categories each retain their first 48 calls.
  * A cap notice means absence of later calls cannot be inferred from the log. */
-static unsigned int resource_trace_count, frame_trace_count;
+static unsigned int resource_trace_count, frame_trace_count, prime_trace_count;
 static bool trace_budget(unsigned long nr) {
     if (nr == 0x1e || nr == 0x1f) return true;
-    unsigned int *counter = (nr == 0xb8 || nr == 0xbc) ? &frame_trace_count : &resource_trace_count;
+    unsigned int *counter = (nr == 0x2e || nr == 0x09) ? &prime_trace_count :
+                            (nr == 0xb8 || nr == 0xbc) ? &frame_trace_count : &resource_trace_count;
     unsigned int count = __atomic_fetch_add(counter, 1, __ATOMIC_RELAXED);
     if (count == 48) LOG("ioctl trace capped category=%s at=48; later calls omitted",
-                         counter == &frame_trace_count ? "frame" : "resource");
+                         counter == &prime_trace_count ? "prime" : counter == &frame_trace_count ? "frame" : "resource");
     return count < 48;
 }
 /* The diagnostic build is x86_64 only. A fixed third register preserves the
@@ -116,7 +132,7 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
     int saved = errno;
     unsigned long nr = request & 0xff;
     if (trace_ioctls() && ((request >> 8) & 0xff) == 'd' &&
-        (nr == 0x11 || nr == 0x1e || nr == 0x1f || nr == 0xa0 ||
+        (nr == 0x09 || nr == 0x2e || nr == 0x11 || nr == 0x1e || nr == 0x1f || nr == 0xa0 ||
          nr == 0xa2 || nr == 0xa7 || nr == 0xaa || nr == 0xb2 || nr == 0xb8 || nr == 0xbc) && trace_budget(nr)) {
         char link[64], target[128];
         snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
@@ -125,10 +141,12 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
         LOG("ioctl fd=%d target=%s request=0x%lx rc=%d errno=%d", fd, target,
             request, rc, rc < 0 ? saved : 0);
         if (trace_only() && strcmp(target, "/dev/dri/card0") == 0 &&
-            ((nr == 0xb8 && request == _IOWR('d', 0xb8, struct trace_fb2)) ||
+            ((nr == 0x2e && request == _IOWR('d', 0x2e, struct trace_prime)) ||
+             (nr == 0x09 && request == _IOW('d', 0x09, struct trace_gem_close)) ||
+             (nr == 0xb8 && request == _IOWR('d', 0xb8, struct trace_fb2)) ||
              (nr == 0xbc && request == _IOWR('d', 0xbc, struct trace_atomic)) ||
              (nr == 0xaa && request == _IOWR('d', 0xaa, struct trace_property))))
-            trace_kms(nr, argument, rc, rc < 0 ? saved : 0);
+            trace_kms(fd, nr, argument, rc, rc < 0 ? saved : 0);
     }
     errno = saved;
     return rc;
