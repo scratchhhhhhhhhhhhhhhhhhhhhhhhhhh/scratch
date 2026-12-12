@@ -875,9 +875,19 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
     echo "NEXUS_WATCHDOG_HALF boot_id=$boot_id log=$line"
     count=0
     while [ "$count" -lt 4 ]; do
-      [ -r "/proc/$watchdog_pid/cmdline" ] || break
+      if [ ! -r "/proc/$watchdog_pid/cmdline" ]; then
+        echo "NEXUS_WATCHDOG_SAMPLE_SKIP pid=$watchdog_pid reason=cmdline_unavailable"
+        break
+      fi
+      # Android pads argv with NUL bytes; compare only the first argument.
       cmd=$(tr '[:cntrl:]' ' ' < "/proc/$watchdog_pid/cmdline")
-      [ "$cmd" = 'system_server ' ] || [ "$cmd" = system_server ] || break
+      set -f
+      set -- $cmd
+      set +f
+      if [ "${1:-}" != system_server ]; then
+        echo "NEXUS_WATCHDOG_SAMPLE_SKIP pid=$watchdog_pid reason=cmdline_mismatch first=${1:-empty}"
+        break
+      fi
       echo "NEXUS_WATCHDOG_SAMPLE boot_id=$boot_id pid=$watchdog_pid sample=$count uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
       kill -3 "$watchdog_pid" 2>&1
       echo "NEXUS_WATCHDOG_SIGNAL_RC=$?"

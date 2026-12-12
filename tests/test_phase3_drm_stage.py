@@ -78,6 +78,8 @@ class StageTests(unittest.TestCase):
         self.assertIn('"$count" -lt 4', script)
         self.assertIn('kill -3 "$watchdog_pid"', script)
         self.assertIn('/proc/$watchdog_pid/cmdline', script)
+        self.assertIn('[ "${1:-}" != system_server ]', script)
+        self.assertIn('NEXUS_WATCHDOG_SAMPLE_SKIP', script)
         self.assertIn('logcat -b system -T 1', script)
         self.assertNotIn('logcat -c', script)
 
