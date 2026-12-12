@@ -53,6 +53,7 @@ class FreshBootTests(unittest.TestCase):
         self.assertFalse(module.fresh_boot_completed(done + start))
         self.assertFalse(module.fresh_boot_completed(start + done + 'NEXUS_DIAG_BOOT_ID=' + two + '\n'))
         self.assertFalse(module.fresh_boot_completed(start + 'sys.boot_completed=1\n'))
+        self.assertFalse(module.fresh_boot_completed(start + done.replace('system_server=123', 'system_server=')))
         self.assertIn('fresh_boot_completed(text) and', CHECKPOINT.read_text())
 
 

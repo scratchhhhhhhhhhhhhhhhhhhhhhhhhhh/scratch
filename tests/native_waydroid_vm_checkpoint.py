@@ -169,7 +169,7 @@ def fresh_boot_completed(serial):
         return False
     start = starts[-1]
     return bool(re.search(r'NEXUS_FRESH_BOOT_COMPLETED boot_id=' + re.escape(start.group(1)) +
-                          r' sys[.]boot_completed=1(?:\s|$)', serial[start.end():]))
+                          r' sys[.]boot_completed=1 system_server=[1-9][0-9]*(?=\s|$)', serial[start.end():]))
 
 
 def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
