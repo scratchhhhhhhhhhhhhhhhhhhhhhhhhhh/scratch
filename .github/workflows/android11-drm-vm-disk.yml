@@ -67,6 +67,10 @@ on:
         description: 'Disposable only: request reduced blur and HWUI effects; properties may be ignored, not certification'
         type: boolean
         default: false
+      bgra_rendersurface_diagnostic:
+        description: 'Disposable only: patch audited RenderSurface initial buffer request to BGRA; color/presentation unverified'
+        type: boolean
+        default: false
       bgra_composition_diagnostic:
         description: 'Disposable only: request BGRA_8888 SurfaceFlinger client-target allocation; not certification'
         type: boolean
@@ -329,6 +333,11 @@ jobs:
             python3 -m unittest discover -s tests -p test_sf_guard_stage.py
             python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json
           fi
+          if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
+            if [ '${{ inputs.bgra_composition_diagnostic || false }}' != true ]; then echo '::error::BGRA RenderSurface diagnostic requires BGRA composition property'; exit 1; fi
+            python3 -m unittest discover -s tests -p test_sf_bgra_client.py
+            python3 guest-os/tools/stage_sf_bgra_client.py --image candidate/system-runtime.img --manifest evidence/sf-bgra-client.json
+          fi
           e2fsck -fn candidate/system-runtime.img
           python3 - <<'PY'
           import json, pathlib
@@ -450,6 +459,7 @@ jobs:
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
           show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 3000)
           show('SF_CLIENT_FORMAT_AUDIT', 'evidence/sf-client-format-audit.txt', 12000)
+          show('SF_BGRA_CLIENT', 'evidence/sf-bgra-client.json', 1500)
           show('HOME_INTENT_AUDIT', 'evidence/home-intents.json', 2000)
           try:
               network = json.loads(pathlib.Path('evidence/zygote64.json').read_text())['networkstack_audit']
