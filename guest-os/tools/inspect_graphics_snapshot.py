@@ -262,6 +262,15 @@ def layer_hierarchy(text, limit=24000):
     return result if len(result) <= limit else result[:limit] + '\n[truncated]'
 
 
+def focus_hwc_dump(text, phase):
+    """Extract the HWC subsection of a boot-scoped focus SF sample."""
+    sample = focus_phase(text, phase)
+    match = re.search(r'(?ms)^-- drm_hwcomposer --\s*$.*?(?=^-- .+ --\s*$|^GraphicBufferAllocator buffers:|^NEXUS_SF_DUMP_END|\Z)', sample)
+    if not match:
+        return 'HWC subsection not captured; presentation and atomic commits unknown'
+    return match.group(0)[:7000]
+
+
 def hwc_table(text, limit=12000):
     """Keep HWC composition table rows and target names from a recorded dump."""
     inside = False
@@ -410,6 +419,8 @@ def inspect(snapshot):
             'RENDER_LOG': render_log_excerpt(texts.get('nexus-render-logcat.log', '') or texts.get('nexus-drm-logcat.tmp', '')),
             'FORCE_CLIENT': force_client_excerpt(texts.get('nexus-force-client.log', '')),
             'DIM_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'Dim|Color'),
+            'FOCUS_HWC_BEFORE': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'before'),
+            'FOCUS_HWC_AFTER': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'after'),
             'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', ''), limit=2500),
             'REPLAY': replay_note[:1000],
             'BOOT_PROGRESS': excerpt(texts.get('local/tmp/nexus-boot-progress.log', ''), r'NEXUS_BOOT_PROGRESS'),

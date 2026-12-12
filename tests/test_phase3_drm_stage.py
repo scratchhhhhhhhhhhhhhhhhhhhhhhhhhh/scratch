@@ -844,6 +844,8 @@ getevent() { /bin/sleep 0.3; }
         self.assertEqual(m.PROPERTIES['ro.lockscreen.disable.default'],'true')
         self.assertEqual(m.PROPERTIES['lockscreen.disabled'],'1')
         self.assertEqual(m.PROPERTIES['keyguard.no_require_sim'],'true')
+        self.assertEqual(m.PROPERTIES['ro.radio.noradio'], '1')
+        self.assertEqual(m.PROPERTIES['ro.carrier'], 'wifi-only')
         self.assertEqual(m.PROPERTIES['ro.setupwizard.mode'],'DISABLED')
         self.assertEqual(m.PROPERTIES['ro.crypto.state'],'unencrypted')
         # Privileged-permission enforcement is downgraded to its log mode, so a

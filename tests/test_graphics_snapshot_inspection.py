@@ -8,6 +8,20 @@ spec.loader.exec_module(module)
 
 
 class GraphicsSnapshotTests(unittest.TestCase):
+    def test_hwc_focus_dump_is_phase_scoped(self):
+        text = ('NEXUS_FOCUS_PHASE before uptime=1\nNEXUS_SF_DUMP_BEGIN phase=before\n'
+                '-- drm_hwcomposer --\nStats: 4 frames presented\n-- next section --\nsecret\n'
+                'NEXUS_SF_DUMP_END rc=0 phase=before\nNEXUS_FOCUS_PHASE after uptime=2\n'
+                'NEXUS_SF_DUMP_BEGIN phase=after\n-- drm_hwcomposer --\nStats: 7 frames presented\n'
+                'GraphicBufferAllocator buffers:\nNEXUS_SF_DUMP_END rc=0 phase=after\n')
+        before = module.focus_hwc_dump(text, 'before')
+        after = module.focus_hwc_dump(text, 'after')
+        self.assertIn('4 frames presented', before)
+        self.assertNotIn('7 frames presented', before)
+        self.assertIn('7 frames presented', after)
+        self.assertNotIn('secret', before)
+        self.assertIn('unknown', module.focus_hwc_dump('', 'after'))
+
     def test_focus_and_window_samples_require_matching_boot_ids(self):
         boot = '12345678-1234-1234-1234-123456789abc'
         other = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'

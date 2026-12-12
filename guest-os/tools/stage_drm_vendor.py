@@ -224,6 +224,8 @@ KEYGUARD_PROPERTIES = {
     # KeyguardManager.isKeyguardSecure() and the SIM/PIN path: with no radio
     # there is no SIM to unlock, so the gate must not wait for one.
     'keyguard.no_require_sim': 'true',
+    'ro.radio.noradio': '1',
+    'ro.carrier': 'wifi-only',
     'ro.com.android.dataroaming': 'false',
     # The setup wizard would otherwise run before Home; DISABLED is the AOSP
     # value that skips it entirely (EMULATOR also works but leaves the wizard
@@ -397,7 +399,7 @@ case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-      for property in debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+      for property in ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
         echo "NEXUS_FOCUS_PROPERTY $property=$(getprop "$property")"
       done
       for phase in before after; do
@@ -466,7 +468,7 @@ case " $(cat /proc/cmdline) " in
         timeout 20 dumpsys SurfaceFlinger 2>&1
         echo "NEXUS_SF_DUMP_END rc=$? phase=$phase"
         echo "NEXUS_FOCUS_LOG_BEGIN phase=$phase"
-        timeout 15 logcat -d -v threadtime -t 5000 -s RenderEngine:V EGL-SW:V hwcomposer-drm:V OpenGLRenderer:V ViewRootImpl:V SurfaceFlinger:V ActivityTaskManager:V AndroidRuntime:V Launcher:V QuickstepLauncher:V HardwareRenderer:V RenderThread:V HWUI:V 2>&1
+        timeout 15 logcat -d -v threadtime -t 5000 -s RenderEngine:V EGL-SW:V hwcomposer-drm:V hwcomposer.drm:V hwc-drm-device:V hwc-drm-two:V hwc-drm-compositor:V OpenGLRenderer:V ViewRootImpl:V SurfaceFlinger:V ActivityTaskManager:V AndroidRuntime:V Launcher:V QuickstepLauncher:V HardwareRenderer:V RenderThread:V HWUI:V 2>&1
         echo "NEXUS_FOCUS_LOG_END rc=$? phase=$phase"
       done
       echo "NEXUS_FOCUS_DRAW_END uptime=$(cut -d' ' -f1 /proc/uptime)"
