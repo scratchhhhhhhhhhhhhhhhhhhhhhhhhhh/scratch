@@ -7,6 +7,7 @@ sensitive process data on real devices.
 """
 import argparse
 import gzip
+import json
 from pathlib import Path
 import re
 import shutil
@@ -29,6 +30,55 @@ def parse_listing(text):
                 and size.isdigit() and 0 < int(size) <= MAX_FILE):
             files.append(name)
     return sorted(set(files))[:MAX_TOMBSTONES]
+
+
+
+def bounded_regular_files(listing):
+    """Safe debugfs names; return exclusions as evidence, not a completeness claim."""
+    valid, skipped = [], []
+    for line in listing.splitlines():
+        fields = line.split('/')
+        if len(fields) < 7:
+            continue
+        _, inode, mode, _uid, _gid, name, size = fields[:7]
+        if name in ('.', '..') or not inode.isdigit():
+            continue
+        if not (re.fullmatch(r'100[0-7]{3}', mode) and
+                re.fullmatch(r'[A-Za-z0-9_.@+-]{1,200}', name) and
+                size.isdigit() and 0 < int(size) <= MAX_FILE):
+            skipped.append(name[:200])
+            continue
+        valid.append((name, int(size)))
+    return sorted(set(valid)), skipped
+
+
+def capture_crash_files(image, output):
+    """Copy bounded raw entries from the disposable image, preserving gzip bytes."""
+    output.mkdir(parents=True, exist_ok=False)
+    manifest = {'scope': 'disposable snapshot, bounded regular files; may contain historical boots',
+                'max_file_bytes': MAX_FILE, 'max_total_bytes': 32 * 1024**2,
+                'max_files': 128, 'files': [], 'skipped': []}
+    used = 0
+    for guest, directory in (('/tombstones', 'tombstones'), ('/system/dropbox', 'dropbox')):
+        target = output / directory
+        target.mkdir()
+        listing = command(image, 'ls -p ' + guest)
+        entries, skipped = bounded_regular_files(listing.stdout)
+        manifest['skipped'].extend(f'{guest}/{name}' for name in skipped)
+        for name, size in entries:
+            path = f'{guest}/{name}'
+            if len(manifest['files']) >= manifest['max_files'] or used + size > manifest['max_total_bytes']:
+                manifest['skipped'].append(path)
+                continue
+            dest = target / name
+            command(image, f'dump {path} {dest}')
+            if not dest.is_file() or dest.stat().st_size != size:
+                raise ValueError('failed to copy crash entry: ' + path)
+            used += size
+            manifest['files'].append({'path': path, 'bytes': size})
+    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    emit_notice('CRASH_CAPTURE', f"files={len(manifest['files'])} skipped={len(manifest['skipped'])} bytes={used}; not necessarily current boot")
+    return manifest
 
 
 def tool_path(name):
@@ -343,7 +393,7 @@ def extract_anr_process_summaries(text):
     return '\n--- PROCESS ---\n'.join(result)[:12000]
 
 
-def inspect(source, output, allow_journal_replay=False):
+def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
     output.mkdir(exist_ok=False)
     image = output / 'data.raw'
     size = 0
@@ -361,6 +411,8 @@ def inspect(source, output, allow_journal_replay=False):
     if allow_journal_replay:
         info = replay_journal(image)
         replayed_note = f'userspace journal_only replay ({info[:240]})'
+    if capture_crashes is not None:
+        capture_crash_files(image, capture_crashes)
     # Snapshot evidence is not a live dumpsys at the deadline: emit both
     # missing-file status and last observed records rather than infer state.
     trigger = output / 'nexus-home-trigger.log'
@@ -727,8 +779,10 @@ def main():
     p.add_argument('snapshot', type=Path)
     p.add_argument('output', type=Path)
     p.add_argument('--replay-journal', action='store_true')
+    p.add_argument('--capture-crashes', type=Path, help='Copy bounded raw crash files from disposable snapshot')
     args = p.parse_args()
-    inspect(args.snapshot, args.output, allow_journal_replay=args.replay_journal)
+    inspect(args.snapshot, args.output, allow_journal_replay=args.replay_journal,
+            capture_crashes=args.capture_crashes)
 
 
 if __name__ == '__main__':

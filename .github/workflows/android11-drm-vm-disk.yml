@@ -83,6 +83,10 @@ on:
         description: 'Disposable only: platform-resign launcher and force its software bitmap path; not certification'
         type: boolean
         default: false
+      desktop_seed_diagnostic:
+        description: 'Fresh disposable data only: seed animation and setup settings and disable FallbackHome; not certification'
+        type: boolean
+        default: false
       provisioning_diagnostic:
         description: 'Disposable only: seed device and user setup completion; not certification'
         type: boolean
@@ -208,6 +212,9 @@ jobs:
             false) composition_props=();;
             *) exit 1;;
           esac
+          desktop_seed='${{ inputs.desktop_seed_diagnostic || false }}'
+          case "$desktop_seed" in true) desktop_seed_args=(--desktop-seed-diagnostic);; false) desktop_seed_args=();; *) exit 1;; esac
+          if [ "$desktop_seed" = true ] && [ -n '${{ inputs.warm_overlay_run }}' ]; then echo '::error::Desktop seed requires fresh data'; exit 1; fi
           provisioning='${{ inputs.provisioning_diagnostic || false }}'
           case "$provisioning" in true) setup_args=(--provisioning-diagnostic); setup_props=(--set-property persist.sys.setupwizard=DISABLED);; false) setup_args=(); setup_props=();; *) exit 1;; esac
           if [ "$provisioning" = true ] && [ -n '${{ inputs.warm_overlay_run }}' ]; then echo '::error::Provisioning diagnostic requires fresh data'; exit 1; fi
@@ -439,7 +446,7 @@ jobs:
           # early return instead.
           if [ -z "${{ inputs.warm_overlay_run }}" ]; then
             python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
-              --manifest evidence/seeded-user-state.json "${setup_args[@]}"
+              --manifest evidence/seeded-user-state.json "${setup_args[@]}" "${desktop_seed_args[@]}"
           fi
           python3 guest-os/tools/assemble_disk.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
           cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml

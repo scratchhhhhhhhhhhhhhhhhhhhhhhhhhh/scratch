@@ -119,6 +119,34 @@ class SeedImageTests(unittest.TestCase):
         self.assertEqual(values(secure_root)['user_setup_complete'], '1')
         self.assertIn('android_id', values(secure_root))
 
+    def test_desktop_seed_is_fresh_only_and_platform_shaped(self):
+        result = m.seed(self.image, desktop_seed_diagnostic=True)
+        self.assertTrue(result['desktop_seed_diagnostic'])
+        global_root = ET.fromstring(self._dump(f'{m.USER_DIR}/settings_global.xml').read_text())
+        secure_root = ET.fromstring(self._dump(f'{m.USER_DIR}/settings_secure.xml').read_text())
+        self.assertEqual(global_root.get('version'), '181')
+        self.assertEqual(secure_root.get('version'), '181')
+        values = {e.get('name'): e.get('value') for e in global_root}
+        for name in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+            self.assertEqual(values[name], '0.0')
+        self.assertEqual(values['device_provisioned'], '1')
+        self.assertEqual(values['user_setup_complete'], '1')
+        secure = {e.get('name'): e.get('value') for e in secure_root}
+        self.assertEqual(secure['android_id'], m.secure_seed()['android_id'])
+        self.assertEqual(secure['user_setup_complete'], '1')
+        self.assertTrue(all(e.get('defaultSysSet') == 'true' for e in global_root))
+        restrictions = ET.fromstring(self._dump(f'{m.USER_DIR}/package-restrictions.xml').read_text())
+        self.assertEqual(restrictions.find('./pkg/disabled-components/item').get('name'),
+                         'com.android.settings.FallbackHome')
+        for name in ('settings_global.xml', 'settings_secure.xml', 'package-restrictions.xml'):
+            stat = subprocess.run([DEBUGFS, '-R', f'stat {m.USER_DIR}/{name}', str(self.image)],
+                                  capture_output=True, text=True).stdout
+            self.assertIn('User:  1000', stat)
+            self.assertIn('Group:  1000', stat)
+            self.assertIn('Mode:  0600', stat)
+        with self.assertRaisesRegex(ValueError, 'fresh data'):
+            m.seed(self.image, desktop_seed_diagnostic=True)
+
     def test_the_files_are_owned_and_made_private(self):
         m.seed(self.image)
         stat = subprocess.run([DEBUGFS, '-R', f'stat {m.USER_DIR}/settings_secure.xml',

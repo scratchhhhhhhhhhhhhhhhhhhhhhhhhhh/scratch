@@ -73,7 +73,7 @@ def secure_seed():
     return {'android_id': _android_id()}
 
 
-def render(settings, name=None):
+def render(settings, name=None, *, version=SETTINGS_VERSION, system_defaults=False):
     """Render a SettingsProvider state file.
 
     `settings` maps setting name to value; each entry is attributed to the
@@ -81,14 +81,16 @@ def render(settings, name=None):
     itself.
     """
     lines = ['<?xml version=\'1.0\' encoding=\'utf-8\' standalone=\'yes\' ?>',
-             f'<{TAG_SETTINGS} {ATTR_VERSION}="{SETTINGS_VERSION}">']
+             f'<{TAG_SETTINGS} {ATTR_VERSION}="{version}">']
     for setting_name, value in settings.items():
         inner = ''.join([
             f'<{TAG_SETTING} ',
             f'{ATTR_ID}="{xml.sax.saxutils.escape(_id_for(setting_name))}" ',
             f'{ATTR_NAME}="{xml.sax.saxutils.escape(setting_name)}" ',
             f'{ATTR_VALUE}="{xml.sax.saxutils.escape(value)}" ',
-            f'{ATTR_PACKAGE}="android" />',
+            f'{ATTR_PACKAGE}="android"',
+            (f' defaultValue="{xml.sax.saxutils.escape(value)}" defaultSysSet="true"' if system_defaults else ''),
+            ' />',
         ])
         lines.append('    ' + inner)
     lines.append(f'</{TAG_SETTINGS}>')
@@ -100,7 +102,7 @@ def _id_for(setting_name):
     return str(int(hashlib.sha256(setting_name.encode()).hexdigest()[:15], 16) % 10**12)
 
 
-def seed(image, debug=None, provisioning_diagnostic=False):
+def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnostic=False):
     """Write the seed files into an ext4 image and report what was written."""
     image = Path(image)
     if image.is_symlink() or not image.is_file():
@@ -119,6 +121,14 @@ def seed(image, debug=None, provisioning_diagnostic=False):
 
     def exists(path):
         return 'Inode:' in run('stat ' + path)
+
+    if desktop_seed_diagnostic:
+        # Never overwrite user or backup data with a minimal experimental seed.
+        protected = [f'{USER_DIR}/{name}' for name in FILES] + [
+            f'{USER_DIR}/package-restrictions.xml', f'{USER_DIR}/package-restrictions-backup.xml']
+        protected += [f'{USER_DIR}/{name}.bak' for name in FILES]
+        if any(exists(path) for path in protected):
+            raise ValueError('desktop seed requires fresh data without existing user state')
 
     # The directory the framework writes into has to exist, be a directory, and
     # carry the ownership Android gives it. A directory debugfs creates is
@@ -156,10 +166,27 @@ def seed(image, debug=None, provisioning_diagnostic=False):
         'settings_global.xml': render({'device_provisioned': '1'} if provisioning_diagnostic else {}),
         'settings_system.xml': render({}),
     }
+    if desktop_seed_diagnostic:
+        # Android 11 stores user_setup_complete in secure; global copy is also
+        # staged as requested. Preserve android_id. Version 181 is an explicit
+        # experiment: the installed provider may upgrade these files at boot.
+        options = {'version': 181, 'system_defaults': True}
+        payloads['settings_global.xml'] = render({
+            'window_animation_scale': '0.0', 'transition_animation_scale': '0.0',
+            'animator_duration_scale': '0.0', 'device_provisioned': '1',
+            'user_setup_complete': '1'}, **options)
+        payloads['settings_secure.xml'] = render({**secure_seed(), 'user_setup_complete': '1'}, **options)
+        # Android 11 Settings.readComponentsLPr reads disabled-components/item,
+        # not a component-filter element. This may still be ignored on first boot.
+        payloads['package-restrictions.xml'] = (
+            b"<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
+            b'<package-restrictions><pkg name="com.android.settings">'
+            b'<disabled-components><item name="com.android.settings.FallbackHome" />'
+            b'</disabled-components></pkg></package-restrictions>\n')
     written = []
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
-        for name in FILES:
+        for name in payloads:
             guest = f'{USER_DIR}/{name}'
             data = payloads[name]
             staged = scratch / name
@@ -185,6 +212,7 @@ def seed(image, debug=None, provisioning_diagnostic=False):
     return {'schema': 1, 'image_sha256': _sha(image), 'files': written,
             'directories': directories,
             'provisioning_diagnostic': provisioning_diagnostic,
+            'desktop_seed_diagnostic': desktop_seed_diagnostic,
             'android_id': secure_seed()['android_id'],
             'skips': 'SettingsProvider migrateAllLegacySettingsIfNeeded / '
                      'migrateLegacySettingsForUserIfNeededLocked',
@@ -215,9 +243,12 @@ def main():
     parser.add_argument('--manifest', required=True, help='JSON report to write')
     parser.add_argument('--provisioning-diagnostic', action='store_true',
                         help='Disposable pre-completed user setup experiment; not certification')
+    parser.add_argument('--desktop-seed-diagnostic', action='store_true',
+                        help='Fresh disposable data only; disable FallbackHome and seed animations; not certification')
     args = parser.parse_args()
     try:
-        result = seed(args.image, provisioning_diagnostic=args.provisioning_diagnostic)
+        result = seed(args.image, provisioning_diagnostic=args.provisioning_diagnostic,
+                      desktop_seed_diagnostic=args.desktop_seed_diagnostic)
     except Exception as error:  # the check annotation is the report; job logs may be unavailable
         print(f'::error::SEED_USER_STATE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

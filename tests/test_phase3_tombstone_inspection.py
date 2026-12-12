@@ -25,6 +25,15 @@ class ListingTests(unittest.TestCase):
 '''
         self.assertEqual(mod.parse_listing(listing), ['tombstone_00', 'tombstone_03.txt'])
 
+    def test_raw_crash_listing_rejects_unsafe_and_oversized_entries(self):
+        text = ('/10/100600/1000/1000/system_server_watchdog@123.txt.gz/1250/\n'
+                '/11/120777/0/0/link/1/\n'
+                '/12/100600/0/0/huge/999999999/\n'
+                '/13/100600/0/0/bad name/12/\n')
+        valid, skipped = mod.bounded_regular_files(text)
+        self.assertEqual(valid, [('system_server_watchdog@123.txt.gz', 1250)])
+        self.assertEqual(set(skipped), {'link', 'huge', 'bad name'})
+
     def test_crash_context_identifies_process_and_home_without_claiming_launch(self):
         text = ('I/ActivityManager: other\nE/AndroidRuntime: FATAL EXCEPTION: main\n'
                 'E/AndroidRuntime: Process: com.android.networkstack.process, PID: 1030\n'
@@ -217,6 +226,8 @@ class ListingTests(unittest.TestCase):
             (tree / 'tombstones').mkdir(parents=True)
             (tree / 'tombstones/tombstone_00').write_text('pid: 100\nAbort message: synthetic\nbacktrace:\n#00 pc 00\n')
             (tree / 'nexus-graphics-diag.log').write_text('NEXUS_PROPERTY ro.hardware.hwcomposer=drm\n')
+            (tree / 'system/dropbox').mkdir(parents=True)
+            (tree / 'system/dropbox/system_server_watchdog@123.txt.gz').write_bytes(b'raw-dropbox')
             raw = root / 'data.ext4'
             raw.write_bytes(b'\0' * (16 * 1024 * 1024))
             subprocess.run([mkfs, '-q', '-F', '-d', str(tree), str(raw)], check=True, capture_output=True)
@@ -224,10 +235,14 @@ class ListingTests(unittest.TestCase):
             with raw.open('rb') as src, gzip.open(gz, 'wb') as dst:
                 shutil.copyfileobj(src, dst)
             names_raw = mod.inspect(gz, root / 'out-raw', allow_journal_replay=False)
-            names_replayed = mod.inspect(gz, root / 'out-replayed', allow_journal_replay=True)
+            names_replayed = mod.inspect(gz, root / 'out-replayed', allow_journal_replay=True,
+                                         capture_crashes=root / 'ci-diag/native-kernel')
             self.assertEqual(names_raw, ['tombstone_00'])
             self.assertEqual(names_replayed, ['tombstone_00'])
             self.assertTrue((root / 'out-replayed/graphics-diag.log').is_file())
+            self.assertEqual((root / 'ci-diag/native-kernel/dropbox/system_server_watchdog@123.txt.gz').read_bytes(), b'raw-dropbox')
+            self.assertTrue((root / 'ci-diag/native-kernel/tombstones/tombstone_00').is_file())
+            self.assertTrue((root / 'ci-diag/native-kernel/manifest.json').is_file())
 
 
 if __name__ == '__main__':
