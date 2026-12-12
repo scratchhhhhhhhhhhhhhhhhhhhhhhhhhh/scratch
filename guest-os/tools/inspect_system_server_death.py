@@ -99,6 +99,43 @@ def watchdog_ui_stacks(text):
     return '\n--- THREAD ---\n'.join(out)[:9000] or 'android.ui thread not captured in system_server trace'
 
 
+
+def watchdog_main_dependency(text):
+    """Report main, UI and their monitor dependencies within each captured PID.
+
+    A wait() releases its monitor; only '- waiting to lock' implies monitor
+    contention. Handler.runWithScissors waits for work, not a lock owner.
+    """
+    out = []
+    for process in re.split(r'(?=----- pid \d+ at )', text):
+        if not re.match(r'^----- pid \d+ at ', process):
+            continue
+        cmd = re.search(r'^Cmd line: ([^\r\n]+)', process, re.M)
+        if not cmd or cmd.group(1).strip() != 'system_server':
+            continue
+        process = re.split(r'(?m)^----- end ', process, maxsplit=1)[0]
+        threads = re.findall(r'(?ms)^"[^"\n]+"[^\n]*\n.*?(?=^"[^"\n]+"|^----- end|\Z)', process)
+        selected = [t for t in threads if t.startswith(('"main"', '"android.ui"'))]
+        if not selected:
+            continue
+        out.append(process.splitlines()[0])
+        seen = set()
+        while selected and len(seen) < 8:
+            thread = selected.pop(0)
+            if thread in seen:
+                continue
+            seen.add(thread)
+            out.append(thread[:5000])
+            for lock in re.findall(r'- waiting to lock <(0x[0-9a-fA-F]+)>', thread):
+                owners = [t for t in threads if re.search(r'- locked <' + re.escape(lock) + r'>', t)]
+                if owners:
+                    selected.extend(owners[:2])
+                else:
+                    out.append('Monitor owner not captured for ' + lock)
+        out.append('A waiting-on monitor is not evidence of its owner; correlate sample time and PID.')
+    return '\n--- THREAD ---\n'.join(out)[:18000] or 'main/UI threads not captured in system_server trace'
+
+
 def inspect_ui_traces(image, tmp):
     # Include bounded ANR/SIGQUIT trace files, but preserve their timestamps:
     # they are samples and may predate the watchdog or be from older boots.
@@ -120,13 +157,17 @@ def inspect_ui_traces(image, tmp):
         if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
             continue
         text = dest.read_text(encoding='utf-8', errors='replace')
+        dependency = watchdog_main_dependency(text)
+        if dependency != 'main/UI threads not captured in system_server trace':
+            for part in range(0, len(dependency), 3000):
+                tombs.emit_notice(f'SERVER_MAIN_DEPENDENCY_{index}_{part // 3000}', name + '\n' + dependency[part:part+3000])
         ui = watchdog_ui_stacks(text)
         if ui == 'android.ui thread not captured in system_server trace':
             continue
         emitted += 1
         for part in range(0, len(ui), 3000):
             tombs.emit_notice(f'SERVER_DEATH_ANR_UI_{index}_{part // 3000}', name + '\n' + ui[part:part+3000])
-        if emitted >= 2:
+        if emitted >= 8:
             break
     if not emitted:
         tombs.emit_notice('SERVER_DEATH_ANR_UI_NONE', 'No matching bounded samples captured')
@@ -187,6 +228,9 @@ def inspect(snapshot, trace_only=False):
                 continue
             text = data.decode('utf-8', errors='replace')
             if name.startswith('system_server_watchdog@'):
+                dependency = watchdog_main_dependency(text)
+                for part in range(0, len(dependency), 3000):
+                    tombs.emit_notice(f'SERVER_WATCHDOG_MAIN_{index}_{part // 3000}', name + '\n' + dependency[part:part+3000])
                 ui = watchdog_ui_stacks(text)
                 for part in range(0, len(ui), 3000):
                     tombs.emit_notice(f'SERVER_DEATH_UI_{index}_{part // 3000}', name + '\n' + ui[part:part+3000])

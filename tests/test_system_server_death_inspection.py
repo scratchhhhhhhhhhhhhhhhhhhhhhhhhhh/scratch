@@ -29,6 +29,23 @@ class ServerDeathTests(unittest.TestCase):
         self.assertNotIn('"other"', result)
         self.assertIn('not captured', module.watchdog_ui_stacks('none'))
 
+    def test_main_ui_dependency_distinguishes_wait_from_monitor_contention(self):
+        text = ('----- pid 416 at today -----\nCmd line: system_server\n'
+                '"main" prio=5 tid=1 Waiting\n - waiting on <0xabc>\n'
+                ' at android.os.Handler$BlockingRunnable.postAndWait(Handler.java:991)\n'
+                '"android.ui" tid=13 Blocked\n - waiting to lock <0x123>\n'
+                '"owner" tid=7\n - locked <0x123>\n'
+                '"unrelated" tid=8\n - locked <0xabc>\n'
+                '----- pid 417 at today -----\nCmd line: other\n'
+                '"other" tid=9\n - locked <0x123>\n')
+        result = module.watchdog_main_dependency(text)
+        self.assertIn('"main"', result)
+        self.assertIn('"android.ui"', result)
+        self.assertIn('"owner"', result)
+        self.assertNotIn('"unrelated"', result)
+        self.assertNotIn('"other"', result)
+        self.assertIn('not evidence', result)
+
     def test_memory_context_does_not_infer_oom_from_missing_logs(self):
         text = ('NEXUS_MEMORY_TRANSITION_BEGIN\nMemAvailable: 120000 kB\n'
                 'NEXUS_OOM_DMESG_END rc=0\nNEXUS_LMKD_LOG_BEGIN\n'
