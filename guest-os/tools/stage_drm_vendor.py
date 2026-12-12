@@ -497,6 +497,11 @@ case " $(cat /proc/cmdline) " in
         if [ "$rc" = 0 ] && printf '%s\n' "$users" | grep -qE 'User #0: state=RUNNING_UNLOCKED'; then unlocked=true; fi
         echo "NEXUS_UNLOCK_HOME_CHECK uptime=$(cut -d' ' -f1 /proc/uptime) rc=$rc value=$unlocked system_server=$(pidof system_server)"
         if [ "$rc" = 0 ] && [ "$unlocked" = true ]; then
+          # Read-only verification of the offline seed, before requesting Home.
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            value=$(timeout 12 settings get global "$setting" 2>&1); setting_rc=$?
+            echo "NEXUS_UNLOCK_HOME_SETTING name=$setting rc=$setting_rc value=$value uptime=$(cut -d' ' -f1 /proc/uptime)"
+          done
           echo NEXUS_UNLOCK_HOME_REQUEST_BEGIN
           timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
           echo "NEXUS_UNLOCK_HOME_REQUEST_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
@@ -808,7 +813,7 @@ case "$boot_id" in
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
 rm -f /data/nexus-current-boot.id || exit 1
-rm -f /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
+rm -f /data/nexus-logcat-tail.log /data/nexus-logcat-tail.meta /data/nexus-logcat-tail.tmp /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
 rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
   /data/nexus-home-trigger.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
   /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
@@ -905,6 +910,24 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
   done
   echo "NEXUS_WATCHDOG_TRIGGER_END boot_id=$boot_id epoch=$(date +%s)"
 ) > /data/nexus-watchdog-trigger.log 2>&1 &
+# The VM may be forcibly stopped; maintain the latest completed, bounded
+# logcat sample. It is not necessarily the final 500 lines at host timeout.
+(
+  count=0
+  while [ "$count" -lt 60 ]; do
+    timeout 12 logcat -b main -b system -v epoch -d -t 500 -s ActivityTaskManager:V WindowManager:V SurfaceFlinger:V hwcomposer:V hwcomposer.drm:V hwcomposer-drm:V hwc-drm-device:V hwc-drm-two:V hwc-drm-compositor:V RenderThread:V OpenGLRenderer:V Watchdog:V '*:S' > /data/nexus-logcat-tail.tmp 2>&1
+    rc=$?
+    if [ "$rc" = 0 ]; then
+      mv /data/nexus-logcat-tail.tmp /data/nexus-logcat-tail.log
+      echo "NEXUS_LOGCAT_TAIL boot_id=$boot_id epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime) sample=$count rc=$rc scope=last_completed_not_host_deadline" > /data/nexus-logcat-tail.meta.tmp
+      mv /data/nexus-logcat-tail.meta.tmp /data/nexus-logcat-tail.meta
+    else
+      rm -f /data/nexus-logcat-tail.tmp
+    fi
+    count=$((count + 1))
+    sleep 30
+  done
+) &
 # Disposable primary-node ordering probe: no extra primary fd is opened.
 if [ -f /vendor/bin/nexus-gralloc-wait.sh ]; then
     (

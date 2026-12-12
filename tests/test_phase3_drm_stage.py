@@ -75,6 +75,14 @@ class StageTests(unittest.TestCase):
         self.assertIn('"$changes" -lt 4', script)
         self.assertNotIn('logcat -c', script)
 
+    def test_logcat_tail_is_bounded_and_not_claimed_as_deadline(self):
+        script = m.DIAG_SH.decode()
+        self.assertIn('-d -t 500 -s ActivityTaskManager:V WindowManager:V SurfaceFlinger:V', script)
+        self.assertIn('RenderThread:V', script)
+        self.assertIn('Watchdog:V', script)
+        self.assertIn('scope=last_completed_not_host_deadline', script)
+        self.assertIn('"$count" -lt 60', script)
+
     def test_watchdog_sample_trigger_is_bounded_and_boot_scoped(self):
         script = m.DIAG_SH.decode()
         self.assertIn('NEXUS_WATCHDOG_TRIGGER_BEGIN boot_id=$boot_id', script)
@@ -93,6 +101,8 @@ class StageTests(unittest.TestCase):
         self.assertIn('User #0: state=RUNNING_UNLOCKED', script)
         self.assertIn('[ "$rc" = 0 ] && [ "$unlocked" = true ]', script)
         self.assertIn('NEXUS_UNLOCK_HOME_REQUEST_END', script)
+        self.assertIn('NEXUS_UNLOCK_HOME_SETTING name=$setting rc=$setting_rc value=$value', script)
+        self.assertLess(script.index('NEXUS_UNLOCK_HOME_SETTING name=$setting'), script.index('NEXUS_UNLOCK_HOME_REQUEST_BEGIN'))
         self.assertIn('"$count" -lt 20', script)
         self.assertIn('never input proof', script.lower())
 

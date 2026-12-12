@@ -198,7 +198,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
     user.IsWindow.argtypes = [wintypes.HWND]
     user.IsWindow.restype = wintypes.BOOL
     facts = {'opened': False, 'keys_sent': 0, 'closed': False,
-             'cpus': int(os.environ.get('NEXUS_CPUS', '2'))}
+             'cpus': int(os.environ.get('NEXUS_CPUS', '4'))}
     # The engine opens the serial log with create_new, so this must never
     # pre-create it; only append when a previous stage already left one.
     serial = open(serial_path, 'ab', buffering=0) if Path(serial_path).exists() else None
@@ -427,10 +427,9 @@ def main():
     target=next(iter(expected))
     before=sha(base)
     if before!=target: raise ValueError('ZLAG checksum mismatch')
-    # The boot is CPU-bound: dexopt, the package scan and surfaceflinger all
-    # queue behind two emulated cores. Four are requested here, in the kernel
-    # command line and in the engine, from one knob so they cannot disagree.
-    cpus=int(os.environ.get('NEXUS_CPUS', '2'))
+    # Four vCPUs are a requested diagnostic, not evidence of less starvation:
+    # earlier boots measured slower or stalled. Engine and kernel use one knob.
+    cpus=int(os.environ.get('NEXUS_CPUS', '4'))
     # 3072 MiB is the engine's own ceiling (kernel::parse_ram_mib accepts
     # 128..=3072), so 4 GiB is not reachable without changing the contract. A
     # measured boot had 2.0 GiB with ~1.5 GiB available, so memory was not the

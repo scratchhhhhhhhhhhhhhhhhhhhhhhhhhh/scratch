@@ -55,10 +55,10 @@ on:
         required: false
         default: false
       cpus:
-        description: 'APIC vCPUs (1-8); 2 is the default because 4 measured slower'
+        description: 'APIC vCPUs (1-8); 4 is experimental and previously measured slower'
         type: string
         required: false
-        default: '2'
+        default: '4'
       run_seconds:
         description: 'Guest run budget in seconds (600 is the agreed default; a longer run is a diagnostic, and the cold boot debt needs about 1300)'
         type: string
@@ -181,7 +181,7 @@ jobs:
           # it carries forward is only the output of dexopt, which is the one
           # part of a cold boot that cannot be made cheaper.
           NEXUS_KEEP_COW: ${{ (inputs.keep_overlay || (inputs.run_seconds != '' && inputs.run_seconds != '600')) && '1' || '0' }}
-          NEXUS_CPUS: ${{ inputs.cpus || '2' }}
+          NEXUS_CPUS: ${{ inputs.cpus || '4' }}
         shell: python
         run: |
           import runpy, traceback

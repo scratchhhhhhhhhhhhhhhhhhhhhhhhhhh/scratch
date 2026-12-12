@@ -76,6 +76,21 @@ def capture_crash_files(image, output):
                 raise ValueError('failed to copy crash entry: ' + path)
             used += size
             manifest['files'].append({'path': path, 'bytes': size})
+    # Timestamped guest logcat sample may predate abrupt host termination.
+    logcat = output.parent / 'logcat_tail.log'
+    meta = output.parent / 'logcat_tail.meta'
+    command(image, f'dump /nexus-logcat-tail.log {logcat}')
+    command(image, f'dump /nexus-logcat-tail.meta {meta}')
+    for path in (logcat, meta):
+        if path.exists() and path.stat().st_size > MAX_FILE:
+            raise ValueError('oversized logcat sample: ' + str(path))
+    if not logcat.is_file() or not meta.is_file():
+        if logcat.exists(): logcat.unlink()
+        if meta.exists(): meta.unlink()
+        manifest['logcat'] = 'unavailable or incomplete; no deadline claim'
+    else:
+        manifest['logcat'] = {'path': '../logcat_tail.log', 'metadata': meta.read_text(errors='replace')[:1000],
+                              'scope': 'last completed guest capture, not exact shutdown'}
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     emit_notice('CRASH_CAPTURE', f"files={len(manifest['files'])} skipped={len(manifest['skipped'])} bytes={used}; not necessarily current boot")
     return manifest

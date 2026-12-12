@@ -226,6 +226,8 @@ class ListingTests(unittest.TestCase):
             (tree / 'tombstones').mkdir(parents=True)
             (tree / 'tombstones/tombstone_00').write_text('pid: 100\nAbort message: synthetic\nbacktrace:\n#00 pc 00\n')
             (tree / 'nexus-graphics-diag.log').write_text('NEXUS_PROPERTY ro.hardware.hwcomposer=drm\n')
+            (tree / 'nexus-logcat-tail.log').write_text('sample Watchdog log\n')
+            (tree / 'nexus-logcat-tail.meta').write_text('boot_id=test scope=last_completed_not_host_deadline\n')
             (tree / 'system/dropbox').mkdir(parents=True)
             (tree / 'system/dropbox/system_server_watchdog@123.txt.gz').write_bytes(b'raw-dropbox')
             raw = root / 'data.ext4'
@@ -243,6 +245,8 @@ class ListingTests(unittest.TestCase):
             self.assertEqual((root / 'ci-diag/native-kernel/dropbox/system_server_watchdog@123.txt.gz').read_bytes(), b'raw-dropbox')
             self.assertTrue((root / 'ci-diag/native-kernel/tombstones/tombstone_00').is_file())
             self.assertTrue((root / 'ci-diag/native-kernel/manifest.json').is_file())
+            self.assertEqual((root / 'ci-diag/logcat_tail.log').read_text(), 'sample Watchdog log\n')
+            self.assertIn('last_completed_not_host_deadline', (root / 'ci-diag/logcat_tail.meta').read_text())
 
 
 if __name__ == '__main__':

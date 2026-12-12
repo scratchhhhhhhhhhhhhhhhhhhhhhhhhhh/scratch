@@ -44,6 +44,8 @@ jobs:
             crash-report/tombstones/
             crash-report/graphics-diag.log
             ci-diag/native-kernel/
+            ci-diag/logcat_tail.log
+            ci-diag/logcat_tail.meta
           if-no-files-found: warn
           retention-days: 7
 
