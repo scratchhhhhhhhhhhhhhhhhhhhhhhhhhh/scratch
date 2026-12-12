@@ -245,8 +245,8 @@ class ListingTests(unittest.TestCase):
             self.assertEqual((root / 'ci-diag/native-kernel/dropbox/system_server_watchdog@123.txt.gz').read_bytes(), b'raw-dropbox')
             self.assertTrue((root / 'ci-diag/native-kernel/tombstones/tombstone_00').is_file())
             self.assertTrue((root / 'ci-diag/native-kernel/manifest.json').is_file())
-            self.assertEqual((root / 'ci-diag/logcat_tail.log').read_text(), 'sample Watchdog log\n')
-            self.assertIn('last_completed_not_host_deadline', (root / 'ci-diag/logcat_tail.meta').read_text())
+            self.assertEqual((root / 'ci-diag/native-kernel/logcat_tail.log').read_text(), 'sample Watchdog log\n')
+            self.assertIn('last_completed_not_host_deadline', (root / 'ci-diag/native-kernel/logcat_tail.meta').read_text())
 
 
 if __name__ == '__main__':

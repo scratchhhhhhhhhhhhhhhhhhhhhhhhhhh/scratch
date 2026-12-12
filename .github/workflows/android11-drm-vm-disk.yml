@@ -282,10 +282,11 @@ jobs:
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
-            --set-property ro.zygote.disable_gl_preload=false \
+            --set-property ro.zygote.disable_gl_preload=true \
             --set-property debug.sf.nobootanimation=1 \
             --set-property "debug.sf.hw=${sf_hw}" \
             --set-property debug.sf.enable_gl_backpressure=1 \
+            --set-property debug.sf.disable_backpressure=1 \
             --set-property debug.sf.latch_unsignaled=1 \
             --set-property "debug.drm.mode.force=${drm_mode}@60" \
             --set-property drm.hwc.display_primary=Virtual-1 \
@@ -305,6 +306,9 @@ jobs:
             --set-property dalvik.vm.dex2oat-filter=quicken \
             --set-property dalvik.vm.image-dex2oat-filter=quicken \
             --set-property dalvik.vm.dex2oat-minidebuginfo=false \
+            --set-property dalvik.vm.boot-dex2oat-threads=2 \
+            --set-property dalvik.vm.dex2oat-threads=2 \
+            --set-property dalvik.vm.image-dex2oat-threads=2 \
             --set-property dalvik.vm.dex2oat-cpu-set=0 \
             --set-property dalvik.vm.boot-dex2oat-cpu-set=0 "${setup_props[@]}" "${hwui_props[@]}" "${light_props[@]}" "${composition_props[@]}"
           python3 -m unittest discover -s tests -p test_sf_client_format_audit.py

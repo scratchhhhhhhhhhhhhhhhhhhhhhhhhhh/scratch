@@ -77,8 +77,8 @@ def capture_crash_files(image, output):
             used += size
             manifest['files'].append({'path': path, 'bytes': size})
     # Timestamped guest logcat sample may predate abrupt host termination.
-    logcat = output.parent / 'logcat_tail.log'
-    meta = output.parent / 'logcat_tail.meta'
+    logcat = output / 'logcat_tail.log'
+    meta = output / 'logcat_tail.meta'
     command(image, f'dump /nexus-logcat-tail.log {logcat}')
     command(image, f'dump /nexus-logcat-tail.meta {meta}')
     for path in (logcat, meta):
@@ -89,7 +89,7 @@ def capture_crash_files(image, output):
         if meta.exists(): meta.unlink()
         manifest['logcat'] = 'unavailable or incomplete; no deadline claim'
     else:
-        manifest['logcat'] = {'path': '../logcat_tail.log', 'metadata': meta.read_text(errors='replace')[:1000],
+        manifest['logcat'] = {'path': 'logcat_tail.log', 'metadata': meta.read_text(errors='replace')[:1000],
                               'scope': 'last completed guest capture, not exact shutdown'}
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     emit_notice('CRASH_CAPTURE', f"files={len(manifest['files'])} skipped={len(manifest['skipped'])} bytes={used}; not necessarily current boot")

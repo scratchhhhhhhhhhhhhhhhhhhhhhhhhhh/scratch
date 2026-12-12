@@ -23,14 +23,16 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'drm.hwc.display_primary': 'Virtual-1',
               'debug.sf.hw': '1',
               'debug.sf.enable_gl_backpressure': '1',
+              # User-requested diagnostic; support and interaction unverified.
+              'debug.sf.disable_backpressure': '1',
               # Disposable fence diagnostic: may latch an unfinished buffer.
               'debug.sf.latch_unsignaled': '1',
               # Experimental logging only; Android may compile dispatch tracing out.
               'log.tag.InputDispatcher': 'VERBOSE',
               'vendor.hwc.drm.device': '/dev/dri/card0',
               'hwc.drm.device': '/dev/dri/card0',
-              # Request Zygote driver preload; runtime execution is unverified.
-              'ro.zygote.disable_gl_preload': 'false',
+              # Request deferred Zygote driver loading; timing is unverified.
+              'ro.zygote.disable_gl_preload': 'true',
               # 32-bit dex2oat faults at an address just below 4 GiB every time
               # the optimizing compiler runs here, so a `speed-profile` boot
               # spends its whole budget restarting dexopt. Every package-manager
@@ -91,18 +93,12 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # buys nothing on a disposable guest; the backtraces it exists for
               # are not needed here.
               'dalvik.vm.dex2oat-minidebuginfo': 'false',
-              # 32-bit dex2oat faults just below 4 GiB, and every compiler
-              # thread costs a stack out of that same space while competing with
-              # the package scan for vCPUs, so two is the ceiling here.
-              # The framework watchdog in this release hardcodes a 60 s
-              # timeout (Watchdog.DEFAULT_TIMEOUT, no property override), so a
-              # boot thread blocked behind compilers loses the whole framework.
-              # One compile thread per process, pinned off the framework's
-              # core, is the only way two vCPUs keep a framework thread
-              # scheduled inside that 60 s.
-              'dalvik.vm.dex2oat-threads': '1',
-              'dalvik.vm.boot-dex2oat-threads': '1',
-              'dalvik.vm.image-dex2oat-threads': '1',
+              # Request at most two dex2oat threads per compiler process.
+              # The existing CPU-0 affinity remains; concurrency and boot-time
+              # benefit are not established by these property values.
+              'dalvik.vm.dex2oat-threads': '2',
+              'dalvik.vm.boot-dex2oat-threads': '2',
+              'dalvik.vm.image-dex2oat-threads': '2',
               # ART rejects the entire --cpu-set if any CPU is outside the
               # online range. A two-vCPU run failed with an invalid CPU error
               # when this list included 2 and 3. CPU 0 is valid for every
@@ -813,7 +809,7 @@ case "$boot_id" in
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
 rm -f /data/nexus-current-boot.id || exit 1
-rm -f /data/nexus-logcat-tail.log /data/nexus-logcat-tail.meta /data/nexus-logcat-tail.tmp /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
+rm -f /data/nexus-postboot-settings.log /data/nexus-logcat-tail.log /data/nexus-logcat-tail.meta /data/nexus-logcat-tail.tmp /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
 rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
   /data/nexus-home-trigger.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
   /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
@@ -828,7 +824,7 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 (
   echo "NEXUS_SERVER_LIFECYCLE_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
   echo "NEXUS_GRAPHICS_PRELOAD_PROPERTY ro.zygote.disable_gl_preload=$(getprop ro.zygote.disable_gl_preload) debug.hwui.renderer=$(getprop debug.hwui.renderer)"
-  for property in ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+  for property in dalvik.vm.boot-dex2oat-threads dalvik.vm.dex2oat-threads dalvik.vm.image-dex2oat-threads dalvik.vm.dex2oat-cpu-set dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.image-dex2oat-cpu-set debug.sf.disable_backpressure debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
     echo "NEXUS_EARLY_GRAPHICS_PROPERTY $property=$(getprop "$property")"
   done
   grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo 2>&1
@@ -1532,6 +1528,15 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             echo NEXUS_HOME_READY
             echo NEXUS_HOME_READY >/dev/kmsg
             echo "<6>NEXUS_FRESH_BOOT_COMPLETED boot_id=$boot_id sys.boot_completed=1 system_server=$(pidof system_server)" > /dev/kmsg
+            # Read-only setting observation is independent of user unlock and
+            # does not change the setting or the desktop acceptance criteria.
+            (
+                echo "NEXUS_POSTBOOT_SETTINGS_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime)"
+                value=$(timeout 12 settings get global window_animation_scale 2>&1); rc=$?
+                verified=false
+                [ "$rc" = 0 ] && [ "$value" = 0.0 ] && verified=true
+                echo "NEXUS_POSTBOOT_SETTING name=window_animation_scale rc=$rc value=$value verified=$verified uptime=$(cut -d' ' -f1 /proc/uptime)"
+            ) > /data/nexus-postboot-settings.log 2>&1 &
             # Post-boot PID observations continue even after the pre-boot diary
             # stops checking process death. A sample is not proof of continuity.
             (
