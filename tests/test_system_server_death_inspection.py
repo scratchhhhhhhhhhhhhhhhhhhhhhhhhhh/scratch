@@ -46,6 +46,15 @@ class ServerDeathTests(unittest.TestCase):
         self.assertNotIn('"other"', result)
         self.assertIn('not evidence', result)
 
+    def test_watchdog_context_retains_adjacent_stack(self):
+        text = ('123 416 910 W Watchdog: preceding frame\n'
+                '124 416 910 W Watchdog: WATCHDOG KILLING SYSTEM PROCESS\n'
+                '125 416 910 W Watchdog: following frame\n')
+        result = module.watchdog_log_context(text)
+        self.assertIn('preceding frame', result)
+        self.assertIn('following frame', result)
+        self.assertIn('no watchdog kill', module.watchdog_log_context('none'))
+
     def test_memory_context_does_not_infer_oom_from_missing_logs(self):
         text = ('NEXUS_MEMORY_TRANSITION_BEGIN\nMemAvailable: 120000 kB\n'
                 'NEXUS_OOM_DMESG_END rc=0\nNEXUS_LMKD_LOG_BEGIN\n'

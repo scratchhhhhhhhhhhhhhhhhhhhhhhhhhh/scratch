@@ -56,6 +56,20 @@ def primary_cause_context(text):
                           for i in indices[:4])[:10000]
 
 
+
+def watchdog_log_context(text):
+    """Return nearby Watchdog lines around a kill, retaining PID and timestamps."""
+    lines = text.splitlines()
+    indices = [i for i, line in enumerate(lines) if 'WATCHDOG KILLING SYSTEM PROCESS' in line]
+    if not indices:
+        return 'no watchdog kill in bounded transition log'
+    selected = []
+    for i in indices[:2]:
+        selected.extend(line[:700] for line in lines[max(0, i - 150):min(len(lines), i + 100)]
+                        if re.search(r'\bWatchdog:', line))
+    return '\n'.join(selected)[-20000:] or 'watchdog context not captured'
+
+
 def memory_context(text):
     """Keep memory readbacks and OOM/LMKD records, not an absence claim."""
     pattern = re.compile(r'(?i)NEXUS_MEMORY_|NEXUS_OOM_|NEXUS_LMKD_|'
@@ -208,6 +222,9 @@ def inspect(snapshot, trace_only=False):
                 continue
             if index > 0:
                 tombs.emit_notice(f'SERVER_MEMORY_{index}', first + '\n' + memory_context(text))
+                watchdog = watchdog_log_context(text)
+                for part in range(0, len(watchdog), 3000):
+                    tombs.emit_notice(f'SERVER_WATCHDOG_LOG_{index}_{part // 3000}', first + '\n' + watchdog[part:part+3000])
             selected = text[:7000] if index == 0 else first + '\n' + primary_cause_context(text)
             for part in range(0, min(len(selected), 9000), 3000):
                 tombs.emit_notice(f'SERVER_LIFECYCLE_{index}_{part // 3000}', name + '\n' + selected[part:part + 3000])
