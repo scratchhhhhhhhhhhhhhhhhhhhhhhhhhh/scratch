@@ -269,6 +269,9 @@ jobs:
             --set-property ro.radio.noradio=1 \
             --set-property ro.carrier=wifi-only \
             --set-property keyguard.no_require_sim=true \
+            --set-property ro.lockscreen.disable.default=true \
+            --set-property lockscreen.disabled=1 \
+            --set-property sys.lockscreen.disabled=1 \
             --set-property qemu.hw.mainkeys=1 \
             --set-property pm.dexopt.boot=verify \
             --set-property pm.dexopt.first-boot=verify \

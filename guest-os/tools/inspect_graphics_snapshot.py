@@ -393,7 +393,7 @@ def inspect(snapshot):
             'FOCUS_HWC_AFTER': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'after'),
             'LAUNCH_LIFECYCLE': excerpt(texts.get('nexus-launch-lifecycle.log', ''),
                 r'NEXUS_LAUNCH_|com[.]android[.]launcher3|QuickstepLauncher|AndroidRuntime|FATAL EXCEPTION|VerifyError|ClassNotFoundException|signature|Caused by:', limit=10000),
-            'PROVISIONING': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_PROVISION_', limit=3000),
+            'PROVISIONING': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_PROVISION_|NEXUS_LOCKSCREEN_|^1$', limit=3000),
             'FOCUS_DRAW_PROPERTIES': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PROPERTY|NEXUS_FOCUS_DRAW_BEGIN', limit=3000),
             'ANIMATION_DIAGNOSTIC': animation_excerpt(texts.get('nexus-focus-draw.log', '')),
             'FOCUS_DRAW_TRANSITIONS': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_FOCUS_PHASE|mAppTransition|mOpeningApps|mClosingApps|allDrawn|mDrawn|mLastHidden|mStartingDisplayed|mWaitingToShow', limit=5000),

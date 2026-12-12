@@ -66,6 +66,8 @@ class StageTests(unittest.TestCase):
         self.assertIn('NEXUS_PROVISION_BEFORE', script)
         self.assertIn('[ "$rc" = 0 ] && [ "$value" = 0 ]', script)
         self.assertIn('NEXUS_PROVISION_AFTER', script)
+        self.assertIn('settings --user 0 put secure lockscreen.disabled 1', script)
+        self.assertIn('NEXUS_LOCKSCREEN_GET_RC', script)
         self.assertLess(script.index('NEXUS_FOCUS_COMMAND_END explicit_launcher'), script.index('NEXUS_LAUNCH_TRACE_BEGIN'))
 
     def test_no_animation_is_opt_in_and_records_each_result(self):
@@ -844,6 +846,7 @@ getevent() { /bin/sleep 0.3; }
         self.assertEqual(m.PROPERTIES['ro.lockscreen.disable.default'],'true')
         self.assertEqual(m.PROPERTIES['lockscreen.disabled'],'1')
         self.assertEqual(m.PROPERTIES['keyguard.no_require_sim'],'true')
+        self.assertEqual(m.PROPERTIES['sys.lockscreen.disabled'], '1')
         self.assertEqual(m.PROPERTIES['ro.radio.noradio'], '1')
         self.assertEqual(m.PROPERTIES['ro.carrier'], 'wifi-only')
         self.assertEqual(m.PROPERTIES['ro.setupwizard.mode'],'DISABLED')

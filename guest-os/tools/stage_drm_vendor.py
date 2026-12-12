@@ -221,6 +221,7 @@ KEYGUARD_PROPERTIES = {
     'ro.lockscreen.disable.default': 'true',
     # Settings.Secure-backed flag the framework and SystemUI both consult.
     'lockscreen.disabled': '1',
+    'sys.lockscreen.disabled': '1',
     # KeyguardManager.isKeyguardSecure() and the SIM/PIN path: with no radio
     # there is no SIM to unlock, so the gate must not wait for one.
     'keyguard.no_require_sim': 'true',
@@ -399,7 +400,7 @@ case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-      for property in ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+      for property in ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
         echo "NEXUS_FOCUS_PROPERTY $property=$(getprop "$property")"
       done
       for phase in before after; do
@@ -428,6 +429,14 @@ case " $(cat /proc/cmdline) " in
           echo "NEXUS_FOCUS_COMMAND_BEGIN dismiss_keyguard"
           timeout 15 wm dismiss-keyguard 2>&1
           echo "NEXUS_FOCUS_COMMAND_END dismiss_keyguard rc=$?"
+          # This explicit setting request runs only on disposable focus probes;
+          # a successful write/readback does not establish keyguard behavior.
+          echo NEXUS_LOCKSCREEN_SETTING_BEGIN
+          timeout 12 settings --user 0 put secure lockscreen.disabled 1 2>&1
+          echo "NEXUS_LOCKSCREEN_PUT_RC $?"
+          timeout 12 settings --user 0 get secure lockscreen.disabled 2>&1
+          echo "NEXUS_LOCKSCREEN_GET_RC $?"
+          echo NEXUS_LOCKSCREEN_SETTING_END
           # Disposable opt-in diagnostic only: record actual settings and, only
           # for an explicit zero, request the user's provisioning correction.
           for entry in global:device_provisioned secure:user_setup_complete; do
