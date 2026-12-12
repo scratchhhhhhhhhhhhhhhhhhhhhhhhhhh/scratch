@@ -389,6 +389,8 @@ def inspect(snapshot):
             captures[delay] = screencap_facts(dest.read_bytes()) if dest.is_file() else {'valid': False, 'reason': 'capture extraction failed'}
         return {
             'BOOT_SAMPLE_FRESHNESS': json.dumps(freshness),
+            'FOCUS_HWC_BEFORE': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'before'),
+            'FOCUS_HWC_AFTER': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'after'),
             'LAUNCH_LIFECYCLE': excerpt(texts.get('nexus-launch-lifecycle.log', ''),
                 r'NEXUS_LAUNCH_|com[.]android[.]launcher3|QuickstepLauncher|AndroidRuntime|FATAL EXCEPTION|VerifyError|ClassNotFoundException|signature|Caused by:', limit=10000),
             'PROVISIONING': excerpt(texts.get('nexus-focus-draw.log', ''), r'NEXUS_PROVISION_', limit=3000),
@@ -419,8 +421,6 @@ def inspect(snapshot):
             'RENDER_LOG': render_log_excerpt(texts.get('nexus-render-logcat.log', '') or texts.get('nexus-drm-logcat.tmp', '')),
             'FORCE_CLIENT': force_client_excerpt(texts.get('nexus-force-client.log', '')),
             'DIM_LAYERS_COMPOSITION': target_layers(texts.get('nexus-composition.log', ''), target_pattern=r'Dim|Color'),
-            'FOCUS_HWC_BEFORE': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'before'),
-            'FOCUS_HWC_AFTER': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'after'),
             'HWC_TABLE_COMPOSITION': hwc_table(texts.get('nexus-composition.log', ''), limit=2500),
             'REPLAY': replay_note[:1000],
             'BOOT_PROGRESS': excerpt(texts.get('local/tmp/nexus-boot-progress.log', ''), r'NEXUS_BOOT_PROGRESS'),
