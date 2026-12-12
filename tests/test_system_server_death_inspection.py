@@ -29,6 +29,11 @@ class ServerDeathTests(unittest.TestCase):
         self.assertNotIn('"other"', result)
         self.assertIn('not captured', module.watchdog_ui_stacks('none'))
 
+    def test_cause_selection_prioritizes_server_over_client_cascade(self):
+        text = 'Exit zygote because system server has terminated\n' + ('DeadSystemException\n' * 20)
+        self.assertIn('Exit zygote', module.primary_cause_context(text))
+        self.assertIn('DeadSystemException', module.primary_cause_context('DeadSystemException'))
+
     def test_context_preserves_unclassified_client_failure(self):
         self.assertIn('DeadSystemException', module.contexts('previous\nDeadSystemException\nnext'))
         self.assertIn('no matching', module.contexts('no crash was recorded'))

@@ -59,6 +59,15 @@ class StageTests(unittest.TestCase):
         self.assertNotIn('/data/tombstones', cleanup)
         self.assertIn('|| exit 1', cleanup)
 
+    def test_server_lifecycle_starts_before_boot_and_preserves_buffers(self):
+        script = m.DIAG_SH.decode()
+        self.assertLess(script.index('NEXUS_SERVER_LIFECYCLE_BEGIN'), script.index('if [ $booted -eq 0 ]'))
+        self.assertIn('NEXUS_SERVER_LIFECYCLE_CHANGE', script)
+        self.assertIn('NEXUS_SERVER_TRANSITION_BEGIN', script)
+        self.assertIn('for buffer in main system crash', script)
+        self.assertIn('"$changes" -lt 4', script)
+        self.assertNotIn('logcat -c', script)
+
     def test_focus_home_request_waits_for_observed_unlocked_user(self):
         script = m.HOME_DIAG_SH.decode()
         self.assertIn('dumpsys activity users', script)

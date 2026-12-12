@@ -43,6 +43,19 @@ def contexts(text):
     return '\n---\n'.join(matches[-4:])[-10000:] or 'no matching death context retained'
 
 
+def primary_cause_context(text):
+    """Prioritize explicit server/zygote failures before downstream client deaths."""
+    lines = text.splitlines()
+    cause = re.compile(r'(?i)WATCHDOG KILLING|FATAL EXCEPTION IN SYSTEM PROCESS|'
+                       r'system.server.*(?:has terminated|has died|fatal|sig(?:abrt|segv)|killed)|'
+                       r'Exit zygote because|system_server_watchdog')
+    indices = [i for i, line in enumerate(lines) if cause.search(line)]
+    if not indices:
+        return contexts(text)
+    return '\n---\n'.join('\n'.join(row[:500] for row in lines[max(0, i-5):i+12])
+                          for i in indices[:4])[:10000]
+
+
 def watchdog_ui_stacks(text):
     """Extract android.ui and monitor owners only from each system-server dump."""
     out = []
@@ -127,6 +140,23 @@ def inspect(snapshot, trace_only=False):
         if trace_only:
             inspect_ui_traces(image, tmp)
             return
+        # Boot ID lives on the data snapshot; corroborate with current serial.
+        # Transition captures retain epoch/PID and are not proof of causality.
+        marker_file = tmp / 'current-boot-id'
+        tombs.command(image, f'dump /nexus-current-boot.id {marker_file}')
+        marker = marker_file.read_text(errors='replace').strip() if marker_file.is_file() else ''
+        valid_marker = bool(re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', marker))
+        for index, name in enumerate(('nexus-server-lifecycle.log', *(f'nexus-server-change-{i}.log' for i in range(1, 5)))):
+            dest = tmp / f'lifecycle-{index}'
+            tombs.command(image, f'dump /{name} {dest}')
+            text = dest.read_text(errors='replace') if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE else ''
+            first = text.splitlines()[0] if text else ''
+            if not valid_marker or f'boot_id={marker}' not in first:
+                tombs.emit_notice(f'SERVER_LIFECYCLE_{index}', name + ': boot ID missing or mismatched; not attributed')
+                continue
+            selected = text[:7000] if index == 0 else first + '\n' + primary_cause_context(text)
+            for part in range(0, min(len(selected), 9000), 3000):
+                tombs.emit_notice(f'SERVER_LIFECYCLE_{index}_{part // 3000}', name + '\n' + selected[part:part + 3000])
         listing = tombs.command(image, 'ls -p /system/dropbox').stdout
         names = dropbox_names(listing)
         tombs.emit_notice('SERVER_DEATH_DROPBOX_LIST', '\n'.join(names) or 'no matching bounded entries; absence is inconclusive')

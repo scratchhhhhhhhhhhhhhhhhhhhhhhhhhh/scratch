@@ -803,6 +803,7 @@ case "$boot_id" in
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
 rm -f /data/nexus-current-boot.id || exit 1
+rm -f /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
 rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
   /data/nexus-home-trigger.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
   /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
@@ -812,6 +813,37 @@ echo "<6>NEXUS_DIAG_BOOT_ID=$boot_id" > /dev/kmsg
 LOG=/data/nexus-graphics-diag.log
 exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
+# A separate lightweight lifecycle diary starts before boot completion and
+# continues afterwards. Sampling can miss short-lived PIDs or PID reuse.
+(
+  echo "NEXUS_SERVER_LIFECYCLE_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
+  previous=none; changes=0; tick=0
+  while [ "$tick" -lt 180 ]; do
+    current=$(pidof system_server 2>/dev/null | tr ' ' ',' | sed 's/,$//')
+    [ -n "$current" ] || current=none
+    if [ "$current" != "$previous" ]; then
+      echo "NEXUS_SERVER_LIFECYCLE_CHANGE boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s) from=$previous to=$current boot=$(getprop sys.boot_completed)"
+      if [ "$previous" != none ] && [ "$changes" -lt 4 ]; then
+        changes=$((changes + 1))
+        # No logcat clearing; historical entries require timestamp and PID
+        # correlation, and a missing event does not establish a cause.
+        (
+          echo "NEXUS_SERVER_TRANSITION_BEGIN boot_id=$boot_id from=$previous to=$current uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
+          for buffer in main system crash; do
+            echo "NEXUS_SERVER_BUFFER_BEGIN $buffer"
+            timeout 15 logcat -b "$buffer" -d -v epoch -t 3000 -s AndroidRuntime:V SystemServer:V Watchdog:V ActivityManager:V ActivityTaskManager:V Zygote:V libc:V 2>&1
+            echo "NEXUS_SERVER_BUFFER_END $buffer rc=$?"
+          done
+          echo NEXUS_SERVER_TRANSITION_END
+        ) > "/data/nexus-server-change-$changes.log" 2>&1 &
+      fi
+      previous=$current
+    fi
+    sleep 10
+    tick=$((tick + 1))
+  done
+  echo "NEXUS_SERVER_LIFECYCLE_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+) > /data/nexus-server-lifecycle.log 2>&1 &
 # Disposable primary-node ordering probe: no extra primary fd is opened.
 if [ -f /vendor/bin/nexus-gralloc-wait.sh ]; then
     (
