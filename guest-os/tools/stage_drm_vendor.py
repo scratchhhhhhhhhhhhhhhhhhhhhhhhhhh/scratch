@@ -33,12 +33,10 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'hwc.drm.device': '/dev/dri/card0',
               # Request deferred Zygote driver loading; timing is unverified.
               'ro.zygote.disable_gl_preload': 'true',
-              # 32-bit dex2oat faults at an address just below 4 GiB every time
-              # the optimizing compiler runs here, so a `speed-profile` boot
-              # spends its whole budget restarting dexopt. Every package-manager
-              # dexopt stages still use verify. The requested quicken defaults
-              # also optimize interpreted dex; speed impact is unmeasured.
-              'dalvik.vm.dex2oat-filter': 'quicken',
+              # Requested filters are experimental: verify does not compile
+              # machine code, while install quicken and background speed-profile
+              # may still do work; throughput and resulting behavior are unknown.
+              'dalvik.vm.dex2oat-filter': 'verify',
               'dalvik.vm.image-dex2oat-filter': 'quicken',
               # JIT is what replaces ahead-of-time compilation once the filter
               # is `extract`. Profiles are off because nothing here runs long
@@ -62,8 +60,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # bytecodes/s)", method after method -- and died before the
               # package scan. JIT still produces code on demand.
               'dalvik.vm.systemservercompilerfilter': 'verify',
-              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
-              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
+              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'quicken',
+              'pm.dexopt.bg-dexopt': 'speed-profile', 'pm.dexopt.first-boot': 'verify',
               'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
               'pm.dexopt.cmdline': 'verify',
               # The watchdog aborts a compilation that is merely slow, and the
@@ -822,7 +820,7 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 (
   echo "NEXUS_SERVER_LIFECYCLE_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
   echo "NEXUS_GRAPHICS_PRELOAD_PROPERTY ro.zygote.disable_gl_preload=$(getprop ro.zygote.disable_gl_preload) debug.hwui.renderer=$(getprop debug.hwui.renderer)"
-  for property in dalvik.vm.boot-dex2oat-threads dalvik.vm.dex2oat-threads dalvik.vm.image-dex2oat-threads dalvik.vm.dex2oat-cpu-set dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.image-dex2oat-cpu-set debug.sf.disable_backpressure debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+  for property in pm.dexopt.first-boot pm.dexopt.boot pm.dexopt.install pm.dexopt.bg-dexopt dalvik.vm.systemservercompilerfilter dalvik.vm.dex2oat-filter dalvik.vm.boot-dex2oat-threads dalvik.vm.dex2oat-threads dalvik.vm.image-dex2oat-threads dalvik.vm.dex2oat-cpu-set dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.image-dex2oat-cpu-set debug.sf.disable_backpressure debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
     echo "NEXUS_EARLY_GRAPHICS_PROPERTY $property=$(getprop "$property")"
   done
   grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo 2>&1

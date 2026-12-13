@@ -830,12 +830,22 @@ getevent() { /bin/sleep 0.3; }
         # ...while the file that declares the Launcher's own home screen stays.
         self.assertFalse(m.unwanted_feature_file('android.software.home_screen.xml'))
 
+    def test_requested_fast_boot_filters_staged_in_both_partitions(self):
+        expected = {'pm.dexopt.first-boot': 'verify', 'pm.dexopt.boot': 'verify',
+                    'pm.dexopt.install': 'quicken', 'pm.dexopt.bg-dexopt': 'speed-profile',
+                    'dalvik.vm.systemservercompilerfilter': 'verify', 'dalvik.vm.dex2oat-filter': 'verify'}
+        workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
+        for key, value in expected.items():
+            self.assertEqual(m.PROPERTIES[key], value)
+            self.assertIn('--set-property ' + key + '=' + value, workflow)
+            self.assertIn(key, m.DIAG_SH.decode())
+
     def test_mini_debug_info_is_off_for_every_dex2oat(self):
         # installd adds --generate-mini-debug-info when this property is true,
         # and the thread that writes that info faults in 32-bit dex2oat on this
         # image, so every compile costs a crashed process and a retry.
         self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-minidebuginfo'],'false')
-        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'quicken')
+        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'verify')
         self.assertEqual(m.PROPERTIES['dalvik.vm.image-dex2oat-filter'], 'quicken')
         self.assertEqual(m.PROPERTIES['debug.generate-debug-info'],'false')
 

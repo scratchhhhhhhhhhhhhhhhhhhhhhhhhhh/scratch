@@ -302,8 +302,10 @@ jobs:
             --set-property qemu.hw.mainkeys=1 \
             --set-property pm.dexopt.boot=verify \
             --set-property pm.dexopt.first-boot=verify \
-            --set-property pm.dexopt.install=verify \
-            --set-property dalvik.vm.dex2oat-filter=quicken \
+            --set-property pm.dexopt.install=quicken \
+            --set-property pm.dexopt.bg-dexopt=speed-profile \
+            --set-property dalvik.vm.systemservercompilerfilter=verify \
+            --set-property dalvik.vm.dex2oat-filter=verify \
             --set-property dalvik.vm.image-dex2oat-filter=quicken \
             --set-property dalvik.vm.dex2oat-minidebuginfo=false \
             --set-property dalvik.vm.boot-dex2oat-threads=2 \
