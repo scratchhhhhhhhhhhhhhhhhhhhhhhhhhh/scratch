@@ -195,6 +195,33 @@ class PatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'constructor missing or ambiguous'):
             patch.patch_handler_constructor_smali(text + text)
 
+    def test_watchdog_termination_patch_is_scoped_and_fail_closed(self):
+        calls = ('    invoke-static {v1}, Landroid/os/Process;->killProcess(I)V\n'
+                 '    invoke-static {v2}, Ljava/lang/System;->exit(I)V\n')
+        text = '.method public run()V\n    .locals 3\n' + calls + '    return-void\n.end method\n'
+        result = patch.patch_watchdog_termination_smali(text)
+        self.assertNotIn('killProcess', result)
+        self.assertNotIn('System;->exit', result)
+        self.assertEqual(result.count('nop    # diagnostic'), 2)
+        with self.assertRaises(ValueError):
+            patch.patch_watchdog_termination_smali(text.replace(calls, calls + calls))
+        with self.assertRaises(ValueError):
+            patch.patch_watchdog_termination_smali(text.replace('->exit(I)V', '->other(I)V'))
+        with self.assertRaises(ValueError):
+            patch.patch_watchdog_termination_smali(text + text)
+
+    def test_overdue_returns_false_and_retains_other_methods(self):
+        text = ('.method public isOverdueLocked()Z\n    .locals 2\n'
+                '    const/4 v0, 0x1\n    return v0\n.end method\n'
+                '.method public other()V\n    return-void\n.end method\n')
+        result = patch.patch_handler_overdue_false_smali(text)
+        self.assertIn('    const/4 v0, 0x0\n    return v0\n.end method', result)
+        self.assertIn('.method public other()V', result)
+        with self.assertRaises(ValueError):
+            patch.patch_handler_overdue_false_smali(text + text)
+        with self.assertRaises(ValueError):
+            patch.patch_handler_overdue_false_smali(text.replace('    return v0', '    nop'))
+
     def test_direct_and_virtual_method_indexes_are_independent(self):
         # one direct method idx 3 and one virtual method idx 2
         data = bytes([0, 0, 1, 1, 3, 0, 16, 2, 0, 32])

@@ -49,14 +49,17 @@ def audit(image, dexdump):
                     if "Class descriptor  : 'Lcom/android/server/Watchdog;'" not in section:
                         continue
                     matches = []
+                    run_lines = []
                     current_method = ''
                     for line in section.splitlines():
                         m = re.search(r"name\s*:\s*'([^']+)'", line)
                         if m:
                             current_method = m.group(1)
+                        if current_method == 'run' and '|' in line and ' // ' in line:
+                            run_lines.append(line.strip())
                         if ('const-wide' in line or re.search(r'(?i)ea60|7530|60000|30000', line)):
                             matches.append(current_method + ': ' + line.strip())
-                    classes.append({'dex': name, 'literal_sites': matches[:45],
+                    classes.append({'dex': name, 'literal_sites': matches[:45], 'run_instructions': run_lines,
                                     'class_size': len(section)})
         if len(classes) != 1:
             raise ValueError('expected one Watchdog class; found ' + str(len(classes)))
@@ -97,9 +100,15 @@ def main():
             raise ValueError('HandlerChecker constructor does not store 300000ms')
         overdue = [line for line in report['handler_checker']['supplementary']
                    if line.startswith('isOverdueLocked:')]
-        if sum('const-wide/32' in line and bool(re.search(r'(?i)#0*493e0\b', line))
-               for line in overdue) != 1 or any('mWaitMax' in line for line in overdue):
-            raise ValueError('dexdump did not confirm HandlerChecker overdue timeout')
+        instructions = [line for line in overdue if '|' in line and ' // ' in line]
+        if (len(instructions) != 2 or
+                not re.search(r'const/4\s+(v\d+),\s*#(?:int )?0\b', instructions[0]) or
+                not re.search(r'return\s+v0\b', instructions[1]) or
+                not re.search(r'const/4\s+v0,', instructions[0])):
+            raise ValueError('dexdump did not confirm overdue always returns false')
+        run = report['run_instructions']
+        if not run or any(re.search(r'invoke-.*(?:killProcess|(?:java/lang/)?System[;.>:-]+exit)', line) for line in run):
+            raise ValueError('Watchdog.run termination invocation remains or method is absent')
         for method in ('<init>', 'addThread'):
             if sum(line.startswith(method + ':') and re.search(r'(?i)#0*493e0\b', line)
                    and 'const-wide/32' in line for line in sites) != 1:
