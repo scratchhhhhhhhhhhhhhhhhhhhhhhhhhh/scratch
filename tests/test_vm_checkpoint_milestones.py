@@ -69,7 +69,7 @@ class FreshBootTests(unittest.TestCase):
         two = '22222222-2222-2222-2222-222222222222'
         start = 'NEXUS_DIAG_BOOT_ID=' + one + '\n'
         done = 'NEXUS_FRESH_BOOT_COMPLETED boot_id=' + one + ' sys.boot_completed=1 system_server=123\n'
-        home = 'NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=' + one + ' unlock_rc=0 dismiss_rc=0 home_rc=0\n'
+        home = 'NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=' + one + ' unlock_rc=0 dismiss_rc=0 menu_rc=0 home_rc=0\n'
         self.assertTrue(module.fresh_home_requests_done(start + home + done))
         self.assertFalse(module.fresh_home_requests_done(start + home))
         self.assertFalse(module.fresh_home_requests_done(start + done + home.replace(one, two)))

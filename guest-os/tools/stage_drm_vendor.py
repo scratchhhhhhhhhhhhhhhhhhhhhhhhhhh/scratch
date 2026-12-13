@@ -317,7 +317,13 @@ DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nser
 # This service is started directly by init's boot-complete property trigger,
 # independently of the slower periodic collector. It is a diagnostic Home
 # request, not evidence that an activity drew, accepted input, or was unlocked.
-HOME_DIAG_RC = b'''service nexus-home-trigger /system/bin/sh /vendor/bin/nexus-home-trigger.sh
+HOME_DIAG_RC = b'''service nexus-boot-marker /system/bin/sh /vendor/bin/nexus-boot-marker.sh
+    class late_start
+    user root
+    disabled
+    oneshot
+
+service nexus-home-trigger /system/bin/sh /vendor/bin/nexus-home-trigger.sh
     class late_start
     user root
     group root system log graphics input
@@ -325,9 +331,14 @@ HOME_DIAG_RC = b'''service nexus-home-trigger /system/bin/sh /vendor/bin/nexus-h
     oneshot
 
 on property:sys.boot_completed=1
-    write /dev/kmsg "[NEXUS_BOOT_COMPLETED]"
-    write /dev/ttyS0 "[NEXUS_BOOT_COMPLETED]"
+    start nexus-boot-marker
     start nexus-home-trigger
+'''
+# Each device write is bounded inside an asynchronous oneshot service; init's
+# property action itself never waits for the serial device or a shell command.
+BOOT_MARKER_SH = b'''#!/system/bin/sh
+ timeout 2 /system/bin/sh -c 'echo "<6>[NEXUS_BOOT_COMPLETED]" > /dev/kmsg'
+ timeout 2 /system/bin/sh -c 'echo "[NEXUS_BOOT_COMPLETED]" > /dev/ttyS0'
 '''
 WAKE_DIAG_RC = b'''service nexus-wake-request /system/bin/sh /vendor/bin/nexus-wake-request.sh
     class late_start
@@ -398,10 +409,13 @@ case " $(cat /proc/cmdline) " in
       timeout 15 wm dismiss-keyguard 2>&1
       dismiss_rc=$?
       echo "NEXUS_EARLY_DISMISS_RC $dismiss_rc"
+      timeout 15 input keyevent 82 2>&1
+      menu_rc=$?
+      echo "NEXUS_EARLY_MENU_RC $menu_rc"
       timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
       home_rc=$?
       echo "NEXUS_EARLY_HOME_RC $home_rc"
-      echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id unlock_rc=$unlock_rc dismiss_rc=$dismiss_rc home_rc=$home_rc" > /dev/kmsg
+      echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id unlock_rc=$unlock_rc dismiss_rc=$dismiss_rc menu_rc=$menu_rc home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
@@ -2519,6 +2533,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
         install(HOME_DIAG_RC,'/etc/init/nexus-home-trigger.rc',0o644,label_rc)
+        install(BOOT_MARKER_SH,'/bin/nexus-boot-marker.sh',0o755,label_script)
         install(HOME_DIAG_SH,'/bin/nexus-home-trigger.sh',0o755,label_script)
         if wake_diagnostic:
             install(WAKE_DIAG_RC,'/etc/init/nexus-wake-request.rc',0o644,label_rc)

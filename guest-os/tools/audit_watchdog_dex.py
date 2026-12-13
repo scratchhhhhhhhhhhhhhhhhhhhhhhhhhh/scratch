@@ -78,10 +78,12 @@ def main():
     if args.require_patched:
         sites = report['literal_sites']
         checker = report['handler_checker']['methods']
-        if (sum('iget-wide' in line and 'mWaitMax' in line for line in checker) != 1 or
-                not any(re.search(r'\bdiv-long\s', line) for line in checker) or
-                any('const-wide/32' in line and re.search(r'(?i)#0*(493e0|249f0)\b', line) for line in checker)):
-            raise ValueError('completion method does not use original mWaitMax comparison')
+        for value in ('493e0', '249f0'):
+            if sum('const-wide/32' in line and bool(re.search(r'(?i)#0*' + value + r'\b', line))
+                   for line in checker) != 1:
+                raise ValueError('dexdump did not confirm HandlerChecker timeout ' + value)
+        if any('mWaitMax' in line for line in checker):
+            raise ValueError('HandlerChecker completion still reads mWaitMax')
         constructor = [line for line in report['handler_checker']['supplementary']
                        if line.startswith('<init>:') and '|' in line and ' // ' in line]
         stores = [i for i, line in enumerate(constructor) if 'iput-wide' in line and 'mWaitMax' in line]
@@ -95,10 +97,9 @@ def main():
             raise ValueError('HandlerChecker constructor does not store 300000ms')
         overdue = [line for line in report['handler_checker']['supplementary']
                    if line.startswith('isOverdueLocked:')]
-        if (sum('iget-wide' in line and 'mWaitMax' in line for line in overdue) != 1 or
-                not any('add-long/2addr' in line for line in overdue) or
-                any('const-wide/32' in line and re.search(r'(?i)#0*493e0\b', line) for line in overdue)):
-            raise ValueError('overdue method does not use original mWaitMax comparison')
+        if sum('const-wide/32' in line and bool(re.search(r'(?i)#0*493e0\b', line))
+               for line in overdue) != 1 or any('mWaitMax' in line for line in overdue):
+            raise ValueError('dexdump did not confirm HandlerChecker overdue timeout')
         for method in ('<init>', 'addThread'):
             if sum(line.startswith(method + ':') and re.search(r'(?i)#0*493e0\b', line)
                    and 'const-wide/32' in line for line in sites) != 1:

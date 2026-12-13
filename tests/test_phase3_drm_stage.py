@@ -157,7 +157,8 @@ class StageTests(unittest.TestCase):
         script = m.HOME_DIAG_SH.decode()
         early = script[script.index('NEXUS_EARLY_HOME_BEGIN'):script.index('NEXUS_FOCUS_DRAW_BEGIN')]
         self.assertLess(early.index('timeout 15 am unlock-user 0'), early.index('timeout 15 wm dismiss-keyguard'))
-        self.assertLess(early.index('timeout 15 wm dismiss-keyguard'), early.index('timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME'))
+        self.assertLess(early.index('timeout 15 wm dismiss-keyguard'), early.index('timeout 15 input keyevent 82'))
+        self.assertLess(early.index('timeout 15 input keyevent 82'), early.index('timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME'))
         self.assertLess(early.index('timeout 20 am start --user 0 -a'), early.index('NEXUS_EARLY_HOME_REQUESTS_DONE boot_id='))
         self.assertIn('> /dev/kmsg', early)
         self.assertIn('> /data/nexus-early-home.log 2>&1 &', early)
@@ -185,7 +186,7 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'kill -3 "$pid"', m.WAKE_DIAG_SH)
         self.assertIn(b'"$wake_rc" = 124', m.WAKE_DIAG_SH)
         self.assertNotIn(b'rm -f /data/anr', m.WAKE_DIAG_SH)
-        self.assertNotIn(b'input keyevent', m.HOME_DIAG_SH)
+        self.assertEqual(m.HOME_DIAG_SH.count(b'input keyevent'), 1)
         self.assertNotIn(b'input keyevent', m.HOME_DIAG_SH.split(b'NEXUS_INPUT_EVENTS_BEGIN', 1)[1])
 
     def test_master_trace_is_diagnostic_and_filtered(self):
@@ -348,7 +349,7 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'getprop ro.crypto.type', m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_USER_UNLOCK_STATE_BEGIN', m.HOME_DIAG_SH)
         self.assertIn(b'init.svc.bootanim',m.HOME_DIAG_SH)
-        self.assertNotIn(b'input keyevent', m.HOME_DIAG_SH)
+        self.assertEqual(m.HOME_DIAG_SH.count(b'input keyevent'), 1)
         self.assertNotIn(b'input keyevent', m.HOME_DIAG_SH.split(b'NEXUS_INPUT_EVENTS_BEGIN', 1)[1])
 
     def test_launcher_gate_requires_focused_window_section(self):
@@ -537,7 +538,7 @@ getevent() { /bin/sleep 0.3; }
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
             try:
                 result=m.stage(source,binary,root/'derived.img',root/'manifest.json',original,m.sha(binary))
-                self.assertEqual(len(result['files']),10)
+                self.assertEqual(len(result['files']),11)
                 self.assertEqual(m.sha(source),original)
                 with self.assertRaises(FileExistsError): m.stage(source,binary,root/'derived.img',root/'manifest2.json',original,m.sha(binary))
             finally: os.environ['PATH']=old
@@ -884,12 +885,18 @@ getevent() { /bin/sleep 0.3; }
         self.assertIn('# config.disable_location=true', result)
         self.assertIn('keep=ok', result)
 
-    def test_init_boot_marker_is_direct_and_before_home_service(self):
+    def test_init_boot_marker_does_not_block_init(self):
         rc = m.HOME_DIAG_RC.decode()
         action = rc.split('on property:sys.boot_completed=1', 1)[1]
-        self.assertIn('write /dev/kmsg "[NEXUS_BOOT_COMPLETED]"', action)
-        self.assertIn('write /dev/ttyS0 "[NEXUS_BOOT_COMPLETED]"', action)
-        self.assertLess(action.index('write /dev/ttyS0'), action.index('start nexus-home-trigger'))
+        self.assertIn('start nexus-boot-marker', action)
+        self.assertIn('start nexus-home-trigger', action)
+        self.assertNotIn('write /dev/', action)
+        marker = m.BOOT_MARKER_SH.decode()
+        self.assertIn('timeout 2 /system/bin/sh', marker)
+        self.assertIn('> /dev/kmsg', marker)
+        self.assertIn('> /dev/ttyS0', marker)
+        self.assertEqual(subprocess.run(['sh', '-n'], input=marker, text=True).returncode, 0)
+
 
     def test_mini_debug_info_is_off_for_every_dex2oat(self):
         # installd adds --generate-mini-debug-info when this property is true,
