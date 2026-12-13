@@ -27,6 +27,15 @@ DUAL = (b'service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote
 
 
 class SplitTests(unittest.TestCase):
+    def test_extract_systemserver_filter_requires_explicit_diagnostic_opt_in(self):
+        value = 'dalvik.vm.systemservercompilerfilter=extract'
+        with self.assertRaisesRegex(ValueError, 'must be verify'):
+            m.compiler_filter_properties([value])
+        self.assertEqual(m.compiler_filter_properties([value], True), [value])
+        self.assertIn('dalvik.vm.systemservercompilerfilter=verify', m.compiler_filter_properties([]))
+        with self.assertRaisesRegex(ValueError, 'must be extract'):
+            m.compiler_filter_properties(['dalvik.vm.systemservercompilerfilter=verify'], True)
+
     def test_removes_only_the_32_bit_half(self):
         out = m.split_zygote64_rc(DUAL)
         self.assertIn(b'service zygote /system/bin/app_process64', out)

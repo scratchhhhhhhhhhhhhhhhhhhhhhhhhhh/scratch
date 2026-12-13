@@ -239,9 +239,23 @@ def audit_networkstack(image, run, kind, scratch):
     return report
 
 
+
+def compiler_filter_properties(properties, diagnostic_extract_filter=False):
+    """Keep the normal verify safeguard; extract requires explicit opt-in."""
+    desired = 'extract' if diagnostic_extract_filter else 'verify'
+    setting = 'dalvik.vm.systemservercompilerfilter=' + desired
+    if any(item.startswith('dalvik.vm.systemservercompilerfilter=') and item != setting
+           for item in properties):
+        raise ValueError('systemserver compiler filter must be ' + desired)
+    if setting not in properties:
+        properties.append(setting)
+    return properties
+
+
 def stage(source, output, manifest, source_hash, set_properties=None, dexdump=None,
           diagnostic_wallpaper_bypass=False, require_networkstack=False,
-          diagnostic_watchdog_timeout=False, diagnostic_network_disconnect=False):
+          diagnostic_watchdog_timeout=False, diagnostic_network_disconnect=False,
+          diagnostic_extract_filter=False):
     """Add the derived init.zygote64.rc to a copy of the system image.
 
     `set_properties` are `key=value` strings written into the image's own
@@ -449,9 +463,7 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
                 removed_oat.append(path)
         services_patched['removed_preopt'] = removed_oat
     properties = list(set_properties or [])
-    for setting in properties:
-        if setting.startswith('dalvik.vm.systemservercompilerfilter=') and setting != 'dalvik.vm.systemservercompilerfilter=verify':
-            raise ValueError('systemserver compiler filter must be verify')
+    compiler_filter_properties(properties, diagnostic_extract_filter)
     for key, value in (('ro.crypto.state', 'unencrypted'), ('ro.crypto.type', 'none'),
                        ('vold.has_adoptable', '0'),
                        ('ro.tether.denied', 'true'),
@@ -462,11 +474,10 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
             raise ValueError('diagnostic image requires ' + key + '=' + value)
         if key + '=' + value not in properties:
             properties.append(key + '=' + value)
-    if 'dalvik.vm.systemservercompilerfilter=verify' not in properties:
-        properties.append('dalvik.vm.systemservercompilerfilter=verify')
     applied_properties = write_properties(output, properties)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
-              'set_properties': applied_properties, 'services_jar': services_patched,
+              'set_properties': applied_properties, 'diagnostic_extract_filter': diagnostic_extract_filter,
+              'services_jar': services_patched,
               'removed_feature_xmls': removed_features, 'removed_apps': removed_apps,
               'app_inventory_after_debloat': app_inventory,
               'networkstack_audit': network_audit,
@@ -495,6 +506,8 @@ def main():
                         help='experimental: set inlined watchdog timeouts to 180 seconds')
     parser.add_argument('--diagnostic-network-disconnect', action='store_true',
                         help='experimental: suppress audited disconnect fatal; reconnect is not proven')
+    parser.add_argument('--diagnostic-extract-filter', action='store_true',
+                        help='Disposable experiment: allow system-server extract filter; not certification')
     parser.add_argument('--require-networkstack', action='store_true',
                         help='fail if the NetworkStack APK is absent')
     args = parser.parse_args()
@@ -502,7 +515,7 @@ def main():
         result = stage(args.source, args.output, args.manifest, args.source_sha256,
                        args.set_property, args.dexdump, args.diagnostic_wallpaper_bypass,
                        args.require_networkstack, args.diagnostic_watchdog_timeout,
-                       args.diagnostic_network_disconnect)
+                       args.diagnostic_network_disconnect, args.diagnostic_extract_filter)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise
