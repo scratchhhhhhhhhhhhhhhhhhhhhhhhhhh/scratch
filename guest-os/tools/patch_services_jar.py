@@ -775,23 +775,6 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         if len(overdue_report) != 1:
             raise ValueError('expected exactly one HandlerChecker overdue method; found ' + str(len(overdue_report)))
         patched.extend(overdue_report)
-        if smali_dir is not None:
-            matched = []
-            for name in dex_names:
-                _, types, _, _, _ = _load_dex(payloads[name], (HANDLER_CHECKER_TARGET,))
-                if _target_keys((HANDLER_CHECKER_TARGET,))[0][0] in types:
-                    # A type reference can occur in a second DEX; only rebuild
-                    # the DEX which actually defined the patched method.
-                    _, checker = patch_handler_checker_timeout(original_dexs[name])
-                    if checker:
-                        matched.append(name)
-            if len(matched) != 1:
-                raise ValueError('expected exactly one HandlerChecker DEX for smali rebuild')
-            name = matched[0]
-            payloads[name] = reassemble_handler_constructor(payloads[name], smali_dir)
-            patched.append({'class': HANDLER_CHECKER_TARGET[0], 'method': '<init>',
-                            'operation': 'diagnostic_store_handler_wait_max', 'to_ms': 300000,
-                            'dex': name, 'tool': 'smali-2.5.2'})
     if network_disconnect:
         network_report = []
         for name in dex_names:
@@ -800,6 +783,25 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         if len(network_report) != 1:
             raise ValueError('expected exactly one audited network disconnect callback; found ' + str(len(network_report)))
         patched.extend(network_report)
+    if smali_dir is not None and not watchdog_timeout:
+        raise ValueError('smali rebuild requires watchdog timeout diagnostic')
+    if smali_dir is not None:
+        matched = []
+        for name in dex_names:
+            _, types, _, _, _ = _load_dex(payloads[name], (HANDLER_CHECKER_TARGET,))
+            if _target_keys((HANDLER_CHECKER_TARGET,))[0][0] in types:
+                # A type reference can occur in a second DEX; only rebuild
+                # the DEX which actually defined the patched method.
+                _, checker = patch_handler_checker_timeout(original_dexs[name])
+                if checker:
+                    matched.append(name)
+        if len(matched) != 1:
+            raise ValueError('expected exactly one HandlerChecker DEX for smali rebuild')
+        name = matched[0]
+        payloads[name] = reassemble_handler_constructor(payloads[name], smali_dir)
+        patched.append({'class': HANDLER_CHECKER_TARGET[0], 'method': '<init>',
+                        'operation': 'diagnostic_store_handler_wait_max', 'to_ms': 300000,
+                        'dex': name, 'tool': 'smali-2.5.2'})
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment
