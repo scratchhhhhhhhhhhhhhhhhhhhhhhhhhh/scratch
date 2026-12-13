@@ -133,7 +133,7 @@ class PatchTests(unittest.TestCase):
             result, report = patch.patch_watchdog_timeout(bytes(data))
             self.assertEqual(len(report), 2)
             for code in offsets:
-                self.assertEqual(struct.unpack_from('<i', result, code + 18)[0], 180000)
+                self.assertEqual(struct.unpack_from('<i', result, code + 18)[0], 300000)
                 self.assertEqual(result[code + 16:code + 18], data[code + 16:code + 18])
                 self.assertEqual(result[code + 22:code + 24], b'\x0e\x00')
             self.assertEqual(result[12:32], hashlib.sha1(result[32:]).digest())

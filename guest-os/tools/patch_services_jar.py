@@ -520,10 +520,10 @@ def patch_watchdog_timeout(data):
             raise ValueError('expected one Watchdog timeout literal in ' +
                              _display_bytes(key[1]) + '; found ' + str(len(matches)))
         off = matches[0]
-        struct.pack_into('<i', work, off + 2, 180000)
+        struct.pack_into('<i', work, off + 2, 300000)
         report.append({'class': _display_bytes(key[0]), 'method': _display_bytes(key[1]),
                        'proto': _display_bytes(key[2]), 'operation': 'diagnostic_watchdog_timeout',
-                       'instruction_off': off, 'from_ms': 60000, 'to_ms': 180000})
+                       'instruction_off': off, 'from_ms': 60000, 'to_ms': 300000})
     return _fix_dex_checksum(bytes(work)), report
 
 

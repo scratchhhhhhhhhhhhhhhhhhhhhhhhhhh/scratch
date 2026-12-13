@@ -60,9 +60,9 @@ def main():
     if args.require_patched:
         sites = report['literal_sites']
         for method in ('<init>', 'addThread'):
-            if sum(line.startswith(method + ':') and re.search(r'(?i)#0*2bf20\b', line)
+            if sum(line.startswith(method + ':') and re.search(r'(?i)#0*493e0\b', line)
                    and 'const-wide/32' in line for line in sites) != 1:
-                raise ValueError('dexdump did not confirm 180000ms timeout in ' + method)
+                raise ValueError('dexdump did not confirm 300000ms timeout in ' + method)
         if not any(line.startswith('run:') and 'const-wide/16' in line and
                    re.search(r'(?i)#(?:int )?30000\b|#0*7530\b', line) for line in sites):
             raise ValueError('dexdump did not confirm unchanged 30000ms check interval')
