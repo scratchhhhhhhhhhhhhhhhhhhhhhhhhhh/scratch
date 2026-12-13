@@ -55,7 +55,7 @@ def audit(image, dexdump):
                         m = re.search(r"name\s*:\s*'([^']+)'", line)
                         if m:
                             current_method = m.group(1)
-                        if current_method == 'run' and '|' in line and ' // ' in line:
+                        if current_method == 'run' and re.search(r'\|[0-9a-f]+:', line):
                             run_lines.append(line.strip())
                         if ('const-wide' in line or re.search(r'(?i)ea60|7530|60000|30000', line)):
                             matches.append(current_method + ': ' + line.strip())
@@ -100,7 +100,7 @@ def main():
             raise ValueError('HandlerChecker constructor does not store 300000ms')
         overdue = [line for line in report['handler_checker']['supplementary']
                    if line.startswith('isOverdueLocked:')]
-        instructions = [line for line in overdue if '|' in line and ' // ' in line]
+        instructions = [line for line in overdue if re.search(r'\|[0-9a-f]+:', line)]
         if (len(instructions) != 2 or
                 not re.search(r'const/4\s+(v\d+),\s*#(?:int )?0\b', instructions[0]) or
                 not re.search(r'return\s+v0\b', instructions[1]) or
