@@ -79,7 +79,7 @@ def main():
         sites = report['literal_sites']
         checker = report['handler_checker']['methods']
         if (sum('iget-wide' in line and 'mWaitMax' in line for line in checker) != 1 or
-                not any('div-long/2addr' in line for line in checker) or
+                not any(re.search(r'\bdiv-long\s', line) for line in checker) or
                 any('const-wide/32' in line and re.search(r'(?i)#0*(493e0|249f0)\b', line) for line in checker)):
             raise ValueError('completion method does not use original mWaitMax comparison')
         constructor = [line for line in report['handler_checker']['supplementary']
