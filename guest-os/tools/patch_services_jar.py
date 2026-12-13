@@ -529,17 +529,17 @@ def patch_watchdog_timeout(data):
 
 # The candidate's audited getCompletionStateLocked uses six code units to
 # load mWaitMax and divide it by two. Replace those units in place with fixed
-# wide constants, retaining all branch offsets and register assignments. This
+# wide constants, retaining branch offsets/registers and using strict > comparisons. This
 # deliberately changes custom per-checker timeouts too, and is diagnostic
 # only; isOverdueLocked is patched separately to the same overdue threshold.
 HANDLER_CHECKER_TARGET = (
     'Lcom/android/server/Watchdog$HandlerChecker;', 'getCompletionStateLocked', '()I',
 )
 HANDLER_CHECKER_ORIGINAL = bytes.fromhex(
-    '53621de0 bc20 53621ee0 16040200 9e040204 31040004 3b040400'
+    '53621de0 bc20 53621ee0 16040200 9e040204 31040004 3b040400 31000002 3b000400'
 )
 HANDLER_CHECKER_REPLACEMENT = bytes.fromhex(
-    '53621de0 bc20 1702e0930400 1704f0490200 31040004 3b040400'
+    '53621de0 bc20 1702e0930400 1704f0490200 31040004 3c040400 31000002 3c000400'
 )
 
 
@@ -577,7 +577,7 @@ def patch_handler_checker_timeout(data):
 
 # In the pinned DEX, isOverdueLocked has 21 code units and exactly one
 # alignment-padding code unit before the next code_item. Consume that padding
-# to compare elapsed uptime against the same 300000ms threshold used by the
+# to compare elapsed uptime strictly greater than the 300000ms threshold used by the
 # completion method. mWaitMax itself remains unchanged: this is an equivalent
 # comparison patch, not a claim that the stored field was updated.
 HANDLER_OVERDUE_TARGET = (
@@ -589,7 +589,7 @@ HANDLER_OVERDUE_ORIGINAL = bytes.fromhex(
 )
 HANDLER_OVERDUE_REPLACEMENT = bytes.fromhex(
     '556016e0 39001200 7100922e0000 0b00 53621de0 bc20 1702e0930400 '
-    '31000002 3b000400 1210 2802 1200 0f00'
+    '31000002 3c000400 1210 2802 1200 0f00'
 )
 
 

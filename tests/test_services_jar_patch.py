@@ -162,6 +162,15 @@ class PatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'differs from audited guest'):
                 patch.patch_handler_checker_timeout(bytes(data))
 
+    def test_unified_thresholds_have_strict_boundary_branches(self):
+        completion = patch.HANDLER_CHECKER_REPLACEMENT
+        self.assertIn(bytes.fromhex('1702e0930400'), completion)  # 300000
+        self.assertIn(bytes.fromhex('1704f0490200'), completion)  # 150000
+        self.assertIn(bytes.fromhex('31040004 3c040400'), completion)  # cmp, if-gtz
+        self.assertIn(bytes.fromhex('31000002 3c000400'), completion)
+        self.assertIn(bytes.fromhex('31000002 3c000400'), patch.HANDLER_OVERDUE_REPLACEMENT)
+        self.assertNotIn(bytes.fromhex('31000002 3b000400'), patch.HANDLER_OVERDUE_REPLACEMENT)
+
     def test_overdue_patch_consumes_only_audited_alignment_padding(self):
         code = 48
         data = bytearray(160)

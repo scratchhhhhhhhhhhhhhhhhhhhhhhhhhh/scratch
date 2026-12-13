@@ -394,13 +394,16 @@ case " $(cat /proc/cmdline) " in
     (
       boot_id=$(cat /proc/sys/kernel/random/boot_id)
       echo "NEXUS_EARLY_HOME_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed)"
-      timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
-      home_rc=$?
-      echo "NEXUS_EARLY_HOME_RC $home_rc"
+      timeout 15 wm dismiss-keyguard 2>&1
+      dismiss_rc=$?
+      echo "NEXUS_EARLY_DISMISS_RC $dismiss_rc"
       timeout 15 input keyevent 82 2>&1
       menu_rc=$?
       echo "NEXUS_EARLY_MENU_RC $menu_rc"
-      echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc menu_rc=$menu_rc" > /dev/kmsg
+      timeout 20 am start --user 0 -n com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher 2>&1
+      home_rc=$?
+      echo "NEXUS_EARLY_HOME_RC $home_rc"
+      echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc menu_rc=$menu_rc dismiss_rc=$dismiss_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
@@ -900,8 +903,13 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
         break
       fi
       echo "NEXUS_WATCHDOG_SAMPLE boot_id=$boot_id pid=$watchdog_pid sample=$count uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
-      kill -3 "$watchdog_pid" 2>&1
-      echo "NEXUS_WATCHDOG_SIGNAL_RC=$?"
+      if grep -qw nexus.watchdog_stack_diagnostic=1 /proc/cmdline; then
+        kill -3 "$watchdog_pid" 2>&1
+        echo "NEXUS_WATCHDOG_SIGNAL_RC=$?"
+      else
+        echo "NEXUS_WATCHDOG_SIGNAL_SKIPPED diagnostic_not_enabled"
+        break
+      fi
       count=$((count + 1))
       [ "$count" -lt 4 ] && sleep 45
     done
@@ -1349,7 +1357,8 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
     # Taken twice: once while the package scan owns the boot, and once late. A
     # dump is expensive and perturbs what it measures, so twice is the budget.
     sp_dump=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
-    if [ -n "$sp_dump" ]; then
+    # Invasive early ART traces are disabled unless explicitly opted in.
+    if [ -n "$sp_dump" ] && grep -qw nexus.watchdog_stack_diagnostic=1 /proc/cmdline; then
         # Ticks are counted from the diary starting, but what matters is how long
         # system_server has been alive: the busy window is 18-30 s after it
         # appears, and every fixed tick number missed it by 8-9 ticks because the

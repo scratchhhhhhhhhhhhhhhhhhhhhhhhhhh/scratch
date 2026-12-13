@@ -89,6 +89,8 @@ class StageTests(unittest.TestCase):
         self.assertIn("Watchdog: WAITED_HALF", script)
         self.assertIn('"$count" -lt 4', script)
         self.assertIn('kill -3 "$watchdog_pid"', script)
+        self.assertIn('nexus.watchdog_stack_diagnostic=1 /proc/cmdline', script)
+        self.assertIn('NEXUS_WATCHDOG_SIGNAL_SKIPPED diagnostic_not_enabled', script)
         self.assertIn('/proc/$watchdog_pid/cmdline', script)
         self.assertIn('[ "${1:-}" != system_server ]', script)
         self.assertIn('NEXUS_WATCHDOG_SAMPLE_SKIP', script)
@@ -154,8 +156,9 @@ class StageTests(unittest.TestCase):
     def test_early_home_and_unlock_are_ordered_and_boot_scoped(self):
         script = m.HOME_DIAG_SH.decode()
         early = script[script.index('NEXUS_EARLY_HOME_BEGIN'):script.index('NEXUS_FOCUS_DRAW_BEGIN')]
-        self.assertLess(early.index('timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME'), early.index('timeout 15 input keyevent 82'))
-        self.assertLess(early.index('timeout 15 input keyevent 82'), early.index('NEXUS_EARLY_HOME_REQUESTS_DONE boot_id='))
+        self.assertLess(early.index('timeout 15 wm dismiss-keyguard'), early.index('timeout 15 input keyevent 82'))
+        self.assertLess(early.index('timeout 15 input keyevent 82'), early.index('timeout 20 am start --user 0 -n com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher'))
+        self.assertLess(early.index('timeout 20 am start --user 0 -n'), early.index('NEXUS_EARLY_HOME_REQUESTS_DONE boot_id='))
         self.assertIn('> /dev/kmsg', early)
         self.assertIn('> /data/nexus-early-home.log 2>&1 &', early)
         self.assertIn(b'on property:sys.boot_completed=1', m.HOME_DIAG_RC)

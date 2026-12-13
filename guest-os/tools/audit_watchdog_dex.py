@@ -82,6 +82,8 @@ def main():
             if sum('const-wide/32' in line and bool(re.search(r'(?i)#0*' + value + r'\b', line))
                    for line in checker) != 1:
                 raise ValueError('dexdump did not confirm HandlerChecker timeout ' + value)
+        if sum(bool(re.search(r'\bif-gtz\b', line)) for line in checker) != 2:
+            raise ValueError('completion thresholds are not strict greater-than comparisons')
         if any('mWaitMax' in line for line in checker):
             raise ValueError('HandlerChecker completion still reads mWaitMax')
         constructor = [line for line in report['handler_checker']['supplementary']
@@ -100,6 +102,8 @@ def main():
         if sum('const-wide/32' in line and bool(re.search(r'(?i)#0*493e0\b', line))
                for line in overdue) != 1 or any('mWaitMax' in line for line in overdue):
             raise ValueError('dexdump did not confirm HandlerChecker overdue timeout')
+        if sum(bool(re.search(r'\bif-gtz\b', line)) for line in overdue) != 1:
+            raise ValueError('overdue threshold is not a strict greater-than comparison')
         for method in ('<init>', 'addThread'):
             if sum(line.startswith(method + ':') and re.search(r'(?i)#0*493e0\b', line)
                    and 'const-wide/32' in line for line in sites) != 1:
