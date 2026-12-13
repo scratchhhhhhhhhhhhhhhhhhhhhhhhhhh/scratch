@@ -172,6 +172,17 @@ def fresh_boot_completed(serial):
                           r' sys[.]boot_completed=1 system_server=[1-9][0-9]*(?=\s|$)', serial[start.end():]))
 
 
+def fresh_home_requests_done(serial):
+    """Bounded shell requests finished for this boot; not proof of success."""
+    uuid = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    starts = list(re.finditer(r'NEXUS_DIAG_BOOT_ID=(' + uuid + r')(?=\s|$)', serial))
+    if not starts or not fresh_boot_completed(serial):
+        return False
+    start = starts[-1]
+    return bool(re.search(r'NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=' + re.escape(start.group(1)) +
+                          r' home_rc=[0-9]+ menu_rc=[0-9]+(?=\s|$)', serial[start.end():]))
+
+
 def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 ready=None, ready_timeout=150, settle=float(os.environ.get('NEXUS_LIVE_SETTLE', '110'))):
     """Open the player, wait for boot evidence, drive keys, and close it cleanly.
@@ -197,8 +208,8 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
     user.GetClientRect.restype = wintypes.BOOL
     user.IsWindow.argtypes = [wintypes.HWND]
     user.IsWindow.restype = wintypes.BOOL
-    # Request a one-shot host-owned scanout snapshot three seconds after this
-    # boot's marker, independently of the later guest input readiness gate.
+    # Request a one-shot host-owned scanout after the boot-scoped HOME and
+    # unlock requests and a rendering delay; neither shell request proves focus.
     request = Path('waydroid-handoff-live.request').resolve()
     output = Path('waydroid-handoff-live.ppm').resolve()
     status = Path('waydroid-handoff-live.status').resolve()
@@ -288,7 +299,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
             facts['post_boot_tap_sent'] = False
             post_boot_injected_at = None
             capture_ready_at = None
-            boot_seen_at = None
+            home_requests_done_at = None
             facts['live_scanout_requested'] = False
             settle_start = time.monotonic()
             settle_deadline = settle_start + settle
@@ -306,19 +317,20 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                         # Time since the window opened: the remaining-settle
                         # figure read like a boot duration and was misread once.
                         reached[name] = round(time.monotonic() - settle_start, 1)
-                if fresh_boot_completed(text) and boot_seen_at is None:
-                    boot_seen_at = time.monotonic()
-                if boot_seen_at is not None and not facts['live_scanout_requested'] and time.monotonic() - boot_seen_at >= 3:
+                if fresh_home_requests_done(text) and home_requests_done_at is None:
+                    home_requests_done_at = time.monotonic()
+                    facts['home_requests_done'] = True
+                if home_requests_done_at is not None and not facts['live_scanout_requested'] and time.monotonic() - home_requests_done_at >= 3:
                     request.write_text('capture active host scanout\n')
                     facts['live_scanout_requested'] = True
-                    facts['live_scanout_request_seconds_after_boot'] = round(time.monotonic() - boot_seen_at, 2)
+                    facts['live_scanout_request_seconds_after_home_requests'] = round(time.monotonic() - home_requests_done_at, 2)
                 # Diagnostic host messages after boot; only guest-side evdev
                 # and Android observations can prove delivery. A resumed app or
                 # SendMessage return code alone is not input verification.
                 if fresh_boot_completed(text) and 'NEXUS_LAUNCHER_INPUT_CAPTURE_READY' in text and capture_ready_at is None:
                     capture_ready_at = time.monotonic()
                     facts['launcher_input_capture_ready'] = True
-                if capture_ready_at is not None and not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 3:
+                if capture_ready_at is not None and status.is_file() and not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 3:
                     user.SendMessageW(hwnd, 0x100, 0xac, 0x000F0001)  # KEY_HOMEPAGE
                     user.SendMessageW(hwnd, 0x101, 0xac, 0xC00F0001)
                     facts['post_boot_key_sent'] = True
@@ -337,7 +349,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                         facts['launcher_input_capture_done'] and
                         time.monotonic()-post_boot_injected_at >= 10):
                     break
-                time.sleep(2.0)
+                time.sleep(0.5)
             facts['reached'] = reached
             facts['still_running'] = process.poll() is None
             if user.IsWindow(hwnd):
@@ -632,7 +644,7 @@ def main():
     if not results[1]['checks']['android_second_stage']:
         raise RuntimeError('Android second-stage init not observed; not a boot success')
     handoff=results[1]
-    frame=handoff['framebuffer']
+    frame=handoff['live_framebuffer'] if live else handoff['framebuffer']
     target_met=bool(handoff['host_timings'].get('target_met'))
     summary={'android_second_stage':True,
              'surfaceflinger_started':handoff['checks']['surfaceflinger_started'],

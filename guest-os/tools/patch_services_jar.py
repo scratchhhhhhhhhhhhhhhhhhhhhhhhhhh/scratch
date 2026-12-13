@@ -688,39 +688,6 @@ def patch_handler_constructor_smali(text):
     return text[:start] + body + text[end:]
 
 
-def _smali_method(text, declaration):
-    pattern = re.compile(r'(?m)^\.method[^\n]*\s' + re.escape(declaration) + r'\s*$')
-    matches = list(pattern.finditer(text))
-    if len(matches) != 1:
-        raise ValueError('smali method missing or ambiguous: ' + declaration)
-    start = matches[0].end()
-    end = text.find('.end method', start)
-    if end < 0:
-        raise ValueError('unterminated smali method: ' + declaration)
-    return start, end
-
-
-def patch_watchdog_termination_smali(text):
-    """Diagnostic only: neutralize both explicit process termination calls in run."""
-    start, end = _smali_method(text, 'run()V')
-    body = text[start:end]
-    for target in ('Landroid/os/Process;->killProcess(I)V', 'Ljava/lang/System;->exit(I)V'):
-        pattern = re.compile(r'(?m)^[ \t]*invoke-static(?:/range)?[ \t]+\{[^}]*\},[ \t]*' + re.escape(target) + r'[ \t]*$')
-        body, count = pattern.subn('    nop    # diagnostic: termination disabled', body)
-        if count != 1:
-            raise ValueError('expected exactly one watchdog termination invocation: ' + target)
-    return text[:start] + body + text[end:]
-
-
-def patch_handler_overdue_false_smali(text):
-    """Diagnostic only: suppress overdue detection, retaining other methods."""
-    start, end = _smali_method(text, 'isOverdueLocked()Z')
-    body = text[start:end]
-    if not re.search(r'(?m)^\s*\.(?:locals|registers)\s+\d+', body) or 'return' not in body:
-        raise ValueError('unexpected overdue method body')
-    return text[:start] + '\n    .locals 1\n\n    const/4 v0, 0x0\n    return v0\n' + text[end:]
-
-
 def reassemble_handler_constructor(data, smali_dir):
     """Diagnostic only: rebuild the containing DEX with pinned smali tools."""
     tools = Path(smali_dir)
@@ -738,9 +705,7 @@ def reassemble_handler_constructor(data, smali_dir):
                        check=True, timeout=900)
         target = directory / 'com/android/server/Watchdog$HandlerChecker.smali'
         before = target.read_text()
-        target.write_text(patch_handler_overdue_false_smali(patch_handler_constructor_smali(before)))
-        watchdog = directory / 'com/android/server/Watchdog.smali'
-        watchdog.write_text(patch_watchdog_termination_smali(watchdog.read_text()))
+        target.write_text(patch_handler_constructor_smali(before))
         subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'smali-2.5.2.jar'),
                         'assemble', '--api', '30', '-o', str(output), str(directory)],
                        check=True, timeout=900)
@@ -837,10 +802,6 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         patched.append({'class': HANDLER_CHECKER_TARGET[0], 'method': '<init>',
                         'operation': 'diagnostic_store_handler_wait_max', 'to_ms': 300000,
                         'dex': name, 'tool': 'smali-2.5.2'})
-        patched.extend([{'class': HANDLER_OVERDUE_TARGET[0], 'method': 'isOverdueLocked',
-                         'operation': 'diagnostic_force_false', 'dex': name},
-                        {'class': 'Lcom/android/server/Watchdog;', 'method': 'run',
-                         'operation': 'diagnostic_disable_process_termination', 'dex': name}])
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment

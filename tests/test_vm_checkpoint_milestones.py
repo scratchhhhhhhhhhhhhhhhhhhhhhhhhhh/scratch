@@ -57,6 +57,24 @@ class FreshBootTests(unittest.TestCase):
         self.assertIn('fresh_boot_completed(text) and', CHECKPOINT.read_text())
 
 
+    def test_home_request_marker_is_boot_scoped_and_requires_completion(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('checkpoint', CHECKPOINT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        one = '11111111-1111-1111-1111-111111111111'
+        two = '22222222-2222-2222-2222-222222222222'
+        start = 'NEXUS_DIAG_BOOT_ID=' + one + '\n'
+        done = 'NEXUS_FRESH_BOOT_COMPLETED boot_id=' + one + ' sys.boot_completed=1 system_server=123\n'
+        home = 'NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=' + one + ' home_rc=0 menu_rc=0\n'
+        self.assertTrue(module.fresh_home_requests_done(start + home + done))
+        self.assertFalse(module.fresh_home_requests_done(start + home))
+        self.assertFalse(module.fresh_home_requests_done(start + done + home.replace(one, two)))
+        self.assertFalse(module.fresh_home_requests_done(start + done + home + 'NEXUS_DIAG_BOOT_ID=' + two + '\n'))
+        self.assertFalse(module.fresh_home_requests_done(start + done + home.replace('menu_rc=0', 'menu_rc=')))
+
+
+
 class WarmOverlayTests(unittest.TestCase):
     def test_requested_cow_requires_verified_file_and_never_falls_back(self):
         import hashlib
