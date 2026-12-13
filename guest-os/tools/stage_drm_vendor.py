@@ -344,6 +344,22 @@ WAKE_DIAG_SH = b'''#!/system/bin/sh
 # This shell-injected request never counts as virtio or dispatcher proof.
 exec >/data/nexus-wake-request.log 2>&1
 echo "NEXUS_WAKE_REQUEST_BEGIN boot=$(getprop sys.boot_completed) epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
+# Disposable post-boot intervention; shell events are not live virtio evidence.
+case " $(cat /proc/cmdline) " in
+  *" nexus.focus_draw_diagnostic=1 "*)
+    echo NEXUS_POSTBOOT_DISMISS_BEGIN
+    timeout 15 wm dismiss-keyguard 2>&1
+    echo "NEXUS_POSTBOOT_DISMISS_RC $?"
+    timeout 15 input keyevent 82 2>&1
+    echo "NEXUS_POSTBOOT_MENU_RC $?"
+    timeout 20 am start --user 0 -n com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher 2>&1
+    echo "NEXUS_POSTBOOT_LAUNCH_RC $?"
+    echo NEXUS_POSTBOOT_FOCUS_BEGIN
+    timeout 15 dumpsys window windows 2>&1
+    echo "NEXUS_POSTBOOT_FOCUS_RC $?"
+    echo NEXUS_POSTBOOT_FOCUS_END
+    ;;
+esac
 timeout 10 input keyevent 224 2>&1
 wake_rc=$?
 echo "NEXUS_WAKE_SHELL_RC $wake_rc epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"

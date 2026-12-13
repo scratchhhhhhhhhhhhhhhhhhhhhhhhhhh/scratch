@@ -163,6 +163,11 @@ class StageTests(unittest.TestCase):
     def test_wake_shell_request_is_separate_from_input_capture(self):
         self.assertIn(b'on property:sys.boot_completed=1', m.WAKE_DIAG_RC)
         self.assertIn(b'input keyevent 224', m.WAKE_DIAG_SH)
+        wake = m.WAKE_DIAG_SH
+        self.assertLess(wake.index(b'wm dismiss-keyguard'), wake.index(b'input keyevent 82'))
+        self.assertLess(wake.index(b'input keyevent 82'), wake.index(b'am start --user 0 -n com.android.launcher3/'))
+        self.assertIn(b'NEXUS_POSTBOOT_FOCUS_RC', wake)
+        self.assertIn(b'nexus.focus_draw_diagnostic=1', wake)
         self.assertIn(b'input keyevent 3', m.WAKE_DIAG_SH)
         self.assertNotIn(b'NEXUS_LAUNCHER_INPUT_CAPTURE_READY', m.WAKE_DIAG_SH)
         self.assertIn(b'kill -3 "$pid"', m.WAKE_DIAG_SH)

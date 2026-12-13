@@ -134,6 +134,10 @@ class SeedImageTests(unittest.TestCase):
         secure = {e.get('name'): e.get('value') for e in secure_root}
         self.assertEqual(secure['android_id'], m.secure_seed()['android_id'])
         self.assertEqual(secure['user_setup_complete'], '1')
+        lock = secure_root.find("./setting[@name='lockscreen.disabled']")
+        self.assertEqual(lock.attrib, {'id': '2', 'name': 'lockscreen.disabled', 'value': '1',
+                                       'package': 'android', 'defaultValue': '1', 'defaultSysSet': 'true'})
+        self.assertEqual(len({e.get('id') for e in secure_root}), len(secure_root))
         self.assertTrue(all(e.get('defaultSysSet') == 'true' for e in global_root))
         restrictions = ET.fromstring(self._dump(f'{m.USER_DIR}/package-restrictions.xml').read_text())
         self.assertEqual(restrictions.find('./pkg/disabled-components/item').get('name'),

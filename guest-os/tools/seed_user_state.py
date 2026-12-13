@@ -73,7 +73,7 @@ def secure_seed():
     return {'android_id': _android_id()}
 
 
-def render(settings, name=None, *, version=SETTINGS_VERSION, system_defaults=False):
+def render(settings, name=None, *, version=SETTINGS_VERSION, system_defaults=False, ids=None):
     """Render a SettingsProvider state file.
 
     `settings` maps setting name to value; each entry is attributed to the
@@ -85,7 +85,7 @@ def render(settings, name=None, *, version=SETTINGS_VERSION, system_defaults=Fal
     for setting_name, value in settings.items():
         inner = ''.join([
             f'<{TAG_SETTING} ',
-            f'{ATTR_ID}="{xml.sax.saxutils.escape(_id_for(setting_name))}" ',
+            f'{ATTR_ID}="{xml.sax.saxutils.escape((ids or {}).get(setting_name, _id_for(setting_name)))}" ',
             f'{ATTR_NAME}="{xml.sax.saxutils.escape(setting_name)}" ',
             f'{ATTR_VALUE}="{xml.sax.saxutils.escape(value)}" ',
             f'{ATTR_PACKAGE}="android"',
@@ -175,7 +175,9 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
             'window_animation_scale': '0.0', 'transition_animation_scale': '0.0',
             'animator_duration_scale': '0.0', 'device_provisioned': '1',
             'user_setup_complete': '1'}, **options)
-        payloads['settings_secure.xml'] = render({**secure_seed(), 'user_setup_complete': '1'}, **options)
+        payloads['settings_secure.xml'] = render({**secure_seed(), 'user_setup_complete': '1',
+                                                  'lockscreen.disabled': '1'},
+                                                 ids={'lockscreen.disabled': '2'}, **options)
         # Android 11 Settings.readComponentsLPr reads disabled-components/item,
         # not a component-filter element. This may still be ignored on first boot.
         payloads['package-restrictions.xml'] = (
