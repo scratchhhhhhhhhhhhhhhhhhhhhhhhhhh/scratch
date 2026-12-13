@@ -299,7 +299,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 if fresh_boot_completed(text) and 'NEXUS_LAUNCHER_INPUT_CAPTURE_READY' in text and capture_ready_at is None:
                     capture_ready_at = time.monotonic()
                     facts['launcher_input_capture_ready'] = True
-                if capture_ready_at is not None and not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 5:
+                if capture_ready_at is not None and not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 3:
                     user.SendMessageW(hwnd, 0x100, 0xac, 0x000F0001)  # KEY_HOMEPAGE
                     user.SendMessageW(hwnd, 0x101, 0xac, 0xC00F0001)
                     facts['post_boot_key_sent'] = True

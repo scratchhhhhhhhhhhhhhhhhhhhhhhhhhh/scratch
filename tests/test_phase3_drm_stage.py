@@ -151,6 +151,14 @@ class StageTests(unittest.TestCase):
         self.assertIn('timeout 12 settings put global "$setting" 0.0', script)
         self.assertNotIn('debug.sf.disable_backpressure', script)
 
+    def test_early_home_is_async_and_boot_scoped(self):
+        script = m.HOME_DIAG_SH.decode()
+        self.assertIn('NEXUS_EARLY_HOME_BEGIN boot_id=', script)
+        self.assertIn('timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME', script)
+        self.assertIn('> /data/nexus-early-home.log 2>&1 &', script)
+        self.assertLess(script.index('NEXUS_EARLY_HOME_BEGIN'), script.index('NEXUS_FOCUS_DRAW_BEGIN'))
+        self.assertIn(b'on property:sys.boot_completed=1', m.HOME_DIAG_RC)
+
     def test_focus_draw_is_explicitly_opt_in_and_bounded(self):
         script = m.HOME_DIAG_SH
         self.assertIn(b'nexus.focus_draw_diagnostic=1', script)

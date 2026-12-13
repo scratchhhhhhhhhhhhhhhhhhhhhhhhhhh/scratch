@@ -357,7 +357,7 @@ def inspect(snapshot):
         texts = {}
         for name in ('nexus-hotplug.log', 'nexus-composition.log', 'nexus-user-home-0.log',
                      'nexus-user-home-30.log', 'nexus-graphics-diag.log', 'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
-                     'nexus-events.buf', 'nexus-current-boot.id', 'nexus-focus-draw.log', 'nexus-unlock-home.log', 'nexus-postboot-monitor.log', 'nexus-postboot-settings.log', 'nexus-launch-lifecycle.log', 'nexus-home-trigger.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
+                     'nexus-events.buf', 'nexus-current-boot.id', 'nexus-focus-draw.log', 'nexus-unlock-home.log', 'nexus-postboot-monitor.log', 'nexus-postboot-settings.log', 'nexus-launch-lifecycle.log', 'nexus-home-trigger.log', 'nexus-early-home.log', 'nexus-wake-request.log', 'nexus-display-clock.log', 'nexus-force-client.log', 'nexus-render-logcat.log', 'nexus-drm-logcat.tmp', 'local/tmp/nexus-boot-progress.log'):
             dest = tmp / Path(name).name
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
@@ -394,6 +394,7 @@ def inspect(snapshot):
             'BOOT_SAMPLE_FRESHNESS': json.dumps(freshness),
             'POSTBOOT_MONITOR': excerpt(texts.get('nexus-postboot-monitor.log', ''), r'NEXUS_POSTBOOT_', limit=10000),
             'POSTBOOT_SETTINGS': excerpt(texts.get('nexus-postboot-settings.log', ''), r'NEXUS_POSTBOOT_', limit=2000),
+            'EARLY_HOME': excerpt(texts.get('nexus-early-home.log', ''), r'NEXUS_EARLY_HOME_|Starting:|Warning:|Error:', limit=3000),
             'UNLOCK_HOME': excerpt(texts.get('nexus-unlock-home.log', ''), r'NEXUS_UNLOCK_HOME_|Starting:|Warning:|Error:', limit=4000),
             'FOCUS_HWC_BEFORE': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'before'),
             'FOCUS_HWC_AFTER': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'after'),

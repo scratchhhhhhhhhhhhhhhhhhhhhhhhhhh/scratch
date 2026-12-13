@@ -55,6 +55,30 @@ SETTINGS_VERSION = 121          # SETTINGS_VERSION_NEW_ENCODING
 USER_DIR = '/data/system/users/0'
 FILES = ('settings_global.xml', 'settings_system.xml', 'settings_secure.xml')
 
+# The requested standalone file is retained for inspection, but Android 11
+# Settings reads preferred-activities from package-restrictions.xml instead.
+LAUNCHER_COMPONENT = 'com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher'
+PREFERRED_REQUESTED = ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
+    '<preferred-activities>\n'
+    f'    <item name="{LAUNCHER_COMPONENT}" match="0x100000" always="true">\n'
+    f'        <set name="{LAUNCHER_COMPONENT}" />\n'
+    '        <filter>\n'
+    '            <action name="android.intent.action.MAIN" />\n'
+    '            <category name="android.intent.category.HOME" />\n'
+    '            <category name="android.intent.category.DEFAULT" />\n'
+    '        </filter>\n'
+    '    </item>\n'
+    '</preferred-activities>\n').encode()
+# PreferredComponent parses match as bare hexadecimal and requires the set
+# count. The candidate set may change at runtime and invalidate this preference.
+PREFERRED_PLATFORM = (
+    f'<preferred-activities><item name="{LAUNCHER_COMPONENT}" match="100000" always="true" set="1">'
+    f'<set name="{LAUNCHER_COMPONENT}" /><filter>'
+    '<action name="android.intent.action.MAIN" />'
+    '<category name="android.intent.category.HOME" />'
+    '<category name="android.intent.category.DEFAULT" />'
+    '</filter></item></preferred-activities>').encode()
+
 
 def _android_id():
     """A stable 64-bit id, formatted as SettingsProvider does.
@@ -125,7 +149,8 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
     if desktop_seed_diagnostic:
         # Never overwrite user or backup data with a minimal experimental seed.
         protected = [f'{USER_DIR}/{name}' for name in FILES] + [
-            f'{USER_DIR}/package-restrictions.xml', f'{USER_DIR}/package-restrictions-backup.xml']
+            f'{USER_DIR}/package-restrictions.xml', f'{USER_DIR}/package-restrictions-backup.xml',
+            f'{USER_DIR}/preferred-activities.xml', f'{USER_DIR}/preferred-activities.xml.bak']
         protected += [f'{USER_DIR}/{name}.bak' for name in FILES]
         if any(exists(path) for path in protected):
             raise ValueError('desktop seed requires fresh data without existing user state')
@@ -188,7 +213,8 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
             # Per-user PackageManager state parses `enabled` as an integer;
             # 2 is COMPONENT_ENABLED_STATE_DISABLED, not a boolean string.
             b'<pkg name="com.android.inputmethod.latin" enabled="2" />'
-            b'</package-restrictions>\n')
+            + PREFERRED_PLATFORM + b'</package-restrictions>\n')
+        payloads['preferred-activities.xml'] = PREFERRED_REQUESTED
     written = []
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)

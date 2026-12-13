@@ -142,9 +142,17 @@ class SeedImageTests(unittest.TestCase):
         restrictions = ET.fromstring(self._dump(f'{m.USER_DIR}/package-restrictions.xml').read_text())
         self.assertEqual(restrictions.find('./pkg/disabled-components/item').get('name'),
                          'com.android.settings.FallbackHome')
+        preferred = restrictions.find('./preferred-activities/item')
+        self.assertEqual(preferred.get('name'), m.LAUNCHER_COMPONENT)
+        self.assertEqual(preferred.get('set'), '1')
+        self.assertEqual(int(preferred.get('match'), 16), 0x100000)
+        self.assertEqual(preferred.find('set').get('name'), m.LAUNCHER_COMPONENT)
+        standalone = ET.fromstring(self._dump(f'{m.USER_DIR}/preferred-activities.xml').read_text())
+        self.assertEqual(standalone.find('item').get('match'), '0x100000')
+        self.assertEqual(standalone.find('item').get('name'), m.LAUNCHER_COMPONENT)
         latin = restrictions.find('./pkg[@name="com.android.inputmethod.latin"]')
         self.assertEqual(latin.get('enabled'), '2')
-        for name in ('settings_global.xml', 'settings_secure.xml', 'package-restrictions.xml'):
+        for name in ('settings_global.xml', 'settings_secure.xml', 'package-restrictions.xml', 'preferred-activities.xml'):
             stat = subprocess.run([DEBUGFS, '-R', f'stat {m.USER_DIR}/{name}', str(self.image)],
                                   capture_output=True, text=True).stdout
             self.assertIn('User:  1000', stat)
