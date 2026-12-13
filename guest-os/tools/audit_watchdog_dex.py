@@ -36,13 +36,16 @@ def audit(image, dexdump):
                     if "Class descriptor  : 'Lcom/android/server/Watchdog$HandlerChecker;'" in section:
                         current = ''
                         handler_lines = []
+                        supplementary = []
                         for line in section.splitlines():
                             match = re.search(r"name\s*:\s*'([^']+)'", line)
                             if match:
                                 current = match.group(1)
                             if current == 'getCompletionStateLocked' and ('|' in line or 'registers' in line or 'ins' in line or 'outs' in line):
                                 handler_lines.append(line)
-                        handler_classes.append({'dex': name, 'methods': handler_lines})
+                            if current in ('<init>', 'isOverdueLocked') and ('|' in line or 'registers' in line or 'ins' in line or 'outs' in line):
+                                supplementary.append(current + ': ' + line)
+                        handler_classes.append({'dex': name, 'methods': handler_lines, 'supplementary': supplementary})
                     if "Class descriptor  : 'Lcom/android/server/Watchdog;'" not in section:
                         continue
                     matches = []

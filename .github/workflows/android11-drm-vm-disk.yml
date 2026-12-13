@@ -491,6 +491,11 @@ jobs:
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
           show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 5000)
+          try:
+              checker = json.loads(pathlib.Path('evidence/watchdog-dex-audit.json').read_text())['handler_checker']['supplementary']
+              print('::notice::HANDLER_CHECKER_EXTRA=' + escape(json.dumps(checker)[:9000]), flush=True)
+          except Exception as error:
+              print('::notice::HANDLER_CHECKER_EXTRA=unavailable: ' + escape(str(error)), flush=True)
           show('WATCHDOG_AUDIT_LOG', 'evidence/watchdog-audit.log', 3000)
           show('SF_CLIENT_FORMAT_AUDIT', 'evidence/sf-client-format-audit.txt', 12000)
           show('SF_BGRA_CLIENT', 'evidence/sf-bgra-client.json', 1500)
