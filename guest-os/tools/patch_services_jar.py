@@ -527,6 +527,54 @@ def patch_watchdog_timeout(data):
     return _fix_dex_checksum(bytes(work)), report
 
 
+# The candidate's audited getCompletionStateLocked uses six code units to
+# load mWaitMax and divide it by two. Replace those units in place with fixed
+# wide constants, retaining all branch offsets and register assignments. This
+# deliberately changes custom per-checker timeouts too, and is diagnostic
+# only; isOverdueLocked still uses mWaitMax and may report differently.
+HANDLER_CHECKER_TARGET = (
+    'Lcom/android/server/Watchdog$HandlerChecker;', 'getCompletionStateLocked', '()I',
+)
+HANDLER_CHECKER_ORIGINAL = bytes.fromhex(
+    '53621de0 bc20 53621ee0 16040200 9e040204 31040004 3b040400'
+)
+HANDLER_CHECKER_REPLACEMENT = bytes.fromhex(
+    '53621de0 bc20 1702e0930400 1704f0490200 31040004 3b040400'
+)
+
+
+def patch_handler_checker_timeout(data):
+    key = _target_keys((HANDLER_CHECKER_TARGET,))[0]
+    _, types, count, class_off, ids = _load_dex(data, (HANDLER_CHECKER_TARGET,))
+    definitions = [cls for cls in _class_defs(data, count, class_off)
+                   if cls[0] < len(types) and types[cls[0]] == key[0]]
+    if not definitions:
+        return data, []
+    if len(definitions) != 1 or len(ids.get(key, [])) != 1:
+        raise ValueError('HandlerChecker completion method missing or ambiguous')
+    offsets = [off for mid, off in _class_methods(data, definitions[0], count, class_off)
+               if mid == ids[key][0]]
+    if len(offsets) != 1 or not offsets[0] or offsets[0] + 16 > len(data):
+        raise ValueError('HandlerChecker completion code missing or ambiguous')
+    code = offsets[0]
+    units = struct.unpack_from('<I', data, code + 12)[0]
+    start, end = code + 16, code + 16 + units * 2
+    if end > len(data):
+        raise ValueError('HandlerChecker code outside DEX')
+    matches = [off for off in range(start, end - len(HANDLER_CHECKER_ORIGINAL) + 1, 2)
+               if data[off:off + len(HANDLER_CHECKER_ORIGINAL)] == HANDLER_CHECKER_ORIGINAL]
+    if len(matches) != 1:
+        raise ValueError('HandlerChecker completion bytecode differs from audited guest')
+    off = matches[0]
+    work = bytearray(data)
+    work[off:off + len(HANDLER_CHECKER_ORIGINAL)] = HANDLER_CHECKER_REPLACEMENT
+    return _fix_dex_checksum(bytes(work)), [{
+        'class': HANDLER_CHECKER_TARGET[0], 'method': HANDLER_CHECKER_TARGET[1],
+        'proto': HANDLER_CHECKER_TARGET[2], 'operation': 'diagnostic_handler_checker_timeout',
+        'instruction_off': off + 6, 'half_ms': 150000, 'overdue_ms': 300000,
+    }]
+
+
 # This diagnostic deliberately suppresses only the observed disconnect callback.
 # It is NOT a reconnect implementation: cached clients may use a dead binder.
 NETWORK_DISCONNECT_TARGET = (
@@ -610,6 +658,13 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         if len(watchdog_report) != len(WATCHDOG_TARGETS):
             raise ValueError('expected both Watchdog timeout sites; found ' + str(len(watchdog_report)))
         patched.extend(watchdog_report)
+        checker_report = []
+        for name in dex_names:
+            payloads[name], found_checker = patch_handler_checker_timeout(payloads[name])
+            checker_report.extend(found_checker)
+        if len(checker_report) != 1:
+            raise ValueError('expected exactly one HandlerChecker completion method; found ' + str(len(checker_report)))
+        patched.extend(checker_report)
     if network_disconnect:
         network_report = []
         for name in dex_names:

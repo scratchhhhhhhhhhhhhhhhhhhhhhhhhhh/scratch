@@ -141,6 +141,27 @@ class PatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'expected one'):
                 patch.patch_watchdog_timeout(bytes(data))
 
+    def test_handler_checker_rewrites_audited_comparisons_in_place(self):
+        code = 48
+        data = bytearray(160)
+        original = patch.HANDLER_CHECKER_ORIGINAL
+        struct.pack_into('<HHHHII', data, code, 7, 1, 0, 0, 0, len(original) // 2)
+        data[code + 16:code + 16 + len(original)] = original
+        key = patch._target_keys((patch.HANDLER_CHECKER_TARGET,))[0]
+        parsed = (0, [key[0]], 1, 0, {key: [3]})
+        with mock.patch.object(patch, '_load_dex', return_value=parsed), \
+             mock.patch.object(patch, '_class_defs', return_value=[(0,)]), \
+             mock.patch.object(patch, '_class_methods', return_value=[(3, code)]):
+            result, report = patch.patch_handler_checker_timeout(bytes(data))
+            self.assertEqual(result[code + 16:code + 16 + len(original)], patch.HANDLER_CHECKER_REPLACEMENT)
+            self.assertEqual(len(original), len(patch.HANDLER_CHECKER_REPLACEMENT))
+            self.assertEqual(report[0]['overdue_ms'], 300000)
+            self.assertEqual(report[0]['half_ms'], 150000)
+            self.assertEqual(result[12:32], hashlib.sha1(result[32:]).digest())
+            data[code + 20] ^= 1
+            with self.assertRaisesRegex(ValueError, 'differs from audited guest'):
+                patch.patch_handler_checker_timeout(bytes(data))
+
     def test_direct_and_virtual_method_indexes_are_independent(self):
         # one direct method idx 3 and one virtual method idx 2
         data = bytes([0, 0, 1, 1, 3, 0, 16, 2, 0, 32])

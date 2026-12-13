@@ -73,6 +73,13 @@ def main():
     report = audit(args.image, args.dexdump)
     if args.require_patched:
         sites = report['literal_sites']
+        checker = report['handler_checker']['methods']
+        for value in ('493e0', '249f0'):
+            if sum('const-wide/32' in line and re.search(r'(?i)#0*' + value + r'\b', line)
+                   for line in checker) != 1:
+                raise ValueError('dexdump did not confirm HandlerChecker timeout ' + value)
+        if any('mWaitMax' in line for line in checker):
+            raise ValueError('HandlerChecker completion still reads mWaitMax')
         for method in ('<init>', 'addThread'):
             if sum(line.startswith(method + ':') and re.search(r'(?i)#0*493e0\b', line)
                    and 'const-wide/32' in line for line in sites) != 1:

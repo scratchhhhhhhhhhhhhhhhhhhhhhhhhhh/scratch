@@ -503,7 +503,7 @@ def main():
     parser.add_argument('--diagnostic-wallpaper-bypass', action='store_true',
                         help='experimental: skip early fallback wallpaper bind only')
     parser.add_argument('--diagnostic-watchdog-timeout', action='store_true',
-                        help='experimental: set inlined watchdog timeouts to 300 seconds')
+                        help='experimental: set inlined and handler checker watchdog timeouts to 300 seconds')
     parser.add_argument('--diagnostic-network-disconnect', action='store_true',
                         help='experimental: suppress audited disconnect fatal; reconnect is not proven')
     parser.add_argument('--diagnostic-extract-filter', action='store_true',
