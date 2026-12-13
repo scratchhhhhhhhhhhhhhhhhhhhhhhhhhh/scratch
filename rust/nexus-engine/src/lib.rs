@@ -23,6 +23,7 @@ pub mod i2c;
 pub mod spi;
 pub mod kernel;
 pub mod framebuffer;
+pub mod live_scanout_capture;
 pub mod uart;
 pub mod pit;
 pub mod pit0;

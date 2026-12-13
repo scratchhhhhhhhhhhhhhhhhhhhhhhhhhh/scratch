@@ -426,7 +426,18 @@ mod windows {
             // Android APIC uses a host-owned scanout snapshot. The legacy
             // guest-writable simple framebuffer stays 800x600 for fallback.
             let shared=if plan.apic_probe&&plan.android_observe&&plan.gpu_probe&&surface.is_some() {Some(std::sync::Arc::new(std::sync::Mutex::new(None)))} else {None};
+            // The opt-in observer reads only the existing shared snapshot. It
+            // never changes device emulation, vCPU scheduling, or presentation.
+            let live_capture=match (&shared,std::env::var_os("NEXUS_LIVE_SCANOUT_REQUEST"),
+                                    std::env::var_os("NEXUS_LIVE_SCANOUT_OUTPUT"),
+                                    std::env::var_os("NEXUS_LIVE_SCANOUT_STATUS")) {
+                (Some(snapshot),Some(request),Some(output),Some(status)) => Some(crate::live_scanout_capture::LiveCapture::start(
+                    snapshot.clone(),request.into(),output.into(),status.into())),
+                _=>None,
+            };
             let result=action(partition,memory,surface.as_ref(),shared.clone());
+            // Join before the final stopped-frame read or mapping teardown.
+            drop(live_capture);
             // The vCPU has stopped before capture. Keep the existing flush only
             // for diagnostic framebuffer captures, never the live rendering path.
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);

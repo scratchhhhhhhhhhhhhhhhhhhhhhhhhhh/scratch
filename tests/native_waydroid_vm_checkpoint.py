@@ -197,6 +197,17 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
     user.GetClientRect.restype = wintypes.BOOL
     user.IsWindow.argtypes = [wintypes.HWND]
     user.IsWindow.restype = wintypes.BOOL
+    # Request a one-shot host-owned scanout snapshot three seconds after this
+    # boot's marker, independently of the later guest input readiness gate.
+    request = Path('waydroid-handoff-live.request').resolve()
+    output = Path('waydroid-handoff-live.ppm').resolve()
+    status = Path('waydroid-handoff-live.status').resolve()
+    if any(path.exists() for path in (request, output, status)):
+        raise ValueError('live scanout capture paths already exist')
+    child_env = os.environ.copy()
+    child_env.update({'NEXUS_LIVE_SCANOUT_REQUEST': str(request),
+                      'NEXUS_LIVE_SCANOUT_OUTPUT': str(output),
+                      'NEXUS_LIVE_SCANOUT_STATUS': str(status)})
     facts = {'opened': False, 'keys_sent': 0, 'closed': False,
              'cpus': int(os.environ.get('NEXUS_CPUS', '2'))}
     # The engine opens the serial log with create_new, so this must never
@@ -207,7 +218,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
             stack.enter_context(serial)
         stdout = stack.enter_context(open(stdout_path, 'wb'))
         stderr = stack.enter_context(open(stderr_path, 'wb'))
-        process = subprocess.Popen(command, stdout=stdout, stderr=stderr)
+        process = subprocess.Popen(command, stdout=stdout, stderr=stderr, env=child_env)
         try:
             hwnd = None
             deadline = time.monotonic() + 90
@@ -277,6 +288,8 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
             facts['post_boot_tap_sent'] = False
             post_boot_injected_at = None
             capture_ready_at = None
+            boot_seen_at = None
+            facts['live_scanout_requested'] = False
             settle_start = time.monotonic()
             settle_deadline = settle_start + settle
             while time.monotonic() < settle_deadline and process.poll() is None:
@@ -293,6 +306,12 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                         # Time since the window opened: the remaining-settle
                         # figure read like a boot duration and was misread once.
                         reached[name] = round(time.monotonic() - settle_start, 1)
+                if fresh_boot_completed(text) and boot_seen_at is None:
+                    boot_seen_at = time.monotonic()
+                if boot_seen_at is not None and not facts['live_scanout_requested'] and time.monotonic() - boot_seen_at >= 3:
+                    request.write_text('capture active host scanout\n')
+                    facts['live_scanout_requested'] = True
+                    facts['live_scanout_request_seconds_after_boot'] = round(time.monotonic() - boot_seen_at, 2)
                 # Diagnostic host messages after boot; only guest-side evdev
                 # and Android observations can prove delivery. A resumed app or
                 # SendMessage return code alone is not input verification.
@@ -333,6 +352,7 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                     process.wait(timeout=30)
                 except subprocess.TimeoutExpired:
                     process.kill()
+            facts['live_scanout_status'] = status.read_text(errors='replace').strip() if status.is_file() else 'not captured'
             facts['closed'] = process.returncode is not None
             facts['returncode'] = process.returncode
             # The engine's own bound is the authority on why the guest stopped;
@@ -576,11 +596,12 @@ def main():
                             if 'deadline' in line.lower() or 'budget' in line.lower()][-4:],
         }))
         frame=ppm_facts(Path(prefix+'.ppm')) if stage=='handoff' else {'exists':False}
+        live_frame=ppm_facts(Path('waydroid-handoff-live.ppm')) if stage=='handoff' and live else {'exists':False}
         # The engine's serial timeline is the only clock shared with the stage
         # timings, so it is carried into the report instead of being inferred.
         sample={'stage':stage,'returncode':code,'host_timeout_s':host_timeout,
                 'host_timed_out':host_timed_out,'checks':checks,'wall_ms':elapsed_ms,
-                'host_timings':timings,'framebuffer':frame,'live_window':window,
+                'host_timings':timings,'framebuffer':frame,'live_framebuffer':live_frame,'live_window':window,
                 'serial_tail':serial[-12000:],'stderr_tail':stderr[-12000:]}
         results.append(sample)
         Path('waydroid-checkpoint.json').write_text(json.dumps({'verified':False,'samples':results},indent=2))
@@ -590,7 +611,9 @@ def main():
         emit('WAYDROID_'+stage.upper()+'_MISSING',json.dumps([k for k,v in checks.items() if not v]))
         emit('WAYDROID_'+stage.upper()+'_ERROR',stderr)
         emit('WAYDROID_'+stage.upper()+'_TIMING',json.dumps({'wall_ms':elapsed_ms,'host':timings}))
-        if stage=='handoff':emit('WAYDROID_HANDOFF_FRAMEBUFFER',json.dumps(frame))
+        if stage=='handoff':
+            emit('WAYDROID_HANDOFF_FRAMEBUFFER',json.dumps(frame))
+            emit('WAYDROID_HANDOFF_LIVE_FRAMEBUFFER',json.dumps(live_frame))
     if sha(base)!=before: raise ValueError('Read-only ZLAG base changed')
     if os.environ.get('NEXUS_COLLECT_DATA') == '1' and Path('waydroid-handoff.cow').is_file():
         try:

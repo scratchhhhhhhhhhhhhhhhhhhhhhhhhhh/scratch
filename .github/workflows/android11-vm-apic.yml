@@ -220,6 +220,7 @@ jobs:
               facts = {'live_window': handoff.get('live_window'),
                        'checks': handoff.get('checks'),
                        'framebuffer': handoff.get('framebuffer'),
+                       'live_framebuffer': handoff.get('live_framebuffer'),
                        'host_timings': handoff.get('host_timings')}
               text = json.dumps(facts)[:3000]
               print('::notice::APIC_HANDOFF_FACTS=' +
@@ -338,6 +339,7 @@ jobs:
             waydroid-*.stderr
             waydroid-*.json
             waydroid-*.ppm
+            waydroid-*.status
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@v4
