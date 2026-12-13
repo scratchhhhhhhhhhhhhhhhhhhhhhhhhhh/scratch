@@ -133,10 +133,6 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.telephony.sim_slots.count': '0',
               # Hints only; framework support for these properties is unverified.
               'ro.telephony.default_network': '0',
-              'config.disable_telephony': 'true',
-              'config.disable_location': 'true',
-              'config.disable_cameraservice': 'true',
-              'config.disable_bluetooth': 'true',
               'config.disable_consumerir': 'true',
               # Nothing on this VM can allocate the codec2 Ion memory that the
               # software codecs ask for, and the framework dies when a codec
@@ -329,6 +325,8 @@ HOME_DIAG_RC = b'''service nexus-home-trigger /system/bin/sh /vendor/bin/nexus-h
     oneshot
 
 on property:sys.boot_completed=1
+    write /dev/kmsg "[NEXUS_BOOT_COMPLETED]"
+    write /dev/ttyS0 "[NEXUS_BOOT_COMPLETED]"
     start nexus-home-trigger
 '''
 WAKE_DIAG_RC = b'''service nexus-wake-request /system/bin/sh /vendor/bin/nexus-wake-request.sh
@@ -1849,10 +1847,23 @@ def sha(path):
     return h.hexdigest()
 
 
+REMOVED_CONFIG_PROPERTIES = frozenset({
+    'config.disable_location', 'config.disable_telephony',
+    'config.disable_cameraservice', 'config.disable_bluetooth',
+})
+
+
+def strip_disabled_properties(lines):
+    """Remove active occurrences, including duplicates; retain comments."""
+    return [line for line in lines if not (
+        '=' in line and not line.lstrip().startswith('#') and
+        line.split('=', 1)[0].strip() in REMOVED_CONFIG_PROPERTIES)]
+
+
 def properties(data):
     text=data.decode('utf-8')
     if '\0' in text: raise ValueError('invalid property file')
-    lines=text.splitlines(); found=set(); result=[]
+    lines=strip_disabled_properties(text.splitlines()); found=set(); result=[]
     for line in lines:
         key=line.split('=',1)[0].strip() if '=' in line and not line.lstrip().startswith('#') else ''
         if key in PROPERTIES:

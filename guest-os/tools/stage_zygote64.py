@@ -114,6 +114,8 @@ def write_properties(image, settings):
             raise ValueError('invalid property key: ' + key)
         if value != value.strip() or '\n' in value:
             raise ValueError('invalid property value: ' + value)
+        if key in _shared.REMOVED_CONFIG_PROPERTIES:
+            raise ValueError('removed diagnostic property requested: ' + key)
         wanted[key] = value
 
     def run(command, write=False):
@@ -159,7 +161,7 @@ def write_properties(image, settings):
         run(f'dump {target} {original}')
         if not original.is_file() or not original.read_bytes():
             raise ValueError('cannot read property file: ' + target)
-        lines = original.read_text(encoding='utf-8').splitlines()
+        lines = _shared.strip_disabled_properties(original.read_text(encoding='utf-8').splitlines())
         seen = set()
         result = []
         for line in lines:

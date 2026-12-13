@@ -866,14 +866,30 @@ getevent() { /bin/sleep 0.3; }
 
     def test_requested_hardware_hints_are_staged_not_proven(self):
         expected = {'ro.radio.noradio': '1', 'ro.telephony.default_network': '0',
-                    'keyguard.no_require_sim': 'true', 'config.disable_telephony': 'true',
-                    'config.disable_bluetooth': 'true', 'config.disable_cameraservice': 'true',
-                    'config.disable_location': 'true'}
+                    'keyguard.no_require_sim': 'true'}
         workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
         for key, value in expected.items():
             self.assertEqual(m.PROPERTIES[key], value)
             self.assertIn('--set-property ' + key + '=' + value, workflow)
             self.assertIn(key, m.DIAG_SH.decode())
+
+    def test_disabled_config_properties_are_removed_not_overridden(self):
+        workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
+        source = b'# config.disable_location=true\nconfig.disable_location=true\nconfig.disable_location=false\nconfig.disable_telephony=true\nconfig.disable_cameraservice=true\nconfig.disable_bluetooth=true\nkeep=ok\n'
+        result = m.properties(source).decode()
+        for key in m.REMOVED_CONFIG_PROPERTIES:
+            self.assertNotIn(key, m.PROPERTIES)
+            self.assertNotIn('--set-property ' + key + '=', workflow)
+            self.assertFalse(any(line.strip().startswith(key + '=') for line in result.splitlines()))
+        self.assertIn('# config.disable_location=true', result)
+        self.assertIn('keep=ok', result)
+
+    def test_init_boot_marker_is_direct_and_before_home_service(self):
+        rc = m.HOME_DIAG_RC.decode()
+        action = rc.split('on property:sys.boot_completed=1', 1)[1]
+        self.assertIn('write /dev/kmsg "[NEXUS_BOOT_COMPLETED]"', action)
+        self.assertIn('write /dev/ttyS0 "[NEXUS_BOOT_COMPLETED]"', action)
+        self.assertLess(action.index('write /dev/ttyS0'), action.index('start nexus-home-trigger'))
 
     def test_mini_debug_info_is_off_for_every_dex2oat(self):
         # installd adds --generate-mini-debug-info when this property is true,

@@ -168,8 +168,13 @@ def fresh_boot_completed(serial):
     if not starts:
         return False
     start = starts[-1]
-    return bool(re.search(r'NEXUS_FRESH_BOOT_COMPLETED boot_id=' + re.escape(start.group(1)) +
-                          r' sys[.]boot_completed=1 system_server=[1-9][0-9]*(?=\s|$)', serial[start.end():]))
+    current = serial[start.end():]
+    # The init property trigger has no PID claim. Scope it to this process's
+    # latest diagnostic boot UUID; old logs and prior boots must not qualify.
+    direct = '[NEXUS_BOOT_COMPLETED]' in current
+    sampled = bool(re.search(r'NEXUS_FRESH_BOOT_COMPLETED boot_id=' + re.escape(start.group(1)) +
+                             r' sys[.]boot_completed=1 system_server=[1-9][0-9]*(?=\s|$)', current))
+    return direct or sampled
 
 
 def fresh_home_requests_done(serial):

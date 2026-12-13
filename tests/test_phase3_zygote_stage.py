@@ -311,6 +311,15 @@ class PropertyWriteTests(unittest.TestCase):
         self.assertEqual(lines[0], 'ro.product.brand=Nexus')
         self.assertEqual(lines[-1], 'qemu.hw.mainkeys=1')
 
+    def test_removed_config_hints_are_deleted_from_system_image(self):
+        self._write('/system/build.prop', b'config.disable_location=true\nconfig.disable_telephony=false\nconfig.disable_cameraservice=true\nconfig.disable_bluetooth=true\nro.test=ok\n')
+        m.write_properties(self.image, ['qemu.hw.mainkeys=1'])
+        text = self._read('/system/build.prop').decode()
+        self.assertNotIn('config.disable_', text)
+        self.assertIn('ro.test=ok', text)
+        with self.assertRaises(ValueError):
+            m.write_properties(self.image, ['config.disable_location=true'])
+
     def test_a_symlinked_build_prop_is_followed_not_replaced(self):
         self._write('/system/build.prop', b'ro.product.brand=Nexus\n')
         subprocess.run([self.DEBUGFS, '-w', '-R', 'symlink /build.prop system/build.prop',
