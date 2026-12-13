@@ -33,15 +33,12 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'hwc.drm.device': '/dev/dri/card0',
               # Request deferred Zygote driver loading; timing is unverified.
               'ro.zygote.disable_gl_preload': 'true',
-              # Requested filters are experimental: verify does not compile
-              # machine code, while install quicken and background speed-profile
-              # may still do work; throughput and resulting behavior are unknown.
+              # Diagnostic requests: verify filters avoid dex2oat native-code
+              # compilation for supported triggers, not all boot/JIT work.
+              # Runtime consumption and latency benefit remain unverified.
               'dalvik.vm.dex2oat-filter': 'verify',
-              'dalvik.vm.image-dex2oat-filter': 'quicken',
-              # JIT is what replaces ahead-of-time compilation once the filter
-              # is `extract`. Profiles are off because nothing here runs long
-              # enough to accumulate a useful one, and a profile would only add
-              # another dex2oat pass.
+              'dalvik.vm.image-dex2oat-filter': 'verify',
+              # JIT still runs on demand; profiles remain disabled here.
               'dalvik.vm.usejit': 'true',
               'dalvik.vm.usejitprofiles': 'false',
               # Zygote compiles services.jar before it forks system_server, and
@@ -60,10 +57,10 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # bytecodes/s)", method after method -- and died before the
               # package scan. JIT still produces code on demand.
               'dalvik.vm.systemservercompilerfilter': 'verify',
-              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'quicken',
-              'pm.dexopt.bg-dexopt': 'speed-profile', 'pm.dexopt.first-boot': 'verify',
+              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
+              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
               'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
-              'pm.dexopt.cmdline': 'verify',
+              'pm.dexopt.cmdline': 'verify', 'pm.dexopt.shared': 'verify', 'pm.dexopt.ab-ota': 'verify',
               # The watchdog aborts a compilation that is merely slow, and the
               # compiler is genuinely slow on emulated cores.
               # dex2oat's in-process watchdog aborts with SIGALRM when a
@@ -156,6 +153,10 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # that can only fail.
               'ro.radio.noril': 'yes', 'hw.nophone': 'true',
               'ro.telephony.sim_slots.count': '0',
+              # Hints only; framework support for these properties is unverified.
+              'ro.telephony.default_network': '0',
+              'config.disable_telephony': 'true',
+              'config.disable_location': 'true',
               'config.disable_cameraservice': 'true',
               'config.disable_bluetooth': 'true',
               'config.disable_consumerir': 'true',
@@ -820,7 +821,7 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 (
   echo "NEXUS_SERVER_LIFECYCLE_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
   echo "NEXUS_GRAPHICS_PRELOAD_PROPERTY ro.zygote.disable_gl_preload=$(getprop ro.zygote.disable_gl_preload) debug.hwui.renderer=$(getprop debug.hwui.renderer)"
-  for property in pm.dexopt.first-boot pm.dexopt.boot pm.dexopt.install pm.dexopt.bg-dexopt dalvik.vm.systemservercompilerfilter dalvik.vm.dex2oat-filter dalvik.vm.boot-dex2oat-threads dalvik.vm.dex2oat-threads dalvik.vm.image-dex2oat-threads dalvik.vm.dex2oat-cpu-set dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.image-dex2oat-cpu-set debug.sf.disable_backpressure debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+  for property in pm.dexopt.first-boot pm.dexopt.boot pm.dexopt.install pm.dexopt.bg-dexopt pm.dexopt.inactive pm.dexopt.shared pm.dexopt.cmdline pm.dexopt.ab-ota dalvik.vm.systemservercompilerfilter dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter ro.radio.noradio ro.telephony.default_network keyguard.no_require_sim config.disable_telephony config.disable_bluetooth config.disable_cameraservice config.disable_location debug.sf.nobootanimation dalvik.vm.boot-dex2oat-threads dalvik.vm.dex2oat-threads dalvik.vm.image-dex2oat-threads dalvik.vm.dex2oat-cpu-set dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.image-dex2oat-cpu-set debug.sf.disable_backpressure debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
     echo "NEXUS_EARLY_GRAPHICS_PROPERTY $property=$(getprop "$property")"
   done
   grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo 2>&1

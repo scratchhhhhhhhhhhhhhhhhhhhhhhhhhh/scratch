@@ -832,8 +832,21 @@ getevent() { /bin/sleep 0.3; }
 
     def test_requested_fast_boot_filters_staged_in_both_partitions(self):
         expected = {'pm.dexopt.first-boot': 'verify', 'pm.dexopt.boot': 'verify',
-                    'pm.dexopt.install': 'quicken', 'pm.dexopt.bg-dexopt': 'speed-profile',
+                    'pm.dexopt.install': 'verify', 'pm.dexopt.bg-dexopt': 'verify',
+                    'pm.dexopt.inactive': 'verify', 'pm.dexopt.shared': 'verify', 'pm.dexopt.cmdline': 'verify',
+                    'pm.dexopt.ab-ota': 'verify',
                     'dalvik.vm.systemservercompilerfilter': 'verify', 'dalvik.vm.dex2oat-filter': 'verify'}
+        workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
+        for key, value in expected.items():
+            self.assertEqual(m.PROPERTIES[key], value)
+            self.assertIn('--set-property ' + key + '=' + value, workflow)
+            self.assertIn(key, m.DIAG_SH.decode())
+
+    def test_requested_hardware_hints_are_staged_not_proven(self):
+        expected = {'ro.radio.noradio': '1', 'ro.telephony.default_network': '0',
+                    'keyguard.no_require_sim': 'true', 'config.disable_telephony': 'true',
+                    'config.disable_bluetooth': 'true', 'config.disable_cameraservice': 'true',
+                    'config.disable_location': 'true'}
         workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
         for key, value in expected.items():
             self.assertEqual(m.PROPERTIES[key], value)
@@ -846,7 +859,7 @@ getevent() { /bin/sleep 0.3; }
         # image, so every compile costs a crashed process and a retry.
         self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-minidebuginfo'],'false')
         self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'verify')
-        self.assertEqual(m.PROPERTIES['dalvik.vm.image-dex2oat-filter'], 'quicken')
+        self.assertEqual(m.PROPERTIES['dalvik.vm.image-dex2oat-filter'], 'verify')
         self.assertEqual(m.PROPERTIES['debug.generate-debug-info'],'false')
 
     def test_the_pid_watch_is_not_behind_the_crash_drain_gate(self):
