@@ -71,6 +71,7 @@ def main():
     parser.add_argument('--require-patched', action='store_true')
     args = parser.parse_args()
     report = audit(args.image, args.dexdump)
+    args.output.write_text(json.dumps(report, indent=2) + '\n')
     if args.require_patched:
         sites = report['literal_sites']
         checker = report['handler_checker']['methods']
@@ -87,7 +88,6 @@ def main():
         if not any(line.startswith('run:') and 'const-wide/16' in line and
                    re.search(r'(?i)#(?:int )?30000\b|#0*7530\b', line) for line in sites):
             raise ValueError('dexdump did not confirm unchanged 30000ms check interval')
-    args.output.write_text(json.dumps(report, indent=2) + '\n')
 
 
 if __name__ == '__main__':
