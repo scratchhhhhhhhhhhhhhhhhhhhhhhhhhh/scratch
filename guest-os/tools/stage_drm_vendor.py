@@ -394,16 +394,16 @@ case " $(cat /proc/cmdline) " in
     (
       boot_id=$(cat /proc/sys/kernel/random/boot_id)
       echo "NEXUS_EARLY_HOME_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed)"
+      timeout 15 am unlock-user 0 2>&1
+      unlock_rc=$?
+      echo "NEXUS_EARLY_UNLOCK_RC $unlock_rc"
       timeout 15 wm dismiss-keyguard 2>&1
       dismiss_rc=$?
       echo "NEXUS_EARLY_DISMISS_RC $dismiss_rc"
-      timeout 15 input keyevent 82 2>&1
-      menu_rc=$?
-      echo "NEXUS_EARLY_MENU_RC $menu_rc"
-      timeout 20 am start --user 0 -n com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher 2>&1
+      timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
       home_rc=$?
       echo "NEXUS_EARLY_HOME_RC $home_rc"
-      echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc menu_rc=$menu_rc dismiss_rc=$dismiss_rc" > /dev/kmsg
+      echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id unlock_rc=$unlock_rc dismiss_rc=$dismiss_rc home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"

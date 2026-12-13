@@ -761,20 +761,18 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         if len(watchdog_report) != len(WATCHDOG_TARGETS):
             raise ValueError('expected both Watchdog timeout sites; found ' + str(len(watchdog_report)))
         patched.extend(watchdog_report)
-        checker_report = []
+        # Verify the pinned original methods without installing the temporary
+        # test rewrites: both must keep their mWaitMax-based AOSP behavior.
+        checker_report, overdue_report = [], []
         for name in dex_names:
-            payloads[name], found_checker = patch_handler_checker_timeout(payloads[name])
+            _, found_checker = patch_handler_checker_timeout(payloads[name])
+            _, found_overdue = patch_handler_overdue_timeout(payloads[name])
             checker_report.extend(found_checker)
-        if len(checker_report) != 1:
-            raise ValueError('expected exactly one HandlerChecker completion method; found ' + str(len(checker_report)))
-        patched.extend(checker_report)
-        overdue_report = []
-        for name in dex_names:
-            payloads[name], found_overdue = patch_handler_overdue_timeout(payloads[name])
             overdue_report.extend(found_overdue)
-        if len(overdue_report) != 1:
-            raise ValueError('expected exactly one HandlerChecker overdue method; found ' + str(len(overdue_report)))
-        patched.extend(overdue_report)
+        if len(checker_report) != 1 or len(overdue_report) != 1:
+            raise ValueError('expected exactly one audited original HandlerChecker comparison pair')
+        if smali_dir is None:
+            raise ValueError('watchdog constructor diagnostic requires pinned smali tools')
     if network_disconnect:
         network_report = []
         for name in dex_names:
@@ -791,7 +789,7 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
             _, types, _, _, _ = _load_dex(payloads[name], (HANDLER_CHECKER_TARGET,))
             if _target_keys((HANDLER_CHECKER_TARGET,))[0][0] in types:
                 # A type reference can occur in a second DEX; only rebuild
-                # the DEX which actually defined the patched method.
+                # the DEX which actually defines the audited method.
                 _, checker = patch_handler_checker_timeout(original_dexs[name])
                 if checker:
                     matched.append(name)
