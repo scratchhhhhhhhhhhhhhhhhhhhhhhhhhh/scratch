@@ -76,7 +76,7 @@ def main():
         sites = report['literal_sites']
         checker = report['handler_checker']['methods']
         for value in ('493e0', '249f0'):
-            if sum('const-wide/32' in line and re.search(r'(?i)#0*' + value + r'\b', line)
+            if sum('const-wide/32' in line and bool(re.search(r'(?i)#0*' + value + r'\b', line))
                    for line in checker) != 1:
                 raise ValueError('dexdump did not confirm HandlerChecker timeout ' + value)
         if any('mWaitMax' in line for line in checker):
