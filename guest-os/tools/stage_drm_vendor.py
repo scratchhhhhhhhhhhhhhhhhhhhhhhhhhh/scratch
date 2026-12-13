@@ -33,43 +33,21 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'hwc.drm.device': '/dev/dri/card0',
               # Request deferred Zygote driver loading; timing is unverified.
               'ro.zygote.disable_gl_preload': 'true',
-              # Diagnostic requests: verify filters avoid dex2oat native-code
-              # compilation for supported triggers, not all boot/JIT work.
-              # Runtime consumption and latency benefit remain unverified.
-              'dalvik.vm.dex2oat-filter': 'verify',
-              'dalvik.vm.image-dex2oat-filter': 'verify',
-              # JIT still runs on demand; profiles remain disabled here.
+              # Extract-only is an experiment: it does not avoid every
+              # synchronous installd request or runtime class verification.
+              # Earlier extract boots spent substantial time verifying at use.
+              'dalvik.vm.dex2oat-filter': 'extract',
+              'dalvik.vm.image-dex2oat-filter': 'extract',
               'dalvik.vm.usejit': 'true',
               'dalvik.vm.usejitprofiles': 'false',
-              # Zygote compiles services.jar before it forks system_server, and
-              # reads this one property to choose the filter
-              # (ZygoteInit.performSystemServerDexOpt). A measured boot went
-              # silent for 2360 s right here, in
-              # performSystemServerDexOpt -> IInstalld.dexopt, so the last
-              # ahead-of-time compile on the path to system_server is the one
-              # that has to be turned off: none of the pm.dexopt.* stages
-              # touch it.
-              # `verify` compiles no machine code, so it costs dex2oat nothing
-              # on the critical path, but unlike `extract` it verifies the
-              # bytecode up front. With `extract` a measured boot spent the
-              # whole framework start verifying classes on first use --
-              # "Verification of void ... startOtherServices() took 3.8s (8.36
-              # bytecodes/s)", method after method -- and died before the
-              # package scan. JIT still produces code on demand.
-              'dalvik.vm.systemservercompilerfilter': 'verify',
-              'pm.dexopt.boot': 'verify', 'pm.dexopt.install': 'verify',
-              'pm.dexopt.bg-dexopt': 'verify', 'pm.dexopt.first-boot': 'verify',
-              'pm.dexopt.core-app': 'verify', 'pm.dexopt.inactive': 'verify',
-              'pm.dexopt.cmdline': 'verify', 'pm.dexopt.shared': 'verify', 'pm.dexopt.ab-ota': 'verify',
-              # The watchdog aborts a compilation that is merely slow, and the
-              # compiler is genuinely slow on emulated cores.
-              # dex2oat's in-process watchdog aborts with SIGALRM when a
-              # compilation overruns. The guest here runs roughly ten times
-              # slower than the hardware those timeouts were chosen for, and
-              # "Untracked pid N received signal 14" appears immediately before
-              # every dex2oat abort, so the watchdog is firing on work that is
-              # merely slow rather than hung.
-              'dalvik.vm.dex2oat-flags': '--no-watch-dog',
+              'dalvik.vm.systemservercompilerfilter': 'extract',
+              'pm.dexopt.boot': 'extract', 'pm.dexopt.install': 'extract',
+              'pm.dexopt.bg-dexopt': 'extract', 'pm.dexopt.first-boot': 'extract',
+              'pm.dexopt.core-app': 'extract', 'pm.dexopt.inactive': 'extract',
+              'pm.dexopt.cmdline': 'extract', 'pm.dexopt.shared': 'extract', 'pm.dexopt.ab-ota': 'extract',
+              # The requested normal dex2oat flag replaces --no-watch-dog for
+              # that path; previous slow runs saw SIGALRM. Image/boot retain it.
+              'dalvik.vm.dex2oat-flags': '--compiler-filter=extract',
               'dalvik.vm.image-dex2oat-flags': '--no-watch-dog',
               'dalvik.vm.boot-dex2oat-flags': '--no-watch-dog',
               # Nothing here is debugged, so JNI checking and debug info are
@@ -821,7 +799,7 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 (
   echo "NEXUS_SERVER_LIFECYCLE_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
   echo "NEXUS_GRAPHICS_PRELOAD_PROPERTY ro.zygote.disable_gl_preload=$(getprop ro.zygote.disable_gl_preload) debug.hwui.renderer=$(getprop debug.hwui.renderer)"
-  for property in pm.dexopt.first-boot pm.dexopt.boot pm.dexopt.install pm.dexopt.bg-dexopt pm.dexopt.inactive pm.dexopt.shared pm.dexopt.cmdline pm.dexopt.ab-ota dalvik.vm.systemservercompilerfilter dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter ro.radio.noradio ro.telephony.default_network keyguard.no_require_sim config.disable_telephony config.disable_bluetooth config.disable_cameraservice config.disable_location debug.sf.nobootanimation dalvik.vm.boot-dex2oat-threads dalvik.vm.dex2oat-threads dalvik.vm.image-dex2oat-threads dalvik.vm.dex2oat-cpu-set dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.image-dex2oat-cpu-set debug.sf.disable_backpressure debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+  for property in pm.dexopt.first-boot pm.dexopt.boot pm.dexopt.install pm.dexopt.bg-dexopt pm.dexopt.core-app pm.dexopt.inactive pm.dexopt.shared pm.dexopt.cmdline pm.dexopt.ab-ota dalvik.vm.systemservercompilerfilter dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-flags dalvik.vm.usejit dalvik.vm.usejitprofiles ro.radio.noradio ro.telephony.default_network keyguard.no_require_sim config.disable_telephony config.disable_bluetooth config.disable_cameraservice config.disable_location debug.sf.nobootanimation dalvik.vm.boot-dex2oat-threads dalvik.vm.dex2oat-threads dalvik.vm.image-dex2oat-threads dalvik.vm.dex2oat-cpu-set dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.image-dex2oat-cpu-set debug.sf.disable_backpressure debug.sf.enable_gl_backpressure debug.sf.latch_unsignaled ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
     echo "NEXUS_EARLY_GRAPHICS_PROPERTY $property=$(getprop "$property")"
   done
   grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo 2>&1

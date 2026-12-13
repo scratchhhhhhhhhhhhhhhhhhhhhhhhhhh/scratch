@@ -830,12 +830,15 @@ getevent() { /bin/sleep 0.3; }
         # ...while the file that declares the Launcher's own home screen stays.
         self.assertFalse(m.unwanted_feature_file('android.software.home_screen.xml'))
 
-    def test_requested_fast_boot_filters_staged_in_both_partitions(self):
-        expected = {'pm.dexopt.first-boot': 'verify', 'pm.dexopt.boot': 'verify',
-                    'pm.dexopt.install': 'verify', 'pm.dexopt.bg-dexopt': 'verify',
-                    'pm.dexopt.inactive': 'verify', 'pm.dexopt.shared': 'verify', 'pm.dexopt.cmdline': 'verify',
-                    'pm.dexopt.ab-ota': 'verify',
-                    'dalvik.vm.systemservercompilerfilter': 'verify', 'dalvik.vm.dex2oat-filter': 'verify'}
+    def test_requested_extract_filters_staged_in_both_partitions(self):
+        keys = ('pm.dexopt.first-boot', 'pm.dexopt.boot', 'pm.dexopt.install',
+                'pm.dexopt.bg-dexopt', 'pm.dexopt.core-app', 'pm.dexopt.inactive',
+                'pm.dexopt.shared', 'pm.dexopt.cmdline', 'pm.dexopt.ab-ota',
+                'dalvik.vm.systemservercompilerfilter', 'dalvik.vm.dex2oat-filter',
+                'dalvik.vm.image-dex2oat-filter')
+        expected = {key: 'extract' for key in keys}
+        expected.update({'dalvik.vm.dex2oat-flags': '--compiler-filter=extract',
+                         'dalvik.vm.usejit': 'true', 'dalvik.vm.usejitprofiles': 'false'})
         workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
         for key, value in expected.items():
             self.assertEqual(m.PROPERTIES[key], value)
@@ -858,8 +861,8 @@ getevent() { /bin/sleep 0.3; }
         # and the thread that writes that info faults in 32-bit dex2oat on this
         # image, so every compile costs a crashed process and a retry.
         self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-minidebuginfo'],'false')
-        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'verify')
-        self.assertEqual(m.PROPERTIES['dalvik.vm.image-dex2oat-filter'], 'verify')
+        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'extract')
+        self.assertEqual(m.PROPERTIES['dalvik.vm.image-dex2oat-filter'], 'extract')
         self.assertEqual(m.PROPERTIES['debug.generate-debug-info'],'false')
 
     def test_the_pid_watch_is_not_behind_the_crash_drain_gate(self):
