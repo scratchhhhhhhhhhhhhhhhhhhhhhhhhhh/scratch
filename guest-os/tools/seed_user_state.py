@@ -182,7 +182,11 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
             b"<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
             b'<package-restrictions><pkg name="com.android.settings">'
             b'<disabled-components><item name="com.android.settings.FallbackHome" />'
-            b'</disabled-components></pkg></package-restrictions>\n')
+            b'</disabled-components></pkg>'
+            # Per-user PackageManager state parses `enabled` as an integer;
+            # 2 is COMPONENT_ENABLED_STATE_DISABLED, not a boolean string.
+            b'<pkg name="com.android.inputmethod.latin" enabled="2" />'
+            b'</package-restrictions>\n')
     written = []
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)

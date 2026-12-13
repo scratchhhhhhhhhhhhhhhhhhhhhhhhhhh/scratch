@@ -309,8 +309,9 @@ jobs:
             --set-property dalvik.vm.boot-dex2oat-threads=2 \
             --set-property dalvik.vm.dex2oat-threads=2 \
             --set-property dalvik.vm.image-dex2oat-threads=2 \
-            --set-property dalvik.vm.dex2oat-cpu-set=0 \
-            --set-property dalvik.vm.boot-dex2oat-cpu-set=0 "${setup_props[@]}" "${hwui_props[@]}" "${light_props[@]}" "${composition_props[@]}"
+            --set-property dalvik.vm.dex2oat-cpu-set=0,1 \
+            --set-property dalvik.vm.boot-dex2oat-cpu-set=0,1 \
+            --set-property dalvik.vm.image-dex2oat-cpu-set=0,1 "${setup_props[@]}" "${hwui_props[@]}" "${light_props[@]}" "${composition_props[@]}"
           python3 -m unittest discover -s tests -p test_sf_client_format_audit.py
           python3 guest-os/tools/audit_sf_client_format.py --image candidate/system-runtime.img --output evidence/sf-client-format-audit.txt
           python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image candidate/system-runtime.img \

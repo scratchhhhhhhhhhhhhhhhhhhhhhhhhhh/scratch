@@ -94,18 +94,16 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # are not needed here.
               'dalvik.vm.dex2oat-minidebuginfo': 'false',
               # Request at most two dex2oat threads per compiler process.
-              # The existing CPU-0 affinity remains; concurrency and boot-time
-              # benefit are not established by these property values.
+              # Two-core affinity below is a diagnostic request; concurrency
+              # and boot-time benefit are not established by property values.
               'dalvik.vm.dex2oat-threads': '2',
               'dalvik.vm.boot-dex2oat-threads': '2',
               'dalvik.vm.image-dex2oat-threads': '2',
-              # ART rejects the entire --cpu-set if any CPU is outside the
-              # online range. A two-vCPU run failed with an invalid CPU error
-              # when this list included 2 and 3. CPU 0 is valid for every
-              # supported 1-8 vCPU configuration; performance is unmeasured.
-              'dalvik.vm.dex2oat-cpu-set': '0',
-              'dalvik.vm.boot-dex2oat-cpu-set': '0',
-              'dalvik.vm.image-dex2oat-cpu-set': '0',
+              # This image requires at least two online CPUs: ART rejects any
+              # offline CPU in its affinity list. Runtime performance is unknown.
+              'dalvik.vm.dex2oat-cpu-set': '0,1',
+              'dalvik.vm.boot-dex2oat-cpu-set': '0,1',
+              'dalvik.vm.image-dex2oat-cpu-set': '0,1',
               # Heap sizes are per-process limits in the guest's own RAM, which
               # has well over a gigabyte free; the ART defaults are tuned for
               # much smaller devices than this one.
@@ -1536,6 +1534,13 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
                 verified=false
                 [ "$rc" = 0 ] && [ "$value" = 0.0 ] && verified=true
                 echo "NEXUS_POSTBOOT_SETTING name=window_animation_scale rc=$rc value=$value verified=$verified uptime=$(cut -d' ' -f1 /proc/uptime)"
+                packages=$(timeout 15 pm list packages -d --user 0 2>&1); pm_rc=$?
+                latin_disabled=unknown
+                if [ "$pm_rc" = 0 ]; then
+                    latin_disabled=false
+                    printf '%s\n' "$packages" | grep -qx 'package:com.android.inputmethod.latin' && latin_disabled=true
+                fi
+                echo "NEXUS_POSTBOOT_LATINIME_DISABLED rc=$pm_rc value=$latin_disabled uptime=$(cut -d' ' -f1 /proc/uptime)"
             ) > /data/nexus-postboot-settings.log 2>&1 &
             # Post-boot PID observations continue even after the pre-boot diary
             # stops checking process death. A sample is not proof of continuity.

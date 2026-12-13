@@ -138,6 +138,8 @@ class SeedImageTests(unittest.TestCase):
         restrictions = ET.fromstring(self._dump(f'{m.USER_DIR}/package-restrictions.xml').read_text())
         self.assertEqual(restrictions.find('./pkg/disabled-components/item').get('name'),
                          'com.android.settings.FallbackHome')
+        latin = restrictions.find('./pkg[@name="com.android.inputmethod.latin"]')
+        self.assertEqual(latin.get('enabled'), '2')
         for name in ('settings_global.xml', 'settings_secure.xml', 'package-restrictions.xml'):
             stat = subprocess.run([DEBUGFS, '-R', f'stat {m.USER_DIR}/{name}', str(self.image)],
                                   capture_output=True, text=True).stdout

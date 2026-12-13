@@ -55,7 +55,7 @@ on:
         required: false
         default: false
       cpus:
-        description: 'APIC vCPUs (1-8); 2 is the requested diagnostic default'
+        description: 'APIC vCPUs (1-8); current 0,1 dex2oat affinity requires at least 2'
         type: string
         required: false
         default: '2'
