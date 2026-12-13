@@ -84,6 +84,11 @@ def main():
                 raise ValueError('dexdump did not confirm HandlerChecker timeout ' + value)
         if any('mWaitMax' in line for line in checker):
             raise ValueError('HandlerChecker completion still reads mWaitMax')
+        overdue = [line for line in report['handler_checker']['supplementary']
+                   if line.startswith('isOverdueLocked:')]
+        if sum('const-wide/32' in line and bool(re.search(r'(?i)#0*493e0\b', line))
+               for line in overdue) != 1 or any('mWaitMax' in line for line in overdue):
+            raise ValueError('dexdump did not confirm HandlerChecker overdue timeout')
         for method in ('<init>', 'addThread'):
             if sum(line.startswith(method + ':') and re.search(r'(?i)#0*493e0\b', line)
                    and 'const-wide/32' in line for line in sites) != 1:

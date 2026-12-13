@@ -162,6 +162,27 @@ class PatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'differs from audited guest'):
                 patch.patch_handler_checker_timeout(bytes(data))
 
+    def test_overdue_patch_consumes_only_audited_alignment_padding(self):
+        code = 48
+        data = bytearray(160)
+        original = patch.HANDLER_OVERDUE_ORIGINAL
+        struct.pack_into('<HHHHII', data, code, 7, 1, 0, 0, 0, 21)
+        data[code + 16:code + 16 + len(original)] = original
+        key = patch._target_keys((patch.HANDLER_OVERDUE_TARGET,))[0]
+        parsed = (0, [key[0]], 1, 0, {key: [3]})
+        with mock.patch.object(patch, '_load_dex', return_value=parsed), \
+             mock.patch.object(patch, '_class_defs', return_value=[(0,)]), \
+             mock.patch.object(patch, '_class_methods', return_value=[(3, code)]):
+            result, report = patch.patch_handler_overdue_timeout(bytes(data))
+            self.assertEqual(result[code + 16:code + 16 + 44], patch.HANDLER_OVERDUE_REPLACEMENT)
+            self.assertEqual(struct.unpack_from('<I', result, code + 12)[0], 22)
+            self.assertEqual(report[0]['overdue_ms'], 300000)
+            self.assertFalse(report[0]['stored_wait_max_changed'])
+            self.assertEqual(result[12:32], hashlib.sha1(result[32:]).digest())
+            data[code + 16 + len(original)] = 1
+            with self.assertRaisesRegex(ValueError, 'alignment differs'):
+                patch.patch_handler_overdue_timeout(bytes(data))
+
     def test_direct_and_virtual_method_indexes_are_independent(self):
         # one direct method idx 3 and one virtual method idx 2
         data = bytes([0, 0, 1, 1, 3, 0, 16, 2, 0, 32])

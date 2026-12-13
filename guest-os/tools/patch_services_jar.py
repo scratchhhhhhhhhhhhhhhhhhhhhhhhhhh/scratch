@@ -531,7 +531,7 @@ def patch_watchdog_timeout(data):
 # load mWaitMax and divide it by two. Replace those units in place with fixed
 # wide constants, retaining all branch offsets and register assignments. This
 # deliberately changes custom per-checker timeouts too, and is diagnostic
-# only; isOverdueLocked still uses mWaitMax and may report differently.
+# only; isOverdueLocked is patched separately to the same overdue threshold.
 HANDLER_CHECKER_TARGET = (
     'Lcom/android/server/Watchdog$HandlerChecker;', 'getCompletionStateLocked', '()I',
 )
@@ -572,6 +572,56 @@ def patch_handler_checker_timeout(data):
         'class': HANDLER_CHECKER_TARGET[0], 'method': HANDLER_CHECKER_TARGET[1],
         'proto': HANDLER_CHECKER_TARGET[2], 'operation': 'diagnostic_handler_checker_timeout',
         'instruction_off': off + 6, 'half_ms': 150000, 'overdue_ms': 300000,
+    }]
+
+
+# In the pinned DEX, isOverdueLocked has 21 code units and exactly one
+# alignment-padding code unit before the next code_item. Consume that padding
+# to compare elapsed uptime against the same 300000ms threshold used by the
+# completion method. mWaitMax itself remains unchanged: this is an equivalent
+# comparison patch, not a claim that the stored field was updated.
+HANDLER_OVERDUE_TARGET = (
+    'Lcom/android/server/Watchdog$HandlerChecker;', 'isOverdueLocked', '()Z',
+)
+HANDLER_OVERDUE_ORIGINAL = bytes.fromhex(
+    '556016e0 39001100 7100922e0000 0b00 53621de0 53641ee0 bb42 '
+    '31000002 3d000400 1210 2802 1200 0f00'
+)
+HANDLER_OVERDUE_REPLACEMENT = bytes.fromhex(
+    '556016e0 39001200 7100922e0000 0b00 53621de0 bc20 1702e0930400 '
+    '31000002 3b000400 1210 2802 1200 0f00'
+)
+
+
+def patch_handler_overdue_timeout(data):
+    key = _target_keys((HANDLER_OVERDUE_TARGET,))[0]
+    _, types, count, class_off, ids = _load_dex(data, (HANDLER_OVERDUE_TARGET,))
+    definitions = [cls for cls in _class_defs(data, count, class_off)
+                   if cls[0] < len(types) and types[cls[0]] == key[0]]
+    if not definitions:
+        return data, []
+    if len(definitions) != 1 or len(ids.get(key, [])) != 1:
+        raise ValueError('HandlerChecker overdue method missing or ambiguous')
+    offsets = [off for mid, off in _class_methods(data, definitions[0], count, class_off)
+               if mid == ids[key][0]]
+    if len(offsets) != 1 or not offsets[0] or offsets[0] + 16 > len(data):
+        raise ValueError('HandlerChecker overdue code missing or ambiguous')
+    code = offsets[0]
+    registers, ins, outs, tries, debug_off, units = struct.unpack_from('<HHHHII', data, code)
+    start = code + 16
+    end = start + len(HANDLER_OVERDUE_ORIGINAL)
+    if (registers, ins, outs, tries, units) != (7, 1, 0, 0, 21) or end + 2 > len(data):
+        raise ValueError('HandlerChecker overdue code header differs from audited guest')
+    if (data[start:end] != HANDLER_OVERDUE_ORIGINAL or data[end:end + 2] != b'\x00\x00'
+            or end % 4 != 2):
+        raise ValueError('HandlerChecker overdue bytecode or alignment differs from audited guest')
+    work = bytearray(data)
+    work[start:end + 2] = HANDLER_OVERDUE_REPLACEMENT
+    struct.pack_into('<I', work, code + 12, 22)
+    return _fix_dex_checksum(bytes(work)), [{
+        'class': HANDLER_OVERDUE_TARGET[0], 'method': HANDLER_OVERDUE_TARGET[1],
+        'proto': HANDLER_OVERDUE_TARGET[2], 'operation': 'diagnostic_handler_overdue_timeout',
+        'code_off': code, 'overdue_ms': 300000, 'stored_wait_max_changed': False,
     }]
 
 
@@ -665,6 +715,13 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         if len(checker_report) != 1:
             raise ValueError('expected exactly one HandlerChecker completion method; found ' + str(len(checker_report)))
         patched.extend(checker_report)
+        overdue_report = []
+        for name in dex_names:
+            payloads[name], found_overdue = patch_handler_overdue_timeout(payloads[name])
+            overdue_report.extend(found_overdue)
+        if len(overdue_report) != 1:
+            raise ValueError('expected exactly one HandlerChecker overdue method; found ' + str(len(overdue_report)))
+        patched.extend(overdue_report)
     if network_disconnect:
         network_report = []
         for name in dex_names:
