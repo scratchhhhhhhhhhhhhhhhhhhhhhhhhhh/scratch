@@ -84,6 +84,17 @@ def main():
                 raise ValueError('dexdump did not confirm HandlerChecker timeout ' + value)
         if any('mWaitMax' in line for line in checker):
             raise ValueError('HandlerChecker completion still reads mWaitMax')
+        constructor = [line for line in report['handler_checker']['supplementary']
+                       if line.startswith('<init>:') and '|' in line and ' // ' in line]
+        stores = [i for i, line in enumerate(constructor) if 'iput-wide' in line and 'mWaitMax' in line]
+        if len(stores) != 1 or stores[0] == 0:
+            raise ValueError('HandlerChecker constructor mWaitMax store missing')
+        store = constructor[stores[0]]
+        previous = constructor[stores[0] - 1]
+        src = re.search(r'iput-wide\s+(v\d+)', store)
+        const = re.search(r'const-wide/32\s+(v\d+).*#0*493e0\b', previous, re.I)
+        if not src or not const or src.group(1) != const.group(1):
+            raise ValueError('HandlerChecker constructor does not store 300000ms')
         overdue = [line for line in report['handler_checker']['supplementary']
                    if line.startswith('isOverdueLocked:')]
         if sum('const-wide/32' in line and bool(re.search(r'(?i)#0*493e0\b', line))

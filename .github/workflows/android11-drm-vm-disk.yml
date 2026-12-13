@@ -278,7 +278,12 @@ jobs:
           branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
           dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
           test -x "$dexdump" || { echo "::error::Android dexdump unavailable"; exit 1; }
-          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-extract-filter --diagnostic-watchdog-timeout --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
+          # Third-party smali tools are used only to reassemble the diagnostic
+          # services DEX; verify the pinned executable hashes before use.
+          git clone --no-checkout https://github.com/poping520/unmmp.git smali-source
+          git -C smali-source checkout --detach 5a41c7f05a97c3b0d105dfa30df830791a3d4d6a
+          printf '%s\n' 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5  smali-source/tools/baksmali-2.5.2.jar' '9544299578b16f771d8aa8eaefe0d3718ca03478c16f3c356f2fcf1366bfb116  smali-source/tools/smali-2.5.2.jar' | sha256sum -c -
+          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-extract-filter --diagnostic-watchdog-timeout --diagnostic-smali-dir "$PWD/smali-source/tools" --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \

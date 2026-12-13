@@ -661,7 +661,60 @@ def patch_network_disconnect(data):
         'operation': 'diagnostic_suppress_network_disconnect_fatal', **detail}]
 
 
-def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False):
+HANDLER_CONSTRUCTOR_DECL = (
+    '.method constructor <init>(Lcom/android/server/Watchdog;Landroid/os/Handler;Ljava/lang/String;J)V'
+)
+HANDLER_WAITMAX_SMALI = re.compile(
+    r'(?m)^(?P<indent>[ \t]*)iput-wide\s+(?P<value>p4|v4),\s*(?:p0|v0),\s*'
+    r'Lcom/android/server/Watchdog\$HandlerChecker;->mWaitMax:J\s*$'
+)
+
+
+def patch_handler_constructor_smali(text):
+    """Insert a fixed long immediately before the audited mWaitMax store."""
+    start = text.find(HANDLER_CONSTRUCTOR_DECL)
+    if start < 0 or text.find(HANDLER_CONSTRUCTOR_DECL, start + 1) >= 0:
+        raise ValueError('HandlerChecker constructor missing or ambiguous')
+    end = text.find('.end method', start)
+    if end < 0:
+        raise ValueError('HandlerChecker constructor is unterminated')
+    body = text[start:end]
+    matches = list(HANDLER_WAITMAX_SMALI.finditer(body))
+    if len(matches) != 1:
+        raise ValueError('HandlerChecker mWaitMax store missing or ambiguous')
+    match = matches[0]
+    replacement = match.group('indent') + 'const-wide/32 ' + match.group('value') + ', 0x493e0\n' + match.group(0)
+    body = body[:match.start()] + replacement + body[match.end():]
+    return text[:start] + body + text[end:]
+
+
+def reassemble_handler_constructor(data, smali_dir):
+    """Diagnostic only: rebuild the containing DEX with pinned smali tools."""
+    tools = Path(smali_dir)
+    checks = {'baksmali-2.5.2.jar': 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5',
+              'smali-2.5.2.jar': '9544299578b16f771d8aa8eaefe0d3718ca03478c16f3c356f2fcf1366bfb116'}
+    for name, digest in checks.items():
+        if hashlib.sha256((tools / name).read_bytes()).hexdigest() != digest:
+            raise ValueError('smali tool hash mismatch: ' + name)
+    with tempfile.TemporaryDirectory(prefix='handler-smali-') as td:
+        root = Path(td)
+        dex, output, directory = root / 'input.dex', root / 'output.dex', root / 'smali'
+        dex.write_bytes(data)
+        subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'baksmali-2.5.2.jar'),
+                        'disassemble', '--api', '30', '-o', str(directory), str(dex)],
+                       check=True, timeout=900)
+        target = directory / 'com/android/server/Watchdog$HandlerChecker.smali'
+        before = target.read_text()
+        target.write_text(patch_handler_constructor_smali(before))
+        subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'smali-2.5.2.jar'),
+                        'assemble', '--api', '30', '-o', str(output), str(directory)],
+                       check=True, timeout=900)
+        rebuilt = output.read_bytes()
+        _load_dex(rebuilt, (HANDLER_CHECKER_TARGET,))
+        return rebuilt
+
+
+def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False, smali_dir=None):
     with zipfile.ZipFile(io.BytesIO(jar_bytes)) as source:
         entries = source.infolist()
         names = [e.filename for e in entries]
@@ -722,6 +775,23 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         if len(overdue_report) != 1:
             raise ValueError('expected exactly one HandlerChecker overdue method; found ' + str(len(overdue_report)))
         patched.extend(overdue_report)
+        if smali_dir is not None:
+            matched = []
+            for name in dex_names:
+                _, types, _, _, _ = _load_dex(payloads[name], (HANDLER_CHECKER_TARGET,))
+                if _target_keys((HANDLER_CHECKER_TARGET,))[0][0] in types:
+                    # A type reference can occur in a second DEX; only rebuild
+                    # the DEX which actually defined the patched method.
+                    _, checker = patch_handler_checker_timeout(original_dexs[name])
+                    if checker:
+                        matched.append(name)
+            if len(matched) != 1:
+                raise ValueError('expected exactly one HandlerChecker DEX for smali rebuild')
+            name = matched[0]
+            payloads[name] = reassemble_handler_constructor(payloads[name], smali_dir)
+            patched.append({'class': HANDLER_CHECKER_TARGET[0], 'method': '<init>',
+                            'operation': 'diagnostic_store_handler_wait_max', 'to_ms': 300000,
+                            'dex': name, 'tool': 'smali-2.5.2'})
     if network_disconnect:
         network_report = []
         for name in dex_names:
@@ -795,7 +865,7 @@ def locate(image):
     raise ValueError('system image has no services.jar at a known path')
 
 
-def install_on_image(image, scratch=None, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False):
+def install_on_image(image, scratch=None, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False, smali_dir=None):
     image = Path(image)
     if scratch is None:
         scratch = Path(tempfile.mkdtemp(prefix='nexus-services-jar-'))
@@ -811,7 +881,8 @@ def install_on_image(image, scratch=None, wallpaper_fallback=False, watchdog_tim
             raise ValueError('cannot read ' + path)
         original_bytes = original.read_bytes()
         patched_bytes, patched = patch_jar(original_bytes, wallpaper_fallback=wallpaper_fallback,
-                                           watchdog_timeout=watchdog_timeout, network_disconnect=network_disconnect)
+                                           watchdog_timeout=watchdog_timeout, network_disconnect=network_disconnect,
+                                           smali_dir=smali_dir)
         label = scratch / 'services.jar.label'
         _run_debugfs(image, f'ea_get -f {label} {path} security.selinux')
         if not label.is_file() or not label.read_bytes():

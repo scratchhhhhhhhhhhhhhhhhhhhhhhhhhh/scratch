@@ -183,6 +183,18 @@ class PatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'alignment differs'):
                 patch.patch_handler_overdue_timeout(bytes(data))
 
+    def test_handler_constructor_insert_is_scoped_and_fail_closed(self):
+        header = patch.HANDLER_CONSTRUCTOR_DECL
+        store = '    iput-wide p4, p0, Lcom/android/server/Watchdog$HandlerChecker;->mWaitMax:J'
+        text = header + '\n    .registers 6\n' + store + '\n    return-void\n.end method\n'
+        result = patch.patch_handler_constructor_smali(text)
+        self.assertIn('    const-wide/32 p4, 0x493e0\n' + store, result)
+        self.assertEqual(result.count('const-wide/32'), 1)
+        with self.assertRaisesRegex(ValueError, 'store missing or ambiguous'):
+            patch.patch_handler_constructor_smali(text.replace(store, store + '\n' + store))
+        with self.assertRaisesRegex(ValueError, 'constructor missing or ambiguous'):
+            patch.patch_handler_constructor_smali(text + text)
+
     def test_direct_and_virtual_method_indexes_are_independent(self):
         # one direct method idx 3 and one virtual method idx 2
         data = bytes([0, 0, 1, 1, 3, 0, 16, 2, 0, 32])
