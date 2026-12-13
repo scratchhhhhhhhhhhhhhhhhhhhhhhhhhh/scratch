@@ -23,6 +23,7 @@ def audit(image, dexdump):
         if not jar.is_file() or not jar.stat().st_size:
             raise ValueError('services.jar not found')
         classes = []
+        handler_classes = []
         with zipfile.ZipFile(jar) as archive:
             for name in archive.namelist():
                 if not re.fullmatch(r'classes(?:\d+)?\.dex', name):
@@ -32,6 +33,16 @@ def audit(image, dexdump):
                 p = subprocess.run([str(dexdump), '-d', str(dex)], capture_output=True,
                                    text=True, errors='replace', timeout=300, check=True)
                 for section in re.split(r'(?=^Class #\d+\s*-)', p.stdout, flags=re.M):
+                    if "Class descriptor  : 'Lcom/android/server/Watchdog$HandlerChecker;'" in section:
+                        current = ''
+                        handler_lines = []
+                        for line in section.splitlines():
+                            match = re.search(r"name\s*:\s*'([^']+)'", line)
+                            if match:
+                                current = match.group(1)
+                            if current == 'getCompletionStateLocked' and ('|' in line or 'registers' in line or 'ins' in line or 'outs' in line):
+                                handler_lines.append(line)
+                        handler_classes.append({'dex': name, 'methods': handler_lines})
                     if "Class descriptor  : 'Lcom/android/server/Watchdog;'" not in section:
                         continue
                     matches = []
@@ -46,6 +57,9 @@ def audit(image, dexdump):
                                     'class_size': len(section)})
         if len(classes) != 1:
             raise ValueError('expected one Watchdog class; found ' + str(len(classes)))
+        if len(handler_classes) != 1:
+            raise ValueError('expected one Watchdog HandlerChecker class; found ' + str(len(handler_classes)))
+        classes[0]['handler_checker'] = handler_classes[0]
         return classes[0]
 
 
