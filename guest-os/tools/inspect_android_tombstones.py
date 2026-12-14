@@ -330,6 +330,18 @@ def correlate_input_evidence(text):
               'guest_input_verified': False,
               'reason': 'event-specific dispatcher delivery correlation unavailable'}
     result.update(recent_dispatcher_observations(text))
+    # Policy and global pointer-monitor observations are not window delivery.
+    # In particular, these constant markers carry no event identity or target.
+    result.update({'policy_key_marker_observed': False, 'pointer_monitor_marker_observed': False})
+    dispatch = re.search(r'(?ms)^NEXUS_INPUT_DISPATCH_LOG_BEGIN\s*$\n(.*?)^NEXUS_INPUT_DISPATCH_LOG_END rc=0\s*$', text)
+    if dispatch:
+        for line in dispatch.group(1).splitlines():
+            if re.search(r'\bNexusInputVerifier(?:\s*\(\s*\d+\))?\s*:', line):
+                if 'NEXUS_INPUT_DELIVERED type=POLICY_KEY key=3' in line:
+                    result['policy_key_marker_observed'] = True
+                if 'NEXUS_INPUT_DELIVERED type=POINTER_TOUCH' in line:
+                    result['pointer_monitor_marker_observed'] = True
+
     match = re.search(r'(?ms)^NEXUS_INPUT_EVENTS_BEGIN\s*$\n(.*?)^NEXUS_INPUT_EVENTS_END rc=(\d+)\s*$', text)
     if not match:
         result['reason'] = 'complete bounded getevent capture unavailable'

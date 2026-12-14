@@ -714,6 +714,105 @@ def reassemble_handler_constructor(data, smali_dir):
         return rebuilt
 
 
+
+INPUT_POLICY_CLASS = 'Lcom/android/server/policy/PhoneWindowManager;'
+INPUT_POINTER_CLASS = 'Lcom/android/server/wm/PointerEventDispatcher;'
+INPUT_POLICY_SIGNATURE = 'interceptKeyBeforeDispatching(Landroid/os/IBinder;Landroid/view/KeyEvent;I)J'
+INPUT_POINTER_SIGNATURE = 'onInputEvent(Landroid/view/InputEvent;)V'
+INPUT_HELPER = 'nexusObserveInput'
+
+
+def patch_input_observer_smali(text, kind):
+    """Insert an isolated observer; these markers do not prove app delivery."""
+    if kind == 'policy':
+        cls, signature, arg = INPUT_POLICY_CLASS, INPUT_POLICY_SIGNATURE, 'p2'
+        helper = """    invoke-virtual {p0}, Landroid/view/KeyEvent;->getKeyCode()I
+    move-result v0
+    const/4 v1, 0x3
+    if-ne v0, v1, :done
+    const-string v0, "NexusInputVerifier"
+    const-string v1, "NEXUS_INPUT_DELIVERED type=POLICY_KEY key=3"
+    invoke-static {v0, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+    :done
+    return-void
+"""
+        parameter = 'Landroid/view/KeyEvent;'
+    elif kind == 'pointer':
+        cls, signature, arg = INPUT_POINTER_CLASS, INPUT_POINTER_SIGNATURE, 'p1'
+        helper = """    instance-of v0, p0, Landroid/view/MotionEvent;
+    if-eqz v0, :done
+    check-cast p0, Landroid/view/MotionEvent;
+    invoke-virtual {p0}, Landroid/view/MotionEvent;->getActionMasked()I
+    move-result v0
+    if-eqz v0, :log
+    const/4 v1, 0x1
+    if-ne v0, v1, :done
+    :log
+    const-string v0, "NexusInputVerifier"
+    const-string v1, "NEXUS_INPUT_DELIVERED type=POINTER_TOUCH"
+    invoke-static {v0, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+    :done
+    return-void
+"""
+        parameter = 'Landroid/view/InputEvent;'
+    else:
+        raise ValueError('unknown input observer kind')
+    if INPUT_HELPER in text:
+        raise ValueError('input observer already exists')
+    if not re.search(r'(?m)^\.class\s+[^\n]*\s' + re.escape(cls) + r'\s*$', text):
+        raise ValueError('unexpected input observer class')
+    pattern = re.compile(r'(?m)^\.method\s+[^\n]*\s' + re.escape(signature) + r'\s*$')
+    methods = list(pattern.finditer(text))
+    if len(methods) != 1:
+        raise ValueError('input observer method missing or ambiguous: ' + signature)
+    method = methods[0]
+    end = text.find('.end method', method.end())
+    if end < 0:
+        raise ValueError('unterminated input observer method')
+    body = text[method.end():end]
+    registers = list(re.finditer(r'(?m)^\s*\.(?:locals|registers)\s+\d+\s*$', body))
+    if len(registers) != 1:
+        raise ValueError('input observer register directive missing or ambiguous')
+    where = method.end() + registers[0].end()
+    call = ('\n    invoke-static/range {' + arg + ' .. ' + arg + '}, ' + cls +
+            '->' + INPUT_HELPER + '(' + parameter + ')V\n')
+    result = text[:where] + call + text[where:]
+    return result + ('\n.method private static ' + INPUT_HELPER + '(' + parameter + ')V\n'
+                     '    .locals 2\n\n' + helper + '.end method\n')
+
+
+def reassemble_input_observers(data, smali_dir, kinds):
+    """Rebuild and independently disassemble DEX to audit observer packaging."""
+    tools = Path(smali_dir)
+    checks = {'baksmali-2.5.2.jar': 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5',
+              'smali-2.5.2.jar': '9544299578b16f771d8aa8eaefe0d3718ca03478c16f3c356f2fcf1366bfb116'}
+    for name, digest in checks.items():
+        if hashlib.sha256((tools / name).read_bytes()).hexdigest() != digest:
+            raise ValueError('smali tool hash mismatch: ' + name)
+    paths = {'policy': 'com/android/server/policy/PhoneWindowManager.smali',
+             'pointer': 'com/android/server/wm/PointerEventDispatcher.smali'}
+    with tempfile.TemporaryDirectory(prefix='input-observer-') as td:
+        root = Path(td)
+        dex, rebuilt, directory, audit = root / 'in.dex', root / 'out.dex', root / 'smali', root / 'audit'
+        dex.write_bytes(data)
+        subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'baksmali-2.5.2.jar'),
+                        'disassemble', '--api', '30', '-o', str(directory), str(dex)], check=True, timeout=900)
+        for kind in kinds:
+            target = directory / paths[kind]
+            target.write_text(patch_input_observer_smali(target.read_text(), kind))
+        subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'smali-2.5.2.jar'),
+                        'assemble', '--api', '30', '-o', str(rebuilt), str(directory)], check=True, timeout=900)
+        result = rebuilt.read_bytes()
+        _load_dex(result, ())
+        subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'baksmali-2.5.2.jar'),
+                        'disassemble', '--api', '30', '-o', str(audit), str(rebuilt)], check=True, timeout=900)
+        for kind in kinds:
+            text = (audit / paths[kind]).read_text()
+            marker = 'type=POLICY_KEY key=3' if kind == 'policy' else 'type=POINTER_TOUCH'
+            if text.count('->' + INPUT_HELPER + '(') != 1 or text.count(marker) != 1:
+                raise ValueError('rebuilt input observer failed audit: ' + kind)
+        return result
+
 def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False, smali_dir=None):
     with zipfile.ZipFile(io.BytesIO(jar_bytes)) as source:
         entries = source.infolist()
@@ -802,6 +901,25 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         patched.append({'class': HANDLER_CHECKER_TARGET[0], 'method': '<init>',
                         'operation': 'diagnostic_store_handler_wait_max', 'to_ms': 300000,
                         'dex': name, 'tool': 'smali-2.5.2'})
+        # Locate class definitions, not mere type references, across all DEXes.
+        grouped = {}
+        for kind, descriptor in (('policy', INPUT_POLICY_CLASS), ('pointer', INPUT_POINTER_CLASS)):
+            matches = []
+            for dex_name in dex_names:
+                _, types, count, offset, _ = _load_dex(payloads[dex_name], ())
+                if any(types[definition[0]] == descriptor.encode('ascii')
+                       for definition in _class_defs(payloads[dex_name], count, offset)):
+                    matches.append(dex_name)
+            if len(matches) != 1:
+                raise ValueError('expected exactly one input observer class: ' + descriptor)
+            grouped.setdefault(matches[0], []).append(kind)
+        for dex_name, kinds in grouped.items():
+            payloads[dex_name] = reassemble_input_observers(payloads[dex_name], smali_dir, kinds)
+            for kind in kinds:
+                patched.append({'class': INPUT_POLICY_CLASS if kind == 'policy' else INPUT_POINTER_CLASS,
+                                'operation': 'diagnostic_input_observation_not_window_delivery',
+                                'dex': dex_name, 'tool': 'smali-2.5.2'})
+
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
         dest.comment = source_comment

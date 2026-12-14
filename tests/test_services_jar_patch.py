@@ -45,6 +45,28 @@ def _find_code_offset(dex, descriptor, method_name):
 
 
 class PatchTests(unittest.TestCase):
+    def test_input_observer_smali_preserves_original_and_is_bounded(self):
+        for kind, cls, sig, arg, marker in (
+            ('policy', patch.INPUT_POLICY_CLASS, patch.INPUT_POLICY_SIGNATURE, 'p2', 'POLICY_KEY'),
+            ('pointer', patch.INPUT_POINTER_CLASS, patch.INPUT_POINTER_SIGNATURE, 'p1', 'POINTER_TOUCH'),
+        ):
+            source = ('.class public ' + cls + '\n.super Ljava/lang/Object;\n'
+                      + '.method public ' + sig + '\n    .locals 1\n'
+                      + '    nop\n    return-void\n.end method\n')
+            result = patch.patch_input_observer_smali(source, kind)
+            self.assertIn('invoke-static/range {' + arg + ' .. ' + arg + '}', result)
+            self.assertIn('    nop\n    return-void\n.end method', result)
+            self.assertIn('type=' + marker, result)
+            if kind == 'pointer':
+                self.assertIn('getActionMasked()I', result)
+                self.assertIn('instance-of', result)
+            with self.assertRaises(ValueError):
+                patch.patch_input_observer_smali(result, kind)
+            with self.assertRaises(ValueError):
+                patch.patch_input_observer_smali(source.replace(sig, 'unexpected()V'), kind)
+            with self.assertRaises(ValueError):
+                patch.patch_input_observer_smali(source.replace(cls, 'LWrong;'), kind)
+
     def test_patch_dex_rewrites_both_target_methods_and_fixes_integrity(self):
         original = services_jar_fixture.build_dex()
         patched, report = patch.patch_dex(original)

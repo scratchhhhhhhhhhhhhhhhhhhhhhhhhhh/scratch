@@ -100,6 +100,20 @@ NEXUS_INPUT_DISPATCH_LOG_END rc=0
         self.assertFalse(result['dispatcher_touch_verified'])
         self.assertFalse(result['guest_input_verified'])
 
+    def test_policy_and_pointer_monitor_are_not_launcher_delivery(self):
+        text = """NEXUS_INPUT_DISPATCH_LOG_BEGIN
+[ 123.100] I/NexusInputVerifier( 1000): NEXUS_INPUT_DELIVERED type=POLICY_KEY key=3
+[ 123.110]  1000 1000 I NexusInputVerifier: NEXUS_INPUT_DELIVERED type=POINTER_TOUCH
+NEXUS_INPUT_DISPATCH_LOG_END rc=0
+"""
+        result = inspector.correlate_input_evidence(text)
+        self.assertTrue(result['policy_key_marker_observed'])
+        self.assertTrue(result['pointer_monitor_marker_observed'])
+        self.assertFalse(result['guest_input_verified'])
+        incomplete = inspector.correlate_input_evidence(text.replace('rc=0', 'rc=124'))
+        self.assertFalse(incomplete['policy_key_marker_observed'])
+        self.assertFalse(incomplete['pointer_monitor_marker_observed'])
+
     def test_incomplete_and_cross_device_do_not_verify(self):
         text = '''NEXUS_INPUT_EVENTS_BEGIN
 [ 1.0] /dev/input/event0: 0001 00ac 00000001
