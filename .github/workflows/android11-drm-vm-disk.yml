@@ -287,6 +287,9 @@ jobs:
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
+            --set-property log.tag.InputDispatcher=DEBUG \
+            --set-property log.tag.ViewRootImpl=DEBUG \
+            --set-property log.tag.EventHub=DEBUG \
             --set-property ro.zygote.disable_gl_preload=true \
             --set-property debug.sf.nobootanimation=1 \
             --set-property "debug.sf.hw=${sf_hw}" \

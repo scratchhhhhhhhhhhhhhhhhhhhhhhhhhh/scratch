@@ -32,7 +32,9 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'debug.sf.disable_blurs': '1',
               'renderthread.skia.reduceopstasksplitting': 'true',
               # Experimental logging only; Android may compile dispatch tracing out.
-              'log.tag.InputDispatcher': 'VERBOSE',
+              'log.tag.InputDispatcher': 'DEBUG',
+              'log.tag.ViewRootImpl': 'DEBUG',
+              'log.tag.EventHub': 'DEBUG',
               'vendor.hwc.drm.device': '/dev/dri/card0',
               'hwc.drm.device': '/dev/dri/card0',
               # Request deferred Zygote driver loading; timing is unverified.
@@ -631,7 +633,7 @@ echo NEXUS_WALLPAPER_FILES_END
         echo NEXUS_INPUT_DISPATCH_LOG_BEGIN
         timeout 15 logcat -d -v monotonic -t 6000 > /data/nexus-input-dispatch.tmp 2>&1
         rc=$?
-        grep -iE 'InputDispatcher|InputReader|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -150
+        grep -iE 'InputDispatcher|InputReader|EventHub|ViewRootImpl|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -1000
         echo "NEXUS_INPUT_DISPATCH_LOG_END rc=$rc"
         echo NEXUS_INPUT_END
         echo '<6>NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' > /dev/kmsg
