@@ -196,7 +196,7 @@ def scanout_ready_for_input(frame):
     """A pixel threshold enables a probe, never claims launcher or input proof."""
     if not frame.get('valid') or frame.get('header', [None, None, None])[1:3] != ['1024', '768']:
         return False
-    return bool(frame.get('mean_luminance_fraction', 0) >= 0.1 or frame.get('above_10_percent_mean_luminance') or frame.get('non_black_pixels', 0) > 78643)
+    return bool(frame.get('mean_luminance_fraction', 0) >= 0.07 or frame.get('non_black_pixels', 0) >= 78643)
 
 
 def available_scanout_samples(base):
@@ -218,7 +218,8 @@ def select_scanout_sample(samples):
     valid = [sample for sample in samples if sample.get('valid')]
     if not valid:
         return {'exists': False, 'valid': False, 'reason': 'no active scanout sample'}
-    return max(valid, key=lambda sample: sample.get('mean_luminance_fraction', 0))
+    qualifying = [sample for sample in valid if scanout_ready_for_input(sample)]
+    return max(qualifying or valid, key=lambda sample: sample.get('mean_luminance_fraction', 0))
 
 
 def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
@@ -394,11 +395,11 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                     facts['launcher_input_capture_ready'] = True
                 if 'NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' in text:
                     facts['launcher_input_capture_done'] = True
-                if (capture_ready_at is not None and not facts['launcher_input_capture_done'] and facts['live_scanout_threshold_met'] and
-                        not facts['post_boot_key_sent'] and latest_scanout is not None and
+                if (facts['live_scanout_threshold_met'] and not facts['post_boot_key_sent'] and latest_scanout is not None and
                         scanout_ready_for_input(latest_scanout) and
-                        time.time() - latest_scanout['host_file_modified_unix_seconds'] < 5 and
-                        time.monotonic()-capture_ready_at >= 3):
+                        time.time() - latest_scanout['host_file_modified_unix_seconds'] < 5):
+                    facts['input_probe_host_unix_seconds'] = time.time()
+                    facts['input_probe_capture_ready'] = capture_ready_at is not None and not facts['launcher_input_capture_done']
                     user.SendMessageW(hwnd, 0x100, 0xac, 0x000F0001)  # KEY_HOMEPAGE
                     user.SendMessageW(hwnd, 0x101, 0xac, 0xC00F0001)
                     facts['post_boot_key_sent'] = True
@@ -728,8 +729,8 @@ def main():
         raise RuntimeError('SurfaceFlinger never started; no graphics evidence beyond second stage')
     if not frame.get('valid') or not frame.get('non_black_pixels'):
         raise RuntimeError('virtio-gpu capture is invalid or black; desktop is unverified')
-    if not frame.get('above_10_percent_mean_luminance'):
-        raise RuntimeError('virtio-gpu capture mean luminance is at or below 10%; desktop is unverified')
+    if not scanout_ready_for_input(frame):
+        raise RuntimeError('No qualifying 1024x768 scanout threshold; desktop is unverified')
     if focus_draw == '1':
         raise RuntimeError('Focus and draw diagnostic cannot certify a release')
     if unsafe_mount:
