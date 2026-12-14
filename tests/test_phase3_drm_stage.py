@@ -345,6 +345,7 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'dumpsys input',m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_INPUT_DISPATCH_LOG_BEGIN',m.HOME_DIAG_SH)
         self.assertIn(b'ViewRootImpl', m.HOME_DIAG_SH)
+        self.assertIn(b'NexusInputVerifier', m.HOME_DIAG_SH)
         for tag in ('InputDispatcher', 'ViewRootImpl', 'EventHub'):
             self.assertEqual(m.PROPERTIES['log.tag.' + tag], 'DEBUG')
             self.assertIn('--set-property log.tag.' + tag + '=DEBUG', Path('.github/workflows/android11-drm-vm-disk.yml').read_text())

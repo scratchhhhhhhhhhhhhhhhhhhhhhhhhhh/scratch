@@ -77,6 +77,29 @@ NEXUS_INPUT_DUMPSYS_END rc=124
 """
         self.assertFalse(inspector.recent_dispatcher_observations(text)['recent_queue_present'])
 
+    def test_proposed_policy_markers_are_not_delivery_evidence(self):
+        # Policy interception is before target delivery; these constant
+        # markers contain neither window, action, device, nor event time.
+        text = """NEXUS_INPUT_EVENTS_BEGIN
+[ 123.000] /dev/input/event2: EV_KEY KEY_HOMEPAGE DOWN
+[ 123.020] /dev/input/event2: EV_KEY KEY_HOMEPAGE UP
+[ 123.030] /dev/input/event2: EV_ABS ABS_MT_TRACKING_ID 00000001
+[ 123.040] /dev/input/event2: EV_ABS ABS_MT_POSITION_X 00000123
+[ 123.050] /dev/input/event2: EV_ABS ABS_MT_POSITION_Y 00000321
+[ 123.060] /dev/input/event2: EV_SYN SYN_REPORT 00000000
+NEXUS_INPUT_EVENTS_END rc=124
+NEXUS_INPUT_DISPATCH_LOG_BEGIN
+[ 123.100]  1000 1000 I NexusInputVerifier: NEXUS_INPUT_DELIVERED type=KEY key=3
+[ 123.110]  1000 1000 I NexusInputVerifier: NEXUS_INPUT_DELIVERED type=TOUCH
+NEXUS_INPUT_DISPATCH_LOG_END rc=0
+"""
+        result = inspector.correlate_input_evidence(text)
+        self.assertTrue(result['evdev_home'])
+        self.assertTrue(result['evdev_touch'])
+        self.assertFalse(result['dispatcher_key_verified'])
+        self.assertFalse(result['dispatcher_touch_verified'])
+        self.assertFalse(result['guest_input_verified'])
+
     def test_incomplete_and_cross_device_do_not_verify(self):
         text = '''NEXUS_INPUT_EVENTS_BEGIN
 [ 1.0] /dev/input/event0: 0001 00ac 00000001

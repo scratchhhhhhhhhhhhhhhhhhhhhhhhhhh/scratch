@@ -633,7 +633,7 @@ echo NEXUS_WALLPAPER_FILES_END
         echo NEXUS_INPUT_DISPATCH_LOG_BEGIN
         timeout 15 logcat -d -v monotonic -t 6000 > /data/nexus-input-dispatch.tmp 2>&1
         rc=$?
-        grep -iE 'InputDispatcher|InputReader|EventHub|ViewRootImpl|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -1000
+        grep -iE 'InputDispatcher|InputReader|EventHub|ViewRootImpl|NexusInputVerifier|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -1000
         echo "NEXUS_INPUT_DISPATCH_LOG_END rc=$rc"
         echo NEXUS_INPUT_END
         echo '<6>NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' > /dev/kmsg
