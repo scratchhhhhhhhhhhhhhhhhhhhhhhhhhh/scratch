@@ -217,10 +217,13 @@ jobs:
           if path.is_file():
               data = json.loads(path.read_text())
               handoff = data.get('samples', [{}, {}])[-1]
-              facts = {'live_window': handoff.get('live_window'),
-                       'checks': handoff.get('checks'),
-                       'framebuffer': handoff.get('framebuffer'),
+              window = dict(handoff.get('live_window') or {})
+              samples = window.pop('live_scanout_samples', [])
+              window['live_scanout_sample_count'] = len(samples)
+              facts = {'checks': handoff.get('checks'),
                        'live_framebuffer': handoff.get('live_framebuffer'),
+                       'framebuffer': handoff.get('framebuffer'),
+                       'live_window': window,
                        'host_timings': handoff.get('host_timings')}
               text = json.dumps(facts)[:3000]
               print('::notice::APIC_HANDOFF_FACTS=' +

@@ -188,6 +188,25 @@ def fresh_home_requests_done(serial):
                           r' unlock_rc=[0-9]+ dismiss_rc=[0-9]+ menu_rc=[0-9]+ home_rc=[0-9]+(?=\s|$)', serial[start.end():]))
 
 
+def scanout_sample_path(base, index):
+    return base if index == 0 else base.with_name(base.stem + f'-{index:02}.ppm')
+
+
+def scanout_ready_for_input(frame):
+    """A pixel threshold enables a probe, never claims launcher or input proof."""
+    if not frame.get('valid') or frame.get('header', [None, None, None])[1:3] != ['1024', '768']:
+        return False
+    return bool(frame.get('above_10_percent_mean_luminance') or frame.get('non_black_pixels', 0) > 78643)
+
+
+def select_scanout_sample(samples):
+    """Return the brightest valid host snapshot; never use the stopped fallback."""
+    valid = [sample for sample in samples if sample.get('valid')]
+    if not valid:
+        return {'exists': False, 'valid': False, 'reason': 'no active scanout sample'}
+    return max(valid, key=lambda sample: sample.get('mean_luminance_fraction', 0))
+
+
 def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 ready=None, ready_timeout=150, settle=float(os.environ.get('NEXUS_LIVE_SETTLE', '110'))):
     """Open the player, wait for boot evidence, drive keys, and close it cleanly.
@@ -213,12 +232,12 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
     user.GetClientRect.restype = wintypes.BOOL
     user.IsWindow.argtypes = [wintypes.HWND]
     user.IsWindow.restype = wintypes.BOOL
-    # Request a one-shot host-owned scanout after the boot-scoped HOME and
-    # unlock requests and a rendering delay; neither shell request proves focus.
+    # Poll host-owned scanout after the boot-scoped shell requests; neither
+    # shell request proves unlock, focus, presentation, or input delivery.
     request = Path('waydroid-handoff-live.request').resolve()
     output = Path('waydroid-handoff-live.ppm').resolve()
     status = Path('waydroid-handoff-live.status').resolve()
-    if any(path.exists() for path in (request, output, status)):
+    if any(path.exists() for path in (request, status, *(scanout_sample_path(output, i) for i in range(16)))):
         raise ValueError('live scanout capture paths already exist')
     child_env = os.environ.copy()
     child_env.update({'NEXUS_LIVE_SCANOUT_REQUEST': str(request),
@@ -306,6 +325,10 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
             capture_ready_at = None
             home_requests_done_at = None
             facts['live_scanout_requested'] = False
+            facts['live_scanout_samples'] = []
+            facts['live_scanout_threshold_met'] = False
+            seen_scanouts = set()
+            scanout_requested_at = None
             settle_start = time.monotonic()
             settle_deadline = settle_start + settle
             while time.monotonic() < settle_deadline and process.poll() is None:
@@ -325,17 +348,36 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 if fresh_home_requests_done(text) and home_requests_done_at is None:
                     home_requests_done_at = time.monotonic()
                     facts['home_requests_done'] = True
-                if home_requests_done_at is not None and not facts['live_scanout_requested'] and time.monotonic() - home_requests_done_at >= 3:
-                    request.write_text('capture active host scanout\n')
+                if home_requests_done_at is not None and not facts['live_scanout_requested']:
+                    request.write_text('poll active host scanout\n')
+                    scanout_requested_at = time.monotonic()
                     facts['live_scanout_requested'] = True
-                    facts['live_scanout_request_seconds_after_home_requests'] = round(time.monotonic() - home_requests_done_at, 2)
+                    facts['live_scanout_request_seconds_after_home_requests'] = round(scanout_requested_at - home_requests_done_at, 2)
+                if scanout_requested_at is not None:
+                    for index in range(16):
+                        sample_path = scanout_sample_path(output, index)
+                        if index in seen_scanouts or not sample_path.is_file():
+                            continue
+                        frame = ppm_facts(sample_path)
+                        frame.update({'index': index, 'path': sample_path.name,
+                                      'observed_seconds_after_request': round(time.monotonic() - scanout_requested_at, 3),
+                                      'host_file_modified_unix_seconds': sample_path.stat().st_mtime,
+                                      'host_observed_unix_seconds': time.time()})
+                        seen_scanouts.add(index)
+                        facts['live_scanout_samples'].append(frame)
+                        if scanout_ready_for_input(frame) and not facts['live_scanout_threshold_met']:
+                            facts['live_scanout_threshold_met'] = True
+                            facts['live_scanout_threshold_sample'] = frame
                 # Diagnostic host messages after boot; only guest-side evdev
                 # and Android observations can prove delivery. A resumed app or
                 # SendMessage return code alone is not input verification.
                 if fresh_boot_completed(text) and 'NEXUS_LAUNCHER_INPUT_CAPTURE_READY' in text and capture_ready_at is None:
                     capture_ready_at = time.monotonic()
                     facts['launcher_input_capture_ready'] = True
-                if capture_ready_at is not None and status.is_file() and not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 3:
+                if 'NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' in text:
+                    facts['launcher_input_capture_done'] = True
+                if (capture_ready_at is not None and not facts['launcher_input_capture_done'] and facts['live_scanout_threshold_met'] and
+                        not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 3):
                     user.SendMessageW(hwnd, 0x100, 0xac, 0x000F0001)  # KEY_HOMEPAGE
                     user.SendMessageW(hwnd, 0x101, 0xac, 0xC00F0001)
                     facts['post_boot_key_sent'] = True
@@ -348,8 +390,6 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                         user.SendMessageW(hwnd, 0x201, 1, pos)
                         user.SendMessageW(hwnd, 0x202, 0, pos)
                         facts['post_boot_tap_sent'] = True
-                if 'NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' in text:
-                    facts['launcher_input_capture_done'] = True
                 if (post_boot_injected_at is not None and
                         facts['launcher_input_capture_done'] and
                         time.monotonic()-post_boot_injected_at >= 10):
@@ -613,7 +653,7 @@ def main():
                             if 'deadline' in line.lower() or 'budget' in line.lower()][-4:],
         }))
         frame=ppm_facts(Path(prefix+'.ppm')) if stage=='handoff' else {'exists':False}
-        live_frame=ppm_facts(Path('waydroid-handoff-live.ppm')) if stage=='handoff' and live else {'exists':False}
+        live_frame=select_scanout_sample(window.get('live_scanout_samples', [])) if stage=='handoff' and live and window else {'exists':False}
         # The engine's serial timeline is the only clock shared with the stage
         # timings, so it is carried into the report instead of being inferred.
         sample={'stage':stage,'returncode':code,'host_timeout_s':host_timeout,

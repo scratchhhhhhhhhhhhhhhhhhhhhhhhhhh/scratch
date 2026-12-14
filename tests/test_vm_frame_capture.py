@@ -64,6 +64,24 @@ class FrameCaptureTests(unittest.TestCase):
         self.assertEqual(boundary['mean_luminance_fraction'], 0.1)
         self.assertFalse(boundary['above_10_percent_mean_luminance'])
 
+    def test_poll_gate_requires_matching_geometry_and_uses_either_threshold(self):
+        base = {'exists': True, 'valid': True, 'header': ['P6', '1024', '768', '255'],
+                'non_black_pixels': 78643, 'above_10_percent_mean_luminance': False}
+        self.assertFalse(module.scanout_ready_for_input(base))
+        self.assertTrue(module.scanout_ready_for_input({**base, 'non_black_pixels': 78644}))
+        self.assertTrue(module.scanout_ready_for_input({**base, 'above_10_percent_mean_luminance': True}))
+        self.assertFalse(module.scanout_ready_for_input({**base, 'header': ['P6', '800', '600', '255'], 'non_black_pixels': 100000}))
+        self.assertFalse(module.scanout_ready_for_input({**base, 'valid': False, 'above_10_percent_mean_luminance': True}))
+        self.assertEqual(module.scanout_sample_path(Path('frame.ppm'), 0), Path('frame.ppm'))
+        self.assertEqual(module.scanout_sample_path(Path('frame.ppm'), 15), Path('frame-15.ppm'))
+
+    def test_poll_selection_is_brightest_valid_and_never_fabricates_fallback(self):
+        self.assertFalse(module.select_scanout_sample([])['valid'])
+        samples = [{'exists': True, 'valid': True, 'mean_luminance_fraction': 0.01},
+                   {'exists': True, 'valid': False, 'mean_luminance_fraction': 1},
+                   {'exists': True, 'valid': True, 'mean_luminance_fraction': 0.2}]
+        self.assertIs(module.select_scanout_sample(samples), samples[2])
+
     def test_malformed_capture_is_fail_closed(self):
         for data in (b'P6\n1 1\n255\n\x01', b'P6\n1 1\n255\n\x01\x02\x03X',
                      b'P3\n1 1\n255\n\x01\x02\x03', b'P6\n1 1\n256\n\x01\x02\x03',
