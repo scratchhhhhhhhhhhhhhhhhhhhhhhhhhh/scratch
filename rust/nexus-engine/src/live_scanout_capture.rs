@@ -1,4 +1,4 @@
-//! Opt-in bounded polling of the already published host-owned scanout.
+//! Opt-in continuous polling of the already published host-owned scanout.
 //! This is diagnostic evidence, not proof that a desktop was presented.
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, thread::{self, JoinHandle}, time::Duration};
 
@@ -10,6 +10,10 @@ pub struct LiveCapture {
 
 impl LiveCapture {
     pub fn start(shared: crate::virtio_gpu::SharedScanout, request: PathBuf, output: PathBuf, status: PathBuf) -> Self {
+        Self::start_with_interval(shared, request, output, status, Duration::from_secs(2))
+    }
+
+    fn start_with_interval(shared: crate::virtio_gpu::SharedScanout, request: PathBuf, output: PathBuf, status: PathBuf, interval: Duration) -> Self {
         let alive = Arc::new(AtomicBool::new(true));
         let running = alive.clone();
         let (stop, rx) = mpsc::channel();
@@ -24,7 +28,8 @@ impl LiveCapture {
                 // flushed, so a host reader cannot mistake a partial frame for
                 // evidence. No legacy framebuffer fallback is permitted.
                 let started = std::time::Instant::now();
-                for index in 0..=15u32 {
+                let mut index = 0u64;
+                loop {
                     if !running.load(Ordering::Acquire) { break; }
                     let snapshot = shared.lock().ok().and_then(|guard| guard.clone());
                     let sampled_ms = started.elapsed().as_millis();
@@ -43,8 +48,8 @@ impl LiveCapture {
                     let message = match result { Ok(()) => format!("captured index={index} elapsed_ms={sampled_ms}\n"), Err(e) => format!("unavailable index={index} elapsed_ms={sampled_ms}: {e}\n") };
                     eprintln!("NATIVE_LIVE_SCANOUT_SAMPLE {message}");
                     if let Err(e) = std::fs::write(&status, message) { eprintln!("NATIVE_LIVE_SCANOUT_STATUS_ERROR {e}"); }
-                    if index == 15 { break; }
-                    let next = Duration::from_secs(u64::from(index + 1) * 2);
+                    index += 1;
+                    let next = interval.saturating_mul(index.min(u64::from(u32::MAX)) as u32);
                     let wait = next.saturating_sub(started.elapsed());
                     match rx.recv_timeout(wait) {
                         Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -95,7 +100,7 @@ mod tests {
         let request = dir.join("request"); let output = dir.join("frame.ppm"); let status = dir.join("status");
         let surface = Surface::allocate(1, 1, FORMAT_XRGB8888, 4).unwrap();
         let shared = Arc::new(Mutex::new(Some(surface)));
-        let capture = LiveCapture::start(shared.clone(), request.clone(), output.clone(), status);
+        let capture = LiveCapture::start_with_interval(shared.clone(), request.clone(), output.clone(), status, Duration::from_millis(150));
         fs::write(request, b"capture").unwrap();
         for _ in 0..100 { if output.exists() { break; } thread::sleep(Duration::from_millis(20)); }
         assert_eq!(fs::read(&output).unwrap(), b"P6\n1 1\n255\n\0\0\0");
@@ -103,6 +108,9 @@ mod tests {
         let second = dir.join("frame-01.ppm");
         for _ in 0..200 { if second.exists() { break; } thread::sleep(Duration::from_millis(20)); }
         assert_eq!(fs::read(second).unwrap(), b"P6\n1 1\n255\n\x01\x02\x03");
+        let later = dir.join("frame-16.ppm");
+        for _ in 0..200 { if later.exists() { break; } thread::sleep(Duration::from_millis(20)); }
+        assert!(later.exists(), "capture must continue beyond the old 16-sample limit");
         let before = std::time::Instant::now();
         drop(capture);
         assert!(before.elapsed() < Duration::from_secs(1));

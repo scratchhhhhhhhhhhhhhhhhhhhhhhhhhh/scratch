@@ -75,6 +75,18 @@ class FrameCaptureTests(unittest.TestCase):
         self.assertEqual(module.scanout_sample_path(Path('frame.ppm'), 0), Path('frame.ppm'))
         self.assertEqual(module.scanout_sample_path(Path('frame.ppm'), 15), Path('frame-15.ppm'))
 
+    def test_continuous_sample_discovery_and_exact_threshold(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / 'frame.ppm'
+            for name in ('frame.ppm', 'frame-01.ppm', 'frame-100.ppm',
+                         'frame-16.ppm.partial', 'frame-invalid.ppm'):
+                (base.parent / name).touch()
+            self.assertEqual([i for i, _ in module.available_scanout_samples(base)], [0, 1, 100])
+        frame = {'valid': True, 'header': ['P6', '1024', '768', '255'],
+                 'non_black_pixels': 0, 'mean_luminance_fraction': 0.1}
+        self.assertTrue(module.scanout_ready_for_input(frame))
+        self.assertFalse(module.scanout_ready_for_input({**frame, 'mean_luminance_fraction': 0.099999}))
+
     def test_poll_selection_is_brightest_valid_and_never_fabricates_fallback(self):
         self.assertFalse(module.select_scanout_sample([])['valid'])
         samples = [{'exists': True, 'valid': True, 'mean_luminance_fraction': 0.01},

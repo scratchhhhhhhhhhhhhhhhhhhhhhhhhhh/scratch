@@ -196,7 +196,21 @@ def scanout_ready_for_input(frame):
     """A pixel threshold enables a probe, never claims launcher or input proof."""
     if not frame.get('valid') or frame.get('header', [None, None, None])[1:3] != ['1024', '768']:
         return False
-    return bool(frame.get('above_10_percent_mean_luminance') or frame.get('non_black_pixels', 0) > 78643)
+    return bool(frame.get('mean_luminance_fraction', 0) >= 0.1 or frame.get('above_10_percent_mean_luminance') or frame.get('non_black_pixels', 0) > 78643)
+
+
+def available_scanout_samples(base):
+    """Discover completed atomic-renamed samples, including indices above 99."""
+    pattern = re.compile(re.escape(base.stem) + r'-(\d{2,})[.]ppm\Z')
+    found = []
+    for path in base.parent.glob(base.stem + '*.ppm'):
+        if path == base:
+            found.append((0, path))
+        else:
+            match = pattern.fullmatch(path.name)
+            if match:
+                found.append((int(match.group(1)), path))
+    return sorted(found)
 
 
 def select_scanout_sample(samples):
@@ -232,12 +246,12 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
     user.GetClientRect.restype = wintypes.BOOL
     user.IsWindow.argtypes = [wintypes.HWND]
     user.IsWindow.restype = wintypes.BOOL
-    # Poll host-owned scanout after the boot-scoped shell requests; neither
-    # shell request proves unlock, focus, presentation, or input delivery.
+    # Start polling with the VM, independently of guest boot markers. A bright
+    # frame is not proof of unlock, focus, presentation, or input delivery.
     request = Path('waydroid-handoff-live.request').resolve()
     output = Path('waydroid-handoff-live.ppm').resolve()
     status = Path('waydroid-handoff-live.status').resolve()
-    if any(path.exists() for path in (request, status, *(scanout_sample_path(output, i) for i in range(16)))):
+    if request.exists() or status.exists() or available_scanout_samples(output):
         raise ValueError('live scanout capture paths already exist')
     child_env = os.environ.copy()
     child_env.update({'NEXUS_LIVE_SCANOUT_REQUEST': str(request),
@@ -253,6 +267,8 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
             stack.enter_context(serial)
         stdout = stack.enter_context(open(stdout_path, 'wb'))
         stderr = stack.enter_context(open(stderr_path, 'wb'))
+        request.write_text('poll active host scanout continuously\n')
+        scanout_requested_at = time.monotonic()
         process = subprocess.Popen(command, stdout=stdout, stderr=stderr, env=child_env)
         try:
             hwnd = None
@@ -324,11 +340,11 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
             post_boot_injected_at = None
             capture_ready_at = None
             home_requests_done_at = None
-            facts['live_scanout_requested'] = False
+            facts['live_scanout_requested'] = True
             facts['live_scanout_samples'] = []
             facts['live_scanout_threshold_met'] = False
-            seen_scanouts = set()
-            scanout_requested_at = None
+            latest_scanout = None
+            latest_scanout_index = -1
             settle_start = time.monotonic()
             settle_deadline = settle_start + settle
             while time.monotonic() < settle_deadline and process.poll() is None:
@@ -348,26 +364,28 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 if fresh_home_requests_done(text) and home_requests_done_at is None:
                     home_requests_done_at = time.monotonic()
                     facts['home_requests_done'] = True
-                if home_requests_done_at is not None and not facts['live_scanout_requested']:
-                    request.write_text('poll active host scanout\n')
-                    scanout_requested_at = time.monotonic()
-                    facts['live_scanout_requested'] = True
-                    facts['live_scanout_request_seconds_after_home_requests'] = round(scanout_requested_at - home_requests_done_at, 2)
-                if scanout_requested_at is not None:
-                    for index in range(16):
-                        sample_path = scanout_sample_path(output, index)
-                        if index in seen_scanouts or not sample_path.is_file():
-                            continue
-                        frame = ppm_facts(sample_path)
-                        frame.update({'index': index, 'path': sample_path.name,
-                                      'observed_seconds_after_request': round(time.monotonic() - scanout_requested_at, 3),
-                                      'host_file_modified_unix_seconds': sample_path.stat().st_mtime,
-                                      'host_observed_unix_seconds': time.time()})
-                        seen_scanouts.add(index)
-                        facts['live_scanout_samples'].append(frame)
-                        if scanout_ready_for_input(frame) and not facts['live_scanout_threshold_met']:
-                            facts['live_scanout_threshold_met'] = True
-                            facts['live_scanout_threshold_sample'] = frame
+                for index, sample_path in available_scanout_samples(output):
+                    frame = ppm_facts(sample_path)
+                    frame.update({'index': index, 'path': sample_path.name,
+                                  'observed_seconds_after_request': round(time.monotonic() - scanout_requested_at, 3),
+                                  'host_file_modified_unix_seconds': sample_path.stat().st_mtime,
+                                  'host_observed_unix_seconds': time.time()})
+                    # The metadata, not multi-megabyte PPMs, is retained for all
+                    # samples. Removing consumed frames bounds disk use.
+                    sample_path.unlink()
+                    facts['live_scanout_samples'].append(frame)
+                    print('NEXUS_LIVE_SCANOUT_METRICS ' + json.dumps(frame), flush=True)
+                    latest_scanout, latest_scanout_index = frame, index
+                    if scanout_ready_for_input(frame) and not facts['live_scanout_threshold_met']:
+                        facts['live_scanout_threshold_met'] = True
+                        facts['live_scanout_threshold_sample'] = frame
+                # A disabled scanout must not leave an earlier bright frame
+                # eligible for injection. Do not treat the status as pixels.
+                if status.is_file():
+                    status_text = status.read_text(errors='replace')
+                    unavailable = re.match(r'unavailable index=(\d+)', status_text)
+                    if unavailable and int(unavailable.group(1)) > latest_scanout_index:
+                        latest_scanout, latest_scanout_index = None, int(unavailable.group(1))
                 # Diagnostic host messages after boot; only guest-side evdev
                 # and Android observations can prove delivery. A resumed app or
                 # SendMessage return code alone is not input verification.
@@ -377,7 +395,10 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 if 'NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' in text:
                     facts['launcher_input_capture_done'] = True
                 if (capture_ready_at is not None and not facts['launcher_input_capture_done'] and facts['live_scanout_threshold_met'] and
-                        not facts['post_boot_key_sent'] and time.monotonic()-capture_ready_at >= 3):
+                        not facts['post_boot_key_sent'] and latest_scanout is not None and
+                        scanout_ready_for_input(latest_scanout) and
+                        time.time() - latest_scanout['host_file_modified_unix_seconds'] < 5 and
+                        time.monotonic()-capture_ready_at >= 3):
                     user.SendMessageW(hwnd, 0x100, 0xac, 0x000F0001)  # KEY_HOMEPAGE
                     user.SendMessageW(hwnd, 0x101, 0xac, 0xC00F0001)
                     facts['post_boot_key_sent'] = True
