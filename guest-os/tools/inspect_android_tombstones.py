@@ -279,6 +279,43 @@ def extract_input_evidence(text):
     return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
 
 
+def recent_dispatcher_observations(text):
+    """Read dispatcher RecentQueue observations, never infer window delivery.
+
+    Android 11 retains both released/dropped and dispatched inbound events in
+    this queue, and the dump does not associate them with target windows. Event
+    detail may also be redacted on non-debuggable builds.
+    """
+    result = {'recent_queue_present': False, 'recent_home_down': False,
+              'recent_home_up': False, 'recent_motion_down': False,
+              'recent_motion_up': False}
+    section = re.search(r'(?ms)^NEXUS_INPUT_DUMPSYS_BEGIN\s*$\n(.*?)^NEXUS_INPUT_DUMPSYS_END rc=0\s*$', text)
+    if not section:
+        return result
+    queue = re.search(r'(?m)^(?P<indent>[ \t]*)RecentQueue: (?:length=[0-9]+|<empty>)\s*$', section.group(1))
+    if not queue:
+        return result
+    result['recent_queue_present'] = True
+    rest = section.group(1)[queue.end():]
+    indent = len(queue.group('indent').expandtabs(8))
+    for line in rest.splitlines():
+        if not line.strip():
+            continue
+        depth = len(line) - len(line.lstrip(' \t'))
+        if depth <= indent:
+            break
+        row = line.strip()
+        action = re.search(r'(?i)\baction=(?:ACTION_)?(DOWN|UP)\b', row)
+        if not action:
+            continue
+        action = action.group(1).lower()
+        if re.match(r'KeyEvent\(', row) and re.search(r'\bkeyCode=(?:3|KEYCODE_HOME)(?:[,)]|$)', row):
+            result['recent_home_' + action] = True
+        elif re.match(r'MotionEvent\(', row):
+            result['recent_motion_' + action] = True
+    return result
+
+
 def correlate_input_evidence(text):
     """Summarize bounded guest evdev observations, without inventing dispatch proof.
 
@@ -292,6 +329,7 @@ def correlate_input_evidence(text):
               'dispatcher_key_verified': False, 'dispatcher_touch_verified': False,
               'guest_input_verified': False,
               'reason': 'event-specific dispatcher delivery correlation unavailable'}
+    result.update(recent_dispatcher_observations(text))
     match = re.search(r'(?ms)^NEXUS_INPUT_EVENTS_BEGIN\s*$\n(.*?)^NEXUS_INPUT_EVENTS_END rc=(\d+)\s*$', text)
     if not match:
         result['reason'] = 'complete bounded getevent capture unavailable'

@@ -185,7 +185,7 @@ def fresh_home_requests_done(serial):
         return False
     start = starts[-1]
     return bool(re.search(r'NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=' + re.escape(start.group(1)) +
-                          r' unlock_rc=[0-9]+ dismiss_rc=[0-9]+ menu_rc=[0-9]+ home_rc=[0-9]+(?=\s|$)', serial[start.end():]))
+                          r' home_rc=[0-9]+(?=\s|$)', serial[start.end():]))
 
 
 def scanout_sample_path(base, index):

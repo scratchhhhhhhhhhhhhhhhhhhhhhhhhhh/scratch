@@ -35,6 +35,48 @@ NEXUS_INPUT_DISPATCH_LOG_END rc=0
         self.assertFalse(result['dispatcher_key_verified'])
         self.assertFalse(result['dispatcher_touch_verified'])
 
+    def test_recent_queue_is_observation_not_delivery_or_correlation(self):
+        text = """NEXUS_INPUT_EVENTS_BEGIN
+[ 123.000] /dev/input/event2: EV_KEY KEY_HOMEPAGE DOWN
+[ 123.020] /dev/input/event2: EV_KEY KEY_HOMEPAGE UP
+[ 123.030] /dev/input/event2: EV_ABS ABS_MT_TRACKING_ID 00000001
+[ 123.040] /dev/input/event2: EV_ABS ABS_MT_POSITION_X 00000123
+[ 123.050] /dev/input/event2: EV_ABS ABS_MT_POSITION_Y 00000321
+[ 123.060] /dev/input/event2: EV_SYN SYN_REPORT 00000000
+NEXUS_INPUT_EVENTS_END rc=124
+NEXUS_INPUT_DUMPSYS_BEGIN
+Input Dispatcher State:
+  FocusedWindows:
+    displayId=0, name=com.android.launcher3/.uioverrides.QuickstepLauncher
+  RecentQueue: length=4
+    KeyEvent(deviceId=1, action=DOWN, keyCode=3), age=120ms
+    KeyEvent(deviceId=1, action=UP, keyCode=3), age=110ms
+    MotionEvent(deviceId=1, action=DOWN), age=100ms
+    MotionEvent(deviceId=1, action=UP), age=90ms
+  InboundQueue: <empty>
+NEXUS_INPUT_DUMPSYS_END rc=0
+"""
+        result = inspector.correlate_input_evidence(text)
+        self.assertTrue(result['evdev_home'])
+        self.assertTrue(result['evdev_touch'])
+        for name in ('recent_queue_present', 'recent_home_down', 'recent_home_up',
+                     'recent_motion_down', 'recent_motion_up'):
+            self.assertTrue(result[name], name)
+        self.assertFalse(result['dispatcher_key_verified'])
+        self.assertFalse(result['dispatcher_touch_verified'])
+        self.assertFalse(result['guest_input_verified'])
+
+    def test_recent_queue_outside_successful_dump_is_ignored(self):
+        text = """RecentQueue: length=1
+  KeyEvent(action=DOWN, keyCode=3), age=2ms
+NEXUS_INPUT_DUMPSYS_BEGIN
+Input Dispatcher State:
+  RecentQueue: length=1
+    KeyEvent(action=DOWN, keyCode=3), age=2ms
+NEXUS_INPUT_DUMPSYS_END rc=124
+"""
+        self.assertFalse(inspector.recent_dispatcher_observations(text)['recent_queue_present'])
+
     def test_incomplete_and_cross_device_do_not_verify(self):
         text = '''NEXUS_INPUT_EVENTS_BEGIN
 [ 1.0] /dev/input/event0: 0001 00ac 00000001

@@ -158,9 +158,9 @@ class StageTests(unittest.TestCase):
     def test_early_home_and_unlock_are_ordered_and_boot_scoped(self):
         script = m.HOME_DIAG_SH.decode()
         early = script[script.index('NEXUS_EARLY_HOME_BEGIN'):script.index('NEXUS_FOCUS_DRAW_BEGIN')]
-        self.assertLess(early.index('timeout 15 am unlock-user 0'), early.index('timeout 15 wm dismiss-keyguard'))
-        self.assertLess(early.index('timeout 15 wm dismiss-keyguard'), early.index('timeout 15 input keyevent 82'))
-        self.assertLess(early.index('timeout 15 input keyevent 82'), early.index('timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME'))
+        self.assertNotIn('am unlock-user', early)
+        self.assertNotIn('input keyevent', early)
+        self.assertIn('timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME', early)
         self.assertLess(early.index('timeout 20 am start --user 0 -a'), early.index('NEXUS_EARLY_HOME_REQUESTS_DONE boot_id='))
         self.assertIn('> /dev/kmsg', early)
         self.assertIn('> /data/nexus-early-home.log 2>&1 &', early)
@@ -177,18 +177,16 @@ class StageTests(unittest.TestCase):
 
     def test_wake_shell_request_is_separate_from_input_capture(self):
         self.assertIn(b'on property:sys.boot_completed=1', m.WAKE_DIAG_RC)
-        self.assertIn(b'input keyevent 224', m.WAKE_DIAG_SH)
+        self.assertNotIn(b'input keyevent', m.WAKE_DIAG_SH)
         wake = m.WAKE_DIAG_SH
-        self.assertLess(wake.index(b'wm dismiss-keyguard'), wake.index(b'input keyevent 82'))
-        self.assertLess(wake.index(b'input keyevent 82'), wake.index(b'am start --user 0 -n com.android.launcher3/'))
+        self.assertNotIn(b'input keyevent 82', wake)
+        self.assertLess(wake.index(b'wm dismiss-keyguard'), wake.index(b'am start --user 0 -n com.android.launcher3/'))
         self.assertIn(b'NEXUS_POSTBOOT_FOCUS_RC', wake)
         self.assertIn(b'nexus.focus_draw_diagnostic=1', wake)
-        self.assertIn(b'input keyevent 3', m.WAKE_DIAG_SH)
         self.assertNotIn(b'NEXUS_LAUNCHER_INPUT_CAPTURE_READY', m.WAKE_DIAG_SH)
-        self.assertIn(b'kill -3 "$pid"', m.WAKE_DIAG_SH)
-        self.assertIn(b'"$wake_rc" = 124', m.WAKE_DIAG_SH)
+        self.assertNotIn(b'kill -3', m.WAKE_DIAG_SH)
         self.assertNotIn(b'rm -f /data/anr', m.WAKE_DIAG_SH)
-        self.assertEqual(m.HOME_DIAG_SH.count(b'input keyevent'), 1)
+        self.assertEqual(m.HOME_DIAG_SH.count(b'input keyevent'), 0)
         self.assertNotIn(b'input keyevent', m.HOME_DIAG_SH.split(b'NEXUS_INPUT_EVENTS_BEGIN', 1)[1])
 
     def test_master_trace_is_diagnostic_and_filtered(self):
@@ -346,12 +344,10 @@ class StageTests(unittest.TestCase):
         self.assertEqual(m.PROPERTIES['ro.surface_flinger.primary_display_orientation'],'ORIENTATION_0')
         self.assertIn(b'dumpsys input',m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_INPUT_DISPATCH_LOG_BEGIN',m.HOME_DIAG_SH)
-        self.assertIn(b'timeout 15 am unlock-user 0', m.HOME_DIAG_SH)
-        self.assertIn(b'getprop ro.crypto.state', m.HOME_DIAG_SH)
-        self.assertIn(b'getprop ro.crypto.type', m.HOME_DIAG_SH)
-        self.assertIn(b'NEXUS_USER_UNLOCK_STATE_BEGIN', m.HOME_DIAG_SH)
+        self.assertNotIn(b'am unlock-user', m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_USER_BEFORE_BEGIN', m.HOME_DIAG_SH)
         self.assertIn(b'init.svc.bootanim',m.HOME_DIAG_SH)
-        self.assertEqual(m.HOME_DIAG_SH.count(b'input keyevent'), 1)
+        self.assertEqual(m.HOME_DIAG_SH.count(b'input keyevent'), 0)
         self.assertNotIn(b'input keyevent', m.HOME_DIAG_SH.split(b'NEXUS_INPUT_EVENTS_BEGIN', 1)[1])
 
     def test_launcher_gate_requires_focused_window_section(self):
@@ -893,8 +889,9 @@ getevent() { /bin/sleep 0.3; }
         diagnostic = script.index('case " $(cat /proc/cmdline) " in')
         self.assertLess(early, diagnostic)
         segment = script[early:diagnostic]
-        self.assertLess(segment.index('am unlock-user 0'), segment.index('wm dismiss-keyguard'))
-        self.assertLess(segment.index('wm dismiss-keyguard'), segment.index('android.intent.category.HOME'))
+        self.assertNotIn('am unlock-user', segment)
+        self.assertNotIn('input keyevent', segment)
+        self.assertIn('android.intent.category.HOME', segment)
         self.assertIn(') > /data/nexus-early-home.log 2>&1 &', segment)
         self.assertEqual(subprocess.run(['sh', '-n'], input=script, text=True).returncode, 0)
 
@@ -937,8 +934,8 @@ getevent() { /bin/sleep 0.3; }
         self.assertIn(b'on property:sys.boot_completed=1', m.HOME_DIAG_RC)
         self.assertIn(b'start nexus-home-trigger', m.HOME_DIAG_RC)
         self.assertIn(b'timeout 15 am start --user 0', m.HOME_DIAG_SH)
-        self.assertIn(b'timeout 15 am start-user -w 0', m.HOME_DIAG_SH)
-        self.assertIn(b'User #0: state=RUNNING_LOCKED', m.HOME_DIAG_SH)
+        self.assertNotIn(b'am unlock-user', m.HOME_DIAG_SH)
+        self.assertIn(b'NEXUS_USER_BEFORE_BEGIN', m.HOME_DIAG_SH)
         self.assertNotIn(b'am broadcast', m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_HOME_START_END rc=$?', m.HOME_DIAG_SH)
         self.assertIn(b'timeout 20 dumpsys SurfaceFlinger', m.HOME_DIAG_SH)

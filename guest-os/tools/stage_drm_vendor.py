@@ -363,8 +363,6 @@ case " $(cat /proc/cmdline) " in
     echo NEXUS_POSTBOOT_DISMISS_BEGIN
     timeout 15 wm dismiss-keyguard 2>&1
     echo "NEXUS_POSTBOOT_DISMISS_RC $?"
-    timeout 15 input keyevent 82 2>&1
-    echo "NEXUS_POSTBOOT_MENU_RC $?"
     timeout 20 am start --user 0 -n com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher 2>&1
     echo "NEXUS_POSTBOOT_LAUNCH_RC $?"
     echo NEXUS_POSTBOOT_FOCUS_BEGIN
@@ -373,23 +371,7 @@ case " $(cat /proc/cmdline) " in
     echo NEXUS_POSTBOOT_FOCUS_END
     ;;
 esac
-timeout 10 input keyevent 224 2>&1
-wake_rc=$?
-echo "NEXUS_WAKE_SHELL_RC $wake_rc epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
-timeout 10 input keyevent 3 2>&1
-home_rc=$?
-echo "NEXUS_HOME_SHELL_RC $home_rc epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
-# One SIGQUIT only after the shell requests finish and only on timeout. The
-# resulting ART trace can perturb the guest; presence and timing are not proof
-# of a deadlock. Do not remove existing traces or treat this as input evidence.
-if [ "$wake_rc" = 124 ] || [ "$home_rc" = 124 ]; then
-    for pid in $(pidof system_server 2>/dev/null); do
-        echo "NEXUS_WAKE_SIGQUIT_BEGIN pid=$pid epoch=$(date +%s) uptime=$(cut -d' ' -f1 /proc/uptime)"
-        kill -3 "$pid" 2>&1
-        echo "NEXUS_WAKE_SIGQUIT_END rc=$?"
-        break
-    done
-fi
+# Read-only diagnostics: no shell input injection or signal to the guest.
 for service in display power; do
     echo "NEXUS_WAKE_SERVICE_BEGIN $service"
     timeout 12 dumpsys "$service" 2>&1
@@ -405,19 +387,10 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
     (
       boot_id=$(cat /proc/sys/kernel/random/boot_id)
       echo "NEXUS_EARLY_HOME_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed)"
-      timeout 15 am unlock-user 0 2>&1
-      unlock_rc=$?
-      echo "NEXUS_EARLY_UNLOCK_RC $unlock_rc"
-      timeout 15 wm dismiss-keyguard 2>&1
-      dismiss_rc=$?
-      echo "NEXUS_EARLY_DISMISS_RC $dismiss_rc"
-      timeout 15 input keyevent 82 2>&1
-      menu_rc=$?
-      echo "NEXUS_EARLY_MENU_RC $menu_rc"
       timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
       home_rc=$?
       echo "NEXUS_EARLY_HOME_RC $home_rc"
-      echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id unlock_rc=$unlock_rc dismiss_rc=$dismiss_rc menu_rc=$menu_rc home_rc=$home_rc" > /dev/kmsg
+      echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
 # Additional focus interventions are still diagnostic-only.
 case " $(cat /proc/cmdline) " in
@@ -783,32 +756,12 @@ input_collector=$!
         echo NEXUS_COMPOSITION_END
     } > /data/nexus-composition.log 2>&1
 ) &
-# The shell command is a request to the real user controller, not a synthetic
-# USER_UNLOCKED broadcast. Start-user may report success without proving an
-# unlock; record the actual state independently before and after the request.
+# Read the user state; do not issue a blocking unlock or claim success.
 echo NEXUS_USER_BEFORE_BEGIN
 timeout 15 dumpsys activity users > /data/nexus-user-before.log 2>&1
 user_rc=$?
 cat /data/nexus-user-before.log
 echo "NEXUS_USER_BEFORE_END rc=$user_rc"
-if [ "$user_rc" = 0 ] && grep -qE 'User #0: state=RUNNING_LOCKED' /data/nexus-user-before.log; then
-    # Disposable unencrypted guest only: ask the real UserController to unlock.
-    # Null token/secret are a diagnostic request, not a security guarantee;
-    # rc=0 is not evidence of an unlocked state or completed broadcast.
-    if [ "$(getprop ro.crypto.state)" = unencrypted ] && [ "$(getprop ro.crypto.type)" = none ]; then
-        echo "NEXUS_USER_UNLOCK_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
-        timeout 15 am unlock-user 0 '!' '!'
-        echo "NEXUS_USER_UNLOCK_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
-        echo NEXUS_USER_UNLOCK_STATE_BEGIN
-        timeout 15 dumpsys activity users
-        echo "NEXUS_USER_UNLOCK_STATE_END rc=$?"
-    else
-        echo NEXUS_USER_UNLOCK_SKIPPED_CRYPTO
-        echo NEXUS_USER_START_BEGIN
-        timeout 15 am start-user -w 0
-        echo "NEXUS_USER_START_END rc=$?"
-    fi
-fi
 echo NEXUS_HOME_START_BEGIN
 timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
 echo "NEXUS_HOME_START_END rc=$?"
