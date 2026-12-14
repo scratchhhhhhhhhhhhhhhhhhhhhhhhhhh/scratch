@@ -408,7 +408,7 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
                     let scanout_changed=gpu.device.take_scanout_changed();
                     if let (Some(dynamic),Some(published))=(&gpu.dynamic,snapshot.as_mut()) {
                         if frame_changed||scanout_changed {
-                            **published=if gpu.device.scanout_has_pixels() {Some(dynamic.0.surface.clone())} else {None};
+                            **published=if gpu.device.scanout_enabled() {Some(dynamic.0.surface.clone())} else {None};
                             if frame_changed {gpu.scanout_commits+=1;}
                         }
                     } else if frame_changed {if let Some((address,length))=gpu.surface {

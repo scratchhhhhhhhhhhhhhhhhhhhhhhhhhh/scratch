@@ -33,7 +33,7 @@ struct FlushPixels {resource_id:u32, x:u32, y:u32, width:u32, height:u32, crc32:
 #[derive(Default,Debug)]
 struct Diagnostics {last_active_flush:Option<FlushPixels>,resets:u64,display_info:u64,display_info_errors:u64,create:u64,create_errors:u64,last_create:Option<(u32,u32,u32,u32,u32)>,last_create_error:Option<(u32,u32,u32,u32,u32)>,attach:u64,attach_errors:u64,set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
 #[derive(Default)]
-pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool,scanout_changed:bool,scanout_has_pixels:bool,diagnostics:Diagnostics}
+pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool,scanout_changed:bool,diagnostics:Diagnostics}
 
 fn u32_at(b:&[u8],n:usize)->u32 {u32::from_le_bytes(b[n..n+4].try_into().unwrap())}
 fn u64_at(b:&[u8],n:usize)->u64 {u64::from_le_bytes(b[n..n+8].try_into().unwrap())}
@@ -48,7 +48,7 @@ impl Device {
     }
     pub fn take_frame_changed(&mut self)->bool {std::mem::take(&mut self.frame_changed)}
     pub fn take_scanout_changed(&mut self)->bool {std::mem::take(&mut self.scanout_changed)}
-    pub fn scanout_has_pixels(&self)->bool {self.scanout.is_some()&&self.scanout_has_pixels}
+    pub fn scanout_enabled(&self)->bool {self.scanout.is_some()}
     pub fn diagnostic(&self)->String {format!("{:?}",self.diagnostics)}
 
     // Commands are gathered before dispatch, supporting a header and SG list
@@ -128,12 +128,12 @@ impl Device {
             }
             0x102=>{
                 require(32)?;let id=u32_at(b,24);let resource=self.resources.remove(&id).ok_or(ERR_RESOURCE)?;
-                self.allocated-=resource.pixels.len();if self.scanout.is_some_and(|(r,_)|r==id) {self.scanout=None;self.scanout_has_pixels=false;self.scanout_changed=true;}ok()
+                self.allocated-=resource.pixels.len();if self.scanout.is_some_and(|(r,_)|r==id) {self.scanout=None;self.scanout_changed=true;}ok()
             }
             0x103=>{
                 require(48)?;let r=rect(b,24);let scanout=u32_at(b,40);let id=u32_at(b,44);
                 if scanout!=0 {return Err(ERR_SCANOUT);}
-                if id==0 {if self.scanout.take().is_some() {self.scanout_has_pixels=false;self.scanout_changed=true;}return ok();}
+                if id==0 {if self.scanout.take().is_some() {self.scanout_changed=true;}return ok();}
                 let res=self.resources.get(&id).ok_or(ERR_RESOURCE)?;
                 let dynamic=backend.dynamic_scanout();
                 let (limit_w,limit_h)=if dynamic {(1920,1080)} else {(crate::framebuffer::WIDTH as u32,crate::framebuffer::HEIGHT as u32)};
@@ -146,10 +146,12 @@ impl Device {
                         width,height,crate::virtio_gpu::FORMAT_XRGB8888,width*4).map_err(|_|ERR_OUT_OF_MEMORY)?;
                 }
                 if self.scanout!=Some((id,r)) {
-                    // The previous published frame belongs to a different
-                    // resource/rectangle. Never present it as this scanout.
-                    self.scanout_has_pixels=false;self.scanout_changed=true;
-                    if dynamic {backend.scanout_mut().data.fill(0);}
+                    // SET_SCANOUT can follow a transfer that happened before
+                    // selection. Publish the new resource contents immediately,
+                    // never the old scanout or a fabricated unavailable state.
+                    let pixels=resource_rectangle(res,r)?;
+                    backend.blit_to_scanout(0,0,r.w,r.h,&pixels).map_err(|_|ERR_UNSPEC)?;
+                    self.scanout_changed=true;
                 }
                 self.scanout=Some((id,r));ok()
             }
@@ -161,15 +163,7 @@ impl Device {
                     let x=flush.x.max(scan.x);let y=flush.y.max(scan.y);
                     let end_x=(flush.x+flush.w).min(scan.x+scan.w);let end_y=(flush.y+flush.h).min(scan.y+scan.h);
                     if x<end_x&&y<end_y {
-                        let width=(end_x-x) as usize;let height=(end_y-y) as usize;
-                        let mut pixels=Vec::new();pixels.try_reserve_exact(width*height*4).map_err(|_|ERR_OUT_OF_MEMORY)?;
-                        for row in y..end_y {
-                            let start=((row as usize)*(res.width as usize)+(x as usize))*4;
-                            for pixel in res.pixels[start..start+width*4].chunks_exact(4) {
-                                if matches!(res.format,67|134) {pixels.extend_from_slice(&[pixel[2],pixel[1],pixel[0],pixel[3]]);}
-                                else {pixels.extend_from_slice(pixel);}
-                            }
-                        }
+                        let pixels=resource_rectangle(res,Rect{x,y,w:end_x-x,h:end_y-y})?;
                         backend.blit_to_scanout(x-scan.x,y-scan.y,end_x-x,end_y-y,&pixels).map_err(|_|ERR_UNSPEC)?;
                         // Statistics describe the converted, intersected BGRX
                         // rectangle just copied to the active scanout, not an
@@ -178,7 +172,7 @@ impl Device {
                         let nonblack_pixels=pixels.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();
                         self.diagnostics.last_active_flush=Some(FlushPixels{resource_id:id,x:x-scan.x,y:y-scan.y,
                             width:end_x-x,height:end_y-y,crc32:!crate::image::crc32(&pixels,!0),nonzero_rgb_bytes,nonblack_pixels});
-                        self.frame_changed=true;self.scanout_has_pixels=true;
+                        self.frame_changed=true;
                     }
                 }ok()
             }
@@ -219,6 +213,22 @@ impl Device {
             _=>Err(ERR_UNSPEC),
         }
     }
+}
+
+// Convert guest resource pixels to the backend's BGRX scanout format.
+// TRANSFER updates resource storage; FLUSH makes later updates visible.
+fn resource_rectangle(res:&Resource,r:Rect)->Result<Vec<u8>,u32> {
+    let width=r.w as usize;
+    let bytes=width.checked_mul(r.h as usize).and_then(|n|n.checked_mul(4)).ok_or(ERR_PARAMETER)?;
+    let mut pixels=Vec::new();pixels.try_reserve_exact(bytes).map_err(|_|ERR_OUT_OF_MEMORY)?;
+    for row in r.y..r.y+r.h {
+        let start=((row as usize)*(res.width as usize)+(r.x as usize))*4;
+        for pixel in res.pixels[start..start+width*4].chunks_exact(4) {
+            if matches!(res.format,67|134) {pixels.extend_from_slice(&[pixel[2],pixel[1],pixel[0],pixel[3]]);}
+            else {pixels.extend_from_slice(pixel);}
+        }
+    }
+    Ok(pixels)
 }
 
 fn read_backing(m:&GuestMemory<'_>,entries:&[Entry],offset:u64,out:&mut [u8])->Result<(),String> {
@@ -324,23 +334,52 @@ mod tests {
         // replace its diagnostics with irrelevant pixels.
         put32(&mut flush,40,1);assert_eq!(dev.execute(&m,&mut gpu,&flush).0,OK_NODATA);
         assert!(!dev.take_frame_changed());assert_eq!(dev.diagnostics.last_active_flush.as_ref().unwrap().resource_id,6);
-        assert!(dev.scanout_has_pixels());
+        assert!(dev.scanout_enabled());
         let _=dev.take_scanout_changed();
-        // Disabling or switching resources must invalidate the old host-owned
-        // snapshot, even when no subsequent resource flush occurs.
+        // Disable invalidates the snapshot; re-enabling publishes the selected
+        // resource contents even without another transfer or flush.
         let disable=command(0x103,48);
         assert_eq!(dev.execute(&m,&mut gpu,&disable).0,OK_NODATA);
-        assert!(dev.take_scanout_changed());assert!(!dev.scanout_has_pixels());
+        assert!(dev.take_scanout_changed());assert!(!dev.scanout_enabled());
         assert!(!dev.take_frame_changed());
         assert_eq!(dev.execute(&m,&mut gpu,&set).0,OK_NODATA);
-        assert!(dev.take_scanout_changed());assert!(!dev.scanout_has_pixels());
-        assert_eq!(&gpu.0.surface.data,&[0,0,0,0]);
+        assert!(dev.take_scanout_changed());assert!(dev.scanout_enabled());
+        assert_eq!(&gpu.0.surface.data,&[4,5,6,0]);
         put32(&mut flush,40,6);assert_eq!(dev.execute(&m,&mut gpu,&flush).0,OK_NODATA);
-        assert!(dev.take_frame_changed());assert!(dev.scanout_has_pixels());
+        assert!(dev.take_frame_changed());assert!(dev.scanout_enabled());
         let mut unref=command(0x102,32);put32(&mut unref,24,6);
         assert_eq!(dev.execute(&m,&mut gpu,&unref).0,OK_NODATA);
-        assert!(dev.take_scanout_changed());assert!(!dev.scanout_has_pixels());
-        dev.reset();assert!(dev.take_scanout_changed());assert!(!dev.scanout_has_pixels());
+        assert!(dev.take_scanout_changed());assert!(!dev.scanout_enabled());
+        dev.reset();assert!(dev.take_scanout_changed());assert!(!dev.scanout_enabled());
+    }
+    #[test] fn set_scanout_exposes_existing_transfer_without_flush_and_keeps_it() {
+        let mut ram=vec![0;0x10000];
+        let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();
+        let mut dev=Device::default();let mut gpu=DynamicBackend(backend());
+        let mut create=command(0x101,40);put32(&mut create,24,7);put32(&mut create,28,67);
+        put32(&mut create,32,2);put32(&mut create,36,1);
+        assert_eq!(dev.execute(&m,&mut gpu,&create).0,OK_NODATA);
+        m.write(0x3000,&[1,2,3,4,5,6,7,8]).unwrap();
+        let mut attach=command(0x106,48);put32(&mut attach,24,7);put32(&mut attach,28,1);
+        attach[32..40].copy_from_slice(&0x3000u64.to_le_bytes());put32(&mut attach,40,8);
+        assert_eq!(dev.execute(&m,&mut gpu,&attach).0,OK_NODATA);
+        let mut transfer=command(0x105,56);put32(&mut transfer,32,2);put32(&mut transfer,36,1);put32(&mut transfer,48,7);
+        assert_eq!(dev.execute(&m,&mut gpu,&transfer).0,OK_NODATA);
+        assert!(!dev.scanout_enabled());
+        let mut set=command(0x103,48);put32(&mut set,24,1);put32(&mut set,32,1);put32(&mut set,36,1);put32(&mut set,44,7);
+        assert_eq!(dev.execute(&m,&mut gpu,&set).0,OK_NODATA);
+        assert!(dev.scanout_enabled());assert!(dev.take_scanout_changed());
+        assert_eq!(&gpu.0.surface.data,&[7,6,5,8]);
+        assert!(!dev.take_scanout_changed());assert!(dev.scanout_enabled());
+        // Transfer updates resource memory but does not present until FLUSH.
+        m.write(0x3000,&[9,10,11,12,13,14,15,16]).unwrap();
+        assert_eq!(dev.execute(&m,&mut gpu,&transfer).0,OK_NODATA);
+        assert_eq!(&gpu.0.surface.data,&[7,6,5,8]);assert!(dev.scanout_enabled());
+        let mut flush=command(0x104,48);put32(&mut flush,24,1);put32(&mut flush,32,1);put32(&mut flush,36,1);put32(&mut flush,40,7);
+        assert_eq!(dev.execute(&m,&mut gpu,&flush).0,OK_NODATA);
+        assert!(dev.take_frame_changed());assert_eq!(&gpu.0.surface.data,&[15,14,13,16]);
+        assert_eq!(dev.execute(&m,&mut gpu,&command(0x103,48)).0,OK_NODATA);
+        assert!(dev.take_scanout_changed());assert!(!dev.scanout_enabled());
     }
     #[test] fn oversized_scanout_is_rejected_and_reported_not_clipped() {
         let mut ram=vec![0;0x10000];let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();
