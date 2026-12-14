@@ -19,7 +19,7 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
-    def test_lightweight_hwui_requests_are_opt_in_and_unverified(self):
+    def test_default_graphics_hints_and_remaining_opt_in_are_unverified(self):
         expected = {
             'ro.surface_flinger.supports_background_blur': '0',
             'debug.sf.disable_blurs': '1', 'ro.sf.blurs_are_expensive': '1',
@@ -30,7 +30,9 @@ class StageTests(unittest.TestCase):
             'debug.hwui.use_buffer_age': 'false',
         }
         self.assertEqual(m.LIGHTWEIGHT_HWUI_PROPERTIES, expected)
-        self.assertNotIn('debug.sf.disable_blurs', m.PROPERTIES)
+        for key in ('ro.surface_flinger.supports_background_blur',
+                    'debug.sf.disable_blurs', 'renderthread.skia.reduceopstasksplitting'):
+            self.assertEqual(m.PROPERTIES[key], expected[key])
         source = (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text()
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
         self.assertIn('if a.lightweight_hwui_diagnostic:', source)

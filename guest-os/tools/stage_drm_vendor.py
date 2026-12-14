@@ -27,6 +27,10 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'debug.sf.disable_backpressure': '1',
               # Disposable fence diagnostic: may latch an unfinished buffer.
               'debug.sf.latch_unsignaled': '1',
+              # Requested default graphics hints, not evidence of presentation.
+              'ro.surface_flinger.supports_background_blur': '0',
+              'debug.sf.disable_blurs': '1',
+              'renderthread.skia.reduceopstasksplitting': 'true',
               # Experimental logging only; Android may compile dispatch tracing out.
               'log.tag.InputDispatcher': 'VERBOSE',
               'vendor.hwc.drm.device': '/dev/dri/card0',
