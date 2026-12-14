@@ -395,7 +395,9 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                     facts['launcher_input_capture_ready'] = True
                 if 'NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' in text:
                     facts['launcher_input_capture_done'] = True
-                if (facts['live_scanout_threshold_met'] and not facts['post_boot_key_sent'] and latest_scanout is not None and
+                if (home_requests_done_at is not None and time.monotonic()-home_requests_done_at >= 6 and
+                        capture_ready_at is not None and not facts['launcher_input_capture_done'] and
+                        facts['live_scanout_threshold_met'] and not facts['post_boot_key_sent'] and latest_scanout is not None and
                         scanout_ready_for_input(latest_scanout) and
                         time.time() - latest_scanout['host_file_modified_unix_seconds'] < 5):
                     facts['input_probe_host_unix_seconds'] = time.time()

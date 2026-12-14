@@ -399,11 +399,9 @@ done
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
 echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server)"
-# This opt-in experiment changes guest focus and is never input proof or certification.
-case " $(cat /proc/cmdline) " in
-  *" nexus.focus_draw_diagnostic=1 "*)
-    # Independent of slow dumpsys collection; these are shell requests, not
-    # evidence that HOME drew or that the live virtio inputs were delivered.
+# Bounded post-boot requests run asynchronously; their return codes do not
+# prove user unlock, a drawn launcher, or delivery through virtio-input.
+# Shell requests are never input proof.
     (
       boot_id=$(cat /proc/sys/kernel/random/boot_id)
       echo "NEXUS_EARLY_HOME_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed)"
@@ -421,6 +419,9 @@ case " $(cat /proc/cmdline) " in
       echo "NEXUS_EARLY_HOME_RC $home_rc"
       echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id unlock_rc=$unlock_rc dismiss_rc=$dismiss_rc menu_rc=$menu_rc home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
+# Additional focus interventions are still diagnostic-only.
+case " $(cat /proc/cmdline) " in
+  *" nexus.focus_draw_diagnostic=1 "*)
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
       for property in ro.zygote.disable_gl_preload ro.surface_flinger.default_composition_pixel_format dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-minidebuginfo pm.dexopt.first-boot ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do

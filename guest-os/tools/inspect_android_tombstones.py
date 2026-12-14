@@ -279,6 +279,54 @@ def extract_input_evidence(text):
     return '\n'.join(lines[i][:400] for i in sorted(selected))[:12000]
 
 
+def correlate_input_evidence(text):
+    """Summarize bounded guest evdev observations, without inventing dispatch proof.
+
+    getevent timestamps and a focused-window snapshot cannot prove that Android
+    dispatched an event to that window. Android 11 may compile dispatcher event
+    logging out entirely; a future verifier needs event-specific, current-boot
+    dispatch records correlated to these probes. Missing/truncated capture,
+    device changes and out-of-order events must fail closed.
+    """
+    result = {'capture_complete': False, 'evdev_home': False, 'evdev_touch': False,
+              'dispatcher_key_verified': False, 'dispatcher_touch_verified': False,
+              'guest_input_verified': False,
+              'reason': 'event-specific dispatcher delivery correlation unavailable'}
+    match = re.search(r'(?ms)^NEXUS_INPUT_EVENTS_BEGIN\s*$\n(.*?)^NEXUS_INPUT_EVENTS_END rc=(\d+)\s*$', text)
+    if not match:
+        result['reason'] = 'complete bounded getevent capture unavailable'
+        return result
+    result['capture_complete'] = True
+    event = re.compile(r'^\[\s*([0-9]+(?:\.[0-9]+)?)\]\s+(/dev/input/event[0-9]+):\s+(\S+)\s+(\S+)\s+(\S+)')
+    by_device = {}
+    for line in match.group(1).splitlines():
+        item = event.match(line.strip())
+        if not item:
+            continue
+        ts, dev, typ, code, value = item.groups()
+        by_device.setdefault(dev, []).append((float(ts), typ.upper(), code.upper(), value.upper()))
+    # Each probe must be ordered on one evdev node. Distinct nodes are allowed
+    # for a keyboard and touchscreen. Window bounded to avoid joining old input.
+    for records in by_device.values():
+        for i, (t, typ, code, val) in enumerate(records):
+            if typ in ('EV_KEY', '0001') and code in ('KEY_HOMEPAGE', '00AC') and val in ('DOWN', '00000001'):
+                result['evdev_home'] |= any(t <= u <= t + 5 and ty in ('EV_KEY', '0001') and
+                    co in ('KEY_HOMEPAGE', '00AC') and va in ('UP', '00000000')
+                    for u, ty, co, va in records[i+1:])
+            if typ in ('EV_ABS', '0003') and code in ('ABS_MT_TRACKING_ID', '0039') and val not in ('FFFFFFFF', '-1'):
+                later = [(u, ty, co, va) for u, ty, co, va in records[i+1:] if t <= u <= t + 5]
+                axes = set()
+                for _, ty, co, _ in later:
+                    if ty in ('EV_ABS', '0003') and co in ('ABS_MT_POSITION_X', '0035'):
+                        axes.add('x')
+                    if ty in ('EV_ABS', '0003') and co in ('ABS_MT_POSITION_Y', '0036'):
+                        axes.add('y')
+                    if ty in ('EV_SYN', '0000') and co in ('SYN_REPORT', '0000') and axes == {'x', 'y'}:
+                        result['evdev_touch'] = True
+                        break
+    return result
+
+
 def extract_launcher_gate_diagnostic(text):
     """Select the bounded last gate dump without inferring that a gate passed."""
     pattern = re.compile(r'(?i)mCurrentFocus|mFocusedApp|FocusedWindows|FocusedApplications|'
@@ -456,7 +504,9 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
     input_log = output / 'input-diagnostic.log'
     command(image, f'dump /nexus-input-diag.log {input_log}')
     if input_log.is_file() and input_log.stat().st_size <= MAX_FILE:
-        selected = extract_input_evidence(input_log.read_text(encoding='utf-8', errors='replace'))
+        input_text = input_log.read_text(encoding='utf-8', errors='replace')
+        emit_notice('INPUT_CORRELATION', json.dumps(correlate_input_evidence(input_text)))
+        selected = extract_input_evidence(input_text)
         for index in range(0, len(selected), 3000):
             emit_notice('INPUT_EVIDENCE_' + str(index // 3000), selected[index:index + 3000])
     else:

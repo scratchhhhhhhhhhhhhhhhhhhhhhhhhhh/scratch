@@ -887,6 +887,17 @@ getevent() { /bin/sleep 0.3; }
         self.assertIn('# config.disable_location=true', result)
         self.assertIn('keep=ok', result)
 
+    def test_post_boot_home_request_runs_without_focus_diagnostic(self):
+        script = m.HOME_DIAG_SH.decode()
+        early = script.index('NEXUS_EARLY_HOME_BEGIN')
+        diagnostic = script.index('case " $(cat /proc/cmdline) " in')
+        self.assertLess(early, diagnostic)
+        segment = script[early:diagnostic]
+        self.assertLess(segment.index('am unlock-user 0'), segment.index('wm dismiss-keyguard'))
+        self.assertLess(segment.index('wm dismiss-keyguard'), segment.index('android.intent.category.HOME'))
+        self.assertIn(') > /data/nexus-early-home.log 2>&1 &', segment)
+        self.assertEqual(subprocess.run(['sh', '-n'], input=script, text=True).returncode, 0)
+
     def test_init_boot_marker_does_not_block_init(self):
         rc = m.HOME_DIAG_RC.decode()
         action = rc.split('on property:sys.boot_completed=1', 1)[1]

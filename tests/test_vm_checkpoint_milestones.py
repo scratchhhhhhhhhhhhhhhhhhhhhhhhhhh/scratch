@@ -151,6 +151,8 @@ class GuestInputProbeTests(unittest.TestCase):
         source=CHECKPOINT.read_text()
         self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_READY', source)
         self.assertIn('NEXUS_LAUNCHER_INPUT_CAPTURE_DONE', source)
+        self.assertIn('time.monotonic()-home_requests_done_at >= 6', source)
+        self.assertIn('capture_ready_at is not None and not facts[', source)
         self.assertNotIn("if 'NEXUS_INPUT_CAPTURE_READY' in text", source)
         self.assertIn('0xac, 0x000F0001', source)
         self.assertIn('post_boot_tap_sent', source)
