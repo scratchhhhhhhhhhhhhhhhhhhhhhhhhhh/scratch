@@ -26,6 +26,8 @@ impl GpuMmio {
     pub fn irq_asserted(&self)->bool {self.interrupt!=0}
     pub fn work_pending(&self)->bool {self.pending}
     pub fn take_frame_changed(&mut self)->bool {self.standard.take_frame_changed()}
+    pub fn take_scanout_changed(&mut self)->bool {self.standard.take_scanout_changed()}
+    pub fn scanout_has_pixels(&self)->bool {self.standard.scanout_has_pixels()}
     pub fn diagnostic(&self)->String {self.standard.diagnostic()}
 
     fn offered(&self)->u64 {OFFERED}

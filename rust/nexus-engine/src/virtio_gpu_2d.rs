@@ -17,7 +17,7 @@ const MAX_TOTAL:usize=128*1024*1024;
 const MAX_RESOURCES:usize=256;
 const MAX_ENTRIES:usize=8192;
 
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
 struct Rect {x:u32,y:u32,w:u32,h:u32}
 impl Rect {
     fn fits(self,w:u32,h:u32)->bool {
@@ -33,7 +33,7 @@ struct FlushPixels {resource_id:u32, x:u32, y:u32, width:u32, height:u32, crc32:
 #[derive(Default,Debug)]
 struct Diagnostics {last_active_flush:Option<FlushPixels>,resets:u64,display_info:u64,display_info_errors:u64,create:u64,create_errors:u64,last_create:Option<(u32,u32,u32,u32,u32)>,last_create_error:Option<(u32,u32,u32,u32,u32)>,attach:u64,attach_errors:u64,set:u64,set_errors:u64,flush:u64,flush_errors:u64,transfer:u64,transfer_errors:u64,last_set:Option<(u32,u32,u32,u32)>}
 #[derive(Default)]
-pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool,diagnostics:Diagnostics}
+pub struct Device {resources:HashMap<u32,Resource>,scanout:Option<(u32,Rect)>,allocated:usize,frame_changed:bool,scanout_changed:bool,scanout_has_pixels:bool,diagnostics:Diagnostics}
 
 fn u32_at(b:&[u8],n:usize)->u32 {u32::from_le_bytes(b[n..n+4].try_into().unwrap())}
 fn u64_at(b:&[u8],n:usize)->u64 {u64::from_le_bytes(b[n..n+8].try_into().unwrap())}
@@ -44,9 +44,11 @@ impl Device {
     pub fn reset(&mut self) {
         let mut diagnostics=std::mem::take(&mut self.diagnostics);
         diagnostics.resets=diagnostics.resets.saturating_add(1);
-        *self=Self::default();self.diagnostics=diagnostics;
+        *self=Self::default();self.diagnostics=diagnostics;self.scanout_changed=true;
     }
     pub fn take_frame_changed(&mut self)->bool {std::mem::take(&mut self.frame_changed)}
+    pub fn take_scanout_changed(&mut self)->bool {std::mem::take(&mut self.scanout_changed)}
+    pub fn scanout_has_pixels(&self)->bool {self.scanout.is_some()&&self.scanout_has_pixels}
     pub fn diagnostic(&self)->String {format!("{:?}",self.diagnostics)}
 
     // Commands are gathered before dispatch, supporting a header and SG list
@@ -126,12 +128,12 @@ impl Device {
             }
             0x102=>{
                 require(32)?;let id=u32_at(b,24);let resource=self.resources.remove(&id).ok_or(ERR_RESOURCE)?;
-                self.allocated-=resource.pixels.len();if self.scanout.is_some_and(|(r,_)|r==id) {self.scanout=None;}ok()
+                self.allocated-=resource.pixels.len();if self.scanout.is_some_and(|(r,_)|r==id) {self.scanout=None;self.scanout_has_pixels=false;self.scanout_changed=true;}ok()
             }
             0x103=>{
                 require(48)?;let r=rect(b,24);let scanout=u32_at(b,40);let id=u32_at(b,44);
                 if scanout!=0 {return Err(ERR_SCANOUT);}
-                if id==0 {self.scanout=None;return ok();}
+                if id==0 {if self.scanout.take().is_some() {self.scanout_has_pixels=false;self.scanout_changed=true;}return ok();}
                 let res=self.resources.get(&id).ok_or(ERR_RESOURCE)?;
                 let dynamic=backend.dynamic_scanout();
                 let (limit_w,limit_h)=if dynamic {(1920,1080)} else {(crate::framebuffer::WIDTH as u32,crate::framebuffer::HEIGHT as u32)};
@@ -142,6 +144,12 @@ impl Device {
                 if resize {
                     *backend.scanout_mut()=crate::virtio_gpu::Surface::allocate(
                         width,height,crate::virtio_gpu::FORMAT_XRGB8888,width*4).map_err(|_|ERR_OUT_OF_MEMORY)?;
+                }
+                if self.scanout!=Some((id,r)) {
+                    // The previous published frame belongs to a different
+                    // resource/rectangle. Never present it as this scanout.
+                    self.scanout_has_pixels=false;self.scanout_changed=true;
+                    if dynamic {backend.scanout_mut().data.fill(0);}
                 }
                 self.scanout=Some((id,r));ok()
             }
@@ -170,7 +178,7 @@ impl Device {
                         let nonblack_pixels=pixels.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();
                         self.diagnostics.last_active_flush=Some(FlushPixels{resource_id:id,x:x-scan.x,y:y-scan.y,
                             width:end_x-x,height:end_y-y,crc32:!crate::image::crc32(&pixels,!0),nonzero_rgb_bytes,nonblack_pixels});
-                        self.frame_changed=true;
+                        self.frame_changed=true;self.scanout_has_pixels=true;
                     }
                 }ok()
             }
@@ -316,6 +324,23 @@ mod tests {
         // replace its diagnostics with irrelevant pixels.
         put32(&mut flush,40,1);assert_eq!(dev.execute(&m,&mut gpu,&flush).0,OK_NODATA);
         assert!(!dev.take_frame_changed());assert_eq!(dev.diagnostics.last_active_flush.as_ref().unwrap().resource_id,6);
+        assert!(dev.scanout_has_pixels());
+        let _=dev.take_scanout_changed();
+        // Disabling or switching resources must invalidate the old host-owned
+        // snapshot, even when no subsequent resource flush occurs.
+        let disable=command(0x103,48);
+        assert_eq!(dev.execute(&m,&mut gpu,&disable).0,OK_NODATA);
+        assert!(dev.take_scanout_changed());assert!(!dev.scanout_has_pixels());
+        assert!(!dev.take_frame_changed());
+        assert_eq!(dev.execute(&m,&mut gpu,&set).0,OK_NODATA);
+        assert!(dev.take_scanout_changed());assert!(!dev.scanout_has_pixels());
+        assert_eq!(&gpu.0.surface.data,&[0,0,0,0]);
+        put32(&mut flush,40,6);assert_eq!(dev.execute(&m,&mut gpu,&flush).0,OK_NODATA);
+        assert!(dev.take_frame_changed());assert!(dev.scanout_has_pixels());
+        let mut unref=command(0x102,32);put32(&mut unref,24,6);
+        assert_eq!(dev.execute(&m,&mut gpu,&unref).0,OK_NODATA);
+        assert!(dev.take_scanout_changed());assert!(!dev.scanout_has_pixels());
+        dev.reset();assert!(dev.take_scanout_changed());assert!(!dev.scanout_has_pixels());
     }
     #[test] fn oversized_scanout_is_rejected_and_reported_not_clipped() {
         let mut ram=vec![0;0x10000];let mut m=GuestMemory::new(vec![RamRegion{gpa:0,bytes:&mut ram,writable:true}]).unwrap();

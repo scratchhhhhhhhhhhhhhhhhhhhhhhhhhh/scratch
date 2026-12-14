@@ -215,7 +215,15 @@ extern "system" fn apic_memory(ctx:*mut c_void,access:*mut EmulatorMemory)->i32 
             if a.direction==0 {a.data[..4].copy_from_slice(&gpu.device.read(offset,a.size)?.to_le_bytes());}
             else {
                 let readonly=[0,4,8,0xc,0x10,0x34,0x60,0xfc].contains(&offset)&&offset%4==0;
-                if !readonly {gpu.device.write(offset,a.size,u32::from_le_bytes(a.data[..4].try_into().unwrap()))?;}
+                if !readonly {
+                    let value=u32::from_le_bytes(a.data[..4].try_into().unwrap());
+                    if offset==0x70&&value==0 {
+                        // A reset invalidates any previously published frame.
+                        let mut snapshot=gpu.shared.as_ref().map(|s|s.lock().map_err(|_|"GPU snapshot lock poisoned")).transpose()?;
+                        gpu.device.write(offset,a.size,value)?;
+                        if let Some(frame)=snapshot.as_mut() {**frame=None;}
+                    } else {gpu.device.write(offset,a.size,value)?;}
+                }
             }
             gpu.accesses+=1;let irq=gpu.device.irq_asserted();state.io.set_line(7,irq)?;return Ok(());
         }
@@ -391,19 +399,24 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
                 let ram=unsafe {std::slice::from_raw_parts_mut(ctx.ram,ctx.bytes)};
                 let mut memory=crate::guest_memory::GuestMemory::new(vec![crate::guest_memory::RamRegion{gpa:0,bytes:ram,writable:true}])?;
                 if gpu_pending {if let Some(gpu)=&mut fabric.gpu {
+                    // Keep pollers out while a queue batch can switch or
+                    // disable scanout; publish only the final active state.
+                    let mut snapshot=gpu.shared.as_ref().map(|s|s.lock().map_err(|_|"GPU snapshot lock poisoned")).transpose()?;
                     let backend: &mut dyn crate::virtio_gpu::GpuBackend=if let Some(dynamic)=&mut gpu.dynamic {dynamic} else {&mut gpu.backend};
                     gpu.completions+=gpu.device.service(&mut memory,backend,256)?.len() as u64;
-                    if gpu.device.take_frame_changed() {
-                        if let (Some(dynamic),Some(shared))=(&gpu.dynamic,&gpu.shared) {
-                            *shared.lock().map_err(|_|"GPU snapshot lock poisoned")?=Some(dynamic.0.surface.clone());
-                            gpu.scanout_commits+=1;
-                        } else if let Some((address,length))=gpu.surface {
-                            // All guest VPs are stopped under the exclusive RAM gate.
-                            let output=unsafe {std::slice::from_raw_parts_mut(address as *mut u8,length)};
-                            crate::virtio_gpu::copy_standard_scanout(&gpu.backend.surface,output)?;
-                            gpu.scanout_commits+=1;
+                    let frame_changed=gpu.device.take_frame_changed();
+                    let scanout_changed=gpu.device.take_scanout_changed();
+                    if let (Some(dynamic),Some(published))=(&gpu.dynamic,snapshot.as_mut()) {
+                        if frame_changed||scanout_changed {
+                            **published=if gpu.device.scanout_has_pixels() {Some(dynamic.0.surface.clone())} else {None};
+                            if frame_changed {gpu.scanout_commits+=1;}
                         }
-                    }
+                    } else if frame_changed {if let Some((address,length))=gpu.surface {
+                        // All guest VPs are stopped under the exclusive RAM gate.
+                        let output=unsafe {std::slice::from_raw_parts_mut(address as *mut u8,length)};
+                        crate::virtio_gpu::copy_standard_scanout(&gpu.backend.surface,output)?;
+                        gpu.scanout_commits+=1;
+                    }}
                 }}
                 if input_pending {if let Some(input)=&mut fabric.input {
                     input.notify=false;
