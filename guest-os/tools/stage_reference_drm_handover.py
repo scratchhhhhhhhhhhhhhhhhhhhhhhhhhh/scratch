@@ -51,22 +51,26 @@ def replace(image, guest, transform):
         mode = field(r'Mode:\s*([0-7]+)\b'); uid = field(r'User:\s*(\d+)\b'); gid = field(r'Group:\s*(\d+)\b')
         attrs = ext4._run_debugfs(image, 'ea_list ' + guest)
         names = re.findall(r'^\s+([\w.]+)\s+\(\d+\)', attrs, re.M)
-        if names != ['security.selinux']:
+        if names not in ([], ['security.selinux']):
             raise ValueError('unexpected xattrs on ' + guest + ': ' + repr(names))
         ext4._run_debugfs(image, f'dump {guest} {old}')
-        ext4._run_debugfs(image, f'ea_get -f {label} {guest} security.selinux')
-        if not old.is_file() or not label.is_file() or not label.read_bytes():
+        if names:
+            ext4._run_debugfs(image, f'ea_get -f {label} {guest} security.selinux')
+        if not old.is_file() or (names and (not label.is_file() or not label.read_bytes())):
             raise ValueError('cannot read original file or label: ' + guest)
         before = old.read_bytes(); after = transform(before); new.write_bytes(after)
-        for cmd in (f'rm {guest}', f'write {new} {guest}', f'set_inode_field {guest} mode 010{mode[-3:]}',
-                    f'set_inode_field {guest} uid {uid}', f'set_inode_field {guest} gid {gid}',
-                    f'ea_set -f {label} {guest} security.selinux'):
+        commands = [f'rm {guest}', f'write {new} {guest}', f'set_inode_field {guest} mode 010{mode[-3:]}',
+                    f'set_inode_field {guest} uid {uid}', f'set_inode_field {guest} gid {gid}']
+        if names: commands.append(f'ea_set -f {label} {guest} security.selinux')
+        for cmd in commands:
             ext4._run_debugfs(image, cmd, True)
         ext4._run_debugfs(image, f'dump {guest} {read}')
-        ext4._run_debugfs(image, f'ea_get -f {label_check} {guest} security.selinux')
+        if names: ext4._run_debugfs(image, f'ea_get -f {label_check} {guest} security.selinux')
+        check_attrs = ext4._run_debugfs(image, 'ea_list ' + guest)
+        check_names = re.findall(r'^\s+([\w.]+)\s+\(\d+\)', check_attrs, re.M)
         check = ext4._run_debugfs(image, 'stat ' + guest)
-        if (not read.is_file() or read.read_bytes() != after or not label_check.is_file() or
-                label_check.read_bytes() != label.read_bytes() or
+        if (not read.is_file() or read.read_bytes() != after or check_names != names or
+                (names and (not label_check.is_file() or label_check.read_bytes() != label.read_bytes())) or
                 not re.search(r'Mode:\s*0?' + mode.lstrip('0') + r'\b', check) or
                 not re.search(r'User:\s*' + uid + r'\b', check) or
                 not re.search(r'Group:\s*' + gid + r'\b', check)):

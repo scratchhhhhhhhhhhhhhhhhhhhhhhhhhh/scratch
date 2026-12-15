@@ -34,5 +34,8 @@ class ReferenceDrmHandoverTests(unittest.TestCase):
             out = d/'out'; ext4._run_debugfs(image, f'dump /build.prop {out}')
             self.assertIn(b'debug.sf.hw=1\n', out.read_bytes())
             self.assertIn(b'debug.sf.enable_hwc_vds=0\n', out.read_bytes())
+            ext4._run_debugfs(image, f'write {p} /unlabeled.prop', True)
+            handover.replace(image, '/unlabeled.prop', handover.rewrite_properties)
+            self.assertNotIn('security.selinux', ext4._run_debugfs(image, 'ea_list /unlabeled.prop'))
 
 if __name__ == '__main__': unittest.main()
