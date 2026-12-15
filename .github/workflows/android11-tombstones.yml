@@ -50,6 +50,37 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  compare-permission-reference-disk:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run == '49546448053' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: reference-evidence
+          run-id: '49545320113'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: candidate-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+      - name: Compare source partition hashes
+        shell: python
+        run: |
+          import json, pathlib
+          output = {}
+          for label in ('reference', 'candidate'):
+              found = list(pathlib.Path(label + '-evidence').rglob('disk-layout.json'))
+              if len(found) != 1:
+                  raise ValueError('missing or ambiguous disk layout for ' + label)
+              data = json.loads(found[0].read_text())
+              output[label] = {p['name']: p['source_sha256'] for p in data['partitions']}
+          output['same_system_and_vendor'] = all(output['reference'].get(k) == output['candidate'].get(k) for k in ('system', 'vendor'))
+          output['scope'] = 'Offline ext4 byte hashes; snapshot provenance and runtime semantics need separate verification.'
+          print('::notice::PERMISSION_REFERENCE_DISK=' + json.dumps(output), flush=True)
+
   inspect-runtime-permissions:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
     runs-on: ubuntu-24.04
