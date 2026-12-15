@@ -211,4 +211,10 @@ def main():
     if a.cmd == 'compare': print('::notice::PERMISSION_REPLAY_CODE_AUDIT=' + json.dumps(result), flush=True)
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        detail = (type(error).__name__ + ': ' + str(error)).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+        print('::error::PERMISSION_REPLAY_AUDIT_FAILED=' + detail[:3000], flush=True)
+        raise
