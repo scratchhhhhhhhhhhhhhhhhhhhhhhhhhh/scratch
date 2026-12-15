@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zlib
+import zipfile
 import debloat
 import patch_services_jar as services
 import inspect_runtime_permissions as permissions
@@ -165,10 +166,20 @@ def inventory(zlag, layout, captured, aapt):
                     raise ValueError('package APK is not regular: ' + path)
                 apk = tmp / 'apk'
                 dump(image, path, apk)
+                with zipfile.ZipFile(apk) as archive:
+                    if archive.testzip() is not None or 'AndroidManifest.xml' not in archive.namelist():
+                        raise ValueError('APK ZIP CRC or manifest failed: ' + path)
+                # Some platform APK labels reference framework resources absent on
+                # the host: aapt badging emits identity, then exits nonzero while
+                # resolving a label. Verify the binary manifest independently.
+                xmltree = subprocess.run([str(aapt), 'dump', 'xmltree', str(apk), 'AndroidManifest.xml'],
+                                         capture_output=True, text=True, timeout=120)
+                if xmltree.returncode or 'E: manifest' not in xmltree.stdout:
+                    raise ValueError('aapt cannot parse APK manifest: ' + path + ': ' + xmltree.stderr[-1000:])
                 badging = subprocess.run([str(aapt), 'dump', 'badging', str(apk)],
                                          capture_output=True, text=True, timeout=120)
-                if badging.returncode:
-                    raise ValueError('aapt could not parse APK: ' + path + ': ' + badging.stderr[-1500:] + ': ' + badging.stdout[-500:])
+                if badging.returncode and "ERROR getting 'android:label' attribute: attribute value reference does not exist" not in badging.stderr:
+                    raise ValueError('aapt badging failed unexpectedly: ' + path + ': ' + badging.stderr[-1500:])
                 first = badging.stdout.splitlines()[0] if badging.stdout else ''
                 match = re.match(r"package: name='([^']+)' versionCode='([^']*)'", first)
                 if not match or match.group(1) != name:
