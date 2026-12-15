@@ -69,6 +69,38 @@ jobs:
       - name: Inspect separate bounded UI trace samples
         run: python3 guest-os/tools/inspect_system_server_death.py --trace-only snapshot/waydroid-data.img.gz
 
+  inspect-ipmemory-callback:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Report staged IpMemoryStore callback audit
+        shell: python
+        run: |
+          import json, pathlib
+          files = list(pathlib.Path('evidence').rglob('ipmemory-stack-audit.json'))
+          if len(files) != 1:
+              print('::warning::IPMEMORY_AUDIT=missing or ambiguous', flush=True)
+          else:
+              audit = json.loads(files[0].read_text())
+              def emit(label, text):
+                  text = text.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+                  print('::notice::' + label + '=' + text, flush=True)
+              emit('IPMEMORY_AUDIT_SCOPE', audit.get('scope', 'unknown'))
+              emit('IPMEMORY_AUDIT_UNAVAILABLE', json.dumps(audit.get('unavailable', [])))
+              containers = audit.get('containers', [])
+              emit('IPMEMORY_AUDIT_CONTAINERS', json.dumps([{k:v for k,v in c.items() if k != 'classes'} for c in containers]))
+              hits = [(c, item) for c in containers for item in c.get('classes', [])]
+              emit('IPMEMORY_AUDIT_DEFINITIONS', str(len(hits)))
+              for container, item in hits:
+                  for method in item.get('methods', []):
+                      emit('IPMEMORY_AUDIT_METHOD', container['container'] + ':' + item['dex'] + ':' + method.get('disassembly', '')[:16000])
+
   inspect-launcher-dots:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
     runs-on: ubuntu-24.04
