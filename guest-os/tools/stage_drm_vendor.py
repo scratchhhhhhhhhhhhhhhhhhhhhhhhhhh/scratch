@@ -39,20 +39,20 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'hwc.drm.device': '/dev/dri/card0',
               # Request deferred Zygote driver loading; timing is unverified.
               'ro.zygote.disable_gl_preload': 'true',
-              # Requested verify experiment; runtime speed and stability must
-              # be measured. The 601fb8f baseline used extract, not verify.
-              'dalvik.vm.dex2oat-filter': 'verify',
+              # Requested extract-only diagnostic configuration. Properties
+              # do not prove that dex2oat will avoid crashes or that Home renders.
+              'dalvik.vm.dex2oat-filter': 'extract',
               'dalvik.vm.image-dex2oat-filter': 'extract',
               'dalvik.vm.usejit': 'true',
               'dalvik.vm.usejitprofiles': 'false',
-              'dalvik.vm.systemservercompilerfilter': 'verify',
+              'dalvik.vm.systemservercompilerfilter': 'extract',
               'pm.dexopt.boot': 'extract', 'pm.dexopt.install': 'extract',
               'pm.dexopt.bg-dexopt': 'extract', 'pm.dexopt.first-boot': 'extract',
               'pm.dexopt.core-app': 'extract', 'pm.dexopt.inactive': 'extract',
               'pm.dexopt.cmdline': 'extract', 'pm.dexopt.shared': 'extract', 'pm.dexopt.ab-ota': 'extract',
               # The requested normal dex2oat flag replaces --no-watch-dog for
               # that path; previous slow runs saw SIGALRM. Image/boot retain it.
-              'dalvik.vm.dex2oat-flags': '--compiler-filter=verify',
+              'dalvik.vm.dex2oat-flags': '--compiler-filter=extract',
               'dalvik.vm.image-dex2oat-flags': '--no-watch-dog',
               'dalvik.vm.boot-dex2oat-flags': '--no-watch-dog',
               # Nothing here is debugged, so JNI checking and debug info are
