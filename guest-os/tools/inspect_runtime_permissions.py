@@ -94,7 +94,7 @@ def inspect(snapshot):
                     result['file_metadata'][metadata_path] = {
                         'type': m.group(1) if m else None, 'mode': m.group(2) if m else None,
                         'uid': int(m.group(3)) if m else None, 'gid': int(m.group(4)) if m else None,
-                        'selinux': label.read_bytes().rstrip(b'\x00').decode('utf-8', 'replace') if label.is_file() else None}
+                        'selinux': label.read_bytes().rstrip(b'\x00').decode('utf-8', 'replace') if label.is_file() and label.stat().st_size else None}
                 result['package_settings'] = 'not captured'
                 for package_path in ('/data/system/packages.xml', '/system/packages.xml'):
                     package_file = tmp / 'packages.xml'
