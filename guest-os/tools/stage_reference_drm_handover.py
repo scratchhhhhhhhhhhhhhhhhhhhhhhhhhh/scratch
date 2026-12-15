@@ -117,4 +117,10 @@ def main():
     result = stage(Path(a.system), Path(a.vendor), Path(a.guard), a.guard_sha256, a.sf_manifest)
     Path(a.output).write_text(json.dumps(result, indent=2) + '\n')
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        detail = (type(error).__name__ + ': ' + str(error)).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+        print('::error::REFERENCE_DRM_HANDOVER_FAILED=' + detail[:3000], flush=True)
+        raise

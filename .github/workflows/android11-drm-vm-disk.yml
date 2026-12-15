@@ -477,6 +477,7 @@ jobs:
       - name: Assemble guest disk and optional captured permission policy
         run: |
           set -euo pipefail
+          trap 'echo "::error::DISK_ASSEMBLY_FAILED line=$LINENO command=$BASH_COMMAND"' ERR
           drm_mode='${{ inputs.drm_mode || '800x600' }}'
           system=$(cat candidate/system-image-path)
           dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
