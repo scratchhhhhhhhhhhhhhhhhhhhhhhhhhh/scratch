@@ -201,6 +201,41 @@ def policy_inventory(image, directories, tmp):
     return entries
 
 
+def apk_tree_inventory(image, roots, tmp):
+    """Compare all APKs under the known staged package roots, not only captured ones."""
+    result = {}
+    def debug(command): return services._run_debugfs(image, command)
+    def visit(path, depth=0):
+        if depth > 12:
+            raise ValueError('APK directory nesting exceeds limit: ' + path)
+        kind = services._kind(image, path)
+        if kind == 'directory':
+            for child in debloat.list_dir(image, path, debug):
+                if not re.fullmatch(r'[A-Za-z0-9_.@+\-]+', child):
+                    raise ValueError('unsafe APK tree entry: ' + child)
+                visit(path + '/' + child, depth + 1)
+        elif kind == 'regular' and path.lower().endswith('.apk'):
+            dest = tmp / 'tree.apk'
+            dump(image, path, dest)
+            result[path] = sha_file(dest)
+        elif kind == 'symlink':
+            stat = debug('stat ' + path)
+            match = re.search(r'Fast link dest:\s*"([^\"]+)"', stat)
+            if not match:
+                raise ValueError('cannot inspect APK tree symlink: ' + path)
+            result['symlink:' + path] = match.group(1)
+        elif kind not in ('absent', 'regular'):
+            raise ValueError('unexpected APK tree inode: ' + path + ': ' + kind)
+    for root in roots:
+        visit(root)
+    return result
+
+
+SYSTEM_APK_ROOTS = ('/system/app', '/system/priv-app', '/system_ext/app', '/system_ext/priv-app',
+                    '/product/app', '/product/priv-app', '/system/apex', '/system/framework')
+VENDOR_APK_ROOTS = ('/app', '/priv-app', '/vendor/app', '/vendor/priv-app')
+
+
 SYSTEM_POLICY_PATHS = (
     '/system/etc/permissions', '/system/etc/default-permissions', '/system/etc/sysconfig',
     '/system_ext/etc/permissions', '/system_ext/etc/default-permissions', '/system_ext/etc/sysconfig',
@@ -275,12 +310,14 @@ def inventory(zlag, layout, captured, aapt, services_dex_out=None):
         if extended_fingerprint != snapshot['runtime']['fingerprint']:
             raise ValueError('captured extended fingerprint differs from staged build/controller')
         policy = policy_inventory(image, SYSTEM_POLICY_PATHS, tmp)
+        all_apks = apk_tree_inventory(image, SYSTEM_APK_ROOTS, tmp)
         image.unlink()
         vendor = tmp / 'vendor.img'
         vendor_sha = extract_partition(zlag, layout, vendor, 'vendor')
         policy.update({'vendor:' + k: v for k, v in policy_inventory(vendor, VENDOR_POLICY_PATHS, tmp).items()})
+        all_apks.update({'vendor:' + k: v for k, v in apk_tree_inventory(vendor, VENDOR_APK_ROOTS, tmp).items()})
         return {'system_partition_sha256': system_sha, 'vendor_partition_sha256': vendor_sha,
-                'packages': reports, 'apk_sha256': files, 'policy_files': policy,
+                'packages': reports, 'apk_sha256': files, 'all_apk_files': all_apks, 'policy_files': policy,
                 'extended_fingerprint': extended_fingerprint,
                 'runtime_sha256': snapshot['runtime']['sha256'], 'shared_users': snapshot['shared_users'],
                 'scope': 'offline APK and selected policy bytes; services.jar members/ZIP loading metadata, not timestamps; no full system or runtime equivalence'}
@@ -312,7 +349,7 @@ def compare_smali(reference, candidate, tools):
 
 
 def compare(a, b):
-    keys = ('packages', 'apk_sha256', 'runtime_sha256', 'shared_users', 'policy_files', 'extended_fingerprint')
+    keys = ('packages', 'apk_sha256', 'runtime_sha256', 'shared_users', 'all_apk_files', 'policy_files', 'extended_fingerprint')
     mismatch = [k for k in keys if a.get(k) != b.get(k)]
     if mismatch:
         details = []
@@ -332,7 +369,8 @@ def compare(a, b):
                 details.append(key)
         raise ValueError('captured policy comparison differs: ' + '; '.join(details))
     return {'package_count': len(a['packages']), 'apk_count': len(a['apk_sha256']),
-            'shared_user_count': len(a['shared_users']), 'policy_entry_count': len(a['policy_files']),
+            'shared_user_count': len(a['shared_users']), 'all_apk_tree_entries': len(a['all_apk_files']),
+            'policy_entry_count': len(a['policy_files']),
             'extended_fingerprint': a['extended_fingerprint'], 'runtime_sha256': a['runtime_sha256'],
             'reference_system_sha256': a['system_partition_sha256'],
             'candidate_system_sha256': b['system_partition_sha256'],

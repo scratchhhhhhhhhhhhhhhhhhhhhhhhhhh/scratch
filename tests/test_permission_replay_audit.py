@@ -22,9 +22,9 @@ class PermissionReplayAuditTests(unittest.TestCase):
         entry = {'packages': {'x': {'version': '1'}}, 'apk_sha256': {'/x.apk': 'a'},
                  'runtime_sha256': 'b', 'shared_users': {'android.uid.system': '1000'},
                  'system_partition_sha256': 'c', 'policy_files': {'/permissions/x.xml':'d'},
-                 'extended_fingerprint': 'build?pc_version=1'}
+                 'extended_fingerprint': 'build?pc_version=1', 'all_apk_files': {'/x.apk': 'a'}}
         self.assertEqual(audit.compare(entry, entry)['package_count'], 1)
-        for key in ('packages', 'apk_sha256', 'runtime_sha256', 'shared_users', 'policy_files', 'extended_fingerprint'):
+        for key in ('packages', 'apk_sha256', 'runtime_sha256', 'shared_users', 'all_apk_files', 'policy_files', 'extended_fingerprint'):
             changed = dict(entry); changed[key] = {} if isinstance(entry[key], dict) else 'different'
             with self.subTest(key=key), self.assertRaises(ValueError): audit.compare(entry, changed)
 

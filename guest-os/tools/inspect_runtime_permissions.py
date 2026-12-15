@@ -89,9 +89,13 @@ def inspect(snapshot):
                     m = re.search(r'Type:\s*(\w+).*?Mode:\s*([0-7]+).*?User:\s*(\d+).*?Group:\s*(\d+)', stat, re.S)
                     label = tmp / 'label'
                     label.unlink(missing_ok=True)
-                    subprocess.run(['debugfs', '-R', f'ea_get -f {label} {metadata_path} security.selinux', str(image)],
-                                   capture_output=True, text=True, timeout=120)
+                    attr_result = subprocess.run(['debugfs', '-R', f'ea_get -f {label} {metadata_path} security.selinux', str(image)],
+                                                 capture_output=True, text=True, timeout=120)
+                    attr_list = subprocess.run(['debugfs', '-R', 'ea_list ' + metadata_path, str(image)],
+                                               capture_output=True, text=True, timeout=120)
                     result['file_metadata'][metadata_path] = {
+                        'xattr_list': attr_list.stdout.strip()[:600],
+                        'selinux_probe': (attr_result.stdout + attr_result.stderr).strip()[-400:],
                         'type': m.group(1) if m else None, 'mode': m.group(2) if m else None,
                         'uid': int(m.group(3)) if m else None, 'gid': int(m.group(4)) if m else None,
                         'selinux': label.read_bytes().rstrip(b'\x00').decode('utf-8', 'replace') if label.is_file() and label.stat().st_size else None}
