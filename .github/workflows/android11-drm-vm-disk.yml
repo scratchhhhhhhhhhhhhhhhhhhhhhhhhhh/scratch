@@ -91,6 +91,10 @@ on:
         description: 'Disposable only: seed device and user setup completion; not certification'
         type: boolean
         default: false
+      captured_permission_replay:
+        description: 'Fresh disposable diagnostic only: replay complete captured permission policy using exact pinned reference partitions'
+        type: boolean
+        default: false
       warm_overlay_run:
         description: 'Optional APIC boot run whose kept overlay should be baked into /data (e.g. 47741655522)'
         type: string
@@ -127,6 +131,30 @@ jobs:
           name: android11-drm-experimental-disk
           path: warm-base
           run-id: ${{ inputs.warm_base_run }}
+          github-token: ${{ github.token }}
+      - name: Download captured diagnostic permission state
+        if: ${{ inputs.captured_permission_replay }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: permission-reference-snapshot
+          run-id: '49546448053'
+          github-token: ${{ github.token }}
+      - name: Download exact permission-reference disk
+        if: ${{ inputs.captured_permission_replay }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: permission-reference-disk
+          run-id: '49545320113'
+          github-token: ${{ github.token }}
+      - name: Download exact permission-reference disk evidence
+        if: ${{ inputs.captured_permission_replay }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: permission-reference-evidence
+          run-id: '49545320113'
           github-token: ${{ github.token }}
       - uses: actions/cache/restore@v4
         with:
@@ -478,7 +506,46 @@ jobs:
             python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
               --manifest evidence/seeded-user-state.json "${setup_args[@]}" "${desktop_seed_args[@]}"
           fi
-          python3 guest-os/tools/assemble_disk.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
+          system_for_disk=candidate/system-runtime.img
+          vendor_for_disk=candidate/vendor-runtime.img
+          if [ '${{ inputs.captured_permission_replay || false }}' = true ]; then
+            # Bind this sensitive diagnostic to the *exact* offline partitions
+            # used by the captured boot. Never apply it to arbitrary variants.
+            test "$drm_mode" = 1024x768
+            test -z '${{ inputs.warm_overlay_run }}'
+            test '${{ inputs.desktop_seed_diagnostic || false }}' = false
+            test '${{ inputs.provisioning_diagnostic || false }}' = false
+            test '${{ inputs.insecure_rendering_experiment || false }}' = false
+            test '${{ inputs.software_vsync_diagnostic || false }}' = false
+            test '${{ inputs.gralloc_render_node_diagnostic || false }}' = false
+            test '${{ inputs.gralloc_master_guard_diagnostic || false }}' = false
+            test '${{ inputs.sf_master_guard_diagnostic || false }}' = false
+            test '${{ inputs.gralloc_primary_order_diagnostic || false }}' = false
+            test '${{ inputs.lightweight_hwui_diagnostic || false }}' = false
+            test '${{ inputs.bgra_rendersurface_diagnostic || false }}' = false
+            test '${{ inputs.bgra_composition_diagnostic || false }}' = false
+            test '${{ inputs.hwui_gl_diagnostic || false }}' = false
+            test '${{ inputs.launcher_software_bitmap_diagnostic || false }}' = false
+            python3 -m unittest discover -s tests -p test_captured_permission_seed.py
+            mapfile -t ref_disks < <(find permission-reference-disk -type f -name phase3-guest.zlag)
+            mapfile -t ref_layouts < <(find permission-reference-evidence -type f -name disk-layout.json)
+            test "${#ref_disks[@]}" -eq 1 && test "${#ref_layouts[@]}" -eq 1
+            python3 guest-os/tools/extract_permission_reference.py --zlag "${ref_disks[0]}" --layout "${ref_layouts[0]}" \
+              --system-out candidate/permission-reference-system.img --vendor-out candidate/permission-reference-vendor.img \
+              --output evidence/permission-reference-partitions.json
+            rm -rf permission-reference-disk
+            system_for_disk=candidate/permission-reference-system.img
+            vendor_for_disk=candidate/permission-reference-vendor.img
+            python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged "$system_for_disk" --output evidence/permission-reference-apex.json
+            python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/permission-reference-properties.json
+            python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image "$system_for_disk" --dexdump "$dexdump" --output evidence/permission-reference-watchdog.json
+            python3 guest-os/tools/seed_captured_permissions.py --snapshot permission-reference-snapshot/waydroid-data.img.gz \
+              --system "$system_for_disk" --image candidate/data.img --output evidence/captured-permissions-seed.json
+            e2fsck -fn "$system_for_disk"
+            e2fsck -fn "$vendor_for_disk"
+            e2fsck -fn candidate/data.img
+          fi
+          python3 guest-os/tools/assemble_disk.py --system "$system_for_disk" --vendor "$vendor_for_disk" --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
           cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
           rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
           rust/nexus-engine/target/release/nexus-engine verify phase3-guest.zlag
@@ -500,6 +567,8 @@ jobs:
               print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
+          show('CAPTURED_PERMISSION_SEED', 'evidence/captured-permissions-seed.json', 5000)
+          show('PERMISSION_REFERENCE_PARTITIONS', 'evidence/permission-reference-partitions.json', 3000)
           show('DEFAULT_PERMISSIONS_AUDIT', 'evidence/default-permissions-audit.json', 18000)
           show('CLEAN_APEX_AUDIT', 'evidence/clean-apex-audit.json', 3000)
           show('EXTRACT_PROPERTIES_AUDIT', 'evidence/extract-properties-audit.json', 6000)
