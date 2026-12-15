@@ -387,6 +387,33 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
       echo "NEXUS_EARLY_HOME_RC $home_rc"
       echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
+# A separate bounded worker requests Home after an observed unlock. The request
+# is not evidence that a window drew or that an input event was delivered.
+(
+  boot_id=$(cat /proc/sys/kernel/random/boot_id)
+  echo "NEXUS_POST_UNLOCK_HOME_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime)"
+  count=0
+  while [ "$count" -lt 120 ]; do
+    users=$(timeout 8 dumpsys activity users 2>&1); rc=$?
+    if [ "$rc" = 0 ] && printf '%s\n' "$users" | grep -qE 'User #0: state=RUNNING_UNLOCKED'; then
+      echo "NEXUS_POST_UNLOCK_HOME_REQUEST_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
+      echo "NEXUS_POST_UNLOCK_HOME_REQUEST_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+      sleep 8
+      for service in 'activity activities' 'window windows' SurfaceFlinger; do
+        echo "NEXUS_POST_UNLOCK_HOME_DUMP_BEGIN $service"
+        timeout 15 dumpsys $service 2>&1
+        echo "NEXUS_POST_UNLOCK_HOME_DUMP_END $service rc=$?"
+      done
+      break
+    fi
+    echo "NEXUS_POST_UNLOCK_HOME_CHECK count=$count rc=$rc uptime=$(cut -d' ' -f1 /proc/uptime)"
+    sleep 5
+    count=$((count + 1))
+  done
+  echo "NEXUS_POST_UNLOCK_HOME_END count=$count uptime=$(cut -d' ' -f1 /proc/uptime)"
+) > /data/nexus-post-unlock-home.log 2>&1 &
+post_unlock_worker=$!
 # Additional focus interventions are still diagnostic-only.
 case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
@@ -776,6 +803,7 @@ for service in 'activity users' 'activity activities' 'window windows'; do
 done
 # Do not let init reap the input collector at the end of this oneshot service.
 wait "$input_collector"
+wait "$post_unlock_worker"
 echo "NEXUS_HOME_TRIGGER_END uptime=$(cut -d' ' -f1 /proc/uptime)"
 '''
 DIAG_SH = b'''#!/system/bin/sh

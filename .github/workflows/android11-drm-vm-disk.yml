@@ -538,6 +538,7 @@ jobs:
             test '${{ inputs.hwui_gl_diagnostic || false }}' = false
             test '${{ inputs.launcher_software_bitmap_diagnostic || false }}' = false
             python3 -m unittest discover -s tests -p test_captured_permission_seed.py
+            python3 -m unittest discover -s tests -p test_reference_home_update.py
             mapfile -t ref_disks < <(find permission-reference-disk -type f -name phase3-guest.zlag)
             mapfile -t ref_layouts < <(find permission-reference-evidence -type f -name disk-layout.json)
             test "${#ref_disks[@]}" -eq 1 && test "${#ref_layouts[@]}" -eq 1
@@ -547,6 +548,7 @@ jobs:
             rm -rf permission-reference-disk
             system_for_disk=candidate/permission-reference-system.img
             vendor_for_disk=candidate/permission-reference-vendor.img
+            python3 guest-os/tools/update_reference_home.py --image "$vendor_for_disk" --output evidence/reference-home-trigger.json
             python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged "$system_for_disk" --output evidence/permission-reference-apex.json
             python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/permission-reference-properties.json
             python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image "$system_for_disk" --dexdump "$dexdump" --output evidence/permission-reference-watchdog.json

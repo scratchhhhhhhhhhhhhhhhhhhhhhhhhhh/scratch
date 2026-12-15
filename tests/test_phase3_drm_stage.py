@@ -110,6 +110,18 @@ class StageTests(unittest.TestCase):
         self.assertIn('"$count" -lt 20', script)
         self.assertIn('never input proof', script.lower())
 
+    def test_post_unlock_home_worker_runs_without_focus_diagnostic(self):
+        script = m.HOME_DIAG_SH.decode()
+        worker = script[script.index('# A separate bounded worker'):script.index('# Additional focus interventions')]
+        self.assertIn('User #0: state=RUNNING_UNLOCKED', worker)
+        self.assertIn('timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME', worker)
+        self.assertIn('"$count" -lt 120', worker)
+        self.assertIn("'activity activities' 'window windows' SurfaceFlinger", worker)
+        self.assertNotIn('settings get', worker)
+        self.assertNotIn('input keyevent', worker)
+        self.assertIn(') > /data/nexus-post-unlock-home.log 2>&1 &', worker)
+        self.assertIn('wait "$post_unlock_worker"', script)
+
     def test_postboot_monitor_records_pid_changes_and_bounded_binder_samples(self):
         script = m.DIAG_SH.decode()
         self.assertIn('NEXUS_POSTBOOT_BEGIN boot_id=$boot_id', script)
