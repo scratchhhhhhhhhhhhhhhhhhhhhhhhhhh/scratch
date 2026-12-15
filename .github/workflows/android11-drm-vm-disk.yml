@@ -334,6 +334,10 @@ jobs:
             --set-property dalvik.vm.dex2oat-cpu-set=0,1 \
             --set-property dalvik.vm.boot-dex2oat-cpu-set=0,1 \
             --set-property dalvik.vm.image-dex2oat-cpu-set=0,1 "${setup_props[@]}" "${hwui_props[@]}" "${light_props[@]}" "${composition_props[@]}"
+          # Diagnostic Wi-Fi callback patch; no effect on other staging paths.
+          python3 -m unittest discover -s tests -p test_wifi_ipmemory_patch.py
+          python3 guest-os/tools/patch_wifi_ipmemory.py --image candidate/system-runtime.img \
+            --smali-dir "$PWD/smali-source/tools" --dexdump "$dexdump" --output evidence/wifi-ipmemory-patch.json
           python3 -m unittest discover -s tests -p test_sf_client_format_audit.py
           python3 guest-os/tools/audit_sf_client_format.py --image candidate/system-runtime.img --output evidence/sf-client-format-audit.txt
           python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image candidate/system-runtime.img \
@@ -500,6 +504,7 @@ jobs:
               print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
+          show('WIFI_IPMEMORY_PATCH', 'evidence/wifi-ipmemory-patch.json', 3000)
           show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 5000)
           try:
               checker = json.loads(pathlib.Path('evidence/watchdog-dex-audit.json').read_text())['handler_checker']['supplementary']
