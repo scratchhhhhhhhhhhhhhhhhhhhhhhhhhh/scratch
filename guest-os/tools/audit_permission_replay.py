@@ -1,0 +1,214 @@
+"""Compare captured permission-policy package artifacts across staged disks.
+
+Read-only evidence for a potential disposable replay, not a grant or proof of
+runtime/ART behavior. Package APK bytes are compared, not executed. Does not
+claim complete system, policy, SELinux, shared-library or image equivalence.
+"""
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+import zlib
+import debloat
+import patch_services_jar as services
+import inspect_runtime_permissions as permissions
+
+SAFE_PATH = re.compile(r'/[A-Za-z0-9_./@+\-]+\Z')
+DIGEST = re.compile(r'[0-9a-f]{64}\Z')
+
+
+def sha_file(path):
+    h = hashlib.sha256()
+    with Path(path).open('rb') as file:
+        for block in iter(lambda: file.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def dump(image, guest, dest):
+    if not SAFE_PATH.fullmatch(guest) or '..' in guest.split('/'):
+        raise ValueError('unsafe guest path: ' + guest)
+    dest.unlink(missing_ok=True)
+    services._run_debugfs(image, f'dump {guest} {dest}')
+    if not dest.is_file():
+        raise ValueError('cannot dump ' + guest)
+
+
+def prepare(snapshot):
+    with tempfile.TemporaryDirectory(prefix='permission-reference-') as td:
+        root = Path(td)
+        data = root / 'data.img'
+        with gzip.open(snapshot, 'rb') as source, data.open('wb') as dest:
+            shutil.copyfileobj(source, dest)
+        result = subprocess.run(['e2fsck', '-E', 'journal_only', '-y', str(data)],
+                                capture_output=True, text=True, timeout=300)
+        if result.returncode not in (0, 1):
+            raise ValueError('cannot replay snapshot journal')
+        perm_file, package_file = root / 'permissions.xml', root / 'packages.xml'
+        dump(data, '/misc_de/0/apexdata/com.android.permission/runtime-permissions.xml', perm_file)
+        dump(data, '/system/packages.xml', package_file)
+        raw = perm_file.read_bytes()
+        summary = permissions.summarize(raw)
+        if summary['sha256'] != 'c59f86c6e35ba32aa08da2812b16c4be36370d18f5411546d1aa1ee302615b7a':
+            raise ValueError('unrecognized captured permission state')
+        root_xml, state = ET.fromstring(package_file.read_bytes()), ET.fromstring(raw)
+        if root_xml.tag != 'packages':
+            raise ValueError('invalid package-settings root')
+        package_nodes = root_xml.findall('package')
+        packages = {}
+        for node in package_nodes:
+            name, path = node.get('name'), node.get('codePath')
+            if not name or name in packages or not path or not SAFE_PATH.fullmatch(path) or '..' in path.split('/'):
+                raise ValueError('invalid package settings entry')
+            if not (path.startswith('/system/') or path.startswith('/apex/')):
+                raise ValueError('unverified package code path: ' + path)
+            packages[name] = {'code_path': path, 'version': node.get('version'),
+                              'shared_user_id': node.get('sharedUserId')}
+        if root_xml.findall('updated-package'):
+            raise ValueError('updated system packages cannot be replayed')
+        shared = {n.get('name'): n.get('userId') for n in root_xml.findall('shared-user')}
+        if len(shared) != len(root_xml.findall('shared-user')) or any(not k or not v for k, v in shared.items()):
+            raise ValueError('invalid shared-user metadata')
+        state_packages = {n.get('name') for n in state if n.tag == 'package'}
+        state_shared = {n.get('name') for n in state if n.tag == 'shared-user'}
+        if not state_packages.issubset(packages) or not state_shared.issubset(shared):
+            raise ValueError('permission state refers to unknown package or shared user')
+        valid_ids = set(shared.values())
+        if any(p['shared_user_id'] and p['shared_user_id'] not in valid_ids for p in packages.values()):
+            raise ValueError('package has unknown shared-user identity')
+        return {'runtime': summary, 'packages': packages, 'shared_users': shared,
+                'package_settings_sha256': sha_file(package_file),
+                'scope': 'captured disposable package state; not proof a fresh guest accepts replay'}
+
+
+def extract_system(zlag, layout, image):
+    data = json.loads(Path(layout).read_text())
+    matches = [p for p in data['partitions'] if p.get('name') == 'system']
+    if len(matches) != 1:
+        raise ValueError('expected exactly one system partition')
+    part = matches[0]
+    size, sector = part['image_bytes'], part['start_sector']
+    expected = part['source_sha256']
+    if not isinstance(size, int) or size <= 0 or size > 16 * 1024**3 or not isinstance(sector, int) or sector <= 0 or not DIGEST.fullmatch(expected):
+        raise ValueError('invalid system partition metadata')
+    with Path(zlag).open('rb') as src:
+        header = src.read(64)
+        if len(header) != 64 or header[:8] != b'ZLAGIMG\0' or struct.unpack_from('<III', header, 8) != (1, 64, 512):
+            raise ValueError('invalid ZLAG header')
+        if zlib.crc32(header[:60]) & 0xffffffff != struct.unpack_from('<I', header, 60)[0]:
+            raise ValueError('invalid ZLAG header checksum')
+        disk_size = struct.unpack_from('<Q', header, 24)[0]
+        if Path(zlag).stat().st_size != 64 + disk_size or sector * 512 + size > disk_size:
+            raise ValueError('ZLAG length/partition outside disk')
+        src.seek(64 + sector * 512)
+        h = hashlib.sha256()
+        with image.open('xb') as dest:
+            left = size
+            while left:
+                block = src.read(min(left, 1024 * 1024))
+                if not block:
+                    raise ValueError('truncated system partition')
+                h.update(block)
+                if any(block):
+                    dest.write(block)
+                else:
+                    dest.seek(len(block), os.SEEK_CUR)
+                left -= len(block)
+            dest.truncate(size)
+        if h.hexdigest() != expected:
+            raise ValueError('system partition SHA-256 does not match stage manifest')
+    return expected
+
+
+def resolve_path(image, path):
+    candidates = []
+    if path.startswith('/apex/'):
+        candidates.append('/system' + path)
+    if path.startswith('/system/system_ext/'):
+        candidates.append(path.replace('/system/system_ext/', '/system_ext/', 1))
+    if path.startswith('/system/product/'):
+        candidates.append(path.replace('/system/product/', '/product/', 1))
+    candidates.append(path)
+    for candidate in candidates:
+        kind = services._kind(image, candidate)
+        if kind in ('regular', 'directory'):
+            return candidate, kind
+    raise ValueError('package path not present in staged image: ' + path)
+
+
+def inventory(zlag, layout, captured, aapt):
+    snapshot = json.loads(Path(captured).read_text())
+    if not snapshot.get('packages'):
+        raise ValueError('captured package inventory missing')
+    with tempfile.TemporaryDirectory(prefix='permission-code-') as td:
+        tmp = Path(td)
+        image = tmp / 'system.img'
+        system_sha = extract_system(zlag, layout, image)
+        files, reports = {}, {}
+        def debug(command): return services._run_debugfs(image, command)
+        for name, details in sorted(snapshot['packages'].items()):
+            guest, kind = resolve_path(image, details['code_path'])
+            paths = [guest] if kind == 'regular' else [guest + '/' + n for n in debloat.list_dir(image, guest, debug) if n.endswith('.apk')]
+            if not paths:
+                raise ValueError('no APKs for package ' + name + ': ' + guest)
+            base_info = []
+            for index, path in enumerate(sorted(paths)):
+                if services._kind(image, path) != 'regular':
+                    raise ValueError('package APK is not regular: ' + path)
+                apk = tmp / 'apk'
+                dump(image, path, apk)
+                badging = subprocess.run([str(aapt), 'dump', 'badging', str(apk)],
+                                         capture_output=True, text=True, timeout=120)
+                if badging.returncode:
+                    raise ValueError('aapt could not parse APK: ' + path)
+                first = badging.stdout.splitlines()[0] if badging.stdout else ''
+                match = re.match(r"package: name='([^']+)' versionCode='([^']*)'", first)
+                if not match or match.group(1) != name:
+                    raise ValueError('APK package identity mismatch: ' + path + ' ' + first)
+                if not re.search(r"\bsplit='", first):
+                    base_info.append(match.group(2))
+                files[path] = sha_file(apk)
+            if len(base_info) != 1 or (details['version'] is not None and base_info[0] != details['version']):
+                raise ValueError('APK base/version mismatch for ' + name + ': ' + str(base_info))
+            reports[name] = {'paths': sorted(paths), 'version': base_info[0],
+                             'shared_user_id': details['shared_user_id']}
+        return {'system_partition_sha256': system_sha, 'packages': reports, 'apk_sha256': files,
+                'runtime_sha256': snapshot['runtime']['sha256'], 'shared_users': snapshot['shared_users'],
+                'scope': 'same APK bytes imply same embedded signatures, not proof of full system or runtime equivalence'}
+
+
+def compare(a, b):
+    keys = ('packages', 'apk_sha256', 'runtime_sha256', 'shared_users')
+    mismatch = [k for k in keys if a.get(k) != b.get(k)]
+    if mismatch:
+        raise ValueError('captured policy comparison differs: ' + ', '.join(mismatch))
+    return {'package_count': len(a['packages']), 'apk_count': len(a['apk_sha256']),
+            'shared_user_count': len(a['shared_users']), 'runtime_sha256': a['runtime_sha256'],
+            'reference_system_sha256': a['system_partition_sha256'],
+            'candidate_system_sha256': b['system_partition_sha256'],
+            'scope': 'APK files and captured shared-user metadata only; no permission-policy, SELinux or boot equivalence claim'}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    subs = p.add_subparsers(dest='cmd', required=True)
+    prep = subs.add_parser('prepare'); prep.add_argument('snapshot'); prep.add_argument('output')
+    scan = subs.add_parser('inventory'); scan.add_argument('zlag'); scan.add_argument('layout'); scan.add_argument('captured'); scan.add_argument('aapt'); scan.add_argument('output')
+    cmp = subs.add_parser('compare'); cmp.add_argument('reference'); cmp.add_argument('candidate'); cmp.add_argument('output')
+    a = p.parse_args()
+    if a.cmd == 'prepare': result = prepare(a.snapshot)
+    elif a.cmd == 'inventory': result = inventory(a.zlag, a.layout, a.captured, a.aapt)
+    else: result = compare(json.loads(Path(a.reference).read_text()), json.loads(Path(a.candidate).read_text()))
+    Path(a.output).write_text(json.dumps(result, indent=2) + '\n')
+    if a.cmd == 'compare': print('::notice::PERMISSION_REPLAY_CODE_AUDIT=' + json.dumps(result), flush=True)
+
+
+if __name__ == '__main__': main()
