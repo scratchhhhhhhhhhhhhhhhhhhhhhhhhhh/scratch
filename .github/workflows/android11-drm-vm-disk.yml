@@ -375,6 +375,8 @@ jobs:
             python3 -m unittest discover -s tests -p test_sf_bgra_client.py
             python3 guest-os/tools/stage_sf_bgra_client.py --image candidate/system-runtime.img --manifest evidence/sf-bgra-client.json
           fi
+          python3 -m unittest discover -s tests -p test_default_permissions_audit.py
+          python3 guest-os/tools/audit_default_permissions.py --image candidate/system-runtime.img --output evidence/default-permissions-audit.json
           python3 -m unittest discover -s tests -p test_clean_apex_audit.py
           python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged candidate/system-runtime.img --output evidence/clean-apex-audit.json
           e2fsck -fn candidate/system-runtime.img
@@ -498,6 +500,7 @@ jobs:
               print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
+          show('DEFAULT_PERMISSIONS_AUDIT', 'evidence/default-permissions-audit.json', 18000)
           show('CLEAN_APEX_AUDIT', 'evidence/clean-apex-audit.json', 3000)
           show('EXTRACT_PROPERTIES_AUDIT', 'evidence/extract-properties-audit.json', 6000)
           show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 5000)
