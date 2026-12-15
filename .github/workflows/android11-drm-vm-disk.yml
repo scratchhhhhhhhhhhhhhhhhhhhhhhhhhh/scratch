@@ -318,6 +318,10 @@ jobs:
             --set-property ro.zygote.disable_gl_preload=true \
             --set-property debug.sf.nobootanimation=1 \
             --set-property "debug.sf.hw=${sf_hw}" \
+            --set-property ro.hardware.hwcomposer=drm \
+            --set-property ro.hardware.gralloc=gbm \
+            --set-property debug.sf.enable_hwc_vds=0 \
+            --set-property ro.sf.lcd_density=160 \
             --set-property debug.sf.enable_gl_backpressure=1 \
             --set-property debug.sf.disable_backpressure=1 \
             --set-property debug.sf.latch_unsignaled=1 \
@@ -529,8 +533,7 @@ jobs:
             test '${{ inputs.insecure_rendering_experiment || false }}' = false
             test '${{ inputs.software_vsync_diagnostic || false }}' = false
             test '${{ inputs.gralloc_render_node_diagnostic || false }}' = false
-            test '${{ inputs.gralloc_master_guard_diagnostic || false }}' = false
-            test '${{ inputs.sf_master_guard_diagnostic || false }}' = false
+            test '${{ inputs.gralloc_master_guard_diagnostic || false }}' = '${{ inputs.sf_master_guard_diagnostic || false }}'
             test '${{ inputs.gralloc_primary_order_diagnostic || false }}' = false
             test '${{ inputs.lightweight_hwui_diagnostic || false }}' = false
             test '${{ inputs.bgra_rendersurface_diagnostic || false }}' = false
@@ -549,6 +552,12 @@ jobs:
             system_for_disk=candidate/permission-reference-system.img
             vendor_for_disk=candidate/permission-reference-vendor.img
             python3 guest-os/tools/update_reference_home.py --image "$vendor_for_disk" --output evidence/reference-home-trigger.json
+            if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
+              python3 -m unittest discover -s tests -p test_reference_drm_handover.py
+              python3 guest-os/tools/stage_reference_drm_handover.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
+                --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" \
+                --sf-manifest evidence/reference-sf-guard.json --output evidence/reference-drm-handover.json
+            fi
             python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged "$system_for_disk" --output evidence/permission-reference-apex.json
             python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/permission-reference-properties.json
             python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image "$system_for_disk" --dexdump "$dexdump" --output evidence/permission-reference-watchdog.json

@@ -22,6 +22,7 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # User-requested connector hint: exact HAL support is unverified.
               'drm.hwc.display_primary': 'Virtual-1',
               'debug.sf.hw': '1',
+              'debug.sf.enable_hwc_vds': '0',
               'debug.sf.enable_gl_backpressure': '1',
               # User-requested diagnostic; support and interaction unverified.
               'debug.sf.disable_backpressure': '1',
