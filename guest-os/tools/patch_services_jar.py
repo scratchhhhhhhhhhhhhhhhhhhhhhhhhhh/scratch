@@ -781,6 +781,53 @@ def patch_input_observer_smali(text, kind):
                      '    .locals 2\n\n' + helper + '.end method\n')
 
 
+
+def audit_input_observer_smali(original, rebuilt, kind):
+    """Verify the host register frame and instruction sequence survived rebuild.
+
+    This is a structural DEX audit, not an ART runtime verifier. Labels and
+    debug directives can be relocated by assembly, so compare opcode order
+    rather than their offsets; the helper call must be the sole new opcode.
+    """
+    if kind == 'policy':
+        signature, arg = INPUT_POLICY_SIGNATURE, 'p2'
+    elif kind == 'pointer':
+        signature, arg = INPUT_POINTER_SIGNATURE, 'p1'
+    else:
+        raise ValueError('unknown input observer kind')
+
+    def method(text):
+        match = re.search(r'(?m)^\.method\s+[^\n]*\s' + re.escape(signature) + r'\s*$', text)
+        if not match:
+            raise ValueError('input observer method not found in audit')
+        end = text.find('.end method', match.end())
+        if end < 0:
+            raise ValueError('unterminated input observer audit method')
+        return text[match.end():end]
+
+    def registers(body):
+        match = re.findall(r'(?m)^\s*\.(locals|registers)\s+(\d+)\s*$', body)
+        if len(match) != 1:
+            raise ValueError('input observer audit register directive missing or ambiguous')
+        return match[0]
+
+    def instructions(body):
+        return [line.strip() for line in body.splitlines()
+                if re.match(r'^\s+[a-z][a-z0-9_/-]*(?:\s|$)', line)]
+
+    before, after = method(original), method(rebuilt)
+    if registers(before) != registers(after):
+        raise ValueError('input observer modified host register frame')
+    old, new = instructions(before), instructions(after)
+    if not new or not re.match(r'invoke-static/range\s+\{' + arg + r'\s*\.\.\s*' + arg + r'\}', new[0]) or '->' + INPUT_HELPER + '(' not in new[0]:
+        raise ValueError('input observer call missing or uses wrong argument')
+    # Skip labels, not operations: branches can be renumbered after insertion.
+    if [line.split()[0] for line in old] != [line.split()[0] for line in new[1:]]:
+        raise ValueError('input observer changed host instruction sequence')
+    marker = 'type=POLICY_KEY key=3' if kind == 'policy' else 'type=POINTER_TOUCH'
+    if rebuilt.count('->' + INPUT_HELPER + '(') != 1 or rebuilt.count(marker) != 1:
+        raise ValueError('input observer helper or marker missing or ambiguous')
+
 def reassemble_input_observers(data, smali_dir, kinds):
     """Rebuild and independently disassemble DEX to audit observer packaging."""
     tools = Path(smali_dir)
@@ -797,9 +844,11 @@ def reassemble_input_observers(data, smali_dir, kinds):
         dex.write_bytes(data)
         subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'baksmali-2.5.2.jar'),
                         'disassemble', '--api', '30', '-o', str(directory), str(dex)], check=True, timeout=900)
+        originals = {}
         for kind in kinds:
             target = directory / paths[kind]
-            target.write_text(patch_input_observer_smali(target.read_text(), kind))
+            originals[kind] = target.read_text()
+            target.write_text(patch_input_observer_smali(originals[kind], kind))
         subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'smali-2.5.2.jar'),
                         'assemble', '--api', '30', '-o', str(rebuilt), str(directory)], check=True, timeout=900)
         result = rebuilt.read_bytes()
@@ -808,9 +857,7 @@ def reassemble_input_observers(data, smali_dir, kinds):
                         'disassemble', '--api', '30', '-o', str(audit), str(rebuilt)], check=True, timeout=900)
         for kind in kinds:
             text = (audit / paths[kind]).read_text()
-            marker = 'type=POLICY_KEY key=3' if kind == 'policy' else 'type=POINTER_TOUCH'
-            if text.count('->' + INPUT_HELPER + '(') != 1 or text.count(marker) != 1:
-                raise ValueError('rebuilt input observer failed audit: ' + kind)
+            audit_input_observer_smali(originals[kind], text, kind)
         return result
 
 def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False, smali_dir=None):

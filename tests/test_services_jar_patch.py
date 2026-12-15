@@ -67,6 +67,43 @@ class PatchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 patch.patch_input_observer_smali(source.replace(cls, 'LWrong;'), kind)
 
+    def test_input_audit_rejects_register_or_instruction_changes(self):
+        source = ('.class public ' + patch.INPUT_POINTER_CLASS + '\n.super Ljava/lang/Object;\n'
+                  + '.method public ' + patch.INPUT_POINTER_SIGNATURE + '\n    .locals 20\n'
+                  + '    return-void\n.end method\n')
+        changed = patch.patch_input_observer_smali(source, 'pointer')
+        patch.audit_input_observer_smali(source, changed, 'pointer')
+        with self.assertRaisesRegex(ValueError, 'register frame'):
+            patch.audit_input_observer_smali(source, changed.replace('.locals 20', '.locals 21'), 'pointer')
+        with self.assertRaisesRegex(ValueError, 'wrong argument'):
+            patch.audit_input_observer_smali(source, changed.replace('{p1 .. p1}', '{p0 .. p0}'), 'pointer')
+        with self.assertRaisesRegex(ValueError, 'instruction sequence'):
+            patch.audit_input_observer_smali(source, changed.replace('    return-void\n.end method', '    nop\n    return-void\n.end method', 1), 'pointer')
+
+    def test_input_observers_real_smali_roundtrip_when_tools_provided(self):
+        tools = os.environ.get('NEXUS_SMALI_DIR')
+        if not tools or not shutil.which('java'):
+            self.skipTest('set NEXUS_SMALI_DIR and supply Java for pinned smali integration test')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for kind, cls, sig, directive, body in (
+                ('policy', patch.INPUT_POLICY_CLASS, patch.INPUT_POLICY_SIGNATURE,
+                 '.registers 40', 'const-wide/16 v0, 0x0\n    return-wide v0'),
+                ('pointer', patch.INPUT_POINTER_CLASS, patch.INPUT_POINTER_SIGNATURE,
+                 '.locals 20', 'return-void'),
+            ):
+                path = root / 'src' / (cls[1:-1] + '.smali')
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('.class public ' + cls + '\n.super Ljava/lang/Object;\n'
+                                + '.method public ' + sig + '\n    ' + directive + '\n    '
+                                + body + '\n.end method\n')
+            before = root / 'before.dex'
+            subprocess.run(['java', '-jar', str(Path(tools) / 'smali-2.5.2.jar'),
+                            'assemble', '--api', '30', '-o', str(before), str(root / 'src')], check=True)
+            rebuilt = patch.reassemble_input_observers(before.read_bytes(), tools, ['policy', 'pointer'])
+            self.assertNotEqual(before.read_bytes(), rebuilt)
+            patch._load_dex(rebuilt, ())
+
     def test_patch_dex_rewrites_both_target_methods_and_fixes_integrity(self):
         original = services_jar_fixture.build_dex()
         patched, report = patch.patch_dex(original)
