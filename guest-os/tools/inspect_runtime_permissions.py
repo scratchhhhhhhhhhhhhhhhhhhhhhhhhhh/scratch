@@ -15,7 +15,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 CORE = ('com.android.launcher3', 'com.android.systemui', 'com.android.settings',
-        'com.android.providers.settings')
+        'com.android.providers.settings', 'com.android.wallpaper',
+        'org.calyxos.backup.contacts')
 
 
 def summarize(data):
@@ -80,6 +81,22 @@ def inspect(snapshot):
                     raise ValueError('runtime-permissions file too large')
                 result = summarize(output.read_bytes())
                 result['guest_path'] = guest
+                result['package_settings'] = 'not captured'
+                for package_path in ('/data/system/packages.xml', '/system/packages.xml'):
+                    package_file = tmp / 'packages.xml'
+                    package_file.unlink(missing_ok=True)
+                    subprocess.run(['debugfs', '-R', f'dump {package_path} {package_file}', str(image)],
+                                   capture_output=True, text=True, timeout=120)
+                    if package_file.is_file() and 0 < package_file.stat().st_size <= 32 * 1024 * 1024:
+                        root = ET.parse(package_file).getroot()
+                        if root.tag != 'packages':
+                            raise ValueError('unexpected package settings root')
+                        found = {p.get('name'): {'codePath': p.get('codePath'),
+                                                  'sharedUserId': p.get('sharedUserId')}
+                                 for p in root.findall('package') if p.get('name') in CORE}
+                        result['package_settings'] = {'file': package_path,
+                                                      'queried': {name: found.get(name) for name in CORE}}
+                        break
                 return result
         return {'status': 'not captured', 'scope': 'offline snapshot; absence is inconclusive'}
 
