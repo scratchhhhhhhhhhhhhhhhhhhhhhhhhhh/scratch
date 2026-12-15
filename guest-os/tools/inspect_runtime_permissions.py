@@ -94,8 +94,27 @@ def inspect(snapshot):
                         found = {p.get('name'): {'codePath': p.get('codePath'),
                                                   'sharedUserId': p.get('sharedUserId')}
                                  for p in root.findall('package') if p.get('name') in CORE}
+                        package_nodes = root.findall('package')
+                        shared_nodes = root.findall('shared-user')
+                        perm_root = ET.fromstring(output.read_bytes())
+                        package_names = {p.get('name') for p in package_nodes}
+                        shared_names = {p.get('name') for p in shared_nodes}
+                        xml_packages = {p.get('name') for p in perm_root if p.tag == 'package'}
+                        xml_shared = {p.get('name') for p in perm_root if p.tag == 'shared-user'}
+                        codepaths = [p.get('codePath', '') for p in package_nodes]
+                        path_roots = {}
+                        for path in codepaths:
+                            prefix = '/' + '/'.join(path.lstrip('/').split('/')[:2]) if path else '<missing>'
+                            path_roots[prefix] = path_roots.get(prefix, 0) + 1
                         result['package_settings'] = {'file': package_path,
-                                                      'queried': {name: found.get(name) for name in CORE}}
+                            'queried': {name: found.get(name) for name in CORE},
+                            'package_count': len(package_nodes), 'shared_user_count': len(shared_nodes),
+                            'runtime_packages_missing': sorted(xml_packages - package_names),
+                            'runtime_shared_users_missing': sorted(xml_shared - shared_names),
+                            'data_package_codepaths': [p for p in codepaths if p.startswith('/data/')],
+                            'updated_system_packages': len(root.findall('updated-package')),
+                            'codepath_roots': path_roots,
+                            'missing_codepath_count': sum(not p for p in codepaths)}
                         break
                 return result
         return {'status': 'not captured', 'scope': 'offline snapshot; absence is inconclusive'}
