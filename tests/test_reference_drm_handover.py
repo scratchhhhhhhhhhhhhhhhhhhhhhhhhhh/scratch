@@ -31,6 +31,7 @@ class ReferenceDrmHandoverTests(unittest.TestCase):
                 ext4._run_debugfs(image, command, True)
             report = handover.replace(image, '/build.prop', handover.rewrite_properties)
             self.assertEqual((report['uid'], report['gid']), ('1000', '1000'))
+            self.assertEqual(ext4._kind(image, '/build.prop'), 'regular')
             out = d/'out'; ext4._run_debugfs(image, f'dump /build.prop {out}')
             self.assertIn(b'debug.sf.hw=1\n', out.read_bytes())
             self.assertIn(b'debug.sf.enable_hwc_vds=0\n', out.read_bytes())
