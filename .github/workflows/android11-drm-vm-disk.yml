@@ -470,6 +470,17 @@ jobs:
                   found[guest] += ' -> ' + proc.stdout.split('"')[1]
           print('::notice::DISK_ZYGOTE_PROBE=' + str(found), flush=True)
           PY
+      - name: Assemble guest disk and optional captured permission policy
+        run: |
+          set -euo pipefail
+          drm_mode='${{ inputs.drm_mode || '800x600' }}'
+          system=$(cat candidate/system-image-path)
+          dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
+          test -x "$dexdump"
+          setup_args=()
+          desktop_seed_args=()
+          if [ '${{ inputs.provisioning_diagnostic || false }}' = true ]; then setup_args=(--provisioning-diagnostic); fi
+          if [ '${{ inputs.desktop_seed_diagnostic || false }}' = true ]; then desktop_seed_args=(--desktop-seed-diagnostic); fi
           if [ -n "${{ inputs.warm_overlay_run }}" ]; then
             test -n "${{ inputs.warm_base_run }}"
             test -n "${{ inputs.warm_base_sha256 }}"
