@@ -168,7 +168,7 @@ def inventory(zlag, layout, captured, aapt):
                 badging = subprocess.run([str(aapt), 'dump', 'badging', str(apk)],
                                          capture_output=True, text=True, timeout=120)
                 if badging.returncode:
-                    raise ValueError('aapt could not parse APK: ' + path)
+                    raise ValueError('aapt could not parse APK: ' + path + ': ' + badging.stderr[-1500:] + ': ' + badging.stdout[-500:])
                 first = badging.stdout.splitlines()[0] if badging.stdout else ''
                 match = re.match(r"package: name='([^']+)' versionCode='([^']*)'", first)
                 if not match or match.group(1) != name:
