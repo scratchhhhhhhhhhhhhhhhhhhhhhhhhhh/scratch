@@ -81,6 +81,20 @@ def inspect(snapshot):
                     raise ValueError('runtime-permissions file too large')
                 result = summarize(output.read_bytes())
                 result['guest_path'] = guest
+                result['file_metadata'] = {}
+                for metadata_path in ('/misc_de', '/misc_de/0', '/misc_de/0/apexdata',
+                                      '/misc_de/0/apexdata/com.android.permission', guest):
+                    stat = subprocess.run(['debugfs', '-R', 'stat ' + metadata_path, str(image)],
+                                          capture_output=True, text=True, timeout=120).stdout
+                    m = re.search(r'Type:\s*(\w+).*?Mode:\s*([0-7]+).*?User:\s*(\d+).*?Group:\s*(\d+)', stat, re.S)
+                    label = tmp / 'label'
+                    label.unlink(missing_ok=True)
+                    subprocess.run(['debugfs', '-R', f'ea_get -f {label} {metadata_path} security.selinux', str(image)],
+                                   capture_output=True, text=True, timeout=120)
+                    result['file_metadata'][metadata_path] = {
+                        'type': m.group(1) if m else None, 'mode': m.group(2) if m else None,
+                        'uid': int(m.group(3)) if m else None, 'gid': int(m.group(4)) if m else None,
+                        'selinux': label.read_bytes().rstrip(b'\x00').decode('utf-8', 'replace') if label.is_file() else None}
                 result['package_settings'] = 'not captured'
                 for package_path in ('/data/system/packages.xml', '/system/packages.xml'):
                     package_file = tmp / 'packages.xml'
