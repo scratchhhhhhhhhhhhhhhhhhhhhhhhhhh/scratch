@@ -90,11 +90,11 @@ def prepare(snapshot):
                 'scope': 'captured disposable package state; not proof a fresh guest accepts replay'}
 
 
-def extract_system(zlag, layout, image):
+def extract_partition(zlag, layout, image, partition='system'):
     data = json.loads(Path(layout).read_text())
-    matches = [p for p in data['partitions'] if p.get('name') == 'system']
+    matches = [p for p in data['partitions'] if p.get('name') == partition]
     if len(matches) != 1:
-        raise ValueError('expected exactly one system partition')
+        raise ValueError('expected exactly one ' + partition + ' partition')
     part = matches[0]
     size, sector = part['image_bytes'], part['start_sector']
     expected = part['source_sha256']
@@ -145,6 +145,49 @@ def resolve_path(image, path):
     raise ValueError('package path not present in staged image: ' + path)
 
 
+def policy_inventory(image, directories, tmp):
+    """Hash policy roots with paths, symlink targets and regular file bytes."""
+    entries = {}
+    def debug(command): return services._run_debugfs(image, command)
+    def visit(path, depth=0):
+        if depth > 12:
+            raise ValueError('policy directory nesting exceeds limit: ' + path)
+        kind = services._kind(image, path)
+        if kind == 'absent':
+            entries[path] = {'type': 'absent'}
+        elif kind == 'directory':
+            entries[path] = {'type': kind}
+            for child in debloat.list_dir(image, path, debug):
+                if not re.fullmatch(r'[A-Za-z0-9_.@+\-]+', child):
+                    raise ValueError('unsafe policy entry: ' + child)
+                visit(path + '/' + child, depth + 1)
+        elif kind == 'regular':
+            target = tmp / 'policy-file'
+            dump(image, path, target)
+            entries[path] = {'type': kind, 'sha256': sha_file(target)}
+        elif kind == 'symlink':
+            stat = debug('stat ' + path)
+            match = re.search(r'Fast link dest:\s*"([^\"]+)"', stat)
+            if not match:
+                raise ValueError('cannot read policy symlink: ' + path)
+            entries[path] = {'type': kind, 'target': match.group(1)}
+        else:
+            raise ValueError('unrecognized policy inode: ' + path + ': ' + kind)
+    for directory in directories:
+        visit(directory)
+    return entries
+
+
+SYSTEM_POLICY_PATHS = (
+    '/system/etc/permissions', '/system/etc/default-permissions', '/system/etc/sysconfig',
+    '/system_ext/etc/permissions', '/system_ext/etc/default-permissions', '/system_ext/etc/sysconfig',
+    '/product/etc/permissions', '/product/etc/default-permissions', '/product/etc/sysconfig',
+    '/system/apex/com.android.permission', '/system/framework',
+)
+VENDOR_POLICY_PATHS = ('/etc/permissions', '/etc/default-permissions', '/etc/sysconfig',
+                       '/vendor/etc/permissions', '/vendor/etc/default-permissions', '/vendor/etc/sysconfig')
+
+
 def inventory(zlag, layout, captured, aapt):
     snapshot = json.loads(Path(captured).read_text())
     if not snapshot.get('packages'):
@@ -152,7 +195,7 @@ def inventory(zlag, layout, captured, aapt):
     with tempfile.TemporaryDirectory(prefix='permission-code-') as td:
         tmp = Path(td)
         image = tmp / 'system.img'
-        system_sha = extract_system(zlag, layout, image)
+        system_sha = extract_partition(zlag, layout, image)
         files, reports = {}, {}
         def debug(command): return services._run_debugfs(image, command)
         for name, details in sorted(snapshot['packages'].items()):
@@ -191,21 +234,39 @@ def inventory(zlag, layout, captured, aapt):
                 raise ValueError('APK base/version mismatch for ' + name + ': ' + str(base_info))
             reports[name] = {'paths': sorted(paths), 'version': base_info[0],
                              'shared_user_id': details['shared_user_id']}
-        return {'system_partition_sha256': system_sha, 'packages': reports, 'apk_sha256': files,
+        props = tmp / 'build.prop'
+        dump(image, '/system/build.prop', props)
+        build_dates = [line.split('=', 1)[1] for line in props.read_text().splitlines()
+                       if line.startswith('ro.build.date=')]
+        controller = reports.get('com.android.permissioncontroller')
+        if len(build_dates) != 1 or not controller:
+            raise ValueError('cannot identify Build.DATE or PermissionController version')
+        extended_fingerprint = build_dates[0] + '?pc_version=' + controller['version']
+        if extended_fingerprint != snapshot['runtime']['fingerprint']:
+            raise ValueError('captured extended fingerprint differs from staged build/controller')
+        policy = policy_inventory(image, SYSTEM_POLICY_PATHS, tmp)
+        image.unlink()
+        vendor = tmp / 'vendor.img'
+        vendor_sha = extract_partition(zlag, layout, vendor, 'vendor')
+        policy.update({'vendor:' + k: v for k, v in policy_inventory(vendor, VENDOR_POLICY_PATHS, tmp).items()})
+        return {'system_partition_sha256': system_sha, 'vendor_partition_sha256': vendor_sha,
+                'packages': reports, 'apk_sha256': files, 'policy_files': policy,
+                'extended_fingerprint': extended_fingerprint,
                 'runtime_sha256': snapshot['runtime']['sha256'], 'shared_users': snapshot['shared_users'],
-                'scope': 'same APK bytes imply same embedded signatures, not proof of full system or runtime equivalence'}
+                'scope': 'offline APK and selected policy bytes; not complete system, SELinux or runtime equivalence'}
 
 
 def compare(a, b):
-    keys = ('packages', 'apk_sha256', 'runtime_sha256', 'shared_users')
+    keys = ('packages', 'apk_sha256', 'runtime_sha256', 'shared_users', 'policy_files', 'extended_fingerprint')
     mismatch = [k for k in keys if a.get(k) != b.get(k)]
     if mismatch:
         raise ValueError('captured policy comparison differs: ' + ', '.join(mismatch))
     return {'package_count': len(a['packages']), 'apk_count': len(a['apk_sha256']),
-            'shared_user_count': len(a['shared_users']), 'runtime_sha256': a['runtime_sha256'],
+            'shared_user_count': len(a['shared_users']), 'policy_entry_count': len(a['policy_files']),
+            'extended_fingerprint': a['extended_fingerprint'], 'runtime_sha256': a['runtime_sha256'],
             'reference_system_sha256': a['system_partition_sha256'],
             'candidate_system_sha256': b['system_partition_sha256'],
-            'scope': 'APK files and captured shared-user metadata only; no permission-policy, SELinux or boot equivalence claim'}
+            'scope': 'offline APK and selected policy bytes; no complete system, SELinux or boot equivalence claim'}
 
 
 def main():
