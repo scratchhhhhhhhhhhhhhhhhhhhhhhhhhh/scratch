@@ -66,7 +66,11 @@ def inspect(snapshot):
                                capture_output=True, text=True, timeout=300)
         if check.returncode not in (0, 1):
             raise ValueError('journal replay failed: ' + check.stderr[-1000:])
-        for guest in ('/data/system/users/0/runtime-permissions.xml',
+        # Android 11 permission APEX persists the live state in device-encrypted
+        # APEX data. The system/users path is the legacy migration fallback.
+        for guest in ('/data/misc_de/0/apexdata/com.android.permission/runtime-permissions.xml',
+                      '/misc_de/0/apexdata/com.android.permission/runtime-permissions.xml',
+                      '/data/system/users/0/runtime-permissions.xml',
                       '/system/users/0/runtime-permissions.xml'):
             output.unlink(missing_ok=True)
             subprocess.run(['debugfs', '-R', f'dump {guest} {output}', str(image)],
