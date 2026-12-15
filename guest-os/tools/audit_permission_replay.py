@@ -211,7 +211,7 @@ VENDOR_POLICY_PATHS = ('/etc/permissions', '/etc/default-permissions', '/etc/sys
                        '/vendor/etc/permissions', '/vendor/etc/default-permissions', '/vendor/etc/sysconfig')
 
 
-def inventory(zlag, layout, captured, aapt):
+def inventory(zlag, layout, captured, aapt, services_dex_out=None):
     snapshot = json.loads(Path(captured).read_text())
     if not snapshot.get('packages'):
         raise ValueError('captured package inventory missing')
@@ -257,6 +257,13 @@ def inventory(zlag, layout, captured, aapt):
                 raise ValueError('APK base/version mismatch for ' + name + ': ' + str(base_info))
             reports[name] = {'paths': sorted(paths), 'version': base_info[0],
                              'shared_user_id': details['shared_user_id']}
+        if services_dex_out is not None:
+            service_jar = tmp / 'services.jar'
+            dump(image, '/system/framework/services.jar', service_jar)
+            with zipfile.ZipFile(service_jar) as archive:
+                if archive.namelist().count('classes.dex') != 1:
+                    raise ValueError('services.jar classes.dex missing or ambiguous')
+                Path(services_dex_out).write_bytes(archive.read('classes.dex'))
         props = tmp / 'build.prop'
         dump(image, '/system/build.prop', props)
         build_dates = [line.split('=', 1)[1] for line in props.read_text().splitlines()
@@ -277,6 +284,31 @@ def inventory(zlag, layout, captured, aapt):
                 'extended_fingerprint': extended_fingerprint,
                 'runtime_sha256': snapshot['runtime']['sha256'], 'shared_users': snapshot['shared_users'],
                 'scope': 'offline APK and selected policy bytes; services.jar members/ZIP loading metadata, not timestamps; no full system or runtime equivalence'}
+
+
+def compare_smali(reference, candidate, tools):
+    """Strict whole-DEX symbolic disassembly comparison; no ART execution."""
+    tool = Path(tools) / 'baksmali-2.5.2.jar'
+    if sha_file(tool) != 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5':
+        raise ValueError('baksmali executable hash mismatch')
+    with tempfile.TemporaryDirectory(prefix='permission-smali-') as td:
+        root = Path(td)
+        maps = []
+        for name, dex in (('reference', reference), ('candidate', candidate)):
+            target = root / name
+            subprocess.run(['java', '-Xmx4g', '-jar', str(tool), 'disassemble', '--api', '30',
+                            '--jobs', '1', '-o', str(target), str(dex)], check=True, timeout=900)
+            all_files = sorted(p for p in target.rglob('*') if p.is_file())
+            if not all_files or any(p.suffix != '.smali' for p in all_files):
+                raise ValueError('unexpected or empty smali disassembly')
+            maps.append({p.relative_to(target).as_posix(): sha_file(p) for p in all_files})
+        left, right = maps
+        differing = sorted(p for p in set(left) | set(right) if left.get(p) != right.get(p))
+        if differing:
+            raise ValueError('smali class files differ: ' + str(len(differing)) + ':' + ','.join(differing[:20]))
+        return {'class_count': len(left), 'reference_dex_sha256': sha_file(reference),
+                'candidate_dex_sha256': sha_file(candidate),
+                'scope': 'byte-for-byte equal smali output from pinned baksmali; not ART/runtime equivalence'}
 
 
 def compare(a, b):
@@ -311,14 +343,17 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     subs = p.add_subparsers(dest='cmd', required=True)
     prep = subs.add_parser('prepare'); prep.add_argument('snapshot'); prep.add_argument('output')
-    scan = subs.add_parser('inventory'); scan.add_argument('zlag'); scan.add_argument('layout'); scan.add_argument('captured'); scan.add_argument('aapt'); scan.add_argument('output')
+    scan = subs.add_parser('inventory'); scan.add_argument('zlag'); scan.add_argument('layout'); scan.add_argument('captured'); scan.add_argument('aapt'); scan.add_argument('output'); scan.add_argument('--services-dex-out')
+    sem = subs.add_parser('smali'); sem.add_argument('reference'); sem.add_argument('candidate'); sem.add_argument('tools'); sem.add_argument('output')
     cmp = subs.add_parser('compare'); cmp.add_argument('reference'); cmp.add_argument('candidate'); cmp.add_argument('output')
     a = p.parse_args()
     if a.cmd == 'prepare': result = prepare(a.snapshot)
-    elif a.cmd == 'inventory': result = inventory(a.zlag, a.layout, a.captured, a.aapt)
+    elif a.cmd == 'inventory': result = inventory(a.zlag, a.layout, a.captured, a.aapt, a.services_dex_out)
+    elif a.cmd == 'smali': result = compare_smali(a.reference, a.candidate, a.tools)
     else: result = compare(json.loads(Path(a.reference).read_text()), json.loads(Path(a.candidate).read_text()))
     Path(a.output).write_text(json.dumps(result, indent=2) + '\n')
-    if a.cmd == 'compare': print('::notice::PERMISSION_REPLAY_CODE_AUDIT=' + json.dumps(result), flush=True)
+    if a.cmd in ('compare', 'smali'):
+        print('::notice::PERMISSION_REPLAY_' + ('CODE' if a.cmd == 'compare' else 'SMALI') + '_AUDIT=' + json.dumps(result), flush=True)
 
 
 if __name__ == '__main__':

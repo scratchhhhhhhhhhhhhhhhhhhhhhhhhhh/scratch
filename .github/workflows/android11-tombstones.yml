@@ -521,7 +521,7 @@ jobs:
           ref=$(find reference-disk -name phase3-guest.zlag -type f)
           layout=$(find reference-evidence -name disk-layout.json -type f)
           test -n "$ref" && test -n "$layout"
-          python3 guest-os/tools/audit_permission_replay.py inventory "$ref" "$layout" audit/captured.json "$aapt" audit/reference.json
+          python3 guest-os/tools/audit_permission_replay.py inventory "$ref" "$layout" audit/captured.json "$aapt" audit/reference.json --services-dex-out audit/reference-services.dex
           rm -rf reference-disk
       - uses: actions/download-artifact@v4
         with:
@@ -536,12 +536,19 @@ jobs:
           candidate=$(find candidate-disk -name phase3-guest.zlag -type f)
           layout=$(find candidate-evidence -name disk-layout.json -type f)
           test -n "$candidate" && test -n "$layout"
-          python3 guest-os/tools/audit_permission_replay.py inventory "$candidate" "$layout" audit/captured.json "$aapt" audit/candidate.json
+          python3 guest-os/tools/audit_permission_replay.py inventory "$candidate" "$layout" audit/captured.json "$aapt" audit/candidate.json --services-dex-out audit/candidate-services.dex
+          git clone --no-checkout https://github.com/poping520/unmmp.git smali-source
+          git -C smali-source checkout --detach 5a41c7f05a97c3b0d105dfa30df830791a3d4d6a
+          echo 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5  smali-source/tools/baksmali-2.5.2.jar' | sha256sum -c -
+          python3 guest-os/tools/audit_permission_replay.py smali audit/reference-services.dex audit/candidate-services.dex smali-source/tools audit/smali-comparison.json
+          # Preserve the stricter byte-level comparison independently; symbolic
+          # equality does not establish complete image or runtime equivalence.
           python3 guest-os/tools/audit_permission_replay.py compare audit/reference.json audit/candidate.json audit/comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android11-permission-replay-comparison
-          path: audit/
+          path: |
+            audit/*.json
           if-no-files-found: warn
           retention-days: 7
