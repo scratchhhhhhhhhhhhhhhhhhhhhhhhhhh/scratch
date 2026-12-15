@@ -537,8 +537,8 @@ jobs:
             test '${{ inputs.gralloc_master_guard_diagnostic || false }}' = '${{ inputs.sf_master_guard_diagnostic || false }}'
             test '${{ inputs.gralloc_primary_order_diagnostic || false }}' = false
             test '${{ inputs.lightweight_hwui_diagnostic || false }}' = false
-            test '${{ inputs.bgra_rendersurface_diagnostic || false }}' = false
-            test '${{ inputs.bgra_composition_diagnostic || false }}' = false
+            test '${{ inputs.bgra_rendersurface_diagnostic || false }}' = '${{ inputs.bgra_composition_diagnostic || false }}'
+            if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then test '${{ inputs.sf_master_guard_diagnostic || false }}' = true; fi
             test '${{ inputs.hwui_gl_diagnostic || false }}' = false
             test '${{ inputs.launcher_software_bitmap_diagnostic || false }}' = false
             python3 -m unittest discover -s tests -p test_captured_permission_seed.py
@@ -558,6 +558,9 @@ jobs:
               python3 guest-os/tools/stage_reference_drm_handover.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
                 --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" \
                 --sf-manifest evidence/reference-sf-guard.json --output evidence/reference-drm-handover.json
+            fi
+            if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
+              python3 guest-os/tools/stage_reference_bgra.py --image "$system_for_disk" --output evidence/reference-bgra.json
             fi
             python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged "$system_for_disk" --output evidence/permission-reference-apex.json
             python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/permission-reference-properties.json

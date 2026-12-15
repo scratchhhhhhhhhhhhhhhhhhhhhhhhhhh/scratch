@@ -15,6 +15,9 @@ class ReferenceDrmHandoverTests(unittest.TestCase):
             self.assertEqual(result.splitlines().count(key + '=' + value), 1)
         with self.assertRaises(ValueError):
             handover.rewrite_properties(b'debug.sf.hw=0\ndebug.sf.hw=1\n')
+        existing = b'debug.sf.hw=1\n'
+        result = handover.rewrite_properties(existing, {'ro.surface_flinger.default_composition_pixel_format': '5'})
+        self.assertEqual(result, existing + b'ro.surface_flinger.default_composition_pixel_format=5\n')
 
     def test_regular_file_replace_preserves_label_and_metadata(self):
         mkfs = shutil.which('mkfs.ext4') or '/usr/sbin/mkfs.ext4'

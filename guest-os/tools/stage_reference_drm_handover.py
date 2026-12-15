@@ -19,22 +19,22 @@ DISPLAY = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
            'debug.sf.enable_hwc_vds': '0', 'debug.sf.hw': '1', 'ro.sf.lcd_density': '160'}
 
 
-def rewrite_properties(data):
+def rewrite_properties(data, expected=DISPLAY):
     text = data.decode('utf-8')
     lines = text.splitlines()
     seen = set()
     output = []
     for line in lines:
         match = re.fullmatch(r'\s*([\w.-]+)\s*=.*', line)
-        if match and match.group(1) in DISPLAY:
+        if match and match.group(1) in expected:
             key = match.group(1)
             if key in seen:
                 raise ValueError('duplicate display property: ' + key)
             seen.add(key)
-            output.append(key + '=' + DISPLAY[key])
+            output.append(key + '=' + expected[key])
         else:
             output.append(line)
-    output.extend(key + '=' + value for key, value in DISPLAY.items() if key not in seen)
+    output.extend(key + '=' + value for key, value in expected.items() if key not in seen)
     return ('\n'.join(output) + '\n').encode()
 
 
