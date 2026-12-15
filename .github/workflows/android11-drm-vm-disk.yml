@@ -200,7 +200,7 @@ jobs:
             *) exit 1;;
           esac
           case "$LIGHTWEIGHT_HWUI_DIAGNOSTIC" in
-            true) light_props=(--set-property persist.sys.sf.disable_blurs=1 --set-property ro.launcher.blur.appLaunch=0 --set-property ro.hwui.drop_shadow_cache_size=0 --set-property ro.sf.blurs_are_expensive=1 --set-property debug.hwui.renderer=opengl --set-property debug.hwui.use_buffer_age=false); render_light=(--lightweight-hwui-diagnostic);;
+            true) light_props=(--set-property ro.surface_flinger.supports_background_blur=0 --set-property debug.sf.disable_blurs=1 --set-property persist.sys.sf.disable_blurs=1 --set-property ro.launcher.blur.appLaunch=0 --set-property ro.hwui.drop_shadow_cache_size=0 --set-property ro.sf.blurs_are_expensive=1 --set-property debug.hwui.renderer=opengl --set-property renderthread.skia.reduceopstasksplitting=true --set-property debug.hwui.use_buffer_age=false); render_light=(--lightweight-hwui-diagnostic);;
             false) light_props=(); render_light=();;
             *) exit 1;;
           esac
@@ -287,18 +287,12 @@ jobs:
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
-            --set-property log.tag.InputDispatcher=DEBUG \
-            --set-property log.tag.ViewRootImpl=DEBUG \
-            --set-property log.tag.EventHub=DEBUG \
             --set-property ro.zygote.disable_gl_preload=true \
             --set-property debug.sf.nobootanimation=1 \
             --set-property "debug.sf.hw=${sf_hw}" \
             --set-property debug.sf.enable_gl_backpressure=1 \
             --set-property debug.sf.disable_backpressure=1 \
             --set-property debug.sf.latch_unsignaled=1 \
-            --set-property ro.surface_flinger.supports_background_blur=0 \
-            --set-property debug.sf.disable_blurs=1 \
-            --set-property renderthread.skia.reduceopstasksplitting=true \
             --set-property "debug.drm.mode.force=${drm_mode}@60" \
             --set-property drm.hwc.display_primary=Virtual-1 \
             --set-property ro.surface_flinger.has_HDR_display=false \

@@ -19,7 +19,7 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
-    def test_default_graphics_hints_and_remaining_opt_in_are_unverified(self):
+    def test_baseline_graphics_hints_remain_opt_in_and_unverified(self):
         expected = {
             'ro.surface_flinger.supports_background_blur': '0',
             'debug.sf.disable_blurs': '1', 'ro.sf.blurs_are_expensive': '1',
@@ -32,7 +32,7 @@ class StageTests(unittest.TestCase):
         self.assertEqual(m.LIGHTWEIGHT_HWUI_PROPERTIES, expected)
         for key in ('ro.surface_flinger.supports_background_blur',
                     'debug.sf.disable_blurs', 'renderthread.skia.reduceopstasksplitting'):
-            self.assertEqual(m.PROPERTIES[key], expected[key])
+            self.assertNotIn(key, m.PROPERTIES)
         source = (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text()
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
         self.assertIn('if a.lightweight_hwui_diagnostic:', source)
@@ -345,10 +345,14 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'dumpsys input',m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_INPUT_DISPATCH_LOG_BEGIN',m.HOME_DIAG_SH)
         self.assertIn(b'ViewRootImpl', m.HOME_DIAG_SH)
-        self.assertIn(b'NexusInputVerifier', m.HOME_DIAG_SH)
+        # The baseline log levels are diagnostic only; no input-consumption claim.
+        self.assertNotIn(b'NexusInputVerifier', m.HOME_DIAG_SH)
+        self.assertEqual(m.PROPERTIES['log.tag.InputDispatcher'], 'VERBOSE')
+        workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
         for tag in ('InputDispatcher', 'ViewRootImpl', 'EventHub'):
-            self.assertEqual(m.PROPERTIES['log.tag.' + tag], 'DEBUG')
-            self.assertIn('--set-property log.tag.' + tag + '=DEBUG', Path('.github/workflows/android11-drm-vm-disk.yml').read_text())
+            self.assertNotIn('--set-property log.tag.' + tag + '=DEBUG', workflow)
+        for tag in ('ViewRootImpl', 'EventHub'):
+            self.assertNotIn('log.tag.' + tag, m.PROPERTIES)
         self.assertNotIn(b'am unlock-user', m.HOME_DIAG_SH)
         self.assertIn(b'NEXUS_USER_BEFORE_BEGIN', m.HOME_DIAG_SH)
         self.assertIn(b'init.svc.bootanim',m.HOME_DIAG_SH)
@@ -903,6 +907,8 @@ getevent() { /bin/sleep 0.3; }
         self.assertIn(') > /data/nexus-early-home.log 2>&1 &', segment)
         self.assertIn('NEXUS_USER0_UNLOCKED_STATE boot_id=', m.HOME_DIAG_SH.decode())
         self.assertIn('User #0: state=RUNNING_UNLOCKED', m.HOME_DIAG_SH.decode())
+        self.assertNotIn('nexus-user0-unlocked-observer.log', script)
+        self.assertIn('grep -qE \'User #0: state=RUNNING_UNLOCKED\' /data/nexus-user-before.log', script)
         self.assertEqual(subprocess.run(['sh', '-n'], input=script, text=True).returncode, 0)
 
     def test_init_boot_marker_does_not_block_init(self):
@@ -1016,7 +1022,8 @@ getevent() { /bin/sleep 0.3; }
         self.assertEqual(m.PROPERTIES['ro.setupwizard.mode'],'DISABLED')
         self.assertEqual(m.PROPERTIES['ro.crypto.state'],'unencrypted')
         self.assertEqual(m.PROPERTIES['ro.crypto.type'],'none')
-        self.assertEqual(m.PROPERTIES['qemu.hw.mainkeys'],'1')
+        self.assertNotIn('qemu.hw.mainkeys', m.PROPERTIES)
+        self.assertIn('--set-property qemu.hw.mainkeys=1', Path('.github/workflows/android11-drm-vm-disk.yml').read_text())
         # Privileged-permission enforcement is downgraded to its log mode, so a
         # debloated priv-app or a removed permission XML cannot abort the
         # framework with System.exit().

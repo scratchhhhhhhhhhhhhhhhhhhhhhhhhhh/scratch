@@ -27,14 +27,8 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'debug.sf.disable_backpressure': '1',
               # Disposable fence diagnostic: may latch an unfinished buffer.
               'debug.sf.latch_unsignaled': '1',
-              # Requested default graphics hints, not evidence of presentation.
-              'ro.surface_flinger.supports_background_blur': '0',
-              'debug.sf.disable_blurs': '1',
-              'renderthread.skia.reduceopstasksplitting': 'true',
-              # Experimental logging only; Android may compile dispatch tracing out.
-              'log.tag.InputDispatcher': 'DEBUG',
-              'log.tag.ViewRootImpl': 'DEBUG',
-              'log.tag.EventHub': 'DEBUG',
+              # Baseline diagnostic only; Android may compile dispatch tracing out.
+              'log.tag.InputDispatcher': 'VERBOSE',
               'vendor.hwc.drm.device': '/dev/dri/card0',
               'hwc.drm.device': '/dev/dri/card0',
               # Request deferred Zygote driver loading; timing is unverified.
@@ -198,7 +192,6 @@ KEYGUARD_PROPERTIES = {
     # Settings.Secure-backed flag the framework and SystemUI both consult.
     'lockscreen.disabled': '1',
     'sys.lockscreen.disabled': '1',
-    'qemu.hw.mainkeys': '1',
     # KeyguardManager.isKeyguardSecure() and the SIM/PIN path: with no radio
     # there is no SIM to unlock, so the gate must not wait for one.
     'keyguard.no_require_sim': 'true',
@@ -394,25 +387,6 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
       echo "NEXUS_EARLY_HOME_RC $home_rc"
       echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
-# Read-only, bounded state sampling; it does not unlock a user or imply that
-# ACTION_USER_UNLOCKED was observed. Independent of the HOME request.
-(
-  boot_id=$(cat /proc/sys/kernel/random/boot_id)
-  tries=0
-  while [ "$tries" -lt 8 ]; do
-    users=$(timeout 8 dumpsys activity users 2>&1); rc=$?
-    if [ "$rc" = 0 ] && printf '%s\n' "$users" | grep -qE 'User #0: state=RUNNING_UNLOCKED'; then
-      uptime=$(cut -d' ' -f1 /proc/uptime)
-      set -- $(pidof system_server 2>/dev/null)
-      if [ -n "$1" ]; then
-        echo "<6>NEXUS_USER0_UNLOCKED_STATE boot_id=$boot_id uptime=$uptime system_server=$1" > /dev/kmsg
-      fi
-      break
-    fi
-    tries=$((tries + 1))
-    sleep 15
-  done
-) > /data/nexus-user0-unlocked-observer.log 2>&1 &
 # Additional focus interventions are still diagnostic-only.
 case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
@@ -652,7 +626,7 @@ echo NEXUS_WALLPAPER_FILES_END
         echo NEXUS_INPUT_DISPATCH_LOG_BEGIN
         timeout 15 logcat -d -v monotonic -t 6000 > /data/nexus-input-dispatch.tmp 2>&1
         rc=$?
-        grep -iE 'InputDispatcher|InputReader|EventHub|ViewRootImpl|NexusInputVerifier|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -1000
+        grep -iE 'InputDispatcher|InputReader|Nexus Input|QuickstepLauncher' /data/nexus-input-dispatch.tmp | tail -150
         echo "NEXUS_INPUT_DISPATCH_LOG_END rc=$rc"
         echo NEXUS_INPUT_END
         echo '<6>NEXUS_LAUNCHER_INPUT_CAPTURE_DONE' > /dev/kmsg
@@ -783,6 +757,15 @@ timeout 15 dumpsys activity users > /data/nexus-user-before.log 2>&1
 user_rc=$?
 cat /data/nexus-user-before.log
 echo "NEXUS_USER_BEFORE_END rc=$user_rc"
+# Reuse this existing one-shot sample; do not add a polling service.
+if [ "$user_rc" = 0 ] && grep -qE 'User #0: state=RUNNING_UNLOCKED' /data/nexus-user-before.log; then
+    boot_id=$(cat /proc/sys/kernel/random/boot_id)
+    uptime=$(cut -d' ' -f1 /proc/uptime)
+    set -- $(pidof system_server 2>/dev/null)
+    if [ -n "$1" ]; then
+        echo "<6>NEXUS_USER0_UNLOCKED_STATE boot_id=$boot_id uptime=$uptime system_server=$1" > /dev/kmsg
+    fi
+fi
 echo NEXUS_HOME_START_BEGIN
 timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
 echo "NEXUS_HOME_START_END rc=$?"
