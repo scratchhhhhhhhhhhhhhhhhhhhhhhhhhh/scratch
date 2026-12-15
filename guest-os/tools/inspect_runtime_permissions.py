@@ -1,0 +1,91 @@
+"""Summarize guest-generated Android runtime-permission state, without editing it.
+
+This is a structural offline inspection; it does not establish that a guest
+accepted the file, that default grants completed, or that copying it is safe.
+"""
+import argparse
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+CORE = ('com.android.launcher3', 'com.android.systemui', 'com.android.settings',
+        'com.android.providers.settings')
+
+
+def summarize(data):
+    root = ET.fromstring(data)
+    if root.tag != 'runtime-permissions':
+        raise ValueError('not a runtime-permissions document')
+    version = root.get('version')
+    if version is not None and not re.fullmatch(r'-?\d+', version):
+        raise ValueError('invalid permission version')
+    packages, shared = {}, {}
+    for element in root:
+        if element.tag not in ('package', 'shared-user'):
+            raise ValueError('unexpected runtime-permission element: ' + element.tag)
+        name = element.get('name')
+        if not name:
+            raise ValueError('missing package or shared-user name')
+        group = packages if element.tag == 'package' else shared
+        if name in group:
+            raise ValueError('duplicate package or shared-user name: ' + name)
+        permissions = []
+        for item in element:
+            if item.tag != 'permission' or not item.get('name'):
+                raise ValueError('invalid permission entry in ' + name)
+            if item.get('granted') not in ('true', 'false'):
+                raise ValueError('invalid granted value in ' + name)
+            flags = item.get('flags')
+            if not flags or not re.fullmatch(r'[0-9a-fA-F]+', flags):
+                raise ValueError('invalid permission flags in ' + name)
+            permissions.append({'name': item.get('name'), 'granted': item.get('granted'), 'flags': flags})
+        group[name] = permissions
+    return {'version': version, 'fingerprint': root.get('fingerprint'),
+            'package_count': len(packages), 'shared_user_count': len(shared),
+            'package_permission_count': sum(map(len, packages.values())),
+            'shared_permission_count': sum(map(len, shared.values())),
+            'core_packages': {name: packages.get(name) for name in CORE},
+            'shared_user_names': sorted(shared),
+            'sha256': hashlib.sha256(data).hexdigest(),
+            'scope': 'offline parse only; not proof default policy completed or that replay is safe'}
+
+
+def inspect(snapshot):
+    with tempfile.TemporaryDirectory(prefix='runtime-permissions-') as td:
+        tmp = Path(td)
+        image, output = tmp / 'data.img', tmp / 'runtime-permissions.xml'
+        with gzip.open(snapshot, 'rb') as source, image.open('wb') as dest:
+            shutil.copyfileobj(source, dest)
+        check = subprocess.run(['e2fsck', '-E', 'journal_only', '-y', str(image)],
+                               capture_output=True, text=True, timeout=300)
+        if check.returncode not in (0, 1):
+            raise ValueError('journal replay failed: ' + check.stderr[-1000:])
+        for guest in ('/data/system/users/0/runtime-permissions.xml',
+                      '/system/users/0/runtime-permissions.xml'):
+            output.unlink(missing_ok=True)
+            subprocess.run(['debugfs', '-R', f'dump {guest} {output}', str(image)],
+                           capture_output=True, text=True, timeout=120)
+            if output.is_file() and output.stat().st_size:
+                if output.stat().st_size > 32 * 1024 * 1024:
+                    raise ValueError('runtime-permissions file too large')
+                result = summarize(output.read_bytes())
+                result['guest_path'] = guest
+                return result
+        return {'status': 'not captured', 'scope': 'offline snapshot; absence is inconclusive'}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('snapshot', type=Path)
+    args = parser.parse_args()
+    print('::notice::RUNTIME_PERMISSIONS_SUMMARY=' + json.dumps(inspect(args.snapshot)), flush=True)
+
+
+if __name__ == '__main__':
+    main()
