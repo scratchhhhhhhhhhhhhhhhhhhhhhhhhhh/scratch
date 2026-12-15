@@ -289,6 +289,13 @@ def compare(a, b):
             if isinstance(left, dict) and isinstance(right, dict):
                 changed = sorted(k for k in set(left) | set(right) if left.get(k) != right.get(k))
                 details.append(key + '=' + str(len(changed)) + ':' + ','.join(changed[:30]))
+                target = '/system/framework/services.jar'
+                if key == 'policy_files' and target in changed:
+                    la = {x['name']: x for x in left.get(target, {}).get('jar_content', [])}
+                    lb = {x['name']: x for x in right.get(target, {}).get('jar_content', [])}
+                    for member in sorted(set(la) | set(lb)):
+                        if la.get(member) != lb.get(member):
+                            details.append('jar_member=' + member + ':' + json.dumps({'reference': la.get(member), 'candidate': lb.get(member)}, sort_keys=True))
             else:
                 details.append(key)
         raise ValueError('captured policy comparison differs: ' + '; '.join(details))
