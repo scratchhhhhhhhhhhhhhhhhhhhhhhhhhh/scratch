@@ -145,6 +145,26 @@ def resolve_path(image, path):
     raise ValueError('package path not present in staged image: ' + path)
 
 
+def jar_content_inventory(path):
+    """Compare JAR payloads and loading-relevant ZIP metadata, not timestamps."""
+    raw = Path(path).read_bytes()
+    result = []
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+        if len({e.filename for e in entries}) != len(entries) or archive.testzip() is not None:
+            raise ValueError('duplicate or corrupt JAR members')
+        for info in entries:
+            header = info.header_offset
+            if raw[header:header + 4] != b'PK\x03\x04':
+                raise ValueError('invalid local ZIP header')
+            nlen, elen = struct.unpack_from('<HH', raw, header + 26)
+            alignment = (header + 30 + nlen + elen) % 4
+            result.append({'name': info.filename, 'sha256': hashlib.sha256(archive.read(info)).hexdigest(),
+                           'compression': info.compress_type, 'flags': info.flag_bits,
+                           'dex_alignment': alignment if re.fullmatch(r'classes(?:[0-9]+)?\.dex', info.filename) else None})
+    return result
+
+
 def policy_inventory(image, directories, tmp):
     """Hash policy roots with paths, symlink targets and regular file bytes."""
     entries = {}
@@ -164,7 +184,10 @@ def policy_inventory(image, directories, tmp):
         elif kind == 'regular':
             target = tmp / 'policy-file'
             dump(image, path, target)
-            entries[path] = {'type': kind, 'sha256': sha_file(target)}
+            if path == '/system/framework/services.jar':
+                entries[path] = {'type': kind, 'jar_content': jar_content_inventory(target)}
+            else:
+                entries[path] = {'type': kind, 'sha256': sha_file(target)}
         elif kind == 'symlink':
             stat = debug('stat ' + path)
             match = re.search(r'Fast link dest:\s*"([^\"]+)"', stat)
@@ -253,7 +276,7 @@ def inventory(zlag, layout, captured, aapt):
                 'packages': reports, 'apk_sha256': files, 'policy_files': policy,
                 'extended_fingerprint': extended_fingerprint,
                 'runtime_sha256': snapshot['runtime']['sha256'], 'shared_users': snapshot['shared_users'],
-                'scope': 'offline APK and selected policy bytes; not complete system, SELinux or runtime equivalence'}
+                'scope': 'offline APK and selected policy bytes; services.jar members/ZIP loading metadata, not timestamps; no full system or runtime equivalence'}
 
 
 def compare(a, b):
@@ -274,7 +297,7 @@ def compare(a, b):
             'extended_fingerprint': a['extended_fingerprint'], 'runtime_sha256': a['runtime_sha256'],
             'reference_system_sha256': a['system_partition_sha256'],
             'candidate_system_sha256': b['system_partition_sha256'],
-            'scope': 'offline APK and selected policy bytes; no complete system, SELinux or boot equivalence claim'}
+            'scope': 'offline APK and selected policy bytes; services.jar members/ZIP loading metadata, not timestamps; no full system or boot equivalence'}
 
 
 def main():
