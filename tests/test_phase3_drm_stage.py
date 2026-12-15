@@ -860,9 +860,9 @@ getevent() { /bin/sleep 0.3; }
                 'dalvik.vm.systemservercompilerfilter', 'dalvik.vm.dex2oat-filter',
                 'dalvik.vm.image-dex2oat-filter')
         expected = {key: 'extract' for key in keys}
-        expected.update({'dalvik.vm.systemservercompilerfilter': 'speed-profile',
-                         'dalvik.vm.dex2oat-filter': 'speed-profile',
-                         'dalvik.vm.dex2oat-flags': '--compiler-filter=speed-profile',
+        expected.update({'dalvik.vm.systemservercompilerfilter': 'verify',
+                         'dalvik.vm.dex2oat-filter': 'verify',
+                         'dalvik.vm.dex2oat-flags': '--compiler-filter=verify',
                          'dalvik.vm.usejit': 'true', 'dalvik.vm.usejitprofiles': 'false'})
         workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
         for key, value in expected.items():
@@ -922,7 +922,7 @@ getevent() { /bin/sleep 0.3; }
         # and the thread that writes that info faults in 32-bit dex2oat on this
         # image, so every compile costs a crashed process and a retry.
         self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-minidebuginfo'],'false')
-        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'speed-profile')
+        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'verify')
         self.assertEqual(m.PROPERTIES['dalvik.vm.image-dex2oat-filter'], 'extract')
         self.assertEqual(m.PROPERTIES['debug.generate-debug-info'],'false')
 

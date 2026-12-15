@@ -715,150 +715,15 @@ def reassemble_handler_constructor(data, smali_dir):
 
 
 
-INPUT_POLICY_CLASS = 'Lcom/android/server/policy/PhoneWindowManager;'
-INPUT_POINTER_CLASS = 'Lcom/android/server/wm/PointerEventDispatcher;'
-INPUT_POLICY_SIGNATURE = 'interceptKeyBeforeDispatching(Landroid/os/IBinder;Landroid/view/KeyEvent;I)J'
-INPUT_POINTER_SIGNATURE = 'onInputEvent(Landroid/view/InputEvent;)V'
-INPUT_HELPER = 'nexusObserveInput'
 
+def assert_no_input_observer_hooks(dex):
+    """Fail staging if the experimental services.jar input hooks persist."""
+    for marker in (b'NexusInputVerifier', b'nexusObserveInput',
+                   b'NEXUS_INPUT_DELIVERED type=POLICY_KEY',
+                   b'NEXUS_INPUT_DELIVERED type=POINTER_TOUCH'):
+        if marker in dex:
+            raise ValueError('unexpected input observer hook or marker: ' + marker.decode())
 
-def patch_input_observer_smali(text, kind):
-    """Insert an isolated observer; these markers do not prove app delivery."""
-    if kind == 'policy':
-        cls, signature, arg = INPUT_POLICY_CLASS, INPUT_POLICY_SIGNATURE, 'p2'
-        helper = """    invoke-virtual {p0}, Landroid/view/KeyEvent;->getKeyCode()I
-    move-result v0
-    const/4 v1, 0x3
-    if-ne v0, v1, :done
-    const-string v0, "NexusInputVerifier"
-    const-string v1, "NEXUS_INPUT_DELIVERED type=POLICY_KEY key=3"
-    invoke-static {v0, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
-    :done
-    return-void
-"""
-        parameter = 'Landroid/view/KeyEvent;'
-    elif kind == 'pointer':
-        cls, signature, arg = INPUT_POINTER_CLASS, INPUT_POINTER_SIGNATURE, 'p1'
-        helper = """    instance-of v0, p0, Landroid/view/MotionEvent;
-    if-eqz v0, :done
-    check-cast p0, Landroid/view/MotionEvent;
-    invoke-virtual {p0}, Landroid/view/MotionEvent;->getActionMasked()I
-    move-result v0
-    if-eqz v0, :log
-    const/4 v1, 0x1
-    if-ne v0, v1, :done
-    :log
-    const-string v0, "NexusInputVerifier"
-    const-string v1, "NEXUS_INPUT_DELIVERED type=POINTER_TOUCH"
-    invoke-static {v0, v1}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
-    :done
-    return-void
-"""
-        parameter = 'Landroid/view/InputEvent;'
-    else:
-        raise ValueError('unknown input observer kind')
-    if INPUT_HELPER in text:
-        raise ValueError('input observer already exists')
-    if not re.search(r'(?m)^\.class\s+[^\n]*\s' + re.escape(cls) + r'\s*$', text):
-        raise ValueError('unexpected input observer class')
-    pattern = re.compile(r'(?m)^\.method\s+[^\n]*\s' + re.escape(signature) + r'\s*$')
-    methods = list(pattern.finditer(text))
-    if len(methods) != 1:
-        raise ValueError('input observer method missing or ambiguous: ' + signature)
-    method = methods[0]
-    end = text.find('.end method', method.end())
-    if end < 0:
-        raise ValueError('unterminated input observer method')
-    body = text[method.end():end]
-    registers = list(re.finditer(r'(?m)^\s*\.(?:locals|registers)\s+\d+\s*$', body))
-    if len(registers) != 1:
-        raise ValueError('input observer register directive missing or ambiguous')
-    where = method.end() + registers[0].end()
-    call = ('\n    invoke-static/range {' + arg + ' .. ' + arg + '}, ' + cls +
-            '->' + INPUT_HELPER + '(' + parameter + ')V\n')
-    result = text[:where] + call + text[where:]
-    return result + ('\n.method private static ' + INPUT_HELPER + '(' + parameter + ')V\n'
-                     '    .locals 2\n\n' + helper + '.end method\n')
-
-
-
-def audit_input_observer_smali(original, rebuilt, kind):
-    """Verify the host register frame and instruction sequence survived rebuild.
-
-    This is a structural DEX audit, not an ART runtime verifier. Labels and
-    debug directives can be relocated by assembly, so compare opcode order
-    rather than their offsets; the helper call must be the sole new opcode.
-    """
-    if kind == 'policy':
-        signature, arg = INPUT_POLICY_SIGNATURE, 'p2'
-    elif kind == 'pointer':
-        signature, arg = INPUT_POINTER_SIGNATURE, 'p1'
-    else:
-        raise ValueError('unknown input observer kind')
-
-    def method(text):
-        match = re.search(r'(?m)^\.method\s+[^\n]*\s' + re.escape(signature) + r'\s*$', text)
-        if not match:
-            raise ValueError('input observer method not found in audit')
-        end = text.find('.end method', match.end())
-        if end < 0:
-            raise ValueError('unterminated input observer audit method')
-        return text[match.end():end]
-
-    def registers(body):
-        match = re.findall(r'(?m)^\s*\.(locals|registers)\s+(\d+)\s*$', body)
-        if len(match) != 1:
-            raise ValueError('input observer audit register directive missing or ambiguous')
-        return match[0]
-
-    def instructions(body):
-        return [line.strip() for line in body.splitlines()
-                if re.match(r'^\s+[a-z][a-z0-9_/-]*(?:\s|$)', line)]
-
-    before, after = method(original), method(rebuilt)
-    if registers(before) != registers(after):
-        raise ValueError('input observer modified host register frame')
-    old, new = instructions(before), instructions(after)
-    if not new or not re.match(r'invoke-static/range\s+\{' + arg + r'\s*\.\.\s*' + arg + r'\}', new[0]) or '->' + INPUT_HELPER + '(' not in new[0]:
-        raise ValueError('input observer call missing or uses wrong argument')
-    # Skip labels, not operations: branches can be renumbered after insertion.
-    if [line.split()[0] for line in old] != [line.split()[0] for line in new[1:]]:
-        raise ValueError('input observer changed host instruction sequence')
-    marker = 'type=POLICY_KEY key=3' if kind == 'policy' else 'type=POINTER_TOUCH'
-    if rebuilt.count('->' + INPUT_HELPER + '(') != 1 or rebuilt.count(marker) != 1:
-        raise ValueError('input observer helper or marker missing or ambiguous')
-
-def reassemble_input_observers(data, smali_dir, kinds):
-    """Rebuild and independently disassemble DEX to audit observer packaging."""
-    tools = Path(smali_dir)
-    checks = {'baksmali-2.5.2.jar': 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5',
-              'smali-2.5.2.jar': '9544299578b16f771d8aa8eaefe0d3718ca03478c16f3c356f2fcf1366bfb116'}
-    for name, digest in checks.items():
-        if hashlib.sha256((tools / name).read_bytes()).hexdigest() != digest:
-            raise ValueError('smali tool hash mismatch: ' + name)
-    paths = {'policy': 'com/android/server/policy/PhoneWindowManager.smali',
-             'pointer': 'com/android/server/wm/PointerEventDispatcher.smali'}
-    with tempfile.TemporaryDirectory(prefix='input-observer-') as td:
-        root = Path(td)
-        dex, rebuilt, directory, audit = root / 'in.dex', root / 'out.dex', root / 'smali', root / 'audit'
-        dex.write_bytes(data)
-        subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'baksmali-2.5.2.jar'),
-                        'disassemble', '--api', '30', '-o', str(directory), str(dex)], check=True, timeout=900)
-        originals = {}
-        for kind in kinds:
-            target = directory / paths[kind]
-            originals[kind] = target.read_text()
-            target.write_text(patch_input_observer_smali(originals[kind], kind))
-        subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'smali-2.5.2.jar'),
-                        'assemble', '--api', '30', '-o', str(rebuilt), str(directory)], check=True, timeout=900)
-        result = rebuilt.read_bytes()
-        _load_dex(result, ())
-        subprocess.run(['java', '-Xmx4g', '-jar', str(tools / 'baksmali-2.5.2.jar'),
-                        'disassemble', '--api', '30', '-o', str(audit), str(rebuilt)], check=True, timeout=900)
-        for kind in kinds:
-            text = (audit / paths[kind]).read_text()
-            audit_input_observer_smali(originals[kind], text, kind)
-        return result
 
 def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, network_disconnect=False, smali_dir=None):
     with zipfile.ZipFile(io.BytesIO(jar_bytes)) as source:
@@ -948,24 +813,10 @@ def patch_jar(jar_bytes, wallpaper_fallback=False, watchdog_timeout=False, netwo
         patched.append({'class': HANDLER_CHECKER_TARGET[0], 'method': '<init>',
                         'operation': 'diagnostic_store_handler_wait_max', 'to_ms': 300000,
                         'dex': name, 'tool': 'smali-2.5.2'})
-        # Locate class definitions, not mere type references, across all DEXes.
-        grouped = {}
-        for kind, descriptor in (('policy', INPUT_POLICY_CLASS), ('pointer', INPUT_POINTER_CLASS)):
-            matches = []
-            for dex_name in dex_names:
-                _, types, count, offset, _ = _load_dex(payloads[dex_name], ())
-                if any(types[definition[0]] == descriptor.encode('ascii')
-                       for definition in _class_defs(payloads[dex_name], count, offset)):
-                    matches.append(dex_name)
-            if len(matches) != 1:
-                raise ValueError('expected exactly one input observer class: ' + descriptor)
-            grouped.setdefault(matches[0], []).append(kind)
-        for dex_name, kinds in grouped.items():
-            payloads[dex_name] = reassemble_input_observers(payloads[dex_name], smali_dir, kinds)
-            for kind in kinds:
-                patched.append({'class': INPUT_POLICY_CLASS if kind == 'policy' else INPUT_POINTER_CLASS,
-                                'operation': 'diagnostic_input_observation_not_window_delivery',
-                                'dex': dex_name, 'tool': 'smali-2.5.2'})
+    # Audit every final DEX, including unmodified secondary DEX files. This is
+    # a packaging check, not evidence of runtime class loading or delivery.
+    for name in dex_names:
+        assert_no_input_observer_hooks(payloads[name])
 
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:

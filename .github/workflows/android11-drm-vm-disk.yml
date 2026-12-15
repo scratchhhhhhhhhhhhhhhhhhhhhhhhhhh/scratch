@@ -283,10 +283,7 @@ jobs:
           git clone --no-checkout https://github.com/poping520/unmmp.git smali-source
           git -C smali-source checkout --detach 5a41c7f05a97c3b0d105dfa30df830791a3d4d6a
           printf '%s\n' 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5  smali-source/tools/baksmali-2.5.2.jar' '9544299578b16f771d8aa8eaefe0d3718ca03478c16f3c356f2fcf1366bfb116  smali-source/tools/smali-2.5.2.jar' | sha256sum -c -
-          # Exercise both high-register observer call sites using the pinned tools.
-          command -v java >/dev/null
-          NEXUS_SMALI_DIR="$PWD/smali-source/tools" python3 -m unittest discover -s tests -p test_services_jar_patch.py
-          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-speed-profile-filter --diagnostic-watchdog-timeout --diagnostic-smali-dir "$PWD/smali-source/tools" --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
+          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-watchdog-timeout --diagnostic-smali-dir "$PWD/smali-source/tools" --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
@@ -324,9 +321,9 @@ jobs:
             --set-property pm.dexopt.shared=extract \
             --set-property pm.dexopt.cmdline=extract \
             --set-property pm.dexopt.core-app=extract \
-            --set-property dalvik.vm.systemservercompilerfilter=speed-profile \
-            --set-property dalvik.vm.dex2oat-filter=speed-profile \
-            --set-property dalvik.vm.dex2oat-flags=--compiler-filter=speed-profile \
+            --set-property dalvik.vm.systemservercompilerfilter=verify \
+            --set-property dalvik.vm.dex2oat-filter=verify \
+            --set-property dalvik.vm.dex2oat-flags=--compiler-filter=verify \
             --set-property dalvik.vm.usejit=true \
             --set-property dalvik.vm.usejitprofiles=false \
             --set-property dalvik.vm.image-dex2oat-filter=extract \

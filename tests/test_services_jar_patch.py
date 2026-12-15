@@ -45,64 +45,19 @@ def _find_code_offset(dex, descriptor, method_name):
 
 
 class PatchTests(unittest.TestCase):
-    def test_input_observer_smali_preserves_original_and_is_bounded(self):
-        for kind, cls, sig, arg, marker in (
-            ('policy', patch.INPUT_POLICY_CLASS, patch.INPUT_POLICY_SIGNATURE, 'p2', 'POLICY_KEY'),
-            ('pointer', patch.INPUT_POINTER_CLASS, patch.INPUT_POINTER_SIGNATURE, 'p1', 'POINTER_TOUCH'),
-        ):
-            source = ('.class public ' + cls + '\n.super Ljava/lang/Object;\n'
-                      + '.method public ' + sig + '\n    .locals 1\n'
-                      + '    nop\n    return-void\n.end method\n')
-            result = patch.patch_input_observer_smali(source, kind)
-            self.assertIn('invoke-static/range {' + arg + ' .. ' + arg + '}', result)
-            self.assertIn('    nop\n    return-void\n.end method', result)
-            self.assertIn('type=' + marker, result)
-            if kind == 'pointer':
-                self.assertIn('getActionMasked()I', result)
-                self.assertIn('instance-of', result)
-            with self.assertRaises(ValueError):
-                patch.patch_input_observer_smali(result, kind)
-            with self.assertRaises(ValueError):
-                patch.patch_input_observer_smali(source.replace(sig, 'unexpected()V'), kind)
-            with self.assertRaises(ValueError):
-                patch.patch_input_observer_smali(source.replace(cls, 'LWrong;'), kind)
-
-    def test_input_audit_rejects_register_or_instruction_changes(self):
-        source = ('.class public ' + patch.INPUT_POINTER_CLASS + '\n.super Ljava/lang/Object;\n'
-                  + '.method public ' + patch.INPUT_POINTER_SIGNATURE + '\n    .locals 20\n'
-                  + '    return-void\n.end method\n')
-        changed = patch.patch_input_observer_smali(source, 'pointer')
-        patch.audit_input_observer_smali(source, changed, 'pointer')
-        with self.assertRaisesRegex(ValueError, 'register frame'):
-            patch.audit_input_observer_smali(source, changed.replace('.locals 20', '.locals 21'), 'pointer')
-        with self.assertRaisesRegex(ValueError, 'wrong argument'):
-            patch.audit_input_observer_smali(source, changed.replace('{p1 .. p1}', '{p0 .. p0}'), 'pointer')
-        with self.assertRaisesRegex(ValueError, 'instruction sequence'):
-            patch.audit_input_observer_smali(source, changed.replace('    return-void\n.end method', '    nop\n    return-void\n.end method', 1), 'pointer')
-
-    def test_input_observers_real_smali_roundtrip_when_tools_provided(self):
-        tools = os.environ.get('NEXUS_SMALI_DIR')
-        if not tools or not shutil.which('java'):
-            self.skipTest('set NEXUS_SMALI_DIR and supply Java for pinned smali integration test')
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            for kind, cls, sig, directive, body in (
-                ('policy', patch.INPUT_POLICY_CLASS, patch.INPUT_POLICY_SIGNATURE,
-                 '.registers 40', 'const-wide/16 v0, 0x0\n    return-wide v0'),
-                ('pointer', patch.INPUT_POINTER_CLASS, patch.INPUT_POINTER_SIGNATURE,
-                 '.locals 20', 'return-void'),
-            ):
-                path = root / 'src' / (cls[1:-1] + '.smali')
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text('.class public ' + cls + '\n.super Ljava/lang/Object;\n'
-                                + '.method public ' + sig + '\n    ' + directive + '\n    '
-                                + body + '\n.end method\n')
-            before = root / 'before.dex'
-            subprocess.run(['java', '-jar', str(Path(tools) / 'smali-2.5.2.jar'),
-                            'assemble', '--api', '30', '-o', str(before), str(root / 'src')], check=True)
-            rebuilt = patch.reassemble_input_observers(before.read_bytes(), tools, ['policy', 'pointer'])
-            self.assertNotEqual(before.read_bytes(), rebuilt)
-            patch._load_dex(rebuilt, ())
+    def test_input_observer_hooks_are_rejected(self):
+        patch.assert_no_input_observer_hooks(b'ordinary services dex')
+        for marker in (b'NexusInputVerifier', b'nexusObserveInput',
+                       b'NEXUS_INPUT_DELIVERED type=POLICY_KEY',
+                       b'NEXUS_INPUT_DELIVERED type=POINTER_TOUCH'):
+            with self.assertRaisesRegex(ValueError, 'unexpected input observer'):
+                patch.assert_no_input_observer_hooks(b'dex payload ' + marker)
+        jar, report = patch.patch_jar(services_jar_fixture.build_services_jar())
+        with zipfile.ZipFile(io.BytesIO(jar)) as archive:
+            for name in archive.namelist():
+                if name.endswith('.dex'):
+                    patch.assert_no_input_observer_hooks(archive.read(name))
+        self.assertFalse(any('input_observation' in item.get('operation', '') for item in report))
 
     def test_patch_dex_rewrites_both_target_methods_and_fixes_integrity(self):
         original = services_jar_fixture.build_dex()
