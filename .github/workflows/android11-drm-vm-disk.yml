@@ -334,10 +334,6 @@ jobs:
             --set-property dalvik.vm.dex2oat-cpu-set=0,1 \
             --set-property dalvik.vm.boot-dex2oat-cpu-set=0,1 \
             --set-property dalvik.vm.image-dex2oat-cpu-set=0,1 "${setup_props[@]}" "${hwui_props[@]}" "${light_props[@]}" "${composition_props[@]}"
-          # Diagnostic Wi-Fi callback patch; no effect on other staging paths.
-          python3 -m unittest discover -s tests -p test_wifi_ipmemory_patch.py
-          python3 guest-os/tools/patch_wifi_ipmemory.py --image candidate/system-runtime.img \
-            --smali-dir "$PWD/smali-source/tools" --dexdump "$dexdump" --output evidence/wifi-ipmemory-patch.json
           python3 -m unittest discover -s tests -p test_sf_client_format_audit.py
           python3 guest-os/tools/audit_sf_client_format.py --image candidate/system-runtime.img --output evidence/sf-client-format-audit.txt
           python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image candidate/system-runtime.img \
@@ -385,6 +381,8 @@ jobs:
             python3 -m unittest discover -s tests -p test_sf_bgra_client.py
             python3 guest-os/tools/stage_sf_bgra_client.py --image candidate/system-runtime.img --manifest evidence/sf-bgra-client.json
           fi
+          python3 -m unittest discover -s tests -p test_clean_apex_audit.py
+          python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged candidate/system-runtime.img --output evidence/clean-apex-audit.json
           e2fsck -fn candidate/system-runtime.img
           python3 - <<'PY'
           import json, pathlib
@@ -403,6 +401,8 @@ jobs:
             render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
           fi
           python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}" "${render_hwui[@]}" "${render_light[@]}"
+          python3 -m unittest discover -s tests -p test_extract_properties_audit.py
+          python3 guest-os/tools/audit_extract_properties.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --output evidence/extract-properties-audit.json
           e2fsck -fn candidate/vendor-runtime.img
           python3 - <<'PY'
           import json, subprocess, re
@@ -504,7 +504,8 @@ jobs:
               print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
-          show('WIFI_IPMEMORY_PATCH', 'evidence/wifi-ipmemory-patch.json', 3000)
+          show('CLEAN_APEX_AUDIT', 'evidence/clean-apex-audit.json', 3000)
+          show('EXTRACT_PROPERTIES_AUDIT', 'evidence/extract-properties-audit.json', 6000)
           show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 5000)
           try:
               checker = json.loads(pathlib.Path('evidence/watchdog-dex-audit.json').read_text())['handler_checker']['supplementary']
