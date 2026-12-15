@@ -260,7 +260,15 @@ def compare(a, b):
     keys = ('packages', 'apk_sha256', 'runtime_sha256', 'shared_users', 'policy_files', 'extended_fingerprint')
     mismatch = [k for k in keys if a.get(k) != b.get(k)]
     if mismatch:
-        raise ValueError('captured policy comparison differs: ' + ', '.join(mismatch))
+        details = []
+        for key in mismatch:
+            left, right = a.get(key), b.get(key)
+            if isinstance(left, dict) and isinstance(right, dict):
+                changed = sorted(k for k in set(left) | set(right) if left.get(k) != right.get(k))
+                details.append(key + '=' + str(len(changed)) + ':' + ','.join(changed[:30]))
+            else:
+                details.append(key)
+        raise ValueError('captured policy comparison differs: ' + '; '.join(details))
     return {'package_count': len(a['packages']), 'apk_count': len(a['apk_sha256']),
             'shared_user_count': len(a['shared_users']), 'policy_entry_count': len(a['policy_files']),
             'extended_fingerprint': a['extended_fingerprint'], 'runtime_sha256': a['runtime_sha256'],
