@@ -340,6 +340,9 @@ jobs:
             --dexdump "$dexdump" --output evidence/watchdog-dex-audit.json 2>&1 | tee evidence/watchdog-audit.log
           python3 guest-os/tools/audit_networkstack_dex.py --image candidate/system-runtime.img \
             --dexdump "$dexdump" --output evidence/networkstack-dex-audit.json
+          python3 -m unittest discover -s tests -p test_ipmemory_stack_audit.py
+          python3 guest-os/tools/audit_ipmemory_stack.py --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --output evidence/ipmemory-stack-audit.json
           launcher_dir=/system_ext/priv-app/TrebuchetQuickStep
           launcher_apk=$(debugfs -R "ls -p $launcher_dir" candidate/system-runtime.img 2>/dev/null | awk -F/ '$6 ~ /\.apk$/ {print $6; exit}')
           aapt=$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)
