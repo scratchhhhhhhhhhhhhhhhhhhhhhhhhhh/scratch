@@ -286,7 +286,7 @@ jobs:
           # Exercise both high-register observer call sites using the pinned tools.
           command -v java >/dev/null
           NEXUS_SMALI_DIR="$PWD/smali-source/tools" python3 -m unittest discover -s tests -p test_services_jar_patch.py
-          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-extract-filter --diagnostic-watchdog-timeout --diagnostic-smali-dir "$PWD/smali-source/tools" --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
+          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-speed-profile-filter --diagnostic-watchdog-timeout --diagnostic-smali-dir "$PWD/smali-source/tools" --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
             --output candidate/system-runtime.img --manifest evidence/zygote64.json \
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
@@ -324,9 +324,9 @@ jobs:
             --set-property pm.dexopt.shared=extract \
             --set-property pm.dexopt.cmdline=extract \
             --set-property pm.dexopt.core-app=extract \
-            --set-property dalvik.vm.systemservercompilerfilter=extract \
-            --set-property dalvik.vm.dex2oat-filter=extract \
-            --set-property dalvik.vm.dex2oat-flags=--compiler-filter=extract \
+            --set-property dalvik.vm.systemservercompilerfilter=speed-profile \
+            --set-property dalvik.vm.dex2oat-filter=speed-profile \
+            --set-property dalvik.vm.dex2oat-flags=--compiler-filter=speed-profile \
             --set-property dalvik.vm.usejit=true \
             --set-property dalvik.vm.usejitprofiles=false \
             --set-property dalvik.vm.image-dex2oat-filter=extract \

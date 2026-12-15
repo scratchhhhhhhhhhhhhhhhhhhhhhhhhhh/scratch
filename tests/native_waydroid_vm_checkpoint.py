@@ -177,6 +177,19 @@ def fresh_boot_completed(serial):
     return direct or sampled
 
 
+def fresh_user0_unlocked_uptime(serial):
+    """Latest-boot, successful RUNNING_UNLOCKED observation, not a broadcast."""
+    uuid = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    starts = list(re.finditer(r'NEXUS_DIAG_BOOT_ID=(' + uuid + r')(?=\s|$)', serial))
+    if not starts:
+        return None
+    start = starts[-1]
+    match = re.search(r'NEXUS_USER0_UNLOCKED_STATE boot_id=' + re.escape(start.group(1)) +
+                      r' uptime=([0-9]+(?:\.[0-9]+)?) system_server=[1-9][0-9]*(?=\s|$)',
+                      serial[start.end():])
+    return float(match.group(1)) if match else None
+
+
 def fresh_home_requests_done(serial):
     """Bounded shell requests finished for this boot; not proof of success."""
     uuid = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -362,6 +375,12 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                         # Time since the window opened: the remaining-settle
                         # figure read like a boot duration and was misread once.
                         reached[name] = round(time.monotonic() - settle_start, 1)
+                if 'user0_unlocked_guest_uptime_seconds' not in facts:
+                    unlocked_uptime = fresh_user0_unlocked_uptime(text)
+                    if unlocked_uptime is not None:
+                        facts['user0_unlocked_guest_uptime_seconds'] = unlocked_uptime
+                        facts['user0_unlocked_host_seconds_after_scanout_request'] = round(
+                            time.monotonic() - scanout_requested_at, 3)
                 if fresh_home_requests_done(text) and home_requests_done_at is None:
                     home_requests_done_at = time.monotonic()
                     facts['home_requests_done'] = True

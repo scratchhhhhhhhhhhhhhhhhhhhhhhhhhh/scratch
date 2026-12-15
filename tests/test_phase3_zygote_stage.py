@@ -27,6 +27,14 @@ DUAL = (b'service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote
 
 
 class SplitTests(unittest.TestCase):
+    def test_speed_profile_systemserver_filter_requires_explicit_opt_in(self):
+        value = 'dalvik.vm.systemservercompilerfilter=speed-profile'
+        with self.assertRaisesRegex(ValueError, 'must be verify'):
+            m.compiler_filter_properties([value])
+        self.assertIn(value, m.compiler_filter_properties([], diagnostic_speed_profile_filter=True))
+        with self.assertRaisesRegex(ValueError, 'mutually exclusive'):
+            m.compiler_filter_properties([], True, True)
+
     def test_extract_systemserver_filter_requires_explicit_diagnostic_opt_in(self):
         value = 'dalvik.vm.systemservercompilerfilter=extract'
         with self.assertRaisesRegex(ValueError, 'must be verify'):

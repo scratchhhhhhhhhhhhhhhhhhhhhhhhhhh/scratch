@@ -39,21 +39,20 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'hwc.drm.device': '/dev/dri/card0',
               # Request deferred Zygote driver loading; timing is unverified.
               'ro.zygote.disable_gl_preload': 'true',
-              # Extract-only is an experiment: it does not avoid every
-              # synchronous installd request or runtime class verification.
-              # Earlier extract boots spent substantial time verifying at use.
-              'dalvik.vm.dex2oat-filter': 'extract',
+              # Disposable speed-profile experiment: without profiles ART may
+              # fall back; compilation can add boot cost. Measure, do not infer.
+              'dalvik.vm.dex2oat-filter': 'speed-profile',
               'dalvik.vm.image-dex2oat-filter': 'extract',
               'dalvik.vm.usejit': 'true',
               'dalvik.vm.usejitprofiles': 'false',
-              'dalvik.vm.systemservercompilerfilter': 'extract',
+              'dalvik.vm.systemservercompilerfilter': 'speed-profile',
               'pm.dexopt.boot': 'extract', 'pm.dexopt.install': 'extract',
               'pm.dexopt.bg-dexopt': 'extract', 'pm.dexopt.first-boot': 'extract',
               'pm.dexopt.core-app': 'extract', 'pm.dexopt.inactive': 'extract',
               'pm.dexopt.cmdline': 'extract', 'pm.dexopt.shared': 'extract', 'pm.dexopt.ab-ota': 'extract',
               # The requested normal dex2oat flag replaces --no-watch-dog for
               # that path; previous slow runs saw SIGALRM. Image/boot retain it.
-              'dalvik.vm.dex2oat-flags': '--compiler-filter=extract',
+              'dalvik.vm.dex2oat-flags': '--compiler-filter=speed-profile',
               'dalvik.vm.image-dex2oat-flags': '--no-watch-dog',
               'dalvik.vm.boot-dex2oat-flags': '--no-watch-dog',
               # Nothing here is debugged, so JNI checking and debug info are
@@ -199,6 +198,7 @@ KEYGUARD_PROPERTIES = {
     # Settings.Secure-backed flag the framework and SystemUI both consult.
     'lockscreen.disabled': '1',
     'sys.lockscreen.disabled': '1',
+    'qemu.hw.mainkeys': '1',
     # KeyguardManager.isKeyguardSecure() and the SIM/PIN path: with no radio
     # there is no SIM to unlock, so the gate must not wait for one.
     'keyguard.no_require_sim': 'true',
@@ -209,8 +209,8 @@ KEYGUARD_PROPERTIES = {
     # value that skips it entirely (EMULATOR also works but leaves the wizard
     # installed and occasionally re-armed).
     'ro.setupwizard.mode': 'DISABLED',
-    # Nothing here encrypts the data partition; being explicit keeps the
-    # `vold.decrypt` gate from holding the boot at the keyguard.
+    # Disposable unencrypted data only. These values are requests, not proof
+    # of encryption state, unlock, or a way to decrypt an encrypted volume.
     'ro.crypto.state': 'unencrypted',
     'ro.crypto.type': 'none',
     'vold.has_adoptable': '0',
@@ -394,6 +394,25 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
       echo "NEXUS_EARLY_HOME_RC $home_rc"
       echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
+# Read-only, bounded state sampling; it does not unlock a user or imply that
+# ACTION_USER_UNLOCKED was observed. Independent of the HOME request.
+(
+  boot_id=$(cat /proc/sys/kernel/random/boot_id)
+  tries=0
+  while [ "$tries" -lt 8 ]; do
+    users=$(timeout 8 dumpsys activity users 2>&1); rc=$?
+    if [ "$rc" = 0 ] && printf '%s\n' "$users" | grep -qE 'User #0: state=RUNNING_UNLOCKED'; then
+      uptime=$(cut -d' ' -f1 /proc/uptime)
+      set -- $(pidof system_server 2>/dev/null)
+      if [ -n "$1" ]; then
+        echo "<6>NEXUS_USER0_UNLOCKED_STATE boot_id=$boot_id uptime=$uptime system_server=$1" > /dev/kmsg
+      fi
+      break
+    fi
+    tries=$((tries + 1))
+    sleep 15
+  done
+) > /data/nexus-user0-unlocked-observer.log 2>&1 &
 # Additional focus interventions are still diagnostic-only.
 case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)

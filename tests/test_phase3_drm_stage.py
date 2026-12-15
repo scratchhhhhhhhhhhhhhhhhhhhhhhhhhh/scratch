@@ -853,14 +853,16 @@ getevent() { /bin/sleep 0.3; }
         # ...while the file that declares the Launcher's own home screen stays.
         self.assertFalse(m.unwanted_feature_file('android.software.home_screen.xml'))
 
-    def test_requested_extract_filters_staged_in_both_partitions(self):
+    def test_requested_compiler_filters_staged_in_both_partitions(self):
         keys = ('pm.dexopt.first-boot', 'pm.dexopt.boot', 'pm.dexopt.install',
                 'pm.dexopt.bg-dexopt', 'pm.dexopt.core-app', 'pm.dexopt.inactive',
                 'pm.dexopt.shared', 'pm.dexopt.cmdline', 'pm.dexopt.ab-ota',
                 'dalvik.vm.systemservercompilerfilter', 'dalvik.vm.dex2oat-filter',
                 'dalvik.vm.image-dex2oat-filter')
         expected = {key: 'extract' for key in keys}
-        expected.update({'dalvik.vm.dex2oat-flags': '--compiler-filter=extract',
+        expected.update({'dalvik.vm.systemservercompilerfilter': 'speed-profile',
+                         'dalvik.vm.dex2oat-filter': 'speed-profile',
+                         'dalvik.vm.dex2oat-flags': '--compiler-filter=speed-profile',
                          'dalvik.vm.usejit': 'true', 'dalvik.vm.usejitprofiles': 'false'})
         workflow = Path('.github/workflows/android11-drm-vm-disk.yml').read_text()
         for key, value in expected.items():
@@ -898,6 +900,8 @@ getevent() { /bin/sleep 0.3; }
         self.assertNotIn('input keyevent', segment)
         self.assertIn('android.intent.category.HOME', segment)
         self.assertIn(') > /data/nexus-early-home.log 2>&1 &', segment)
+        self.assertIn('NEXUS_USER0_UNLOCKED_STATE boot_id=', m.HOME_DIAG_SH.decode())
+        self.assertIn('User #0: state=RUNNING_UNLOCKED', m.HOME_DIAG_SH.decode())
         self.assertEqual(subprocess.run(['sh', '-n'], input=script, text=True).returncode, 0)
 
     def test_init_boot_marker_does_not_block_init(self):
@@ -918,7 +922,7 @@ getevent() { /bin/sleep 0.3; }
         # and the thread that writes that info faults in 32-bit dex2oat on this
         # image, so every compile costs a crashed process and a retry.
         self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-minidebuginfo'],'false')
-        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'extract')
+        self.assertEqual(m.PROPERTIES['dalvik.vm.dex2oat-filter'], 'speed-profile')
         self.assertEqual(m.PROPERTIES['dalvik.vm.image-dex2oat-filter'], 'extract')
         self.assertEqual(m.PROPERTIES['debug.generate-debug-info'],'false')
 
@@ -1010,6 +1014,8 @@ getevent() { /bin/sleep 0.3; }
         self.assertEqual(m.PROPERTIES['ro.carrier'], 'wifi-only')
         self.assertEqual(m.PROPERTIES['ro.setupwizard.mode'],'DISABLED')
         self.assertEqual(m.PROPERTIES['ro.crypto.state'],'unencrypted')
+        self.assertEqual(m.PROPERTIES['ro.crypto.type'],'none')
+        self.assertEqual(m.PROPERTIES['qemu.hw.mainkeys'],'1')
         # Privileged-permission enforcement is downgraded to its log mode, so a
         # debloated priv-app or a removed permission XML cannot abort the
         # framework with System.exit().

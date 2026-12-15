@@ -60,6 +60,22 @@ class FreshBootTests(unittest.TestCase):
         self.assertIn('fresh_boot_completed(text) and', CHECKPOINT.read_text())
 
 
+    def test_user_unlock_observation_is_boot_scoped_and_not_broadcast(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('checkpoint', CHECKPOINT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        one = '11111111-1111-1111-1111-111111111111'
+        two = '22222222-2222-2222-2222-222222222222'
+        start = 'NEXUS_DIAG_BOOT_ID=' + one + '\n'
+        unlocked = 'NEXUS_USER0_UNLOCKED_STATE boot_id=' + one + ' uptime=90.5 system_server=123\n'
+        self.assertEqual(module.fresh_user0_unlocked_uptime(start + unlocked), 90.5)
+        self.assertIsNone(module.fresh_user0_unlocked_uptime(unlocked + start))
+        self.assertIsNone(module.fresh_user0_unlocked_uptime(start + unlocked.replace(one, two)))
+        self.assertIsNone(module.fresh_user0_unlocked_uptime(start + unlocked + 'NEXUS_DIAG_BOOT_ID=' + two + '\n'))
+        self.assertIsNone(module.fresh_user0_unlocked_uptime(start + unlocked.replace('system_server=123', 'system_server=0')))
+        self.assertIsNone(module.fresh_user0_unlocked_uptime(start + 'ACTION_USER_UNLOCKED\n'))
+
     def test_home_request_marker_is_boot_scoped_and_requires_completion(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('checkpoint', CHECKPOINT)

@@ -242,9 +242,13 @@ def audit_networkstack(image, run, kind, scratch):
 
 
 
-def compiler_filter_properties(properties, diagnostic_extract_filter=False):
-    """Keep the normal verify safeguard; extract requires explicit opt-in."""
-    desired = 'extract' if diagnostic_extract_filter else 'verify'
+def compiler_filter_properties(properties, diagnostic_extract_filter=False,
+                               diagnostic_speed_profile_filter=False):
+    """Keep the normal verify safeguard; experiments require explicit opt-in."""
+    if diagnostic_extract_filter and diagnostic_speed_profile_filter:
+        raise ValueError('compiler filter experiments are mutually exclusive')
+    desired = ('speed-profile' if diagnostic_speed_profile_filter else
+               'extract' if diagnostic_extract_filter else 'verify')
     setting = 'dalvik.vm.systemservercompilerfilter=' + desired
     if any(item.startswith('dalvik.vm.systemservercompilerfilter=') and item != setting
            for item in properties):
@@ -257,7 +261,8 @@ def compiler_filter_properties(properties, diagnostic_extract_filter=False):
 def stage(source, output, manifest, source_hash, set_properties=None, dexdump=None,
           diagnostic_wallpaper_bypass=False, require_networkstack=False,
           diagnostic_watchdog_timeout=False, diagnostic_network_disconnect=False,
-          diagnostic_extract_filter=False, diagnostic_smali_dir=None):
+          diagnostic_extract_filter=False, diagnostic_smali_dir=None,
+          diagnostic_speed_profile_filter=False):
     """Add the derived init.zygote64.rc to a copy of the system image.
 
     `set_properties` are `key=value` strings written into the image's own
@@ -465,7 +470,7 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
                 removed_oat.append(path)
         services_patched['removed_preopt'] = removed_oat
     properties = list(set_properties or [])
-    compiler_filter_properties(properties, diagnostic_extract_filter)
+    compiler_filter_properties(properties, diagnostic_extract_filter, diagnostic_speed_profile_filter)
     for key, value in (('ro.crypto.state', 'unencrypted'), ('ro.crypto.type', 'none'),
                        ('vold.has_adoptable', '0'),
                        ('ro.tether.denied', 'true'),
@@ -479,6 +484,7 @@ def stage(source, output, manifest, source_hash, set_properties=None, dexdump=No
     applied_properties = write_properties(output, properties)
     result = {'schema': 1, 'source_sha256': source_hash, 'derived_sha256': sha(output),
               'set_properties': applied_properties, 'diagnostic_extract_filter': diagnostic_extract_filter,
+              'diagnostic_speed_profile_filter': diagnostic_speed_profile_filter,
               'services_jar': services_patched,
               'removed_feature_xmls': removed_features, 'removed_apps': removed_apps,
               'app_inventory_after_debloat': app_inventory,
@@ -511,6 +517,8 @@ def main():
                         help='experimental: suppress audited disconnect fatal; reconnect is not proven')
     parser.add_argument('--diagnostic-extract-filter', action='store_true',
                         help='Disposable experiment: allow system-server extract filter; not certification')
+    parser.add_argument('--diagnostic-speed-profile-filter', action='store_true',
+                        help='Disposable experiment: request system-server speed-profile; not certification')
     parser.add_argument('--require-networkstack', action='store_true',
                         help='fail if the NetworkStack APK is absent')
     args = parser.parse_args()
@@ -519,7 +527,7 @@ def main():
                        args.set_property, args.dexdump, args.diagnostic_wallpaper_bypass,
                        args.require_networkstack, args.diagnostic_watchdog_timeout,
                        args.diagnostic_network_disconnect, args.diagnostic_extract_filter,
-                       args.diagnostic_smali_dir)
+                       args.diagnostic_smali_dir, args.diagnostic_speed_profile_filter)
     except Exception as error:  # checks carry the failure; job logs may be unavailable
         print(f'::error::ZYGOTE_STAGE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise
