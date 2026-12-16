@@ -19,6 +19,8 @@ on:
       - 'tests/test_audit_home_intents.py'
       - 'guest-os/tools/patch_services_jar.py'
       - 'guest-os/tools/seed_user_state.py'
+      - 'guest-os/tools/seed_package_restrictions.py'
+      - 'tests/test_package_restrictions_seed.py'
       - 'guest-os/branding/stage.py'
       - 'guest-tools/brand_profile.py'
       - 'guest-tools/brand-profile.nexus.json'
@@ -97,6 +99,10 @@ on:
         default: false
       captured_permission_replay:
         description: 'Fresh disposable diagnostic only: replay complete captured permission policy using exact pinned reference partitions'
+        type: boolean
+        default: false
+      package_restriction_seed_diagnostic:
+        description: 'Fresh disposable replay only: experimental default package states; runtime behavior and write suppression unverified'
         type: boolean
         default: false
       warm_overlay_run:
@@ -536,6 +542,10 @@ jobs:
           fi
           system_for_disk=candidate/system-runtime.img
           vendor_for_disk=candidate/vendor-runtime.img
+          if [ '${{ inputs.package_restriction_seed_diagnostic || false }}' = true ]; then
+            test '${{ inputs.captured_permission_replay || false }}' = true
+            test -z '${{ inputs.warm_overlay_run }}'
+          fi
           if [ '${{ inputs.captured_permission_replay || false }}' = true ]; then
             # Bind this sensitive diagnostic to the *exact* offline partitions
             # used by the captured boot. Never apply it to arbitrary variants.
@@ -585,6 +595,11 @@ jobs:
             python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image "$system_for_disk" --dexdump "$dexdump" --output evidence/permission-reference-watchdog.json
             python3 guest-os/tools/seed_captured_permissions.py --snapshot permission-reference-snapshot/waydroid-data.img.gz \
               --system "$system_for_disk" --image candidate/data.img --output evidence/captured-permissions-seed.json
+            if [ '${{ inputs.package_restriction_seed_diagnostic || false }}' = true ]; then
+              python3 -m unittest discover -s tests -p test_package_restrictions_seed.py
+              python3 guest-os/tools/seed_package_restrictions.py --snapshot permission-reference-snapshot/waydroid-data.img.gz \
+                --image candidate/data.img --output evidence/package-restrictions-seed.json
+            fi
             e2fsck -fn "$system_for_disk"
             e2fsck -fn "$vendor_for_disk"
             e2fsck -fn candidate/data.img
@@ -626,6 +641,7 @@ jobs:
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
           show('CAPTURED_PERMISSION_SEED', 'evidence/captured-permissions-seed.json', 5000)
+          show('PACKAGE_RESTRICTIONS_SEED', 'evidence/package-restrictions-seed.json', 5000)
           show('REFERENCE_ANIMATION', 'evidence/reference-animation.json', 6000)
           show('NO_BOOTANIMATION', 'evidence/no-bootanimation.json', 6000)
           show('SEEDED_USER_STATE', 'evidence/seeded-user-state.json', 6000)
