@@ -97,6 +97,10 @@ on:
         description: 'Fresh replay diagnostic only: request zero animations and seed Android global scales'
         type: boolean
         default: false
+      sf_map_diagnostic:
+        description: 'Disposable only: collect bounded read-only SurfaceFlinger mapping samples'
+        type: boolean
+        default: false
       keyguard_seed_diagnostic:
         description: 'Fresh animation replay only: request lockscreen and setup settings; runtime keyguard behavior unverified'
         type: boolean
@@ -441,6 +445,9 @@ jobs:
           if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then
             guard_hash=$(sha256sum candidate/guard-android.so | cut -d' ' -f1)
             render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
+          fi
+          if [ '${{ inputs.sf_map_diagnostic || false }}' = true ]; then
+            render_args+=(--sf-map-diagnostic)
           fi
           python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}" "${render_hwui[@]}" "${render_light[@]}"
           python3 -m unittest discover -s tests -p test_extract_properties_audit.py

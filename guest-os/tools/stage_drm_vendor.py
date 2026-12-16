@@ -2222,7 +2222,7 @@ def deduplicate_allocator_interface(data):
 
 def stage(source, composer, output, manifest, source_hash, composer_hash,
           gralloc=None, gralloc_hash=None, drm_probe=None, drm_probe_hash=None, primary_order_diagnostic=False,
-          guard=None, guard_hash=None, wake_diagnostic=False):
+          guard=None, guard_hash=None, wake_diagnostic=False, sf_map_diagnostic=False):
     source,composer,output,manifest=map(Path,(source,composer,output,manifest))
     # Paths arrive from argparse as strings.
     gralloc=Path(gralloc) if gralloc is not None else None
@@ -2534,6 +2534,11 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 raise ValueError('removal did not take effect: ' + path)
         app_inventory = _debloat.inventory_apps(output, debug)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
+        if sf_map_diagnostic:
+            # Opt-in read-only sampling on disposable disk images only.
+            rc = b"service nexus-sf-map-history /system/bin/sh /vendor/bin/nexus-sf-maps.sh\n    class late_start\n    user root\n    group root system graphics\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-sf-map-history\n"
+            install(rc, '/etc/init/nexus-sf-map-history.rc', 0o644, label_rc)
+            install(Path(__file__).with_name('diagnostic_sf_maps.sh').read_bytes(), '/bin/nexus-sf-maps.sh', 0o755, label_script)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
         install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
         install(HOME_DIAG_RC,'/etc/init/nexus-home-trigger.rc',0o644,label_rc)
@@ -2553,7 +2558,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             'removed_feature_xmls':removed_features,'removed_apps':removed_apps,
             'app_inventory_after_debloat':app_inventory,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
-            'primary_order_diagnostic':primary_order_diagnostic, 'wake_diagnostic':wake_diagnostic,
+            'primary_order_diagnostic':primary_order_diagnostic, 'wake_diagnostic':wake_diagnostic, 'sf_map_diagnostic':sf_map_diagnostic,
             'gralloc_master_guard_sha256':guard_hash if guard is not None else None,
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
@@ -2567,6 +2572,7 @@ def main():
     for flag in ('source','composer','output','manifest','source-sha256','composer-sha256'): p.add_argument('--'+flag,required=True)
     p.add_argument('--gralloc',help='optional matching gralloc HAL to stage with the composer')
     p.add_argument('--gralloc-sha256')
+    p.add_argument('--sf-map-diagnostic', action='store_true', help='Disposable read-only /proc map samples; not certification')
     p.add_argument('--wake-diagnostic', action='store_true', help='Disposable shell wake request; never input verification')
     p.add_argument('--drm-probe')
     p.add_argument('--drm-probe-sha256')
@@ -2612,7 +2618,7 @@ def main():
     try:
         result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
                      a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,a.gralloc_primary_order_diagnostic,
-                     a.gralloc_master_guard,a.gralloc_master_guard_sha256,a.wake_diagnostic)
+                     a.gralloc_master_guard,a.gralloc_master_guard_sha256,a.wake_diagnostic,a.sf_map_diagnostic)
     except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
         print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
         raise

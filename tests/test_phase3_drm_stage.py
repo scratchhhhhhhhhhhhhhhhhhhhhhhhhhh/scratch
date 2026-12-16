@@ -19,6 +19,19 @@ spec=importlib.util.spec_from_file_location('stage_drm',Path(__file__).resolve()
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class StageTests(unittest.TestCase):
+    def test_sf_map_sampling_is_bounded_and_disposable_opt_in(self):
+        source = (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text()
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
+        script_path = Path(__file__).resolve().parents[1] / 'guest-os/tools/diagnostic_sf_maps.sh'
+        script = script_path.read_text()
+        self.assertIn('if sf_map_diagnostic:', source)
+        self.assertIn("'--sf-map-diagnostic'", source)
+        self.assertIn('inputs.sf_map_diagnostic', workflow)
+        self.assertIn('max_samples=400 max_bytes=3000000', script)
+        self.assertNotIn('kill ', script)
+        self.assertNotIn('ptrace', script)
+        subprocess.run(['sh', '-n', str(script_path)], check=True)
+
     def test_baseline_graphics_hints_remain_opt_in_and_unverified(self):
         expected = {
             'ro.surface_flinger.supports_background_blur': '0',
