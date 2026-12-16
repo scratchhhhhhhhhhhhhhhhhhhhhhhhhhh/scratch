@@ -18,7 +18,9 @@ import stage_sf_guard
 DISPLAY = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
            'debug.sf.enable_hwc_vds': '0', 'debug.sf.hw': '1', 'ro.sf.lcd_density': '160',
            'dalvik.vm.usejit': 'true', 'ro.sensor.orientation': '0',
-           'config.override_forced_orient': 'true'}
+           'config.override_forced_orient': 'true',
+           'pm.dexopt.downgrade_after_inactive_days': '0',
+           'pm.dexopt.disable_bg_dexopt': 'true'}
 
 
 def rewrite_properties(data, expected=DISPLAY):

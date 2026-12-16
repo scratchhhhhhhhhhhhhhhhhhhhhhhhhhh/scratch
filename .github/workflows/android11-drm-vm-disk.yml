@@ -613,7 +613,7 @@ jobs:
           python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json "${noanim_args[@]}"
           jit_audit_args=()
           if [ '${{ inputs.captured_permission_replay || false }}' = true ] && [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
-            jit_audit_args=(--require-jit)
+            jit_audit_args=(--require-jit --require-bg-disabled)
           fi
           python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/final-extract-properties.json "${jit_audit_args[@]}"
           e2fsck -fn "$system_for_disk"
