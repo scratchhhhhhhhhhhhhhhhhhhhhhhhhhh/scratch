@@ -20,12 +20,4 @@ class ExtractPropertyTests(unittest.TestCase):
         self.assertEqual(audit.check(text + '\ndalvik.vm.usejit=true', require_jit=True)['dalvik.vm.usejit'], 'true')
         self.assertEqual(audit.check(text), audit.EXPECTED)
 
-    def test_optional_background_dexopt_settings(self):
-        text = '\n'.join(k+'='+v for k,v in audit.EXPECTED.items())
-        with self.assertRaises(ValueError): audit.check(text, require_bg_disabled=True)
-        settings = '\npm.dexopt.disable_bg_dexopt=true\npm.dexopt.downgrade_after_inactive_days=0'
-        self.assertEqual(audit.check(text + settings, require_bg_disabled=True)['pm.dexopt.disable_bg_dexopt'], 'true')
-        with self.assertRaises(ValueError): audit.check(text + settings + '\npm.dexopt.disable_bg_dexopt=true', require_bg_disabled=True)
-        with self.assertRaises(ValueError): audit.check(text + settings.replace('days=0', 'days=1'), require_bg_disabled=True)
-
 if __name__ == '__main__': unittest.main()

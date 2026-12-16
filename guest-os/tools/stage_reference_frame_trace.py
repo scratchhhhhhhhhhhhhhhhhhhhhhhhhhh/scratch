@@ -20,7 +20,7 @@ case " $(cat /proc/cmdline) " in
         GraphicBufferAllocator:V ActivityTaskManager:V ActivityManager:V '*:S' ) >/data/nexus-frame-capture-status.log 2>&1 &
     (
       echo "NEXUS_FRAME_TIMELINE_BEGIN boot_id=$boot_id"
-      for property in ro.sensor.orientation config.override_forced_orient system_init.startsensorservice pm.dexopt.bg-dexopt pm.dexopt.disable_bg_dexopt pm.dexopt.downgrade_after_inactive_days; do
+      for property in ro.sensor.orientation config.override_forced_orient system_init.startsensorservice; do
         echo "NEXUS_SENSOR_PROPERTY name=$property value=$(getprop "$property")"
       done
       sample=0
