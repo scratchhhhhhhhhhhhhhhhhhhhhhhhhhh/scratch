@@ -396,7 +396,7 @@ def inspect(snapshot):
             'POSTBOOT_MONITOR': excerpt(texts.get('nexus-postboot-monitor.log', ''), r'NEXUS_POSTBOOT_', limit=10000),
             'POSTBOOT_SETTINGS': excerpt(texts.get('nexus-postboot-settings.log', ''), r'NEXUS_POSTBOOT_', limit=2000),
             'UNLOCK_HOME': excerpt(texts.get('nexus-unlock-home.log', ''), r'NEXUS_UNLOCK_HOME_|Starting:|Warning:|Error:', limit=4000),
-            'POST_UNLOCK_HOME': excerpt(texts.get('nexus-post-unlock-home.log', ''), r'NEXUS_POST_UNLOCK_(?:HOME_|SETTING|PROPERTY|KEYGUARD)|Starting:|Warning:|Error:|keyguard|mShowingLockscreen|QuickstepLauncher|mCurrentFocus|mFocusedApp|mResumedActivity|topResumedActivity|mHasSurface|isVisible', limit=7000),
+            'POST_UNLOCK_HOME': excerpt(texts.get('nexus-post-unlock-home.log', ''), r'NEXUS_BOOTANIM_POSTBOOT_SAMPLE|bootanim|NEXUS_POST_UNLOCK_(?:HOME_|SETTING|PROPERTY|KEYGUARD)|Starting:|Warning:|Error:|keyguard|mShowingLockscreen|QuickstepLauncher|mCurrentFocus|mFocusedApp|mResumedActivity|topResumedActivity|mHasSurface|isVisible', limit=7000),
             'FOCUS_HWC_BEFORE': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'before'),
             'FOCUS_HWC_AFTER': focus_hwc_dump(texts.get('nexus-focus-draw.log', ''), 'after'),
             'LAUNCH_LIFECYCLE': excerpt(texts.get('nexus-launch-lifecycle.log', ''),

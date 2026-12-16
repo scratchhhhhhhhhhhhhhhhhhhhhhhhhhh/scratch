@@ -21,7 +21,7 @@ on:
       - 'guest-os/tools/seed_user_state.py'
       - 'guest-os/branding/stage.py'
       - 'guest-tools/brand_profile.py'
-      - 'guest-tools/brand-profile.example.json'
+      - 'guest-tools/brand-profile.nexus.json'
       - 'guest-tools/make_boot_animation.py'
       - 'tests/test_phase3_drm_stage.py'
       - 'tests/test_phase3_zygote_stage.py'
@@ -288,12 +288,12 @@ jobs:
           mkdir -p evidence
           python3 guest-os/tools/extract_branding_source.py --root branding-source \
             --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
-          python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.example.json --icon assets/nexus-engine.png
+          python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.nexus.json --icon assets/nexus-engine.png
           python3 guest-os/branding/stage.py --source branding-source --output branding-overlay \
-            --profile guest-tools/brand-profile.example.json --boot-animation evidence/bootanimation.zip --wallpaper assets/nexus-wallpaper.png
+            --profile guest-tools/brand-profile.nexus.json --boot-animation evidence/bootanimation.zip --wallpaper assets/nexus-wallpaper.png
           python3 guest-os/tools/install_branding.py --source "$system" --output candidate/system-branded.img \
             --overlay branding-overlay --brand-manifest branding-overlay/branding-manifest.json \
-            --partition system --manifest evidence/branded-system.json --require-property 'EMU_BRAND OS 1.0' \
+            --partition system --manifest evidence/branded-system.json --require-property 'Nexus OS 1.0' \
             --set-property ro.zygote=zygote64 \
             --set-property ro.product.cpu.abilist=x86_64 \
             --set-property ro.product.cpu.abilist32= \
@@ -587,6 +587,10 @@ jobs:
             e2fsck -fn "$vendor_for_disk"
             e2fsck -fn candidate/data.img
           fi
+          python3 -m unittest discover -s tests -p test_no_bootanimation.py
+          python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json
+          e2fsck -fn "$system_for_disk"
+          e2fsck -fn "$vendor_for_disk"
           python3 guest-os/tools/assemble_disk.py --system "$system_for_disk" --vendor "$vendor_for_disk" --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
           cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
           rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
@@ -611,6 +615,7 @@ jobs:
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
           show('CAPTURED_PERMISSION_SEED', 'evidence/captured-permissions-seed.json', 5000)
           show('REFERENCE_ANIMATION', 'evidence/reference-animation.json', 6000)
+          show('NO_BOOTANIMATION', 'evidence/no-bootanimation.json', 6000)
           show('SEEDED_USER_STATE', 'evidence/seeded-user-state.json', 6000)
           show('PERMISSION_REFERENCE_PARTITIONS', 'evidence/permission-reference-partitions.json', 3000)
           show('DEFAULT_PERMISSIONS_AUDIT', 'evidence/default-permissions-audit.json', 18000)
