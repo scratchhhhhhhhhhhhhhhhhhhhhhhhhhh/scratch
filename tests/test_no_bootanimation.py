@@ -39,12 +39,16 @@ class NoBootAnimationTests(unittest.TestCase):
                 subprocess.run([mkfs, '-q', '-F', str(image)], check=True)
             rc = root / 'service.rc'; rc.write_bytes(b'service bootanim /system/bin/bootanimation\n    class core\n')
             prop = root / 'prop'; prop.write_bytes(b'ro.product.brand=EMU_BRAND\nkeep=1\n')
-            for image, commands in ((system, ('mkdir /system', 'mkdir /system/etc', 'mkdir /system/etc/init',
+            for image, commands in ((system, ('mkdir /system', 'mkdir /system/etc', 'mkdir /system/etc/init', 'symlink /etc /system/etc',
                                                f'write {rc} /system/etc/init/bootanim.rc', f'write {prop} /system/build.prop')),
                                     (vendor, (f'write {prop} /build.prop',))):
                 for command in commands: stage.ext4._run_debugfs(image, command, True)
-            report = stage.stage(system, vendor)
+            report = stage.stage(system, vendor, fresh_unencrypted_diagnostic=True)
             self.assertEqual(report['service_definitions_found'], 1)
+            self.assertEqual(report['service_paths_found'], 2)
+            self.assertTrue(report['fresh_unencrypted_diagnostic'])
+            self.assertIn(b'ro.crypto.state=unencrypted\n', stage.read(system, '/system/build.prop'))
+            self.assertIn(b'ro.crypto.type=none\n', stage.read(vendor, '/build.prop'))
             self.assertEqual(len(report['properties']), 2)
             self.assertIn(b'service nexus-suppressed-bootanim', stage.read(system, '/system/etc/init/bootanim.rc'))
             self.assertIn(b'ro.product.brand=Nexus\n', stage.read(system, '/system/build.prop'))
@@ -57,5 +61,7 @@ class NoBootAnimationTests(unittest.TestCase):
             self.assertEqual(out.splitlines().count(name + '=' + value), 1)
         self.assertEqual(stage.PROPERTIES['debug.sf.nobootanimation'], '1')
         self.assertEqual(stage.PROPERTIES['ro.bootanim.disable'], '1')
+        self.assertNotIn('ro.crypto.state', stage.PROPERTIES)
+        self.assertEqual(stage.CRYPTO_PROPERTIES['ro.crypto.state'], 'unencrypted')
 
 if __name__ == '__main__': unittest.main()

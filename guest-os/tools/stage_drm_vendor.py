@@ -404,9 +404,10 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
         value=$(timeout 8 settings get global "$setting" 2>&1); setting_rc=$?
         echo "NEXUS_POST_UNLOCK_SETTING name=$setting rc=$setting_rc value=$value"
       done
-      for property in persist.sys.animation_scale persist.sys.window_animation_scale persist.sys.transition_animation_scale persist.sys.animator_duration_scale ro.lockscreen.disable.default lockscreen.disabled qemu.hw.mainkeys; do
+      for property in persist.sys.animation_scale persist.sys.window_animation_scale persist.sys.transition_animation_scale persist.sys.animator_duration_scale ro.lockscreen.disable.default lockscreen.disabled ro.crypto.state ro.crypto.type qemu.hw.mainkeys; do
         echo "NEXUS_POST_UNLOCK_PROPERTY name=$property value=$(getprop "$property")"
       done
+      echo "NEXUS_POST_UNLOCK_DATA_MOUNT $(grep ' /data ' /proc/mounts)"
       echo "NEXUS_BOOTANIM_POSTBOOT_SAMPLE boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) service=$(getprop init.svc.bootanim) pid=$(pidof bootanimation)"
       timeout 8 logcat -b all -d -v brief -t 4000 2>&1 | grep -iE 'bootanim|bootanimation' | tail -30
       echo NEXUS_POST_UNLOCK_KEYGUARD_BEGIN

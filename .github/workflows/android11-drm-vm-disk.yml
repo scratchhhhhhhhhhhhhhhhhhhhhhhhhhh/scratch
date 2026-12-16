@@ -588,7 +588,12 @@ jobs:
             e2fsck -fn candidate/data.img
           fi
           python3 -m unittest discover -s tests -p test_no_bootanimation.py
-          python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json
+          noanim_args=()
+          if [ '${{ inputs.captured_permission_replay || false }}' = true ]; then
+            test -z '${{ inputs.warm_overlay_run }}'
+            noanim_args=(--fresh-unencrypted-diagnostic)
+          fi
+          python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json "${noanim_args[@]}"
           e2fsck -fn "$system_for_disk"
           e2fsck -fn "$vendor_for_disk"
           python3 guest-os/tools/assemble_disk.py --system "$system_for_disk" --vendor "$vendor_for_disk" --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json

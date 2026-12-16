@@ -24,6 +24,7 @@ PROPERTIES = {
     'ro.product.model': 'Nexus Player',
     'ro.custom.version': 'Nexus OS 1.0 · Based on Android 11 (API 30) · Open-source licenses',
 }
+CRYPTO_PROPERTIES = {'ro.crypto.state': 'unencrypted', 'ro.crypto.type': 'none'}
 SERVICE = re.compile(rb'(?m)^service[ \t]+(\S+)[ \t]+([^\s#]+)[^\r\n]*(?:\r?\n|$)')
 ROOTS = ('/system/etc/init', '/system/etc/init/hw', '/etc/init', '/etc/init/hw',
          '/system_ext/etc/init', '/product/etc/init', '/vendor/etc/init', '/vendor/etc/init/hw')
@@ -76,30 +77,42 @@ def read(image, path):
         return output.read_bytes()
 
 
-def stage(system, vendor_image):
+def stage(system, vendor_image, fresh_unencrypted_diagnostic=False):
     images = (system, vendor_image)
     service_paths = []
+    all_paths = []
+    unique_inodes = {}
     inspected = 0
     for image in images:
         for path in files(image):
+            all_paths.append((image, path))
             inspected += 1
             data = read(image, path)
             for m in SERVICE.finditer(data):
                 if m.group(1) == b'bootanim' or m.group(2) == b'/system/bin/bootanimation':
+                    stat = ext4._run_debugfs(image, 'stat ' + path)
+                    inode = re.search(r'Inode:\s*(\d+)', stat)
+                    if not inode: raise ValueError('cannot identify init inode: ' + path)
+                    unique_inodes.setdefault((str(image), inode.group(1)), (image, path))
                     service_paths.append((image, path))
-    if len(service_paths) != 1:
-        raise ValueError('expected one bootanimation init definition; found ' + str(service_paths))
-    image, path = service_paths[0]
+    if len(unique_inodes) != 1:
+        raise ValueError('expected one bootanimation service inode; found ' + str(service_paths))
+    image, path = next(iter(unique_inodes.values()))
     service_change = handover.replace(image, path, disable)
-    if any(m.group(1) == b'bootanim' for m in SERVICE.finditer(read(image, path))):
-        raise ValueError('bootanim service survived readback')
+    # Inode equality may also be a hard link, not a directory alias. Recheck
+    # every original path so a second live bootanim declaration cannot survive.
+    for check_image, check_path in all_paths:
+        if any(m.group(1) == b'bootanim' for m in SERVICE.finditer(read(check_image, check_path))):
+            raise ValueError('bootanim service survived readback at ' + check_path)
     properties = []
     for image, candidates in ((system, ('/system/build.prop', '/build.prop')),
                               (vendor_image, ('/vendor/build.prop', '/build.prop'))):
         found = vendor.resolve(image, candidates[0], candidates)
         if not found: raise ValueError('property file missing')
-        properties.append(handover.replace(image, found[0], lambda data: handover.rewrite_properties(data, PROPERTIES)))
-    return {'init_files_inspected': inspected, 'service_definitions_found': len(service_paths),
+        values = {**PROPERTIES, **(CRYPTO_PROPERTIES if fresh_unencrypted_diagnostic else {})}
+        properties.append(handover.replace(image, found[0], lambda data: handover.rewrite_properties(data, values)))
+    return {'init_files_inspected': inspected, 'service_paths_found': len(service_paths),
+            'service_definitions_found': len(unique_inodes), 'fresh_unencrypted_diagnostic': fresh_unencrypted_diagnostic,
             'suppressed_service': service_change, 'properties': properties,
             'scope': 'static listed init paths and offline property readback; bootanimation execution and dynamic init imports unverified'}
 
@@ -109,8 +122,9 @@ def main():
     p.add_argument('--system', required=True, type=Path)
     p.add_argument('--vendor', required=True, type=Path)
     p.add_argument('--output', required=True, type=Path)
+    p.add_argument('--fresh-unencrypted-diagnostic', action='store_true')
     a = p.parse_args()
-    a.output.write_text(json.dumps(stage(a.system, a.vendor), indent=2, ensure_ascii=False) + '\n')
+    a.output.write_text(json.dumps(stage(a.system, a.vendor, a.fresh_unencrypted_diagnostic), indent=2, ensure_ascii=False) + '\n')
 
 if __name__ == '__main__':
     try: main()
