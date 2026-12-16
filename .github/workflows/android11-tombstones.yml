@@ -637,4 +637,5 @@ jobs:
       - name: Audit exact staged graphics binaries offline
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s tests -p test_crash_binary_inspection.py
           python3 guest-os/tools/inspect_crash_binary.py disk evidence

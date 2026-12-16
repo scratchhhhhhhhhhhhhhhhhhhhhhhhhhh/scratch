@@ -48,7 +48,7 @@ def inspect(disk, evidence):
                 continue
             notes = run('readelf', '-n', str(binary))
             build = re.search(r'Build ID: ([0-9a-f]+)', notes)
-            if not build or not build.group(1).startswith('16bca7672b54562ff62f18669fbaf9'):
+            if not build or build.group(1) != '16bca7672b54562ff62f18669fbaf9b8':
                 emit('CRASH_BINARY_' + partition.upper(), f'build ID mismatch: {build.group(1) if build else "missing"}; partition sha256={digest}')
                 continue
             # Object word at RBX points to this image; a raw stack word also
