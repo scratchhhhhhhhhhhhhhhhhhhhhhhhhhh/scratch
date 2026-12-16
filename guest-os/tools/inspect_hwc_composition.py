@@ -207,11 +207,17 @@ def inspect(snapshot):
                                       'nexus-sysserver.log', 'nexus-sysserver2.log',
                                       'nexus-sysserver3.log', 'nexus-drm-logcat.tmp', 'nexus-render-logcat.log',
                                       'nexus-drm-early.log', 'nexus-drm-owner.log', 'nexus-drm-fds.log', 'nexus-render-dumb.log', 'nexus-master-trace.log', 'nexus-drm-clients.log',
-                                      'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log', 'local/tmp/nexus-primary-order.log')):
+                                      'nexus-hwc-early-30.log', 'nexus-hwc-early-90.log', 'local/tmp/nexus-primary-order.log',
+                                      'nexus-frame-timeline.log', 'nexus-frame-trace.log.2', 'nexus-frame-trace.log.1', 'nexus-frame-trace.log')):
             dest = tmp / f'log-{index}'
             tombs.command(image, f'dump /{name} {dest}')
             if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
+        frame_log = '\n'.join(texts.get(name, '') for name in
+                              ('nexus-frame-trace.log.2', 'nexus-frame-trace.log.1', 'nexus-frame-trace.log'))
+        tombs.emit_notice('HWC_FRAME_KMS_TRACE', kms_trace(frame_log))
+        timeline = texts.get('nexus-frame-timeline.log', '')
+        tombs.emit_notice('HWC_FRAME_TIMELINE', (timeline[:1000] + '\n[tail]\n' + timeline[-15000:]) if timeline else 'not captured')
         tombs.emit_notice('HWC_KMS_PAYLOAD_TRACE', kms_trace(texts.get('nexus-master-trace.log', '')))
         tombs.emit_notice('HWC_CONTINUOUS_MASTER_TRACE', texts.get('nexus-master-trace.log', '')[:7000] or 'not captured')
         tombs.emit_notice('HWC_DRM_CLIENTS_TIMELINE', texts.get('nexus-drm-clients.log', '')[:18000] or 'not captured')

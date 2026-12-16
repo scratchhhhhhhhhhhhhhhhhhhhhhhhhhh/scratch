@@ -570,6 +570,8 @@ jobs:
               python3 guest-os/tools/stage_reference_drm_handover.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
                 --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" \
                 --sf-manifest evidence/reference-sf-guard.json --output evidence/reference-drm-handover.json
+              python3 -m unittest discover -s tests -p test_reference_frame_trace.py
+              python3 guest-os/tools/stage_reference_frame_trace.py --vendor "$vendor_for_disk" --output evidence/reference-frame-trace.json
             fi
             if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
               python3 guest-os/tools/stage_reference_bgra.py --image "$system_for_disk" --output evidence/reference-bgra.json
