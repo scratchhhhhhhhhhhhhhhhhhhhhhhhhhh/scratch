@@ -97,6 +97,10 @@ on:
         description: 'Fresh replay diagnostic only: request zero animations and seed Android global scales'
         type: boolean
         default: false
+      keyguard_seed_diagnostic:
+        description: 'Fresh animation replay only: request lockscreen and setup settings; runtime keyguard behavior unverified'
+        type: boolean
+        default: false
       captured_permission_replay:
         description: 'Fresh disposable diagnostic only: replay complete captured permission policy using exact pinned reference partitions'
         type: boolean
@@ -495,6 +499,12 @@ jobs:
           setup_args=()
           desktop_seed_args=()
           animation_seed_args=()
+          keyguard_seed_args=()
+          if [ '${{ inputs.keyguard_seed_diagnostic || false }}' = true ]; then
+            test '${{ inputs.animation_seed_diagnostic || false }}' = true
+            test '${{ inputs.package_restriction_seed_diagnostic || false }}' = true
+            keyguard_seed_args=(--keyguard-seed-diagnostic)
+          fi
           if [ '${{ inputs.animation_seed_diagnostic || false }}' = true ]; then
             test '${{ inputs.captured_permission_replay || false }}' = true
             test -z '${{ inputs.warm_overlay_run }}'
@@ -538,7 +548,7 @@ jobs:
           # early return instead.
           if [ -z "${{ inputs.warm_overlay_run }}" ]; then
             python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
-              --manifest evidence/seeded-user-state.json "${setup_args[@]}" "${desktop_seed_args[@]}" "${animation_seed_args[@]}"
+              --manifest evidence/seeded-user-state.json "${setup_args[@]}" "${desktop_seed_args[@]}" "${animation_seed_args[@]}" "${keyguard_seed_args[@]}"
           fi
           system_for_disk=candidate/system-runtime.img
           vendor_for_disk=candidate/vendor-runtime.img

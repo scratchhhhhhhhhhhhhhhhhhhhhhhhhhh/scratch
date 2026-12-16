@@ -102,7 +102,7 @@ def _id_for(setting_name):
     return str(int(hashlib.sha256(setting_name.encode()).hexdigest()[:15], 16) % 10**12)
 
 
-def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnostic=False, animation_seed_diagnostic=False):
+def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnostic=False, animation_seed_diagnostic=False, keyguard_seed_diagnostic=False):
     """Write the seed files into an ext4 image and report what was written."""
     image = Path(image)
     if image.is_symlink() or not image.is_file():
@@ -122,6 +122,8 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
     def exists(path):
         return 'Inode:' in run('stat ' + path)
 
+    if keyguard_seed_diagnostic and not animation_seed_diagnostic:
+        raise ValueError('keyguard seed requires the fresh animation seed diagnostic')
     if animation_seed_diagnostic and (desktop_seed_diagnostic or provisioning_diagnostic):
         raise ValueError('animation seed cannot be combined with other user-state diagnostics')
     if desktop_seed_diagnostic or animation_seed_diagnostic:
@@ -172,6 +174,14 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
         payloads['settings_global.xml'] = render({
             'window_animation_scale': '0.0', 'transition_animation_scale': '0.0',
             'animator_duration_scale': '0.0'}, system_defaults=True)
+    if keyguard_seed_diagnostic:
+        payloads['settings_secure.xml'] = render(
+            {**secure_seed(), 'lockscreen.disabled': '1', 'user_setup_complete': '1'},
+            system_defaults=True, ids={'lockscreen.disabled': '1', 'user_setup_complete': '2'})
+        payloads['settings_global.xml'] = render({
+            'device_provisioned': '1', 'window_animation_scale': '0.0',
+            'transition_animation_scale': '0.0', 'animator_duration_scale': '0.0'},
+            system_defaults=True, ids={'device_provisioned': '1'})
     if desktop_seed_diagnostic:
         # Android 11 stores user_setup_complete in secure; global copy is also
         # staged as requested. Preserve android_id. Version 181 is an explicit
@@ -211,12 +221,24 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
                             f'set_inode_field {guest} gid 1000',
                             f'set_inode_field {guest} mode 0100600'):
                 run(command, True)
+            entry = {'path': guest, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+            if keyguard_seed_diagnostic and name in ('settings_secure.xml', 'settings_global.xml'):
+                label = scratch / 'system-data-label'
+                label.write_bytes(b'u:object_r:system_data_file:s0\x00')
+                run(f'ea_set -f {label} {guest} security.selinux', True)
+                checklabel = scratch / ('label-' + name)
+                run(f'ea_get -f {checklabel} {guest} security.selinux')
+                stat = run('stat ' + guest)
+                if (not checklabel.is_file() or checklabel.read_bytes() != label.read_bytes() or
+                        'Mode:  0600' not in stat or 'User:  1000' not in stat or 'Group:  1000' not in stat):
+                    raise ValueError('settings metadata readback failed: ' + guest)
+                entry.update({'owner': '1000:1000', 'mode': '0600',
+                              'security.selinux': 'u:object_r:system_data_file:s0'})
             check = scratch / ('check-' + name)
             run(f'dump {guest} {check}')
             if check.read_bytes() != data:
                 raise ValueError('readback differs: ' + guest)
-            written.append({'path': guest, 'bytes': len(data),
-                            'sha256': hashlib.sha256(data).hexdigest()})
+            written.append(entry)
     directories = {}
     for directory, (uid, gid, mode) in ownership.items():
         directories[directory] = {'uid': uid, 'gid': gid, 'mode': mode,
@@ -226,6 +248,7 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
             'provisioning_diagnostic': provisioning_diagnostic,
             'desktop_seed_diagnostic': desktop_seed_diagnostic,
             'animation_seed_diagnostic': animation_seed_diagnostic,
+            'keyguard_seed_diagnostic': keyguard_seed_diagnostic,
             'android_id': secure_seed()['android_id'],
             'skips': 'SettingsProvider migrateAllLegacySettingsIfNeeded / '
                      'migrateLegacySettingsForUserIfNeededLocked',
@@ -260,11 +283,14 @@ def main():
                         help='Fresh disposable data only; disable FallbackHome and seed animations; not certification')
     parser.add_argument('--animation-seed-diagnostic', action='store_true',
                         help='Fresh data only: seed global animation scales; not certification')
+    parser.add_argument('--keyguard-seed-diagnostic', action='store_true',
+                        help='Fresh animation seed only: request setup and lockscreen settings; runtime effect unverified')
     args = parser.parse_args()
     try:
         result = seed(args.image, provisioning_diagnostic=args.provisioning_diagnostic,
                       desktop_seed_diagnostic=args.desktop_seed_diagnostic,
-                      animation_seed_diagnostic=args.animation_seed_diagnostic)
+                      animation_seed_diagnostic=args.animation_seed_diagnostic,
+                      keyguard_seed_diagnostic=args.keyguard_seed_diagnostic)
     except Exception as error:  # the check annotation is the report; job logs may be unavailable
         print(f'::error::SEED_USER_STATE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise

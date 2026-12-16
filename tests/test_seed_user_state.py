@@ -166,6 +166,33 @@ class SeedImageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cannot be combined'):
             m.seed(self.image, animation_seed_diagnostic=True, provisioning_diagnostic=True)
 
+    def test_keyguard_seed_preserves_id_scales_and_metadata(self):
+        result = m.seed(self.image, animation_seed_diagnostic=True, keyguard_seed_diagnostic=True)
+        self.assertTrue(result['keyguard_seed_diagnostic'])
+        secure = ET.fromstring(self._dump(f'{m.USER_DIR}/settings_secure.xml').read_text())
+        global_ = ET.fromstring(self._dump(f'{m.USER_DIR}/settings_global.xml').read_text())
+        for root, name, expected_id in ((secure, 'lockscreen.disabled', '1'),
+                                        (secure, 'user_setup_complete', '2'),
+                                        (global_, 'device_provisioned', '1')):
+            self.assertEqual(root.find(f"./setting[@name='{name}']").attrib,
+                             {'id': expected_id, 'name': name, 'value': '1', 'package': 'android',
+                              'defaultValue': '1', 'defaultSysSet': 'true'})
+            self.assertEqual(len({e.get('id') for e in root}), len(root))
+        self.assertEqual(secure.find("./setting[@name='android_id']").get('value'), m.secure_seed()['android_id'])
+        for name in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+            self.assertEqual(global_.find(f"./setting[@name='{name}']").get('value'), '0.0')
+        for name in ('settings_secure.xml', 'settings_global.xml'):
+            label = self.tmp / ('label-' + name)
+            subprocess.run([DEBUGFS, '-R', f'ea_get -f {label} {m.USER_DIR}/{name} security.selinux', str(self.image)], check=True, capture_output=True)
+            self.assertEqual(label.read_bytes(), b'u:object_r:system_data_file:s0\x00')
+            entry = next(e for e in result['files'] if e['path'].endswith(name))
+            self.assertEqual((entry['owner'], entry['mode']), ('1000:1000', '0600'))
+        self.assertFalse(self._dump(f'{m.USER_DIR}/package-restrictions.xml').exists())
+        with self.assertRaisesRegex(ValueError, 'fresh data'):
+            m.seed(self.image, animation_seed_diagnostic=True, keyguard_seed_diagnostic=True)
+        with self.assertRaisesRegex(ValueError, 'requires'):
+            m.seed(self.image, keyguard_seed_diagnostic=True)
+
     def test_the_files_are_owned_and_made_private(self):
         m.seed(self.image)
         stat = subprocess.run([DEBUGFS, '-R', f'stat {m.USER_DIR}/settings_secure.xml',
