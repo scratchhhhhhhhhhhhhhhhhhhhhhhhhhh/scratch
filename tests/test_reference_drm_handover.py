@@ -13,6 +13,8 @@ class ReferenceDrmHandoverTests(unittest.TestCase):
         result = handover.rewrite_properties(b'other=1\ndebug.sf.hw=0\n').decode()
         for key, value in handover.DISPLAY.items():
             self.assertEqual(result.splitlines().count(key + '=' + value), 1)
+        self.assertIn('ro.sensor.orientation=0', result.splitlines())
+        self.assertIn('config.override_forced_orient=true', result.splitlines())
         with self.assertRaises(ValueError):
             handover.rewrite_properties(b'debug.sf.hw=0\ndebug.sf.hw=1\n')
         existing = b'debug.sf.hw=1\n'

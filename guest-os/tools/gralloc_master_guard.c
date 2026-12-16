@@ -18,6 +18,7 @@
 #include <sys/uio.h>
 #include <sys/syscall.h>
 #include <inttypes.h>
+#include <limits.h>
 #ifdef __ANDROID__
 #include <android/log.h>
 #define LOG(...) __android_log_print(ANDROID_LOG_WARN, "NexusGrallocGuard", __VA_ARGS__)
@@ -53,8 +54,18 @@ struct trace_property {
     uint32_t count_values, count_enum_blobs;
 };
 static bool copy_self(void *out, uintptr_t address, size_t size) {
+    if (!address || address > (uintptr_t)INT64_MAX || size > (uintptr_t)INT64_MAX - address) return false;
     struct iovec local = {out, size}, remote = {(void *)address, size};
-    return address != 0 && syscall(SYS_process_vm_readv, getpid(), &local, 1, &remote, 1, 0) == (ssize_t)size;
+    if (syscall(SYS_process_vm_readv, getpid(), &local, 1, &remote, 1, 0) == (ssize_t)size) return true;
+    /* Some guests deny process_vm_readv. A kernel-mediated read still fails
+     * safely on inaccessible pointers; never dereference an untrusted pointer. */
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/mem", O_RDONLY | O_CLOEXEC, 0);
+    if (fd < 0) return false;
+    ssize_t n = (ssize_t)syscall(SYS_pread64, fd, out, size, (off_t)address);
+    int saved = errno;
+    syscall(SYS_close, fd);
+    errno = saved;
+    return n == (ssize_t)size;
 }
 static void trace_kms(int drm_fd, unsigned long nr, uintptr_t arg, int rc, int error) {
     if (nr == 0x2e) { /* DRM_IOCTL_PRIME_FD_TO_HANDLE */
@@ -87,7 +98,8 @@ static void trace_kms(int drm_fd, unsigned long nr, uintptr_t arg, int rc, int e
     } else if (nr == 0xbc) { /* DRM_IOCTL_MODE_ATOMIC */
         struct trace_atomic a;
         if (!copy_self(&a, arg, sizeof(a))) { LOG("kms atomic payload unreadable"); return; }
-        LOG("kms atomic rc=%d errno=%d flags=0x%x objects=%u", rc, error, a.flags, a.count_objs);
+        if (rc == INT_MIN) LOG("kms atomic pre-call flags=0x%x objects=%u", a.flags, a.count_objs);
+        else LOG("kms atomic rc=%d errno=%d flags=0x%x objects=%u", rc, error, a.flags, a.count_objs);
         uint32_t offset = 0;
         for (uint32_t i = 0; i < a.count_objs && i < 8; ++i) {
             uint32_t object, count;
@@ -128,6 +140,21 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) __asm__("ioct
 int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
     int (*next)(int, unsigned long, ...) = (int (*)(int, unsigned long, ...))dlsym(RTLD_NEXT, "ioctl");
     if (!next) { errno = ENOSYS; return -1; }
+    /* Snapshot the caller's arrays before the ioctl as well as after it.
+     * Pre-call observations are not evidence that a commit succeeded. */
+    static unsigned int atomic_input_count;
+    if (trace_only() && request == _IOWR('d', 0xbc, struct trace_atomic) &&
+        __atomic_fetch_add(&atomic_input_count, 1, __ATOMIC_RELAXED) < 48) {
+        int saved_before = errno;
+        char link[64], target[128];
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(link, target, sizeof(target) - 1);
+        if (n >= 0) {
+            target[n] = '\0';
+            if (strcmp(target, "/dev/dri/card0") == 0) trace_kms(fd, 0xbc, argument, INT_MIN, 0);
+        }
+        errno = saved_before;
+    }
     int rc = next(fd, request, argument);
     int saved = errno;
     unsigned long nr = request & 0xff;

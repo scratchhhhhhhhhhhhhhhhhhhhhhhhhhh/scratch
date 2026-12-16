@@ -9,6 +9,7 @@ grep -q 'kms addfb2 rc=0 errno=0 id=7 size=800x600 fourcc=0x34325258 pitch0=3200
 grep -q 'kms property id=11 name=ACTIVE' candidate/kms-trace-test.log
 grep -q 'kms prime_import drm_fd=7 dmabuf_fd=-1 .*handle=17 rc=0 errno=0' candidate/kms-trace-test.log
 grep -q 'kms gem_close drm_fd=7 handle=17 rc=0 errno=0' candidate/kms-trace-test.log
+grep -q 'kms atomic pre-call flags=0x100 objects=1' candidate/kms-trace-test.log
 grep -q 'kms atomic rc=-1 errno=22 flags=0x100 objects=1' candidate/kms-trace-test.log
 grep -q 'kms atomic object_id=42 property_id=11 value=1' candidate/kms-trace-test.log
 grep -q 'kms atomic payload unreadable' candidate/kms-trace-test.log

@@ -17,6 +17,7 @@ class HwcInspectionTests(unittest.TestCase):
         self.assertEqual(out.count('name=ACTIVE'), 1)
         self.assertIn('errno=22', out)
         self.assertIn('property_id=11 value=1', out)
+        self.assertIn('kms decoded object_id=42 property=ACTIVE value=1', out)
         self.assertNotIn('unrelated', out)
         self.assertIn('may bypass interposition', module.kms_trace(''))
 

@@ -19,8 +19,13 @@ int main(void) {
     trace_kms(7, 0x09, (uintptr_t)&closed, 0, 0);
     trace_kms(7, 0xb8, (uintptr_t)&f, 0, 0);
     trace_kms(7, 0xaa, (uintptr_t)&p, 0, 0);
+    trace_kms(7, 0xbc, (uintptr_t)&a, INT_MIN, 0);
     trace_kms(7, 0xbc, (uintptr_t)&a, -1, EINVAL);
     trace_kms(7, 0xbc, 1, -1, EFAULT);
+    uint32_t copied = 0;
+    assert(copy_self(&copied, (uintptr_t)&objects[0], sizeof(copied)) && copied == 42);
+    assert(!copy_self(&copied, 1, sizeof(copied)));
+    assert(!copy_self(&copied, UINTPTR_MAX, sizeof(copied)));
     for (int i = 0; i < 48; ++i) assert(trace_budget(0xa0));
     assert(!trace_budget(0xa0));
     for (int i = 0; i < 48; ++i) assert(trace_budget(0xbc));

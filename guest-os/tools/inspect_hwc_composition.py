@@ -163,7 +163,18 @@ def kms_trace(text):
         return 'no KMS payload records captured; calls may bypass interposition'
     properties = list(dict.fromkeys(line[line.index('kms property id='):] for line in lines if 'kms property id=' in line))
     events = [line for line in lines if 'kms property id=' not in line]
-    return ('\n'.join(properties[:80] + events[-120:]))[:18000]
+    names = {}
+    for prop in properties:
+        match = re.search(r'kms property id=(\d+) name=([^\s]+)', prop)
+        if match:
+            names[match.group(1)] = match.group(2)
+    mapped = []
+    for line in events:
+        match = re.search(r'kms atomic object_id=(\d+) property_id=(\d+) value=(\d+)', line)
+        if match and match.group(2) in names:
+            mapped.append('kms decoded object_id={} property={} value={}'.format(
+                match.group(1), names[match.group(2)], match.group(3)))
+    return ('\n'.join(properties[:80] + mapped[-80:] + events[-120:]))[:18000]
 
 
 def composer_process_log(text, pid):
