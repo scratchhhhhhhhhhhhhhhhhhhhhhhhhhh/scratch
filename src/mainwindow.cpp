@@ -66,7 +66,7 @@ BOOL CALLBACK findWindow(HWND hwnd, LPARAM data) {
 }
 QPushButton *dockButton(const QString &label, QWidget *parent) {
     auto *button = new QPushButton(label, parent);
-    button->setText(label.section("  ", 0, 0)); button->setFixedSize(30, 28);
+    button->setText(label.contains("  ") ? label.section("  ", 1) : label); button->setMinimumHeight(32);
     button->setObjectName("dockButton"); button->setToolTip(label); button->setAccessibleName(label);
     return button;
 }

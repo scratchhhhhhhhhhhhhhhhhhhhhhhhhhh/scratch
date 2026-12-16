@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Z LAG Engine — Keymap Studio &amp; Player Preview</title>
+<title>Nexus — Player Preview</title>
 <link rel="icon" href="/assets/nexus-engine.png" type="image/png">
 <style>
 :root{color-scheme:dark;--surface:#181925;--line:#2d2e3c;--text:#f3f2f9;--muted:#999baa;--purple:#60a5fa;--cyan:#57d9ff;--mint:#7cf7c4;--amber:#ffd166;--pink:#ff7ab8;--canvas:#0d0e16}
@@ -125,31 +125,69 @@ body.preview-fullscreen .header,body.preview-fullscreen .preview-banner{display:
 .toolbar-menu{position:absolute;top:75px;right:160px;z-index:9;background:#141923;border:1px solid #303d51;border-radius:8px;padding:6px;box-shadow:0 12px 32px #0009;min-width:210px}
 .toolbar-menu[hidden]{display:none}.toolbar-menu button{display:block;width:100%;text-align:left;background:transparent;border:0;padding:10px;border-radius:5px}.toolbar-menu button:hover{background:#263449}
 .boot-spinner{width:24px;height:24px;margin:20px auto;border:3px solid #26364c;border-top-color:#60a5fa;border-radius:50%;animation:bootSpin 1.1s linear infinite}@keyframes bootSpin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.boot-spinner{animation:none}}
+
+/* Nexus player chrome: brand, text controls, and window actions. */
+.header{height:68px;min-height:68px;padding:0 24px;gap:24px;background:#101016;border-bottom:1px solid #282631;flex-wrap:nowrap}
+.header .brand{display:flex;align-items:center;gap:11px;flex:none;white-space:nowrap;margin:0}
+.brand-mark{width:32px;height:32px;display:grid;place-items:center;border:1px solid #54477c;border-radius:9px;background:linear-gradient(145deg,#2c2448,#18151f)}
+.brand-mark svg{width:19px;height:19px}.header .brand strong{font-size:17px;letter-spacing:-.04em;color:#faf9ff;font-weight:750}
+.brand-rule{height:19px;width:1px;background:#3a3645;margin:0 2px}.brand-tag{color:#96919f;font-size:11px}
+.header .dock{display:flex;flex:1;min-width:0;justify-content:center;gap:2px;padding:0;overflow-x:auto;scrollbar-width:none}
+.header .dock::-webkit-scrollbar{display:none}.header .dock button{width:auto;height:38px;padding:0 9px;font-size:12px;font-weight:500;color:#a6a2b2;border:0;background:transparent;border-radius:7px;white-space:nowrap}
+.header .dock button:hover,.header .dock button.active-toggle{color:#fff;background:#292433}
+.nav-right{display:flex;align-items:center;gap:17px;flex:none}.version{font-size:11px;color:#aaa4b5;white-space:nowrap}.version i{display:inline-block;width:6px;height:6px;border-radius:50%;background:#9f86ff;box-shadow:0 0 9px #a58cff;margin-right:5px;vertical-align:1px}
+.window-controls{gap:2px;padding:4px;border:1px solid #35313e;background:#1a1821;border-radius:9px}.window-controls button{color:#d3cfda!important;width:30px!important;height:27px!important;padding:0!important;font-size:16px;border-radius:5px}.window-controls button:hover{background:#383140}.window-controls button:last-child:hover{background:#803944}
+.toolbar-menu{top:108px;right:180px}
+@media(max-width:1100px){.header{gap:12px;padding:0 14px}.brand-tag,.brand-rule,.version{display:none}.header .dock{justify-content:flex-start}}
+@media(max-width:600px){.header{height:58px;min-height:58px;gap:8px;padding:0 9px}.header .brand{display:flex}.header .brand strong{display:none}.header .dock button{padding:0 8px;font-size:12px}.window-controls button{width:25px!important}.nav-right{gap:0}.toolbar-menu{top:98px;right:12px}}
+
+
+/* Reference navigation: glowing frame, inset capsule, and compact controls. */
+.header{position:relative;z-index:2;height:56px;min-height:56px;margin:6px 6px 0;padding:0 10px 0 14px;gap:16px;border:1px solid #302848;border-radius:14px;background:linear-gradient(105deg,#110d24 0%,#0d0c19 45%,#0b0a16 100%);box-shadow:0 0 0 1px #1a1430,0 0 24px #7751ff26, inset 0 1px #ffffff08}
+.header .brand{gap:10px}.brand-mark{width:26px;height:26px;border-radius:8px;border-color:#574684;box-shadow:0 0 12px #916bff42}.brand-mark svg{width:16px;height:16px}
+.header .brand strong{text-transform:uppercase;letter-spacing:.28em;font-size:11px;font-weight:800}.brand-rule{height:20px;background:#302b3e;margin:0 1px}.brand-tag{text-transform:uppercase;letter-spacing:.16em;font-size:8px;font-weight:750;color:#777085}
+.header .dock{flex:0 1 auto;justify-content:flex-start;gap:1px;max-width:calc(100% - 370px);margin:auto;padding:3px 8px;border:1px solid #262132;border-radius:24px;background:#0d0b18;overflow-x:auto}
+.header .dock button{height:30px;padding:0 10px;border-radius:18px;font-size:11px;color:#aaa4b6;font-weight:650}.header .dock button:hover,.header .dock button.active-toggle{background:#29233b;color:#fff}
+.nav-right{gap:8px}.version{display:inline-flex;align-items:center;height:24px;padding:0 9px;border:1px solid #393044;border-radius:20px;background:#272237;font:700 9px/1 ui-monospace,monospace;letter-spacing:.06em;color:#a39bad}.version i{background:#6cf5b4;box-shadow:0 0 8px #6cf5b4}
+.window-controls{height:36px;gap:1px;padding:3px 5px;background:#f9f8ff;border:1px solid #bcb0f5;border-radius:20px;box-shadow:0 0 17px #9f80ff5c}.window-controls button{width:28px!important;height:28px!important;border-radius:50%;color:#171321!important;font-size:16px}.window-controls button:hover{background:#e4dcff}.window-controls button:last-child:hover{background:#f5d2dd;color:#78293b!important}
+.toolbar-menu{top:100px}
+@media(max-width:1100px){.header{gap:8px;padding-left:10px}.brand-rule,.brand-tag{display:none}.header .dock{max-width:none;flex:1;margin:0;justify-content:flex-start}.version{display:inline-flex}}
+@media(max-width:600px){.header{height:52px;min-height:52px;margin:4px 4px 0;padding:0 6px}.header .brand strong{display:none}.header .dock{padding:2px 4px}.header .dock button{padding:0 9px}.version{display:none}.window-controls{height:32px;padding:2px}.window-controls button{width:24px!important;height:24px!important}.toolbar-menu{top:95px}}
+
+
+/* Window controls use the same dark capsule treatment as emulator controls. */
+.window-controls{background:#0d0b18;border:1px solid #262132;box-shadow:none}
+.window-controls button{color:#aaa4b6!important;background:transparent;font-size:16px}
+.window-controls button:hover{background:#29233b;color:#fff!important}
+.window-controls button:last-child:hover{background:#49303f;color:#fff!important}
+
 </style>
 </head>
 <body>
 <div class="preview-banner"><b>INTERACTIVE UI PREVIEW</b> · Visual mockup only — Android and emulator controls are not connected.</div>
 <div class="shell">
   <header class="header">
-    <img class="logo" src="/assets/nexus-engine.png" alt="Z LAG Engine">
-    <div class="brand"><strong>Z LAG ENGINE</strong></div>
-    <div class="dock-spacer"></div>
-    <nav class="dock" aria-label="Player tools">
-      <button data-demo="Android Back (ADB)" title="Back" aria-label="Back">◁</button>
-      <button data-demo="Android Home (ADB)" title="Home" aria-label="Home">⌂</button>
-      <button data-demo="Android Recent apps (ADB)" title="Recent apps" aria-label="Recent apps">▢</button>
-      <button id="toggleFullscreen"><span class="dock-icon">⛶</span>Full screen</button>
-      <button id="keymapMenuButton" title="Keymap controls" aria-label="Keymap controls">⌨</button>
-      <button id="volumeMenuButton" title="Volume" aria-label="Volume">♫</button>
-      <button id="cleanMemoryPreview" title="Clean background memory" aria-label="Clean background memory">♻</button>
-      <button data-demo="Install APK"><span class="dock-icon">＋</span>Install APK</button>
-      <button id="openSettings"><span class="dock-icon">⚙</span>Settings</button>
+    <div class="brand" aria-label="Nexus Android emulator">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><path d="M4 16V4l12 12V4" stroke="url(#nexus-gradient)" stroke-width="2.6" stroke-linecap="square"/><defs><linearGradient id="nexus-gradient" x1="4" y1="4" x2="16" y2="16" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#a58cff"/></linearGradient></defs></svg></span>
+      <strong>Nexus</strong><span class="brand-rule" aria-hidden="true"></span><span class="brand-tag">Android emulator</span>
+    </div>
+    <nav class="dock" aria-label="Player controls">
+      <button data-demo="Android Back (ADB)" title="Back" aria-label="Back">Back</button>
+      <button data-demo="Android Home (ADB)" title="Home" aria-label="Home">Home</button>
+      <button data-demo="Android Recent apps (ADB)" title="Recent apps" aria-label="Recent apps">Recents</button>
+      <button id="toggleFullscreen">Full screen</button>
+      <button id="keymapMenuButton" title="Keymap controls" aria-label="Keymap controls">Keymap</button>
+      <button id="volumeMenuButton" title="Volume" aria-label="Volume">Volume</button>
+      <button id="cleanMemoryPreview" title="Clean background memory" aria-label="Clean background memory">Clean</button>
+      <button data-demo="Install APK">Install APK</button>
+      <button id="openSettings">Settings</button>
     </nav>
-    <div class="dock-spacer"></div>
-    <div class="window-controls" aria-label="Window controls">
-      <button data-demo="Minimize window" aria-label="Minimize">−</button>
-      <button id="previewMaximize" aria-label="Maximize">□</button>
-      <button data-demo="Close window" aria-label="Close">×</button>
+    <div class="nav-right">
+      <div class="window-controls" aria-label="Window controls">
+        <button data-demo="Minimize window" aria-label="Minimize">−</button>
+        <button id="previewMaximize" aria-label="Maximize">□</button>
+        <button data-demo="Close window" aria-label="Close">×</button>
+      </div>
     </div>
   </header>
   <div id="keymapToolbarMenu" class="toolbar-menu" hidden>
@@ -167,7 +205,7 @@ body.preview-fullscreen .header,body.preview-fullscreen .preview-banner{display:
       <div class="stage-overlay" id="stageOverlay" aria-label="On-screen keymap hints"></div>
       <div class="player-content">
         <img class="center-logo" src="/assets/nexus-engine.png" alt="">
-        <span class="kicker">Z LAG Engine</span>
+        <span class="kicker">Nexus Android emulator</span>
         <h1>Loading your Android</h1>
         <div class="boot-spinner" aria-label="Boot animation preview"></div>
         <p>The desktop player starts the developer-prepared Android disk automatically, with your own persistent data layer. This is a boot-screen UI demo—not a connected guest. Use <b>Keymap</b> to explore controls.</p>
