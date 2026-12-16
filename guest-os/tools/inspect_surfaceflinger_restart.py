@@ -70,10 +70,10 @@ def crash_blocks(text):
     return '\n'.join(lines[i][:500] for i in sorted(selected))[:8000]
 
 
-def packed_tombstone(text, limit=90000):
+def packed_tombstone(text, limit=30400):
     """Pack a full disposable crash record, or refuse rather than truncate it."""
     packed = base64.b64encode(gzip.compress(text.encode('utf-8'), mtime=0)).decode('ascii')
-    return [packed[i:i + 3000] for i in range(0, len(packed), 3000)] if len(packed) <= limit else []
+    return [packed[i:i + 3800] for i in range(0, len(packed), 3800)] if len(packed) <= limit else []
 
 
 def inspect(snapshot, emit_packed=False):
