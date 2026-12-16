@@ -124,8 +124,25 @@ const assert = require('node:assert/strict');
       await page.locator('#openKeys').click();
       await page.locator('#openAim').click();
       assert(await page.locator('#aimOverlay').isVisible());
+      await page.locator('#aimEnabledCheck').check();
       await page.locator('#aimOverlay [data-save]').click();
       assert.match(await page.locator('#toast').innerText(), /Preview only/);
+      assert.equal(await page.locator('#aimTweaks').getAttribute('readonly'), '');
+      const aimMarker = page.getByRole('button', {name: 'Aim camera anchor'});
+      assert(await aimMarker.isVisible());
+      const beforeAim = await aimMarker.evaluate(el => el.style.left);
+      const canvasBox = await page.locator('#demoCanvas').boundingBox();
+      const markerBox = await aimMarker.boundingBox();
+      await page.mouse.move(markerBox.x + markerBox.width / 2, markerBox.y + markerBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(canvasBox.x + canvasBox.width * .7, canvasBox.y + canvasBox.height * .6, {steps: 5});
+      await page.mouse.up();
+      assert.notEqual(await aimMarker.evaluate(el => el.style.left), beforeAim);
+      await page.locator('#undoBtn').click();
+      assert.equal(await aimMarker.evaluate(el => el.style.left), beforeAim);
+      await page.locator('#openAim').click();
+      assert.equal(await page.locator('#aimAnchorX').inputValue(), '56');
+      await page.keyboard.press('Escape');
 
       await page.close();
     }

@@ -1019,6 +1019,14 @@ KeymapDialog::KeymapDialog(const QPixmap &screenshot, const KeymapProfile &profi
         AimConfig init = canvas->profile.aim;
         init.enabled = true;
         AimSettingsDialog dlg(init, this);
+        if (hasImportedCfg) {
+            for (const auto &control : importedCfg.controls) {
+                if (control.kind == QStringLiteral("Pan")) {
+                    dlg.setImportedTweaks(control.extra.value(QStringLiteral("Tweaks")).toString());
+                    break;
+                }
+            }
+        }
         if (dlg.exec() == QDialog::Accepted) {
             pushUndoSnapshot();
             canvas->profile.aim = dlg.resultConfig();

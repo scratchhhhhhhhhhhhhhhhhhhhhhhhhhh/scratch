@@ -373,6 +373,8 @@ tap 85 60 50</textarea>
       <label class="field">Camera area Y <input id="aimAnchorY" type="number" min="10" max="90" value="48"></label>
       <label class="field">Sensitivity <input id="aimSensX" type="number" min="0.05" max="10" step="0.05" value="1.15"></label>
       <label class="field">Sensitivity Y <input id="aimSensY" type="number" min="0.05" max="10" step="0.05" value="0.95"></label>
+      <label class="field">Tweaks <input id="aimTweaks" value="Not available in preview" readonly></label>
+      <div class="note">Imported .cfg Tweaks are preserved on export, but their behavior is not implemented by Nexus. This preview cannot load or apply them.</div>
       <label class="field">Fire button X <input id="aimFireX" type="number" min="0" max="100" value="83"></label>
       <label class="field">Fire button Y <input id="aimFireY" type="number" min="0" max="100" value="73"></label>
       <label class="check"><input type="checkbox" id="aimAdsCheck" checked> Right-Click ADS Scope (91%, 56%)</label>
@@ -471,7 +473,16 @@ function showPage(p) {
 showPage('performance');
 document.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => showPage(b.dataset.page)));
 
-$('#openAim').onclick = () => $('#aimOverlay').classList.add('open');
+$('#openAim').onclick = () => {
+  $('#aimEnabledCheck').checked = state.aim.enabled;
+  $('#aimToggleKey').value = state.aim.toggleKey;
+  $('#aimAnchorX').value = state.aim.anchorX; $('#aimAnchorY').value = state.aim.anchorY;
+  $('#aimFireX').value = state.aim.fireX; $('#aimFireY').value = state.aim.fireY;
+  $('#aimSensX').value = state.aim.sensX ?? 1.15; $('#aimSensY').value = state.aim.sensY ?? 0.95;
+  $('#aimAdsCheck').checked = state.aim.ads; $('#aimFreeLookCheck').checked = state.aim.freeLook;
+  $('#aimCrosshairCheck').checked = state.aim.crosshair;
+  $('#aimOverlay').classList.add('open');
+};
 $('#keymapMenuButton').onclick = () => { $('#keymapToolbarMenu').hidden = !$('#keymapToolbarMenu').hidden; $('#volumeToolbarMenu').hidden = true; };
 $('#volumeMenuButton').onclick = () => { $('#volumeToolbarMenu').hidden = !$('#volumeToolbarMenu').hidden; $('#keymapToolbarMenu').hidden = true; };
 document.addEventListener('click', e => { if (!e.target.closest('.toolbar-menu') && !e.target.closest('#keymapMenuButton, #volumeMenuButton')) document.querySelectorAll('.toolbar-menu').forEach(m => m.hidden = true); });
@@ -481,11 +492,14 @@ $('#openKeys').onclick = () => $('#keysOverlay').classList.add('open');
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('.overlay').classList.remove('open'));
 document.querySelectorAll('[data-save]').forEach(b => b.onclick = () => {
   if (b.id === 'saveAimBtn') {
+    pushUndo();
     state.aim.enabled = $('#aimEnabledCheck').checked;
+    state.aim.toggleKey = $('#aimToggleKey').value;
+    state.aim.sensX = Number($('#aimSensX').value); state.aim.sensY = Number($('#aimSensY').value);
     state.aim.anchorX = Number($('#aimAnchorX').value) || 56;
     state.aim.anchorY = Number($('#aimAnchorY').value) || 48;
-    state.aim.fireX = Number($('#aimFireX').value) || 83;
-    state.aim.fireY = Number($('#aimFireY').value) || 73;
+    state.aim.fireX = Number($('#aimFireX').value);
+    state.aim.fireY = Number($('#aimFireY').value);
     state.aim.ads = $('#aimAdsCheck').checked;
     state.aim.freeLook = $('#aimFreeLookCheck').checked;
     state.aim.crosshair = $('#aimCrosshairCheck').checked;
@@ -805,16 +819,21 @@ function renderAll() {
 
   if (state.aim.enabled) {
     const a = state.aim;
-    const mk = (x, y, txt, cls) => {
-      const b = document.createElement('div');
+    const mk = (x, y, txt, cls, handle, label) => {
+      const b = document.createElement('button');
+      b.type = 'button';
       b.className = 'marker ' + cls;
       b.style.left = x + '%'; b.style.top = y + '%';
       b.textContent = txt;
+      b.dataset.aimHandle = handle;
+      b.setAttribute('aria-label', label);
+      b.title = label + ' — drag to move';
       nodes.appendChild(b);
     };
-    mk(a.anchorX, a.anchorY, '⌖' + a.toggleKey, 'aim');
-    mk(a.fireX, a.fireY, 'LMB', 'aim-sub');
-    if (a.ads) mk(a.adsX, a.adsY, 'RMB', 'aim-sub');
+    mk(a.anchorX, a.anchorY, '⌖' + a.toggleKey, 'aim', 'anchor', 'Aim camera anchor');
+    mk(a.fireX, a.fireY, 'LMB', 'aim-sub', 'fire', 'Fire position');
+    if (a.ads) mk(a.adsX, a.adsY, 'RMB', 'aim-sub', 'ads', 'ADS position');
+    if (a.freeLook) mk(a.freeLookX, a.freeLookY, 'LOOK', 'aim-sub', 'freeLook', 'Free look position');
   }
 
   $('#controlCount').textContent = String(state.controls.length);
@@ -955,6 +974,12 @@ function canvasPos(e) {
 canvas.addEventListener('pointerdown', e => {
   if(pendingBinding){e.preventDefault();commitPending(({0:'Left Click',1:'Middle Click',2:'Right Click',3:'Mouse 4',4:'Mouse 5'})[e.button]||'Mouse 4');return;}
   if (e.button !== 0) return;
+  const aimHit = e.target.closest('.marker[data-aim-handle]');
+  if (aimHit) {
+    pushUndo(); selectedId = -1;
+    draggingInfo = { aimHandle: aimHit.dataset.aimHandle };
+    canvas.setPointerCapture(e.pointerId); renderAll(); e.preventDefault(); return;
+  }
   if(!e.target.closest('.marker[data-index]') && (activeTool==='tap'||activeTool==='select')){
     pendingBinding=canvasPos(e);renderAll();e.preventDefault();return;
   }
@@ -997,9 +1022,17 @@ canvas.addEventListener('contextmenu',e=>e.preventDefault());
 canvas.addEventListener('wheel',e=>{if(pendingBinding){e.preventDefault();commitPending(e.deltaY<0?'Wheel Up':'Wheel Down');}},{passive:false});
 canvas.addEventListener('pointermove', e => {
   if (!draggingInfo) return;
+  const p = canvasPos(e);
+  if (draggingInfo.aimHandle) {
+    const prefix = draggingInfo.aimHandle;
+    const min = (prefix === 'anchor' || prefix === 'freeLook') ? 10 : 0;
+    const max = min ? 90 : 100;
+    state.aim[prefix + 'X'] = Math.max(min, Math.min(max, p.x));
+    state.aim[prefix + 'Y'] = Math.max(min, Math.min(max, p.y));
+    renderAll(); return;
+  }
   const c = state.controls[draggingInfo.index];
   if (!c) return;
-  const p = canvasPos(e);
   if (draggingInfo.handle === 'end' && c.type === 'swipe') { c.x2 = p.x; c.y2 = p.y; }
   else { c.x = p.x; c.y = p.y; }
   renderAll();
