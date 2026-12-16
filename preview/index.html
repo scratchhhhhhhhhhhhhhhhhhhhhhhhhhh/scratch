@@ -182,6 +182,7 @@ body.preview-fullscreen .header,body.preview-fullscreen .preview-banner{display:
 .studio-help summary{padding:10px 12px;cursor:pointer;color:#ddd4eb;font-weight:650}.studio-help p{margin:0;padding:0 12px 12px;line-height:1.6}
 @media(max-width:960px){.key-dialog .edit-body{grid-template-columns:1fr}.key-dialog .key-scroll{padding:14px}.key-dialog .studio-toolbar,.key-dialog .palette-bar{padding-left:14px;padding-right:14px}}
 
+.dpad-bindings{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -306,7 +307,7 @@ body.preview-fullscreen .header,body.preview-fullscreen .preview-banner{display:
     <div class="key-scroll">
       <div class="edit-body">
         <div>
-          <div class="demo-canvas" id="demoCanvas" aria-label="Preview keymap canvas">
+          <div class="demo-canvas" id="demoCanvas" tabindex="0" aria-label="Preview keymap canvas">
             <svg class="canvas-svg" id="canvasSvg" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
             <div id="canvasNodes"></div>
           </div>
@@ -333,6 +334,17 @@ body.preview-fullscreen .header,body.preview-fullscreen .preview-banner{display:
             <input id="repeatDelay" type="number" min="25" max="5000" step="25" value="250" disabled>
             <label for="burstCount">Burst count</label>
             <input id="burstCount" type="number" min="2" max="50" step="1" value="3" disabled>
+          </div>
+
+          <div id="dpadInspector" style="display:none">
+            <label>Direction keys — select a direction, then press a key</label>
+            <div class="dpad-bindings" role="group" aria-label="D-pad direction keys">
+              <button type="button" class="key-capture" data-dpad-key="0" aria-label="Bind D-pad up"></button>
+              <button type="button" class="key-capture" data-dpad-key="1" aria-label="Bind D-pad left"></button>
+              <button type="button" class="key-capture" data-dpad-key="2" aria-label="Bind D-pad down"></button>
+              <button type="button" class="key-capture" data-dpad-key="3" aria-label="Bind D-pad right"></button>
+            </div>
+            <p class="dialog-sub">Press Escape to cancel without changing the key.</p>
           </div>
 
           <div id="scriptInspector" style="display:none">
@@ -530,6 +542,8 @@ let activeTool = 'tap';
 let hintsVisible = true;
 let snapToGrid = false;
 let listeningForKey = false;
+let captureDirection = null;
+let captureControlIndex = -1;
 let pendingBinding = null;
 function commitPending(key) {
   if (!pendingBinding) return;
@@ -813,7 +827,7 @@ function renderAll() {
     row.type = 'button';
     row.className = 'binding-row' + (i === selectedId ? ' selected' : '');
     row.textContent = rowText;
-    row.onclick = () => { selectedId = i; syncInspector(); renderAll(); };
+    row.onclick = () => { if (listeningForKey) stopKeyCapture(); selectedId = i; syncInspector(); renderAll(); if (['moba', 'script'].includes(state.controls[i]?.type)) $('#demoCanvas').focus({preventScroll:true}); };
     list.appendChild(row);
   });
 
@@ -860,6 +874,15 @@ const modeSelect = $('#modeSelect'), delayInput = $('#repeatDelay'), burstInput 
 function syncInspector() {
   const c = state.controls[selectedId];
   const isScript = c?.type === 'script';
+  const isDpad = c?.type === 'dpad';
+  $('#dpadInspector').style.display = isDpad ? 'block' : 'none';
+  document.querySelectorAll('[data-dpad-key]').forEach(button => {
+    const direction = Number(button.dataset.dpadKey);
+    const label = ['Up', 'Left', 'Down', 'Right'][direction];
+    const waiting = listeningForKey && captureDirection === direction && captureControlIndex === selectedId;
+    button.textContent = waiting ? label + ': press a key…' : label + ': ' + (c?.keys?.[direction] || '—');
+    button.classList.toggle('listening', waiting);
+  });
   $('#scriptInspector').style.display = isScript ? 'block' : 'none';
   if (isScript) {
     $('#scriptText').value = c.script;
@@ -908,43 +931,65 @@ $('#scriptText').oninput = e => {
   if (c && c.type === 'script') c.script = e.target.value;
 };
 
-$('#captureKeyBtn').onclick = () => {
-  listeningForKey = !listeningForKey;
-  $('#captureKeyBtn').classList.toggle('listening', listeningForKey);
-  $('#captureKeyBtn').textContent = listeningForKey ? 'Press any key or right-click…' : 'Click & press any key / mouse…';
-};
-window.addEventListener('keydown', e => {
-  if(pendingBinding){
-    e.preventDefault();e.stopPropagation();
-    if(e.key==='Escape'){pendingBinding=null;renderAll();return;}
-    if(e.key==='F11'||e.key==='Meta'||e.repeat)return;
-    const names={' ':'Space','Control':'Ctrl','ArrowUp':'Up','ArrowDown':'Down','ArrowLeft':'Left','ArrowRight':'Right'};
-    commitPending(names[e.key]||(e.key.length===1?e.key.toUpperCase():e.key));return;
+function stopKeyCapture() {
+  listeningForKey = false; captureDirection = null; captureControlIndex = -1;
+  $('#captureKeyBtn').classList.remove('listening');
+  $('#captureKeyBtn').textContent = 'Click & press any key / mouse…';
+  syncInspector();
+}
+function startKeyCapture(direction = null) {
+  listeningForKey = true; captureDirection = direction; captureControlIndex = selectedId;
+  if (direction === null) {
+    $('#captureKeyBtn').classList.add('listening');
+    $('#captureKeyBtn').textContent = 'Press a key… Escape cancels';
   }
-  if(e.key==='F11'){e.preventDefault();togglePreviewFullscreen();return;}
-
-  if (listeningForKey) {
-    e.preventDefault();
-    if (e.key !== 'Escape') {
-      let name = e.key.length === 1 ? e.key.toUpperCase() : e.key;
-      if (name === ' ') name = 'Space';
-      if (name === 'Control') name = 'Ctrl';
-      if (name === 'ArrowUp') name = 'Up';
-      if (name === 'ArrowDown') name = 'Down';
-      if (name === 'ArrowLeft') name = 'Left';
-      if (name === 'ArrowRight') name = 'Right';
-      if (![...keySelect.options].some(o => o.value === name)) {
-        const opt = document.createElement('option'); opt.textContent = name; keySelect.appendChild(opt);
-      }
-      keySelect.value = name;
-      const c = state.controls[selectedId];
-      if (c && c.type !== 'dpad') { pushUndo(); c.key = name; }
-      renderAll();
+  syncInspector();
+}
+function keyNameForEvent(e) {
+  const names = {' ':'Space', Control:'Ctrl', ArrowUp:'Up', ArrowDown:'Down', ArrowLeft:'Left', ArrowRight:'Right'};
+  return names[e.key] || (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+}
+function assignCapturedKey(name, index, direction) {
+  const c = state.controls[index];
+  if (direction !== null) {
+    if (c?.type !== 'dpad') return;
+    pushUndo(); c.keys[direction] = name;
+  } else {
+    if (![...keySelect.options].some(o => o.value === name)) {
+      const opt = document.createElement('option'); opt.textContent = name; keySelect.appendChild(opt);
     }
-    listeningForKey = false;
-    $('#captureKeyBtn').classList.remove('listening');
-    $('#captureKeyBtn').textContent = 'Click & press any key / mouse…';
-    return;
+    keySelect.value = name;
+    if (c && c.type !== 'dpad') { pushUndo(); c.key = name; }
+  }
+  syncInspector(); renderAll();
+}
+$('#captureKeyBtn').onclick = () => {
+  if (listeningForKey) stopKeyCapture(); else startKeyCapture();
+};
+document.querySelectorAll('[data-dpad-key]').forEach(button => {
+  button.onclick = () => startKeyCapture(Number(button.dataset.dpadKey));
+});
+window.addEventListener('keydown', e => {
+  if (pendingBinding) {
+    e.preventDefault(); e.stopPropagation();
+    if (e.key === 'Escape') { pendingBinding = null; renderAll(); return; }
+    if (e.key === 'F11' || e.key === 'Meta' || e.repeat) return;
+    commitPending(keyNameForEvent(e)); return;
+  }
+  if (listeningForKey) {
+    e.preventDefault(); e.stopPropagation();
+    if (e.key === 'Escape') { stopKeyCapture(); return; }
+    if (e.repeat || e.key === 'Meta' || e.key === 'F11') return;
+    const index = captureControlIndex, direction = captureDirection;
+    stopKeyCapture(); assignCapturedKey(keyNameForEvent(e), index, direction); return;
+  }
+  if (e.key === 'F11') { e.preventDefault(); togglePreviewFullscreen(); return; }
+  // A selected MOBA or macro marker can be rebound directly after clicking it.
+  const selected = state.controls[selectedId];
+  if (document.activeElement === $('#demoCanvas') && $('#keysOverlay').classList.contains('open') &&
+      !$('#aimOverlay').classList.contains('open') && ['moba', 'script'].includes(selected?.type) &&
+      e.key !== 'Escape' && e.key !== 'Meta' && !e.repeat) {
+    e.preventDefault(); assignCapturedKey(keyNameForEvent(e), selectedId, null); return;
   }
   if (e.key === 'Escape') {
     const opened = document.querySelectorAll('.overlay.open');
@@ -984,6 +1029,7 @@ canvas.addEventListener('pointerdown', e => {
     pendingBinding=canvasPos(e);renderAll();e.preventDefault();return;
   }
   const hit = e.target.closest('.marker[data-index]');
+  if (listeningForKey) stopKeyCapture();
   if (hit) {
     pushUndo();
     selectedId = Number(hit.dataset.index);
@@ -1013,6 +1059,7 @@ canvas.addEventListener('pointerdown', e => {
     draggingInfo = null;
   }
   canvas.setPointerCapture(e.pointerId);
+  canvas.focus({preventScroll:true});
   syncInspector();
   renderAll();
   e.preventDefault();

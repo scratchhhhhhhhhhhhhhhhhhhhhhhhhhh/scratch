@@ -144,6 +144,30 @@ const assert = require('node:assert/strict');
       assert.equal(await page.locator('#aimAnchorX').inputValue(), '56');
       await page.keyboard.press('Escape');
 
+      // Rebind each D-pad direction and cancel without losing the old key.
+      await page.locator('#presetSelect').selectOption('moba');
+      await page.locator('.binding-row').filter({hasText:'D-Pad'}).click();
+      await page.getByRole('button', {name:'Bind D-pad up'}).click();
+      await page.keyboard.press('ArrowUp');
+      assert.match(await page.getByRole('button', {name:'Bind D-pad up'}).innerText(), /Up: Up/);
+      await page.getByRole('button', {name:'Bind D-pad left'}).click();
+      await page.keyboard.press('Escape');
+      assert.match(await page.getByRole('button', {name:'Bind D-pad left'}).innerText(), /Left: A/);
+      assert(await page.locator('#keysOverlay').isVisible());
+      // MOBA and macro keys can be changed through capture; Escape cancels.
+      await page.locator('.binding-row').filter({hasText:'MOBA Skill Q'}).click();
+      await page.locator('#captureKeyBtn').click();
+      await page.keyboard.press('t');
+      assert.match(await page.locator('#bindingList').innerText(), /MOBA Skill T/);
+      await page.locator('#presetSelect').selectOption('arpg');
+      await page.locator('.binding-row').filter({hasText:'Macro X'}).click();
+      await page.locator('#captureKeyBtn').click();
+      await page.keyboard.press('Escape');
+      assert.match(await page.locator('#bindingList').innerText(), /Macro X/);
+      await page.locator('#captureKeyBtn').click();
+      await page.keyboard.press('g');
+      assert.match(await page.locator('#bindingList').innerText(), /Macro G/);
+
       await page.close();
     }
     console.log('Interactive Keymap Studio desktop and mobile preview checks passed');
