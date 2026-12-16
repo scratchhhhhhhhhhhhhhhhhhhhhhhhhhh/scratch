@@ -4,6 +4,7 @@ A PID change alone does not prove a crash. The snapshot and its log buffers are
 bounded historical samples; absent records do not prove an event did not occur.
 """
 import argparse
+import base64
 import gzip
 import importlib.util
 from pathlib import Path
@@ -69,7 +70,13 @@ def crash_blocks(text):
     return '\n'.join(lines[i][:500] for i in sorted(selected))[:8000]
 
 
-def inspect(snapshot):
+def packed_tombstone(text, limit=90000):
+    """Pack a full disposable crash record, or refuse rather than truncate it."""
+    packed = base64.b64encode(gzip.compress(text.encode('utf-8'), mtime=0)).decode('ascii')
+    return [packed[i:i + 3000] for i in range(0, len(packed), 3000)] if len(packed) <= limit else []
+
+
+def inspect(snapshot, emit_packed=False):
     with tempfile.TemporaryDirectory(prefix='sf-restart-') as directory:
         tmp = Path(directory)
         image = tmp / 'data.raw'
@@ -89,6 +96,7 @@ def inspect(snapshot):
         tombs.emit_notice('SF_RESTART_TOMBSTONE_LIST', listing[-1800:] or 'not captured')
         matches = []
         contexts = []
+        packed_emitted = False
         for name in tombs.parse_listing(listing):
             dest = tmp / name
             tombs.command(image, f'dump /tombstones/{name} {dest}')
@@ -98,6 +106,12 @@ def inspect(snapshot):
                 if text:
                     matches.append(name + '\n' + text)
                     contexts.append(name + '\n' + fault_context(full))
+                    if emit_packed and not packed_emitted:
+                        parts = packed_tombstone(full)
+                        tombs.emit_notice('SF_TOMBSTONE_PACKED_PARTS', str(len(parts)))
+                        for part_index, part in enumerate(parts):
+                            tombs.emit_notice('SF_TOMBSTONE_PACKED_' + str(part_index), part)
+                        packed_emitted = True
         tombs.emit_notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
                           'No matching SurfaceFlinger tombstone in bounded retained files')
         tombs.emit_notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
@@ -127,7 +141,9 @@ def inspect(snapshot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
-    inspect(parser.parse_args().snapshot)
+    parser.add_argument('--emit-packed', action='store_true', help='Publish the first bounded crash record for diagnostic analysis')
+    args = parser.parse_args()
+    inspect(args.snapshot, emit_packed=args.emit_packed)
 
 
 if __name__ == '__main__':

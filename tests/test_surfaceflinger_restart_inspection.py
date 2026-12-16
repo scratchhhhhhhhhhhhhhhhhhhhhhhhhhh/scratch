@@ -1,4 +1,6 @@
 import importlib.util
+import base64
+import gzip
 from pathlib import Path
 import unittest
 
@@ -8,6 +10,13 @@ spec.loader.exec_module(module)
 
 
 class SurfaceFlingerRestartTests(unittest.TestCase):
+    def test_packed_crash_record_round_trips_or_fails_closed(self):
+        text = 'surfaceflinger crash: test\n' * 300
+        parts = module.packed_tombstone(text)
+        self.assertTrue(parts)
+        self.assertEqual(gzip.decompress(base64.b64decode(''.join(parts))).decode(), text)
+        self.assertEqual(module.packed_tombstone(text, limit=1), [])
+
     def test_tombstone_requires_own_process_identity(self):
         sf = 'pid: 153, tid: 153, name: surfaceflinger  >>> /system/bin/surfaceflinger <<<\nsignal 11 (SIGSEGV)\n#00 libfoo.so'
         self.assertIn('SIGSEGV', module.surfaceflinger_tombstone(sf))
