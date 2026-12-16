@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: false
+      inspect_crash_binary:
+        description: 'Offline symbol inspection for retained boot 49836268349 (large disk download)'
+        required: false
+        type: boolean
+        default: false
       audit_run:
         description: 'Optional disk run containing networkstack-dex-audit.json'
         required: false
@@ -610,3 +615,26 @@ jobs:
           path: selected-active-scanout.png
           if-no-files-found: error
           retention-days: 14
+
+  inspect-crash-binary:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_crash_binary && inputs.boot_run == '49836268349' && inputs.audit_run == '49817154050' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: disk
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+      - name: Audit exact staged graphics binaries offline
+        run: |
+          set -euo pipefail
+          python3 guest-os/tools/inspect_crash_binary.py disk evidence
