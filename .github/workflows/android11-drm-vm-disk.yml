@@ -594,6 +594,7 @@ jobs:
             noanim_args=(--fresh-unencrypted-diagnostic)
           fi
           python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json "${noanim_args[@]}"
+          python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/final-extract-properties.json
           e2fsck -fn "$system_for_disk"
           e2fsck -fn "$vendor_for_disk"
           python3 guest-os/tools/assemble_disk.py --system "$system_for_disk" --vendor "$vendor_for_disk" --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
@@ -626,6 +627,7 @@ jobs:
           show('DEFAULT_PERMISSIONS_AUDIT', 'evidence/default-permissions-audit.json', 18000)
           show('CLEAN_APEX_AUDIT', 'evidence/clean-apex-audit.json', 3000)
           show('EXTRACT_PROPERTIES_AUDIT', 'evidence/extract-properties-audit.json', 6000)
+          show('FINAL_EXTRACT_PROPERTIES_AUDIT', 'evidence/final-extract-properties.json', 6000)
           show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 5000)
           try:
               checker = json.loads(pathlib.Path('evidence/watchdog-dex-audit.json').read_text())['handler_checker']['supplementary']

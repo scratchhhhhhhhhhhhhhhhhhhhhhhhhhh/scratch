@@ -31,6 +31,13 @@ def package_records(text):
     return '\n'.join(line[:500] for line in text.splitlines() if pattern.search(line))[-7000:]
 
 
+
+def dex2oat_invocations(text):
+    """Return positive log evidence only; logs do not prove absence of execs."""
+    pattern = re.compile(r'(?i)\bdex2oat(?:32|64)?\s*:\s*/[^\s]*/dex2oat(?:32|64)?(?:\s|$)')
+    return [line[:1000] for line in text.splitlines() if pattern.search(line)][:50]
+
+
 def dex2oat_failure_context(text):
     """Keep bounded error context, not the dex2oat usage banner itself."""
     lines = text.splitlines()
@@ -90,6 +97,7 @@ def inspect(snapshot):
                 raise ValueError('snapshot is not ext filesystem')
         replay = tombs.replay_journal(image)
         summaries = {'DEX2OAT_FAILURE': [], 'HOME': [], 'PACKAGE': [], 'TIMING': [], 'UNLOCK': [], 'UNLOCK_MILESTONES': []}
+        invocations = []
         files = ('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log',
                  'nexus-events.buf', 'nexus-home-trigger.log', 'nexus-graphics-diag.log')
         for i, name in enumerate(files):
@@ -98,6 +106,7 @@ def inspect(snapshot):
             if not dest.is_file() or dest.stat().st_size > tombs.MAX_FILE:
                 continue
             text = dest.read_text(encoding='utf-8', errors='replace')
+            invocations.extend((name, line) for line in dex2oat_invocations(text))
             for key, selector in (('DEX2OAT_FAILURE', dex2oat_failure_context), ('HOME', home_records), ('PACKAGE', package_records), ('TIMING', timing_records), ('UNLOCK', unlock_records),
                                   ('UNLOCK_MILESTONES', unlock_milestones)):
                 selected = selector(text)
@@ -105,6 +114,12 @@ def inspect(snapshot):
                     summaries[key].append(name + ':\n' + (selected if key == 'UNLOCK_MILESTONES' else selected[-2500:]))
         for key, values in summaries.items():
             tombs.emit_notice('HOME_STARTUP_' + key, '\n---\n'.join(values)[-7000:] or 'no matching records retained')
+        if invocations:
+            records = '\n'.join(name + ': ' + line for name, line in invocations[:40])
+            tombs.emit_notice('DEX2OAT_EXEC_OBSERVATION', 'positive invocation log lines=' + str(len(invocations)) +
+                              '; repeated log entries may refer to the same process; partial samples only; zero-exec gate failed.\n' + records[:7000])
+        else:
+            tombs.emit_notice('DEX2OAT_EXEC_OBSERVATION', 'no invocation lines retained; zero process starts NOT VERIFIED: these logs are incomplete and not an exec trace')
         tombs.emit_notice('HOME_STARTUP_SCOPE', 'Historical, separately captured log samples; no causal or lock-duration inference. ' + replay[:300])
 
 

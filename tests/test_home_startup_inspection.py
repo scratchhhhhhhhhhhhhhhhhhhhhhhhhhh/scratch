@@ -17,6 +17,15 @@ class HomeStartupInspectionTests(unittest.TestCase):
         self.assertEqual(module.dex2oat_failure_context('normal boot'), '')
         self.assertEqual(module.dex2oat_failure_context('W dex2oat32: Accessing method getError() denied'), '')
 
+    def test_invocations_only_prove_presence_not_absence(self):
+        text = ('1797394200.330  738  738 I dex2oat32: /apex/com.android.art/bin/dex2oat32 --compiler-filter=extract\n'
+                'I PackageManager: dex2oat scheduled\n'
+                '1797394201.000 739 739 I dex2oat64: /apex/com.android.art/bin/dex2oat64 --compiler-filter=extract\n')
+        observed = module.dex2oat_invocations(text)
+        self.assertEqual(len(observed), 2)
+        self.assertTrue(all('--compiler-filter=extract' in line for line in observed))
+        self.assertEqual(module.dex2oat_invocations('normal boot'), [])
+
     def test_home_records_require_framework_context(self):
         text = ('I/ActivityTaskManager: START u0 com.android.launcher3/.QuickstepLauncher\n'
                 'I/Other: wallpaper changed\n')
