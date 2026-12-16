@@ -91,6 +91,10 @@ on:
         description: 'Disposable only: seed device and user setup completion; not certification'
         type: boolean
         default: false
+      animation_seed_diagnostic:
+        description: 'Fresh replay diagnostic only: request zero animations and seed Android global scales'
+        type: boolean
+        default: false
       captured_permission_replay:
         description: 'Fresh disposable diagnostic only: replay complete captured permission policy using exact pinned reference partitions'
         type: boolean
@@ -484,6 +488,14 @@ jobs:
           test -x "$dexdump"
           setup_args=()
           desktop_seed_args=()
+          animation_seed_args=()
+          if [ '${{ inputs.animation_seed_diagnostic || false }}' = true ]; then
+            test '${{ inputs.captured_permission_replay || false }}' = true
+            test -z '${{ inputs.warm_overlay_run }}'
+            test '${{ inputs.sf_master_guard_diagnostic || false }}' = true
+            test '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true
+            animation_seed_args=(--animation-seed-diagnostic)
+          fi
           if [ '${{ inputs.provisioning_diagnostic || false }}' = true ]; then setup_args=(--provisioning-diagnostic); fi
           if [ '${{ inputs.desktop_seed_diagnostic || false }}' = true ]; then desktop_seed_args=(--desktop-seed-diagnostic); fi
           if [ -n "${{ inputs.warm_overlay_run }}" ]; then
@@ -520,7 +532,7 @@ jobs:
           # early return instead.
           if [ -z "${{ inputs.warm_overlay_run }}" ]; then
             python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
-              --manifest evidence/seeded-user-state.json "${setup_args[@]}" "${desktop_seed_args[@]}"
+              --manifest evidence/seeded-user-state.json "${setup_args[@]}" "${desktop_seed_args[@]}" "${animation_seed_args[@]}"
           fi
           system_for_disk=candidate/system-runtime.img
           vendor_for_disk=candidate/vendor-runtime.img
@@ -562,6 +574,10 @@ jobs:
             if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
               python3 guest-os/tools/stage_reference_bgra.py --image "$system_for_disk" --output evidence/reference-bgra.json
             fi
+            if [ '${{ inputs.animation_seed_diagnostic || false }}' = true ]; then
+              python3 -m unittest discover -s tests -p test_reference_animation.py
+              python3 guest-os/tools/stage_reference_animation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/reference-animation.json
+            fi
             python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged "$system_for_disk" --output evidence/permission-reference-apex.json
             python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/permission-reference-properties.json
             python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image "$system_for_disk" --dexdump "$dexdump" --output evidence/permission-reference-watchdog.json
@@ -594,6 +610,8 @@ jobs:
             print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
           show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
           show('CAPTURED_PERMISSION_SEED', 'evidence/captured-permissions-seed.json', 5000)
+          show('REFERENCE_ANIMATION', 'evidence/reference-animation.json', 6000)
+          show('SEEDED_USER_STATE', 'evidence/seeded-user-state.json', 6000)
           show('PERMISSION_REFERENCE_PARTITIONS', 'evidence/permission-reference-partitions.json', 3000)
           show('DEFAULT_PERMISSIONS_AUDIT', 'evidence/default-permissions-audit.json', 18000)
           show('CLEAN_APEX_AUDIT', 'evidence/clean-apex-audit.json', 3000)

@@ -153,6 +153,19 @@ class SeedImageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'fresh data'):
             m.seed(self.image, desktop_seed_diagnostic=True)
 
+    def test_animation_seed_is_fresh_only_and_does_not_disable_apps(self):
+        result = m.seed(self.image, animation_seed_diagnostic=True)
+        self.assertTrue(result['animation_seed_diagnostic'])
+        root = ET.fromstring(self._dump(f'{m.USER_DIR}/settings_global.xml').read_text())
+        values = {e.get('name'): e.get('value') for e in root}
+        self.assertEqual(values, {name: '0.0' for name in (
+            'window_animation_scale', 'transition_animation_scale', 'animator_duration_scale')})
+        self.assertFalse(self._dump(f'{m.USER_DIR}/package-restrictions.xml').exists())
+        with self.assertRaisesRegex(ValueError, 'fresh data'):
+            m.seed(self.image, animation_seed_diagnostic=True)
+        with self.assertRaisesRegex(ValueError, 'cannot be combined'):
+            m.seed(self.image, animation_seed_diagnostic=True, provisioning_diagnostic=True)
+
     def test_the_files_are_owned_and_made_private(self):
         m.seed(self.image)
         stat = subprocess.run([DEBUGFS, '-R', f'stat {m.USER_DIR}/settings_secure.xml',

@@ -400,6 +400,16 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
       echo "NEXUS_POST_UNLOCK_HOME_REQUEST_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
       timeout 15 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
       echo "NEXUS_POST_UNLOCK_HOME_REQUEST_END rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)"
+      for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+        value=$(timeout 8 settings get global "$setting" 2>&1); setting_rc=$?
+        echo "NEXUS_POST_UNLOCK_SETTING name=$setting rc=$setting_rc value=$value"
+      done
+      for property in persist.sys.animation_scale persist.sys.window_animation_scale persist.sys.transition_animation_scale persist.sys.animator_duration_scale ro.lockscreen.disable.default lockscreen.disabled qemu.hw.mainkeys; do
+        echo "NEXUS_POST_UNLOCK_PROPERTY name=$property value=$(getprop "$property")"
+      done
+      echo NEXUS_POST_UNLOCK_KEYGUARD_BEGIN
+      timeout 8 dumpsys window policy 2>&1 | grep -iE 'mShowingLockscreen|mShowingDream|mOccluded|keyguard' | head -40
+      echo NEXUS_POST_UNLOCK_KEYGUARD_END
       sleep 8
       for service in 'activity activities' 'window windows' SurfaceFlinger; do
         echo "NEXUS_POST_UNLOCK_HOME_DUMP_BEGIN $service"

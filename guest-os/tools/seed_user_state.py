@@ -102,7 +102,7 @@ def _id_for(setting_name):
     return str(int(hashlib.sha256(setting_name.encode()).hexdigest()[:15], 16) % 10**12)
 
 
-def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnostic=False):
+def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnostic=False, animation_seed_diagnostic=False):
     """Write the seed files into an ext4 image and report what was written."""
     image = Path(image)
     if image.is_symlink() or not image.is_file():
@@ -122,7 +122,9 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
     def exists(path):
         return 'Inode:' in run('stat ' + path)
 
-    if desktop_seed_diagnostic:
+    if animation_seed_diagnostic and (desktop_seed_diagnostic or provisioning_diagnostic):
+        raise ValueError('animation seed cannot be combined with other user-state diagnostics')
+    if desktop_seed_diagnostic or animation_seed_diagnostic:
         # Never overwrite user or backup data with a minimal experimental seed.
         protected = [f'{USER_DIR}/{name}' for name in FILES] + [
             f'{USER_DIR}/package-restrictions.xml', f'{USER_DIR}/package-restrictions-backup.xml']
@@ -166,6 +168,10 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
         'settings_global.xml': render({'device_provisioned': '1'} if provisioning_diagnostic else {}),
         'settings_system.xml': render({}),
     }
+    if animation_seed_diagnostic:
+        payloads['settings_global.xml'] = render({
+            'window_animation_scale': '0.0', 'transition_animation_scale': '0.0',
+            'animator_duration_scale': '0.0'}, system_defaults=True)
     if desktop_seed_diagnostic:
         # Android 11 stores user_setup_complete in secure; global copy is also
         # staged as requested. Preserve android_id. Version 181 is an explicit
@@ -219,6 +225,7 @@ def seed(image, debug=None, provisioning_diagnostic=False, desktop_seed_diagnost
             'directories': directories,
             'provisioning_diagnostic': provisioning_diagnostic,
             'desktop_seed_diagnostic': desktop_seed_diagnostic,
+            'animation_seed_diagnostic': animation_seed_diagnostic,
             'android_id': secure_seed()['android_id'],
             'skips': 'SettingsProvider migrateAllLegacySettingsIfNeeded / '
                      'migrateLegacySettingsForUserIfNeededLocked',
@@ -251,10 +258,13 @@ def main():
                         help='Disposable pre-completed user setup experiment; not certification')
     parser.add_argument('--desktop-seed-diagnostic', action='store_true',
                         help='Fresh disposable data only; disable FallbackHome and seed animations; not certification')
+    parser.add_argument('--animation-seed-diagnostic', action='store_true',
+                        help='Fresh data only: seed global animation scales; not certification')
     args = parser.parse_args()
     try:
         result = seed(args.image, provisioning_diagnostic=args.provisioning_diagnostic,
-                      desktop_seed_diagnostic=args.desktop_seed_diagnostic)
+                      desktop_seed_diagnostic=args.desktop_seed_diagnostic,
+                      animation_seed_diagnostic=args.animation_seed_diagnostic)
     except Exception as error:  # the check annotation is the report; job logs may be unavailable
         print(f'::error::SEED_USER_STATE_FAILURE={type(error).__name__}: {error}', flush=True)
         raise
