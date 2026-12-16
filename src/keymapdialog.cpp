@@ -685,6 +685,18 @@ KeymapDialog::KeymapDialog(const QPixmap &screenshot, const KeymapProfile &profi
                            const QString &schemeDir, const QString &activeScheme, QWidget *parent)
     : QDialog(parent), schemesDirectory(schemeDir), currentSchemeName(sanitizeSchemeName(activeScheme)) {
     setWindowTitle("Nexus Keymap Studio");
+    setObjectName("keymapStudio");
+    setStyleSheet(R"(
+        QDialog#keymapStudio { background: #100f18; color: #f3f0f9; }
+        QDialog#keymapStudio QLabel { color: #b4adbf; }
+        QDialog#keymapStudio QLabel#sectionTitle { color: #faf8ff; font-size: 20px; font-weight: 700; }
+        QDialog#keymapStudio QPushButton { background: #1a1724; border: 1px solid #332c41; border-radius: 7px; color: #d2cbdc; padding: 7px 10px; }
+        QDialog#keymapStudio QPushButton:hover { background: #2b233a; border-color: #705a9b; color: white; }
+        QDialog#keymapStudio QPushButton:checked { background: #45326b; border-color: #a68af5; color: white; }
+        QDialog#keymapStudio QPushButton:disabled { color: #6e6877; }
+        QDialog#keymapStudio QComboBox, QDialog#keymapStudio QSpinBox, QDialog#keymapStudio QDoubleSpinBox, QDialog#keymapStudio QPlainTextEdit, QDialog#keymapStudio QListWidget { background: #1b1825; border: 1px solid #383044; border-radius: 7px; color: #f3f0f9; padding: 5px; }
+        QDialog#keymapStudio QListWidget::item:selected { background: #463361; }
+    )");
     resize(1220, 760);
     setMinimumSize(980, 620);
 
@@ -772,9 +784,9 @@ KeymapDialog::KeymapDialog(const QPixmap &screenshot, const KeymapProfile &profi
         paletteRow->addWidget(b);
         return b;
     };
-    makeTool("↖ Select / Drag", ToolKind::Select);
-    makeTool("● Tap / Burst / Repeat", ToolKind::Tap, true);
-    makeTool("✥ WASD D-Pad", ToolKind::Dpad);
+    makeTool("↖ Select / Drag", ToolKind::Select)->setToolTip("Select and reposition existing controls");
+    makeTool("● Tap / Burst / Repeat", ToolKind::Tap, true)->setToolTip("Place a tap, a repeated tap, or a burst");
+    makeTool("✥ WASD D-Pad", ToolKind::Dpad)->setToolTip("Place a directional movement control");
     makeTool("↝ Swipe", ToolKind::Swipe);
     makeTool("⤢ Pinch Zoom", ToolKind::Zoom);
     makeTool("⚡ MOBA Skill", ToolKind::Moba);

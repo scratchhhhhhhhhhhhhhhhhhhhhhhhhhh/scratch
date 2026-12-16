@@ -161,6 +161,27 @@ body.preview-fullscreen .header,body.preview-fullscreen .preview-banner{display:
 .window-controls button:hover{background:#29233b;color:#fff!important}
 .window-controls button:last-child:hover{background:#49303f;color:#fff!important}
 
+
+/* Keymap Studio: same Nexus palette, with a focused editing workspace. */
+#keysOverlay{background:#06050cdb}
+.key-dialog{width:min(1280px,96vw);height:min(820px,94vh);background:#100f18;border:1px solid #3b3155;border-radius:18px;box-shadow:0 30px 90px #000d,0 0 45px #6341bb22}
+.key-dialog .dialog-header{padding:20px 24px 16px;background:linear-gradient(100deg,#19132b,#100f18 55%);border-bottom:1px solid #292332}
+.key-dialog .dialog-header h2{font-size:21px;letter-spacing:-.035em}.key-dialog .dialog-sub{color:#a9a1b9}
+.key-dialog .studio-toolbar{padding:11px 24px;background:#12101b;border-color:#292332;gap:9px}
+.key-dialog .studio-toolbar label{color:#9990a8}.key-dialog .studio-toolbar select,.key-dialog .edit-side select,.key-dialog .edit-side input,.key-dialog .edit-side textarea{background:#1b1825;border:1px solid #383044;color:#f3f0f9;border-radius:8px}
+.key-dialog .palette-bar{padding:12px 24px;background:#100f18;border-color:#292332;gap:7px}
+.key-dialog .tool-pill,.key-dialog .quiet{background:#1a1724;border:1px solid #332c41;border-radius:8px;color:#c0bacd}
+.key-dialog .tool-pill:hover,.key-dialog .quiet:hover:not(:disabled){background:#2b233a;border-color:#705a9b;color:#fff}
+.key-dialog .tool-pill.active{background:#45326b;border-color:#a68af5;color:#fff;box-shadow:0 0 14px #9870ff22}
+.key-dialog .key-scroll{padding:18px 24px}.key-dialog .edit-body{gap:18px;grid-template-columns:minmax(0,1fr) 305px}
+.key-dialog .demo-canvas{border:1px solid #54436d;border-radius:12px;box-shadow:0 12px 32px #0005}
+.key-dialog .edit-side{background:#16131e;border:1px solid #342a43;border-radius:12px;padding:15px;gap:9px}
+.key-dialog .edit-side label{color:#b4adbf;font-weight:600}.key-dialog .binding-list{background:#100e18;border-color:#342a43}.key-dialog .binding-row.selected{background:#463361}
+.key-dialog .key-capture{background:#29203b;border-color:#665087}.key-dialog .dialog-footer{background:#12101b;border-color:#292332;padding:14px 24px}
+.studio-help{margin:12px 0 0;border:1px solid #332a43;border-radius:10px;background:#171320;color:#aaa2b5;font-size:12px}
+.studio-help summary{padding:10px 12px;cursor:pointer;color:#ddd4eb;font-weight:650}.studio-help p{margin:0;padding:0 12px 12px;line-height:1.6}
+@media(max-width:960px){.key-dialog .edit-body{grid-template-columns:1fr}.key-dialog .key-scroll{padding:14px}.key-dialog .studio-toolbar,.key-dialog .palette-bar{padding-left:14px;padding-right:14px}}
+
 </style>
 </head>
 <body>
@@ -290,6 +311,7 @@ body.preview-fullscreen .header,body.preview-fullscreen .preview-banner{display:
             <div id="canvasNodes"></div>
           </div>
           <p class="canvas-hint">Click an empty HUD spot, then press a keyboard key or mouse button to bind it. Escape cancels. Drag existing markers to reposition them; other tools remain available above.</p>
+          <details class="studio-help"><summary>Control guide &amp; availability</summary><p>Use Tap for single, repeated, or burst taps; D-Pad for directional movement; Swipe, Pinch Zoom, MOBA Skill, Macro Script, and Aim &amp; Fire for their respective controls. This is an interactive UI preview, not an Android connection. BlueStacks-specific controls such as tilt, rotation, edge scrolling, and gamepad mapping are not implemented here.</p></details>
           <div class="conflict-bar" id="conflictBar">✓ Zero key conflicts across active scheme controls.</div>
         </div>
         <div class="edit-side">
