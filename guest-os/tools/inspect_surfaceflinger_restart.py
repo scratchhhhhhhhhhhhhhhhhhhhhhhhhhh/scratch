@@ -80,7 +80,7 @@ def packed_tombstone(text, limit=30400):
     return [packed[i:i + 3800] for i in range(0, len(packed), 3800)] if len(packed) <= limit else []
 
 
-def inspect(snapshot, emit_packed=False):
+def inspect(snapshot, emit_packed=False, map_history_out=None):
     with tempfile.TemporaryDirectory(prefix='sf-restart-') as directory:
         tmp = Path(directory)
         image = tmp / 'data.raw'
@@ -126,6 +126,9 @@ def inspect(snapshot, emit_packed=False):
         tombs.command(image, f'dump /nexus-sf-map-history.log {map_log}')
         if map_log.is_file() and map_log.stat().st_size <= tombs.MAX_FILE:
             history = map_log.read_text(encoding='utf-8', errors='replace')
+            if map_history_out is not None:
+                map_history_out.parent.mkdir(parents=True, exist_ok=True)
+                map_history_out.write_text(history, encoding='utf-8')
             tombs.emit_notice('SF_MAP_HISTORY', sf_maps.summarize(history, first_full_tombstone)[:6000])
         else:
             tombs.emit_notice('SF_MAP_HISTORY', 'not captured or exceeded size bound')
@@ -156,8 +159,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('--emit-packed', action='store_true', help='Publish the first bounded crash record for diagnostic analysis')
+    parser.add_argument('--map-history-out', type=Path, help='Save the bounded filtered mapping history if present')
     args = parser.parse_args()
-    inspect(args.snapshot, emit_packed=args.emit_packed)
+    inspect(args.snapshot, emit_packed=args.emit_packed, map_history_out=args.map_history_out)
 
 
 if __name__ == '__main__':

@@ -301,7 +301,14 @@ jobs:
           python3 -m unittest discover -s tests -p test_sf_map_history.py
           args=()
           if [ '${{ inputs.retain_scanout_image || false }}' = true ]; then args+=(--emit-packed); fi
-          python3 guest-os/tools/inspect_surfaceflinger_restart.py "${args[@]}" snapshot/waydroid-data.img.gz
+          python3 guest-os/tools/inspect_surfaceflinger_restart.py "${args[@]}" --map-history-out map-evidence/sf-map-history.log snapshot/waydroid-data.img.gz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-sf-mapping-history
+          path: map-evidence/sf-map-history.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   inspect-graphics-snapshot:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
