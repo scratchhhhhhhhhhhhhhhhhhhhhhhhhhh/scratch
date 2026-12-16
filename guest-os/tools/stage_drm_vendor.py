@@ -433,7 +433,7 @@ case " $(cat /proc/cmdline) " in
   *" nexus.focus_draw_diagnostic=1 "*)
     (
       echo "NEXUS_FOCUS_DRAW_BEGIN boot_id=$(cat /proc/sys/kernel/random/boot_id) uptime=$(cut -d' ' -f1 /proc/uptime) system_server=$(pidof system_server)"
-      for property in ro.zygote.disable_gl_preload ro.surface_flinger.default_composition_pixel_format dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-minidebuginfo pm.dexopt.first-boot ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
+      for property in ro.zygote.disable_gl_preload ro.surface_flinger.default_composition_pixel_format dalvik.vm.usejit dalvik.vm.dex2oat-filter dalvik.vm.image-dex2oat-filter dalvik.vm.dex2oat-minidebuginfo pm.dexopt.first-boot ro.lockscreen.disable.default lockscreen.disabled sys.lockscreen.disabled ro.radio.noradio ro.carrier keyguard.no_require_sim debug.hwui.renderer ro.hardware.egl ro.opengles.version ro.config.low_ram dalvik.vm.heapsize ro.surface_flinger.supports_background_blur debug.sf.disable_blurs persist.sys.sf.disable_blurs ro.launcher.blur.appLaunch ro.hwui.drop_shadow_cache_size ro.sf.blurs_are_expensive renderthread.skia.reduceopstasksplitting debug.hwui.use_buffer_age; do
         echo "NEXUS_FOCUS_PROPERTY $property=$(getprop "$property")"
       done
       for phase in before after; do

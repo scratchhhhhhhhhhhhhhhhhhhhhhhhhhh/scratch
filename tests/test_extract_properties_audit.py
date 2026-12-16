@@ -12,4 +12,12 @@ class ExtractPropertyTests(unittest.TestCase):
         with self.assertRaises(ValueError): audit.check(text + '\npm.dexopt.boot=extract')
         with self.assertRaises(ValueError): audit.check('pm.dexopt.boot=extract')
 
+    def test_optional_jit_is_explicit_and_unique(self):
+        text = '\n'.join(k+'='+v for k,v in audit.EXPECTED.items())
+        with self.assertRaises(ValueError): audit.check(text, require_jit=True)
+        with self.assertRaises(ValueError): audit.check(text + '\ndalvik.vm.usejit=false', require_jit=True)
+        with self.assertRaises(ValueError): audit.check(text + '\ndalvik.vm.usejit=true\ndalvik.vm.usejit=true', require_jit=True)
+        self.assertEqual(audit.check(text + '\ndalvik.vm.usejit=true', require_jit=True)['dalvik.vm.usejit'], 'true')
+        self.assertEqual(audit.check(text), audit.EXPECTED)
+
 if __name__ == '__main__': unittest.main()

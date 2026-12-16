@@ -16,7 +16,8 @@ import stage_drm_vendor as vendor
 import stage_sf_guard
 
 DISPLAY = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
-           'debug.sf.enable_hwc_vds': '0', 'debug.sf.hw': '1', 'ro.sf.lcd_density': '160'}
+           'debug.sf.enable_hwc_vds': '0', 'debug.sf.hw': '1', 'ro.sf.lcd_density': '160',
+           'dalvik.vm.usejit': 'true'}
 
 
 def rewrite_properties(data, expected=DISPLAY):
