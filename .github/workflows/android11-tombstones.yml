@@ -298,6 +298,7 @@ jobs:
       - name: Inspect SurfaceFlinger lifecycle and crash evidence
         run: |
           python3 -m unittest discover -s tests -p test_surfaceflinger_restart_inspection.py
+          python3 -m unittest discover -s tests -p test_sf_map_history.py
           args=()
           if [ '${{ inputs.retain_scanout_image || false }}' = true ]; then args+=(--emit-packed); fi
           python3 guest-os/tools/inspect_surfaceflinger_restart.py "${args[@]}" snapshot/waydroid-data.img.gz

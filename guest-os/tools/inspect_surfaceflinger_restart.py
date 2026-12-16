@@ -11,6 +11,10 @@ from pathlib import Path
 import re
 import tempfile
 
+maps_spec = importlib.util.spec_from_file_location('sf_maps', Path(__file__).with_name('inspect_sf_map_history.py'))
+sf_maps = importlib.util.module_from_spec(maps_spec)
+maps_spec.loader.exec_module(sf_maps)
+
 spec = importlib.util.spec_from_file_location('tombstones', Path(__file__).with_name('inspect_android_tombstones.py'))
 tombs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tombs)
@@ -97,6 +101,7 @@ def inspect(snapshot, emit_packed=False):
         matches = []
         contexts = []
         packed_emitted = False
+        first_full_tombstone = ''
         for name in tombs.parse_listing(listing):
             dest = tmp / name
             tombs.command(image, f'dump /tombstones/{name} {dest}')
@@ -104,6 +109,8 @@ def inspect(snapshot, emit_packed=False):
                 full = dest.read_text(encoding='utf-8', errors='replace')
                 text = surfaceflinger_tombstone(full)
                 if text:
+                    if not first_full_tombstone:
+                        first_full_tombstone = full
                     matches.append(name + '\n' + text)
                     contexts.append(name + '\n' + fault_context(full))
                     if emit_packed and not packed_emitted:
@@ -115,6 +122,13 @@ def inspect(snapshot, emit_packed=False):
         tombs.emit_notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
                           'No matching SurfaceFlinger tombstone in bounded retained files')
         tombs.emit_notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
+        map_log = tmp / 'sf-map-history.log'
+        tombs.command(image, f'dump /nexus-sf-map-history.log {map_log}')
+        if map_log.is_file() and map_log.stat().st_size <= tombs.MAX_FILE:
+            history = map_log.read_text(encoding='utf-8', errors='replace')
+            tombs.emit_notice('SF_MAP_HISTORY', sf_maps.summarize(history, first_full_tombstone)[:6000])
+        else:
+            tombs.emit_notice('SF_MAP_HISTORY', 'not captured or exceeded size bound')
         lifecycle = []
         crashes = []
         files = ('local/tmp/nexus-boot-progress.log', 'nexus-crash.buf', 'nexus-crash2.buf',
