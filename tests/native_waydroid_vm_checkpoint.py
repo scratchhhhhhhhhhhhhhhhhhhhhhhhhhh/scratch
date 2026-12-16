@@ -234,6 +234,14 @@ def select_scanout_sample(samples):
     qualifying = [sample for sample in valid if scanout_ready_for_input(sample)]
     return max(qualifying or valid, key=lambda sample: sample.get('mean_luminance_fraction', 0))
 
+def retain_selected_scanout(sample_path, frame, samples, destination, enabled=False):
+    """Optionally retain the selected active image without changing selection."""
+    if enabled and frame.get('valid') and select_scanout_sample(samples) is frame:
+        shutil.copyfile(sample_path, destination)
+        return True
+    return False
+
+
 
 def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                 ready=None, ready_timeout=150, settle=float(os.environ.get('NEXUS_LIVE_SETTLE', '110'))):
@@ -390,10 +398,16 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                                   'observed_seconds_after_request': round(time.monotonic() - scanout_requested_at, 3),
                                   'host_file_modified_unix_seconds': sample_path.stat().st_mtime,
                                   'host_observed_unix_seconds': time.time()})
-                    # The metadata, not multi-megabyte PPMs, is retained for all
-                    # samples. Removing consumed frames bounds disk use.
-                    sample_path.unlink()
                     facts['live_scanout_samples'].append(frame)
+                    # Retain only the same selected sample as the metrics, and
+                    # only for an explicit disposable diagnostic. This is a
+                    # host snapshot, not proof of a usable desktop.
+                    retain_selected_scanout(sample_path, frame, facts['live_scanout_samples'],
+                                            'waydroid-observed-best.ppm',
+                                            enabled=os.environ.get('NEXUS_RETAIN_SCANOUT_DIAGNOSTIC') == '1')
+                    # Retain metadata for every sample; bounded capture keeps at
+                    # most one additional PPM, never the whole sample sequence.
+                    sample_path.unlink()
                     print('NEXUS_LIVE_SCANOUT_METRICS ' + json.dumps(frame), flush=True)
                     latest_scanout, latest_scanout_index = frame, index
                     if scanout_ready_for_input(frame) and not facts['live_scanout_threshold_met']:

@@ -94,6 +94,23 @@ class FrameCaptureTests(unittest.TestCase):
                    {'exists': True, 'valid': True, 'mean_luminance_fraction': 0.2}]
         self.assertIs(module.select_scanout_sample(samples), samples[2])
 
+    def test_optional_selected_image_capture_does_not_change_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.ppm'
+            output = Path(directory) / 'best.ppm'
+            source.write_bytes(b'P6\n1 1\n255\n' + bytes([12, 13, 14]))
+            first = {'valid': True, 'mean_luminance_fraction': 0.1}
+            second = {'valid': True, 'mean_luminance_fraction': 0.2}
+            self.assertFalse(module.retain_selected_scanout(source, first, [first], output))
+            self.assertFalse(output.exists())
+            self.assertTrue(module.retain_selected_scanout(source, first, [first], output, enabled=True))
+            self.assertEqual(output.read_bytes(), source.read_bytes())
+            source.write_bytes(b'second')
+            self.assertFalse(module.retain_selected_scanout(source, first, [first, second], output, enabled=True))
+            self.assertNotEqual(output.read_bytes(), b'second')
+            self.assertTrue(module.retain_selected_scanout(source, second, [first, second], output, enabled=True))
+            self.assertEqual(output.read_bytes(), b'second')
+
     def test_malformed_capture_is_fail_closed(self):
         for data in (b'P6\n1 1\n255\n\x01', b'P6\n1 1\n255\n\x01\x02\x03X',
                      b'P3\n1 1\n255\n\x01\x02\x03', b'P6\n1 1\n256\n\x01\x02\x03',

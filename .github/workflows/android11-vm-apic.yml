@@ -54,6 +54,10 @@ on:
         type: boolean
         required: false
         default: false
+      retain_scanout_diagnostic:
+        description: 'Disposable diagnostic: retain the selected active scanout image; not proof of desktop'
+        type: boolean
+        default: false
       cpus:
         description: 'APIC vCPUs (1-8); current 0,1 dex2oat affinity requires at least 2'
         type: string
@@ -158,6 +162,7 @@ jobs:
           NEXUS_NO_ANIMATION_DIAGNOSTIC: ${{ inputs.no_animation_diagnostic && '1' || '0' }}
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
+          NEXUS_RETAIN_SCANOUT_DIAGNOSTIC: ${{ inputs.retain_scanout_diagnostic && '1' || '0' }}
           # The observe window. The harness stops the moment the guest reaches
           # the launcher, so a boot that works is never held to this cap; only a
           # boot that is still going costs the full window.
