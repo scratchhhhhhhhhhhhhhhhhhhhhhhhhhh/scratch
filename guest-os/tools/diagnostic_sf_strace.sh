@@ -19,8 +19,26 @@ printf 'NEXUS_SF_STRACE_ATTACH pid=%s uptime=%s\n' "$pid" "$(cut -d' ' -f1 /proc
 # Capture stack and fd paths only when this exact guest strace advertises the
 # options. Stack unwinding is intrusive and may alter the failure's timing.
 help=$(/system/bin/strace --help 2>&1)
+printf 'NEXUS_SF_STRACE_HELP_BEGIN\n%s\nNEXUS_SF_STRACE_HELP_END\n' "$help" >> "$LOG"
 set --
-if echo "$help" | grep -q -- ' -k'; then set -- "$@" -k; echo NEXUS_SF_STRACE_STACK_ENABLED >> "$LOG"; else echo NEXUS_SF_STRACE_STACK_UNAVAILABLE >> "$LOG"; fi
-if echo "$help" | grep -q -- ' -yy'; then set -- "$@" -yy; echo NEXUS_SF_STRACE_FD_PATH_ENABLED >> "$LOG"; else echo NEXUS_SF_STRACE_FD_PATH_UNAVAILABLE >> "$LOG"; fi
+if echo "$help" | grep -Eq -- '(^|[[:space:],])-k([[:space:],]|$)'; then set -- "$@" -k; echo NEXUS_SF_STRACE_STACK_ENABLED >> "$LOG"; else echo NEXUS_SF_STRACE_STACK_UNAVAILABLE >> "$LOG"; fi
+if echo "$help" | grep -Eq -- '(^|[[:space:],])-yy([[:space:],]|$)'; then set -- "$@" -yy; echo NEXUS_SF_STRACE_FD_PATH_ENABLED >> "$LOG";
+elif echo "$help" | grep -Eq -- '(^|[[:space:],])-y([[:space:],]|$)'; then set -- "$@" -y; echo NEXUS_SF_STRACE_FD_PATH_BASIC >> "$LOG";
+else echo NEXUS_SF_STRACE_FD_PATH_UNAVAILABLE >> "$LOG"; fi
+# Independent read-only fd snapshots, to help identify trace descriptors if
+# -y is unavailable. Sampling cannot establish fd identity between samples.
+(
+  fdlog=/data/nexus-sf-fd-history.log
+  printf 'NEXUS_SF_FD_HISTORY boot_id=%s pid=%s\n' "$boot" "$pid" > "$fdlog"
+  for sample in $(seq 1 100); do
+    [ -d "/proc/$pid/fd" ] || break
+    size=$(wc -c < "$fdlog" 2>/dev/null)
+    [ "${size:-2000000}" -lt 2000000 ] || { echo NEXUS_SF_FD_LIMIT >> "$fdlog"; break; }
+    printf 'NEXUS_SF_FD_SAMPLE index=%s uptime=%s\n' "$sample" "$(cut -d' ' -f1 /proc/uptime)" >> "$fdlog"
+    ls -l "/proc/$pid/fd" >> "$fdlog" 2>&1
+    sleep 4
+  done
+  echo NEXUS_SF_FD_END >> "$fdlog"
+) &
 timeout 1400 /system/bin/strace -f -ttt "$@" -e trace=mmap,munmap,mremap -p "$pid" 2>&1 | head -c 4000000 >> "$LOG"
 printf '\nNEXUS_SF_STRACE_PIPE_END uptime=%s\n' "$(cut -d' ' -f1 /proc/uptime)" >> "$LOG"

@@ -137,6 +137,16 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             tombs.emit_notice('SF_MAP_HISTORY', sf_maps.summarize(history, first_full_tombstone)[:6000])
         else:
             tombs.emit_notice('SF_MAP_HISTORY', 'not captured or exceeded size bound')
+        fd_log = tmp / 'sf-fd-history.log'
+        tombs.command(image, f'dump /nexus-sf-fd-history.log {fd_log}')
+        if fd_log.is_file() and fd_log.stat().st_size <= tombs.MAX_FILE:
+            fd_data = fd_log.read_text(encoding='utf-8', errors='replace')
+            if map_history_out is not None:
+                map_history_out.parent.mkdir(parents=True, exist_ok=True)
+                map_history_out.with_name('sf-fd-history.log').write_text(fd_data, encoding='utf-8')
+            tombs.emit_notice('SF_FD_HISTORY', f'bytes={fd_log.stat().st_size} samples={fd_data.count("NEXUS_SF_FD_SAMPLE")} end={"NEXUS_SF_FD_END" in fd_data}; sampled only, descriptor reuse possible')
+        else:
+            tombs.emit_notice('SF_FD_HISTORY', 'not captured or exceeded size bound')
         trace_log = tmp / 'sf-strace.log'
         tombs.command(image, f'dump /nexus-sf-strace.log {trace_log}')
         if trace_log.is_file() and trace_log.stat().st_size <= tombs.MAX_FILE:

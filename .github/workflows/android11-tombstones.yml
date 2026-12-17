@@ -325,6 +325,7 @@ jobs:
           path: |
             map-evidence/sf-map-history.log
             map-evidence/sf-strace.log
+            map-evidence/sf-fd-history.log
           if-no-files-found: ignore
           retention-days: 7
 
