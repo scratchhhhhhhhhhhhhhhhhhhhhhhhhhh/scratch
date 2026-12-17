@@ -172,7 +172,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             if name.startswith('nexus-unmap-caller'):
                 caller_files.append(f'{name}:bytes={path.stat().st_size}' if path.is_file() else f'{name}:absent')
             if path.is_file() and path.stat().st_size <= tombs.MAX_FILE:
-                lines = [line[:500] for line in path.read_text(encoding='utf-8', errors='replace').splitlines() if 'NexusUnmapCaller' in line or name == 'nexus-unmap-caller-status.log']
+                lines = [line[:500] for line in path.read_text(encoding='utf-8', errors='replace').splitlines() if 'NexusUnmapCaller' in line or name.startswith('nexus-unmap-caller')]
                 if lines:
                     caller_context.append(name + ':\n' + '\n'.join(lines[-25:]))
         tombs.emit_notice('SF_UNMAP_LOG_FILES', '; '.join(caller_files))
