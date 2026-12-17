@@ -169,11 +169,12 @@ jobs:
           name: android11-disposable-data-snapshot
           path: permission-reference-snapshot
           # The original pinned run 49546448053 artifact was removed by
-          # artifact retention. 50049493763 is the oldest surviving replay
-          # lineage snapshot with a clean control boot (no probe actions);
-          # seed_captured_permissions.py fail-closes unless its
-          # runtime-permissions.xml matches the pinned policy SHA.
-          run-id: '50049493763'
+          # artifact retention. 50014040815 is a surviving replay lineage
+          # boot whose collected snapshot carries the apexdata policy
+          # byte-identical to the pinned capture (verified by the
+          # inspect-captured-policy triage job); seed_captured_permissions.py
+          # fail-closes unless the policy SHA still matches.
+          run-id: '50014040815'
           github-token: ${{ github.token }}
       - name: Download exact permission-reference disk
         if: ${{ inputs.captured_permission_replay }}
