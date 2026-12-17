@@ -40,6 +40,12 @@ def inspect(disk, evidence):
                                 ('vendor', '/lib64/egl/libGLESv2_swiftshader.so')]:
             image = root / (partition + '.img')
             digest = replay.extract_partition(disk, layout, image, partition)
+            if partition == 'system':
+                probes = []
+                for guest in ('/system/bin/strace', '/system/bin/simpleperf', '/system/bin/perf', '/system/bin/debuggerd', '/system/bin/toybox'):
+                    stat = subprocess.run(['debugfs', '-R', 'stat ' + guest, str(image)], capture_output=True, text=True, errors='replace', timeout=30)
+                    probes.append(guest + ': ' + ('present' if 'Inode:' in stat.stdout else 'not present or unavailable'))
+                emit('CRASH_TOOL_INVENTORY', '; '.join(probes) + '; offline existence only, permissions and runtime support unverified')
             binary = root / (partition + '.so')
             subprocess.run(['debugfs', '-R', f'dump {path} {binary}', str(image)], capture_output=True, timeout=120, check=True)
             image.unlink()
