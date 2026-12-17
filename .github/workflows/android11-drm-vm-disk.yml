@@ -110,7 +110,7 @@ on:
         type: boolean
         default: false
       sf_drm_map_cache_diagnostic:
-        description: 'Disposable persistent DRM-mapping fix candidate (LD_PRELOAD into SurfaceFlinger); not certification'
+        description: 'Disposable persistent DRM-mapping fix candidate (LD_PRELOAD into SurfaceFlinger), replay or baseline; not certification'
         type: boolean
         default: false
       keyguard_seed_diagnostic:
@@ -524,9 +524,6 @@ jobs:
             test '${{ inputs.sf_map_diagnostic || false }}' = true
             test '${{ inputs.captured_permission_replay || false }}' = true
           fi
-          if [ '${{ inputs.sf_drm_map_cache_diagnostic || false }}' = true ]; then
-            test '${{ inputs.captured_permission_replay || false }}' = true
-          fi
           if [ '${{ inputs.sf_strace_diagnostic || false }}' = true ]; then
             test '${{ inputs.sf_map_diagnostic || false }}' = true
             test '${{ inputs.captured_permission_replay || false }}' = true
@@ -639,16 +636,6 @@ jobs:
               if [ '${{ inputs.settings_probe_diagnostic || false }}' = true ]; then strace_args+=(--settings-probe); fi
               python3 guest-os/tools/stage_reference_sf_maps.py --vendor "$vendor_for_disk" --output evidence/reference-sf-maps.json "${strace_args[@]}"
             fi
-            if [ '${{ inputs.sf_drm_map_cache_diagnostic || false }}' = true ]; then
-              python3 -m unittest discover -s tests -p test_drm_map_cache_stage.py
-              bash guest-os/tools/build_drm_map_cache.sh
-              clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
-              test -x "$clang"
-              "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache.c -llog -o candidate/drm-map-cache.so
-              python3 guest-os/tools/stage_drm_map_cache.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
-                --library candidate/drm-map-cache.so --sha256 "$(sha256sum candidate/drm-map-cache.so | cut -d' ' -f1)" \
-                --output evidence/sf-drm-map-cache.json
-            fi
             if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
               python3 guest-os/tools/stage_reference_bgra.py --image "$system_for_disk" --output evidence/reference-bgra.json
             fi
@@ -669,6 +656,18 @@ jobs:
             e2fsck -fn "$system_for_disk"
             e2fsck -fn "$vendor_for_disk"
             e2fsck -fn candidate/data.img
+          fi
+          if [ '${{ inputs.sf_drm_map_cache_diagnostic || false }}' = true ]; then
+            # Disposable persistent DRM-mapping fix candidate for the booted
+            # SurfaceFlinger; stages onto whichever partitions this build uses.
+            python3 -m unittest discover -s tests -p test_drm_map_cache_stage.py
+            bash guest-os/tools/build_drm_map_cache.sh
+            clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
+            test -x "$clang"
+            "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache.c -llog -o candidate/drm-map-cache.so
+            python3 guest-os/tools/stage_drm_map_cache.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
+              --library candidate/drm-map-cache.so --sha256 "$(sha256sum candidate/drm-map-cache.so | cut -d' ' -f1)" \
+              --output evidence/sf-drm-map-cache.json
           fi
           python3 -m unittest discover -s tests -p test_no_bootanimation.py
           noanim_args=()
