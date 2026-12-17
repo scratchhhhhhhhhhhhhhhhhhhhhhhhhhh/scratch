@@ -14,6 +14,10 @@ on:
         required: false
         type: boolean
         default: false
+      scanout_recovery_run:
+        description: 'Optional inspector run containing a selected-active-scanout PNG'
+        required: false
+        type: string
       inspect_crash_binary:
         description: 'Offline symbol inspection for retained boot 49836268349 (large disk download)'
         required: false
@@ -651,3 +655,36 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s tests -p test_crash_binary_inspection.py
           python3 guest-os/tools/inspect_crash_binary.py disk evidence
+
+  recover-scanout-chunks:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.scanout_recovery_run != '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0, 1, 2, 3]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: selected-active-scanout
+          path: selected
+          run-id: ${{ inputs.scanout_recovery_run }}
+          github-token: ${{ github.token }}
+      - name: Emit bounded lossless image chunks
+        env:
+          CHUNK_GROUP: ${{ matrix.group }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, os, pathlib
+          files = list(pathlib.Path('selected').rglob('*.png'))
+          if len(files) != 1:
+              raise ValueError('expected exactly one PNG')
+          payload = files[0].read_bytes()
+          encoded = base64.b64encode(payload).decode('ascii')
+          if len(encoded) > 32 * 3000:
+              raise ValueError('image exceeds recovery bound')
+          group = int(os.environ['CHUNK_GROUP'])
+          print('::notice::RECOVERY_INFO=' + str(len(encoded)) + ':' + hashlib.sha256(payload).hexdigest(), flush=True)
+          for i in range(group * 8, min((group + 1) * 8, (len(encoded) + 2999) // 3000)):
+              print('::notice::RECOVERY_CHUNK_' + str(i) + '=' + encoded[i*3000:(i+1)*3000], flush=True)
+          PY
