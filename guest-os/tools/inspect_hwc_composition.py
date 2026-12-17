@@ -226,7 +226,9 @@ def inspect(snapshot):
                 texts[name] = dest.read_text(encoding='utf-8', errors='replace')
         frame_log = '\n'.join(texts.get(name, '') for name in
                               ('nexus-frame-trace.log.2', 'nexus-frame-trace.log.1', 'nexus-frame-trace.log'))
-        tombs.emit_notice('NEXUS_SETTINGS_PROBE', texts.get('nexus-settings-probe.log', '')[:18000] or 'not captured')
+        settings = texts.get('nexus-settings-probe.log', '')
+        tombs.emit_notice('NEXUS_SETTINGS_PROBE', settings[:3500] or 'not captured')
+        tombs.emit_notice('NEXUS_SETTINGS_PROBE_TAIL', settings[-3500:] or 'not captured')
         tombs.emit_notice('HWC_FRAME_KMS_TRACE', kms_trace(frame_log))
         timeline = texts.get('nexus-frame-timeline.log', '')
         tombs.emit_notice('HWC_FRAME_TIMELINE', (timeline[:1000] + '\n[tail]\n' + timeline[-15000:]) if timeline else 'not captured')
