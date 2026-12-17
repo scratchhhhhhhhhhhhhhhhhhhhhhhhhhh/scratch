@@ -97,6 +97,10 @@ on:
         description: 'Fresh replay diagnostic only: request zero animations and seed Android global scales'
         type: boolean
         default: false
+      settings_probe_diagnostic:
+        description: 'Disposable post-boot Settings launch and shell tap; not hardware input proof'
+        type: boolean
+        default: false
       sf_unmap_caller_diagnostic:
         description: 'Intrusive disposable munmap interposition to identify direct caller modules'
         type: boolean
@@ -508,6 +512,10 @@ jobs:
           set -euo pipefail
           trap 'echo "::error::DISK_ASSEMBLY_FAILED line=$LINENO command=$BASH_COMMAND"' ERR
           drm_mode='${{ inputs.drm_mode || '800x600' }}'
+          if [ '${{ inputs.settings_probe_diagnostic || false }}' = true ]; then
+            test '${{ inputs.sf_map_diagnostic || false }}' = true
+            test '${{ inputs.captured_permission_replay || false }}' = true
+          fi
           if [ '${{ inputs.sf_unmap_caller_diagnostic || false }}' = true ]; then
             test '${{ inputs.captured_permission_replay || false }}' = true
           fi
@@ -620,6 +628,7 @@ jobs:
               python3 -m unittest discover -s tests -p test_reference_sf_maps.py
               strace_args=()
               if [ '${{ inputs.sf_strace_diagnostic || false }}' = true ]; then strace_args+=(--strace-diagnostic); fi
+              if [ '${{ inputs.settings_probe_diagnostic || false }}' = true ]; then strace_args+=(--settings-probe); fi
               python3 guest-os/tools/stage_reference_sf_maps.py --vendor "$vendor_for_disk" --output evidence/reference-sf-maps.json "${strace_args[@]}"
             fi
             if [ '${{ inputs.sf_unmap_caller_diagnostic || false }}' = true ]; then
