@@ -131,6 +131,8 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         tombs.command(image, f'dump /nexus-sf-map-history.log {map_log}')
         if map_log.is_file() and map_log.stat().st_size <= 16 * 1024 * 1024:
             history = map_log.read_text(encoding='utf-8', errors='replace')
+            mapped = [line[:400] for line in history.splitlines() if 'libnexus_unmap_caller.so' in line]
+            tombs.emit_notice('SF_UNMAP_LIBRARY_MAPS', f'matching_lines={len(mapped)}; ' + ('\n'.join(mapped[-4:]) if mapped else 'No matching sampled maps; load/interception not established'))
             if map_history_out is not None:
                 map_history_out.parent.mkdir(parents=True, exist_ok=True)
                 map_history_out.write_text(history, encoding='utf-8')

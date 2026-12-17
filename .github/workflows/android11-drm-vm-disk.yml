@@ -625,7 +625,6 @@ jobs:
             if [ '${{ inputs.sf_unmap_caller_diagnostic || false }}' = true ]; then
               test '${{ inputs.sf_master_guard_diagnostic || false }}' = true
               test '${{ inputs.sf_map_diagnostic || false }}' = true
-              test '${{ inputs.sf_strace_diagnostic || false }}' = true
               python3 -m unittest discover -s tests -p test_sf_unmap_caller.py
               clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
               test -x "$clang"
