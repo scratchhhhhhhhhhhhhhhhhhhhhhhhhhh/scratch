@@ -137,6 +137,19 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             tombs.emit_notice('SF_MAP_HISTORY', sf_maps.summarize(history, first_full_tombstone)[:6000])
         else:
             tombs.emit_notice('SF_MAP_HISTORY', 'not captured or exceeded size bound')
+        trace_log = tmp / 'sf-strace.log'
+        tombs.command(image, f'dump /nexus-sf-strace.log {trace_log}')
+        if trace_log.is_file() and trace_log.stat().st_size <= tombs.MAX_FILE:
+            trace_data = trace_log.read_text(encoding='utf-8', errors='replace')
+            trace_lines = trace_data.splitlines()
+            if map_history_out is not None:
+                map_history_out.parent.mkdir(parents=True, exist_ok=True)
+                map_history_out.with_name('sf-strace.log').write_text(trace_data, encoding='utf-8')
+            summary = (f'bytes={trace_log.stat().st_size} lines={len(trace_lines)}\n' +
+                       '\n'.join(trace_lines[:8]) + '\n...last lines...\n' + '\n'.join(trace_lines[-12:]))
+            tombs.emit_notice('SF_STRACE_SUMMARY', summary[:5000])
+        else:
+            tombs.emit_notice('SF_STRACE_SUMMARY', 'not captured or exceeded size bound')
         service_context = []
         for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log')):
             log = tmp / f'map-service-{index}'

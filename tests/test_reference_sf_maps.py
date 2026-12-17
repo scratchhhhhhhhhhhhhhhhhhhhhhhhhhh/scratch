@@ -18,6 +18,13 @@ class ReferenceSfMapTests(unittest.TestCase):
         self.assertEqual(output.count(m.TAG), 1)
         self.assertIn(sampler, output)
         self.assertIn(original.replace(m.MARKER, b''), output.replace(m.MARKER + b'echo ' + m.TAG + b'\n(\n' + sampler + b'\n) &\n', b''))
+        tracer = (TOOLS / 'diagnostic_sf_strace.sh').read_bytes()
+        traced = m.transform(original, sampler, tracer)
+        self.assertIn(b'NEXUS_SF_STRACE_COLLECTOR_LAUNCH', traced)
+        self.assertIn(tracer, traced)
+        self.assertNotIn(b'NEXUS_SF_STRACE_COLLECTOR_LAUNCH', output)
+        with self.assertRaises(ValueError):
+            m.transform(original, sampler, b'bad tracer')
         with self.assertRaises(ValueError):
             m.transform(output, sampler)
         with self.assertRaises(ValueError):

@@ -322,7 +322,9 @@ jobs:
         if: always()
         with:
           name: android11-sf-mapping-history
-          path: map-evidence/sf-map-history.log
+          path: |
+            map-evidence/sf-map-history.log
+            map-evidence/sf-strace.log
           if-no-files-found: ignore
           retention-days: 7
 
