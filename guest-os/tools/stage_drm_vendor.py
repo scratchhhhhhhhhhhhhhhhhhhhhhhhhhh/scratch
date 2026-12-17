@@ -2536,7 +2536,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
         if sf_map_diagnostic:
             # Opt-in read-only sampling on disposable disk images only.
-            rc = b"service nexus-sf-map-history /system/bin/sh /vendor/bin/nexus-sf-maps.sh\n    class late_start\n    user root\n    group root system graphics\n    disabled\n    oneshot\n\non post-fs-data\n    start nexus-sf-map-history\n"
+            rc = b"service nexus-sf-map-history /system/bin/sh /vendor/bin/nexus-sf-maps.sh\n    class late_start\n    user root\n    group root system graphics\n    disabled\n    oneshot\n\non property:init.svc.surfaceflinger=running\n    start nexus-sf-map-history\n"
             install(rc, '/etc/init/nexus-sf-map-history.rc', 0o644, label_rc)
             install(Path(__file__).with_name('diagnostic_sf_maps.sh').read_bytes(), '/bin/nexus-sf-maps.sh', 0o755, label_script)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
