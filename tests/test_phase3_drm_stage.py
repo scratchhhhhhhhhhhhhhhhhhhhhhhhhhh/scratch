@@ -25,7 +25,7 @@ class StageTests(unittest.TestCase):
         script_path = Path(__file__).resolve().parents[1] / 'guest-os/tools/diagnostic_sf_maps.sh'
         script = script_path.read_text()
         self.assertIn('if sf_map_diagnostic:', source)
-        self.assertIn('on property:init.svc.surfaceflinger=running', source)
+        self.assertIn('NEXUS_SF_MAP_COLLECTOR_LAUNCH', source)
         self.assertIn("'--sf-map-diagnostic'", source)
         self.assertIn('inputs.sf_map_diagnostic', workflow)
         self.assertIn('max_samples=400 max_bytes=3000000', script)

@@ -2534,13 +2534,17 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 raise ValueError('removal did not take effect: ' + path)
         app_inventory = _debloat.inventory_apps(output, debug)
         install(UEVENTD,'/ueventd.rc',0o644,label_rc)
+        diag_script = DIAG_SH
         if sf_map_diagnostic:
-            # Opt-in read-only sampling on disposable disk images only.
-            rc = b"service nexus-sf-map-history /system/bin/sh /vendor/bin/nexus-sf-maps.sh\n    class late_start\n    user root\n    group root system graphics\n    disabled\n    oneshot\n\non property:init.svc.surfaceflinger=running\n    start nexus-sf-map-history\n"
-            install(rc, '/etc/init/nexus-sf-map-history.rc', 0o644, label_rc)
+            # Reuse the existing diagnostic service, whose log is observed in
+            # retained boots. The child reads procfs and remains bounded.
+            marker = b'echo NEXUS_GRAPHICS_DIAG_BEGIN\n'
+            if diag_script.count(marker) != 1:
+                raise ValueError('graphics diagnostic start marker missing or ambiguous')
+            diag_script = diag_script.replace(marker, marker + b'echo NEXUS_SF_MAP_COLLECTOR_LAUNCH\n/system/bin/sh /vendor/bin/nexus-sf-maps.sh &\n')
             install(Path(__file__).with_name('diagnostic_sf_maps.sh').read_bytes(), '/bin/nexus-sf-maps.sh', 0o755, label_script)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
-        install(DIAG_SH,'/bin/nexus-graphics-diag.sh',0o755,label_script)
+        install(diag_script,'/bin/nexus-graphics-diag.sh',0o755,label_script)
         install(HOME_DIAG_RC,'/etc/init/nexus-home-trigger.rc',0o644,label_rc)
         install(BOOT_MARKER_SH,'/bin/nexus-boot-marker.sh',0o755,label_script)
         install(HOME_DIAG_SH,'/bin/nexus-home-trigger.sh',0o755,label_script)
