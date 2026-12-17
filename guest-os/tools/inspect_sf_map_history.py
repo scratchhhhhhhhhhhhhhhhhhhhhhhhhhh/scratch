@@ -31,16 +31,18 @@ def summarize(history, tombstone):
         if start:
             if current:
                 samples.append(current)  # incomplete sample is visible, not silently ignored
-            current = {'index': int(start[1]), 'uptime': start[2], 'pid': start[3], 'complete': False, 'hits': []}
+            current = {'index': int(start[1]), 'uptime': start[2], 'pid': start[3], 'complete': False, 'hits': [], 'map_count': 0}
         elif line == 'NEXUS_MAP_SAMPLE_END' and current:
             current['complete'] = True
             samples.append(current)
             current = None
         elif current:
             mapping = re.match(r'^([0-9a-f]+)-([0-9a-f]+)\s', line)
-            if mapping and fault is not None and int(mapping[1], 16) <= fault < int(mapping[2], 16):
-                current['hits'].append(line[:500])
-            elif not mapping:
+            if mapping:
+                current['map_count'] += 1
+                if fault is not None and int(mapping[1], 16) <= fault < int(mapping[2], 16):
+                    current['hits'].append(line[:500])
+            else:
                 errors += 1
     if current:
         samples.append(current)
@@ -49,7 +51,7 @@ def summarize(history, tombstone):
     result = [next((x for x in history.splitlines() if x.startswith('NEXUS_MAP_HISTORY ')), 'history header missing'),
               f'samples={len(samples)} complete={sum(s["complete"] for s in samples)} pids={dict(Counter(s["pid"] for s in samples))} non_mapping_lines={errors}',
               f'tombstone_pid={pid or "unknown"} fault={hex(fault) if fault is not None else "unknown"} same_pid_samples={len(matching)} selected_mapping_hits={len(hits)} source={source}',
-              f'history_end_present={"NEXUS_MAP_HISTORY_END" in history} size_limit_reached={"NEXUS_MAP_LIMIT" in history}']
+              f'empty_same_pid_samples={sum(s["map_count"] == 0 for s in matching)} history_end_present={"NEXUS_MAP_HISTORY_END" in history} size_limit_reached={"NEXUS_MAP_LIMIT" in history}']
     for sample in hits[-5:]:
         result.append(f'match index={sample["index"]} uptime={sample["uptime"]} complete={sample["complete"]} mappings={sample["hits"]}')
     for sample in matching[-3:]:
@@ -86,7 +88,7 @@ def inspect_address(history, pid, address):
         after = min(after, default=None, key=lambda x: x[0])
         observations.append((sample, hits, before, after))
     # Bounded report of actual hits and latest three samples; unknown gaps stay unknown.
-    out = [f'pid={pid} address=0x{address:x} complete_samples={len(selected)} containing_samples={sum(bool(o[1]) for o in observations)}']
+    out = [f'pid={pid} address=0x{address:x} complete_samples={len(selected)} empty_samples={sum(not s["maps"] for s in selected)} containing_samples={sum(bool(o[1]) for o in observations)}']
     chosen = [o for o in observations if o[1]][-5:] + observations[-3:]
     seen = set()
     for sample, hits, before, after in chosen:

@@ -38,7 +38,7 @@ class SfMapHistoryTests(unittest.TestCase):
                    '1000-2000 rw-s 0 00:00 0 /dev/dri/card0\n'
                    '3000-4000 rw-p 0 00:00 0 /other\nNEXUS_MAP_SAMPLE_END\n')
         report = m.inspect_address(history, '239', 0x2000)
-        self.assertIn('complete_samples=1 containing_samples=0', report)
+        self.assertIn('complete_samples=1 empty_samples=0 containing_samples=0', report)
         self.assertIn('/dev/dri/card0', report)
         self.assertIn('/other', report)
         self.assertIn('containing_samples=1', m.inspect_address(history, '239', 0x1fff))
