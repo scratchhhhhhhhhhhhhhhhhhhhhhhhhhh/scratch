@@ -30,6 +30,12 @@ ROOTS = ('/system/etc/init', '/system/etc/init/hw', '/etc/init', '/etc/init/hw',
          '/system_ext/etc/init', '/product/etc/init', '/vendor/etc/init', '/vendor/etc/init/hw')
 
 
+def already_suppressed(data):
+    matches = [m for m in SERVICE.finditer(data) if m.group(1) == b'bootanim' or m.group(2) == b'/system/bin/bootanimation']
+    return (len(matches) == 1 and matches[0].group(1) == b'nexus-suppressed-bootanim' and
+            matches[0].group(2) == b'/system/bin/bootanimation')
+
+
 def disable(data):
     matches = [m for m in SERVICE.finditer(data) if m.group(1) == b'bootanim' or m.group(2) == b'/system/bin/bootanimation']
     if len(matches) != 1 or matches[0].group(1) != b'bootanim' or matches[0].group(2) != b'/system/bin/bootanimation':
@@ -98,7 +104,15 @@ def stage(system, vendor_image, fresh_unencrypted_diagnostic=False):
     if len(unique_inodes) != 1:
         raise ValueError('expected one bootanimation service inode; found ' + str(service_paths))
     image, path = next(iter(unique_inodes.values()))
-    service_change = handover.replace(image, path, disable)
+    original = read(image, path)
+    if already_suppressed(original):
+        # The extracted lineage partitions already carry this suppression from
+        # an earlier staging pass; re-renaming is impossible, so record and
+        # keep the file unchanged. Anything other than the standard or the
+        # known-suppressed form still fails closed above.
+        service_change = 'already suppressed; ' + path + ' retains nexus-suppressed-bootanim unchanged'
+    else:
+        service_change = handover.replace(image, path, disable)
     # Inode equality may also be a hard link, not a directory alias. Recheck
     # every original path so a second live bootanim declaration cannot survive.
     for check_image, check_path in all_paths:

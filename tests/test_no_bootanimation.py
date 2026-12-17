@@ -52,6 +52,14 @@ class NoBootAnimationTests(unittest.TestCase):
             self.assertEqual(len(report['properties']), 2)
             self.assertIn(b'service nexus-suppressed-bootanim', stage.read(system, '/system/etc/init/bootanim.rc'))
             self.assertIn(b'ro.product.brand=Nexus\n', stage.read(system, '/system/build.prop'))
+            # A lineage that already carries the suppression stages idempotently;
+            # unknown service content still fails closed.
+            second = stage.stage(system, vendor, fresh_unencrypted_diagnostic=True)
+            self.assertIn('already suppressed', second['suppressed_service'])
+            self.assertIn(b'service nexus-suppressed-bootanim', stage.read(system, '/system/etc/init/bootanim.rc'))
+            other = root / 'other.rc'; other.write_bytes(b'service something-else /system/bin/other\n    class core\n')
+            for command in ('rm /system/etc/init/bootanim.rc', f'write {other} /system/etc/init/bootanim.rc'):
+                stage.ext4._run_debugfs(system, command, True)
             with self.assertRaises(ValueError): stage.stage(system, vendor)
 
     def test_properties_are_exact_and_nexus_branded(self):
