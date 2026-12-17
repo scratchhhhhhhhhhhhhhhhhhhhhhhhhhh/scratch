@@ -14,6 +14,14 @@ on:
         required: false
         type: boolean
         default: false
+      map_target_pid:
+        description: 'PID for bounded retained map address analysis'
+        required: false
+        type: string
+      map_target_address:
+        description: 'Hexadecimal address for bounded retained map analysis'
+        required: false
+        type: string
       map_recovery_run:
         description: 'Optional inspector run containing retained mapping history'
         required: false
@@ -726,4 +734,35 @@ jobs:
           print('::notice::MAP_RECOVERY_INFO=' + str(len(encoded)) + ':' + hashlib.sha256(payload).hexdigest(), flush=True)
           for i in range(group * 8, min((group + 1) * 8, (len(encoded) + 2999) // 3000)):
               print('::notice::MAP_RECOVERY_CHUNK_' + str(i) + '=' + encoded[i*3000:(i+1)*3000], flush=True)
+          PY
+
+  inspect-map-address:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.map_recovery_run != '' && inputs.map_target_pid != '' && inputs.map_target_address != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-sf-mapping-history
+          path: selected
+          run-id: ${{ inputs.map_recovery_run }}
+          github-token: ${{ github.token }}
+      - name: Analyze sampled mappings without inferring ownership
+        env:
+          TARGET_PID: ${{ inputs.map_target_pid }}
+          TARGET_ADDRESS: ${{ inputs.map_target_address }}
+        run: |
+          python3 -m unittest discover -s tests -p test_sf_map_history.py
+          python3 - <<'PY'
+          import importlib.util, os, pathlib, re
+          pid, address = os.environ['TARGET_PID'], os.environ['TARGET_ADDRESS']
+          if not re.fullmatch(r'[0-9]{1,10}', pid) or not re.fullmatch(r'0x[0-9a-fA-F]{1,16}', address):
+              raise ValueError('invalid target')
+          paths = list(pathlib.Path('selected').rglob('sf-map-history.log'))
+          if len(paths) != 1 or paths[0].stat().st_size > 16*1024*1024:
+              raise ValueError('missing or oversized mapping history')
+          spec = importlib.util.spec_from_file_location('maps', 'guest-os/tools/inspect_sf_map_history.py')
+          module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+          report = module.inspect_address(paths[0].read_text(errors='replace'), pid, int(address, 16))
+          print('::notice::MAP_ADDRESS_REPORT=' + report.replace('%','%25').replace('\r','%0D').replace('\n','%0A'), flush=True)
           PY

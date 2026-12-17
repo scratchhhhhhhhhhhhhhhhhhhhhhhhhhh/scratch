@@ -56,3 +56,43 @@ def summarize(history, tombstone):
         result.append(f'last same-pid sample index={sample["index"]} uptime={sample["uptime"]} complete={sample["complete"]}')
     result.append('Periodic samples only (older collectors filtered mappings). A miss does not prove the address was unmapped or identify buffer ownership; timing, PID reuse and sampling gaps limit interpretation.')
     return '\n'.join(result)
+
+
+def inspect_address(history, pid, address):
+    """Describe complete sampled mappings nearest an address without inferring history."""
+    if not str(pid).isdigit() or not isinstance(address, int) or address < 0:
+        raise ValueError('invalid pid or address')
+    samples, current = [], None
+    for line in history.splitlines():
+        match = re.fullmatch(r'NEXUS_MAP_SAMPLE index=(\d+) uptime=([0-9.]+) pid=(\d+)', line)
+        if match:
+            current = {'index': int(match[1]), 'time': match[2], 'pid': match[3], 'maps': [], 'complete': False}
+        elif line == 'NEXUS_MAP_SAMPLE_END' and current:
+            current['complete'] = True
+            samples.append(current)
+            current = None
+        elif current:
+            mapping = re.match(r'^([0-9a-f]+)-([0-9a-f]+)\s', line)
+            if mapping:
+                current['maps'].append((int(mapping[1], 16), int(mapping[2], 16), line[:300]))
+    selected = [sample for sample in samples if sample['pid'] == str(pid)]
+    observations = []
+    for sample in selected:
+        maps = sample['maps']
+        hits = [line for lo, hi, line in maps if lo <= address < hi]
+        before = [(hi, line) for lo, hi, line in maps if hi <= address]
+        after = [(lo, line) for lo, hi, line in maps if lo > address]
+        before = max(before, default=None, key=lambda x: x[0])
+        after = min(after, default=None, key=lambda x: x[0])
+        observations.append((sample, hits, before, after))
+    # Bounded report of actual hits and latest three samples; unknown gaps stay unknown.
+    out = [f'pid={pid} address=0x{address:x} complete_samples={len(selected)} containing_samples={sum(bool(o[1]) for o in observations)}']
+    chosen = [o for o in observations if o[1]][-5:] + observations[-3:]
+    seen = set()
+    for sample, hits, before, after in chosen:
+        if sample['index'] in seen:
+            continue
+        seen.add(sample['index'])
+        out.append(f'sample={sample["index"]} uptime={sample["time"]} hits={hits} nearest_below={before} nearest_above={after}')
+    out.append('Sampled proc maps only; absence between samples or before first sample is unknown. PID reuse and sampling overhead are possible.')
+    return '\n'.join(out)

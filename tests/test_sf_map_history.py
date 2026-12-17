@@ -33,6 +33,18 @@ class SfMapHistoryTests(unittest.TestCase):
         self.assertIn('tombstone_pid=239 fault=0x2000', report)
         self.assertIn('tombstone_pid=unknown', m.summarize(history, crash.replace('pid 239 (surfaceflinger)', 'pid 239 (other)')))
 
+    def test_address_lookup_keeps_interval_bounds(self):
+        history = ('NEXUS_MAP_SAMPLE index=1 uptime=3.00 pid=239\n'
+                   '1000-2000 rw-s 0 00:00 0 /dev/dri/card0\n'
+                   '3000-4000 rw-p 0 00:00 0 /other\nNEXUS_MAP_SAMPLE_END\n')
+        report = m.inspect_address(history, '239', 0x2000)
+        self.assertIn('complete_samples=1 containing_samples=0', report)
+        self.assertIn('/dev/dri/card0', report)
+        self.assertIn('/other', report)
+        self.assertIn('containing_samples=1', m.inspect_address(history, '239', 0x1fff))
+        with self.assertRaises(ValueError):
+            m.inspect_address(history, '1;bad', 1)
+
     def test_missing_tombstone_cannot_match(self):
         report = m.summarize('NEXUS_MAP_HISTORY boot_id=x\n', '')
         self.assertIn('tombstone_pid=unknown fault=unknown same_pid_samples=0', report)
