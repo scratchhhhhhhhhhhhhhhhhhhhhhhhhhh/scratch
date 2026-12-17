@@ -702,7 +702,7 @@ jobs:
           PY
 
   recover-map-chunks:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.map_recovery_run != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.map_recovery_run != '' && inputs.map_target_pid == '' && inputs.map_target_address == '' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
