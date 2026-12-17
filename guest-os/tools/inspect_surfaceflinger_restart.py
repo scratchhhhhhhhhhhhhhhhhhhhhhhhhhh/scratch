@@ -5,6 +5,7 @@ bounded historical samples; absent records do not prove an event did not occur.
 """
 import argparse
 import base64
+from collections import Counter
 import gzip
 import importlib.util
 from pathlib import Path
@@ -78,6 +79,19 @@ def packed_tombstone(text, limit=30400):
     """Pack a full disposable crash record, or refuse rather than truncate it."""
     packed = base64.b64encode(gzip.compress(text.encode('utf-8'), mtime=0)).decode('ascii')
     return [packed[i:i + 3800] for i in range(0, len(packed), 3800)] if len(packed) <= limit else []
+
+
+def unmap_length_summary(text):
+    """Count complete explicit munmap entries, not ownership or full coverage."""
+    counts = Counter()
+    for line in text.splitlines():
+        match = re.search(r'\bmunmap\(0x[0-9a-fA-F]+,\s*(\d+)\)\s*=\s*(-?\d+)', line)
+        if match:
+            counts[(int(match.group(1)), int(match.group(2)))] += 1
+    if not counts:
+        return 'No completed explicit munmap entries; unfinished calls and missing trace are not counted'
+    return ('Completed explicit entries (thread/child identity and coverage not resolved): ' +
+            ', '.join(f'length={length} rc={rc} count={count}' for (length, rc), count in counts.most_common(30)))
 
 
 def inspect(snapshot, emit_packed=False, map_history_out=None):
@@ -161,6 +175,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             summary = (f'bytes={trace_log.stat().st_size} lines={len(trace_lines)}\n' +
                        '\n'.join(markers[:20]) + '\n...first lines...\n' + '\n'.join(trace_lines[:8]) +
                        '\n...last lines...\n' + '\n'.join(trace_lines[-12:]))
+            tombs.emit_notice('SF_STRACE_UNMAP_LENGTHS', unmap_length_summary(trace_data))
             tombs.emit_notice('SF_STRACE_SUMMARY', summary[:5000])
         else:
             tombs.emit_notice('SF_STRACE_SUMMARY', 'not captured or exceeded size bound')
