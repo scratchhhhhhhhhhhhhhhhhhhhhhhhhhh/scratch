@@ -132,6 +132,18 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             tombs.emit_notice('SF_MAP_HISTORY', sf_maps.summarize(history, first_full_tombstone)[:6000])
         else:
             tombs.emit_notice('SF_MAP_HISTORY', 'not captured or exceeded size bound')
+        service_context = []
+        for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log')):
+            log = tmp / f'map-service-{index}'
+            tombs.command(image, f'dump /{name} {log}')
+            if log.is_file() and log.stat().st_size <= tombs.MAX_FILE:
+                lines = [line[:500] for line in log.read_text(encoding='utf-8', errors='replace').splitlines()
+                         if re.search(r'(?i)nexus-sf-map|nexus-sf-maps|nexus-sf-map-history', line)]
+                if lines:
+                    service_context.append(name + ':\n' + '\n'.join(lines[-20:]))
+        listing_data = tombs.command(image, 'ls -p /').stdout
+        relevant = [line for line in listing_data.splitlines() if 'map' in line.lower()]
+        tombs.emit_notice('SF_MAP_SERVICE_CONTEXT', ('\n---\n'.join(service_context) + '\nroot entries: ' + repr(relevant))[:6000])
         lifecycle = []
         crashes = []
         files = ('local/tmp/nexus-boot-progress.log', 'nexus-crash.buf', 'nexus-crash2.buf',
