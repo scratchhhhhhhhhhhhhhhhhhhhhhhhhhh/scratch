@@ -155,8 +155,10 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             if map_history_out is not None:
                 map_history_out.parent.mkdir(parents=True, exist_ok=True)
                 map_history_out.with_name('sf-strace.log').write_text(trace_data, encoding='utf-8')
+            markers = [line for line in trace_lines if line.startswith('NEXUS_SF_STRACE_')]
             summary = (f'bytes={trace_log.stat().st_size} lines={len(trace_lines)}\n' +
-                       '\n'.join(trace_lines[:8]) + '\n...last lines...\n' + '\n'.join(trace_lines[-12:]))
+                       '\n'.join(markers[:20]) + '\n...first lines...\n' + '\n'.join(trace_lines[:8]) +
+                       '\n...last lines...\n' + '\n'.join(trace_lines[-12:]))
             tombs.emit_notice('SF_STRACE_SUMMARY', summary[:5000])
         else:
             tombs.emit_notice('SF_STRACE_SUMMARY', 'not captured or exceeded size bound')
