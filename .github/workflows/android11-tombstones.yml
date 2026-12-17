@@ -14,6 +14,10 @@ on:
         required: false
         type: boolean
         default: false
+      map_recovery_run:
+        description: 'Optional inspector run containing retained mapping history'
+        required: false
+        type: string
       scanout_recovery_run:
         description: 'Optional inspector run containing a selected-active-scanout PNG'
         required: false
@@ -687,4 +691,39 @@ jobs:
           print('::notice::RECOVERY_INFO=' + str(len(encoded)) + ':' + hashlib.sha256(payload).hexdigest(), flush=True)
           for i in range(group * 8, min((group + 1) * 8, (len(encoded) + 2999) // 3000)):
               print('::notice::RECOVERY_CHUNK_' + str(i) + '=' + encoded[i*3000:(i+1)*3000], flush=True)
+          PY
+
+  recover-map-chunks:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.map_recovery_run != '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-sf-mapping-history
+          path: selected
+          run-id: ${{ inputs.map_recovery_run }}
+          github-token: ${{ github.token }}
+      - name: Emit bounded compressed diagnostic chunks
+        env:
+          CHUNK_GROUP: ${{ matrix.group }}
+        run: |
+          python3 - <<'PY'
+          import base64, gzip, hashlib, os, pathlib
+          files = list(pathlib.Path('selected').rglob('sf-map-history.log'))
+          if len(files) != 1:
+              raise ValueError('expected exactly one mapping history')
+          payload = files[0].read_bytes()
+          if len(payload) > 4 * 1024 * 1024:
+              raise ValueError('mapping history exceeds bound')
+          encoded = base64.b64encode(gzip.compress(payload, mtime=0)).decode('ascii')
+          if len(encoded) > 64 * 3000:
+              raise ValueError('compressed data exceeds recovery bound')
+          group = int(os.environ['CHUNK_GROUP'])
+          print('::notice::MAP_RECOVERY_INFO=' + str(len(encoded)) + ':' + hashlib.sha256(payload).hexdigest(), flush=True)
+          for i in range(group * 8, min((group + 1) * 8, (len(encoded) + 2999) // 3000)):
+              print('::notice::MAP_RECOVERY_CHUNK_' + str(i) + '=' + encoded[i*3000:(i+1)*3000], flush=True)
           PY
