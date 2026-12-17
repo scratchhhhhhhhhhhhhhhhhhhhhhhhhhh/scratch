@@ -26,8 +26,17 @@ def update(image):
         def metadata_ok(text):
             return all(re.search(pattern, text) for pattern in
                        (r'Mode:\s*0?755\b', r'User:\s*0\b', r'Group:\s*0\b'))
-        if (not old.exists() or hashlib.sha256(old.read_bytes()).hexdigest() != OLD_SHA or
-                not label.exists() or not label.read_bytes() or not metadata_ok(stat)):
+        if not old.exists() or not label.exists() or not label.read_bytes() or not metadata_ok(stat):
+            raise ValueError('reference Home trigger bytes or metadata do not match expectations')
+        staged_sha = hashlib.sha256(stage_drm_vendor.HOME_DIAG_SH).hexdigest()
+        old_sha = hashlib.sha256(old.read_bytes()).hexdigest()
+        if old_sha == staged_sha:
+            # The extracted lineage vendor already carries the current staged
+            # trigger; replacing it would change nothing. Record and skip.
+            return {'path': PATH, 'old_sha256': old_sha,
+                    'new_sha256': staged_sha, 'already_staged': True,
+                    'scope': 'trigger already equals the current staged script; no bytes changed'}
+        if old_sha != OLD_SHA:
             raise ValueError('reference Home trigger bytes or metadata do not match expectations')
         payload.write_bytes(stage_drm_vendor.HOME_DIAG_SH)
         for cmd in (f'rm {PATH}', f'write {payload} {PATH}',

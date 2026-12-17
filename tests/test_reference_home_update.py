@@ -30,6 +30,17 @@ class ReferenceHomeUpdateTests(unittest.TestCase):
                 ext4._run_debugfs(image, cmd, True)
             with patch.object(update, 'OLD_SHA', hashlib.sha256(old).hexdigest()):
                 self.assertEqual(update.update(image)['old_sha256'], update.OLD_SHA)
+                # A lineage vendor whose trigger already equals the currently
+                # staged script is idempotent, not an error; unknown bytes still
+                # fail closed.
+                second = update.update(image)
+                self.assertTrue(second.get('already_staged'))
+                self.assertEqual(second['old_sha256'], hashlib.sha256(update.stage_drm_vendor.HOME_DIAG_SH).hexdigest())
+                other = d/'other'; other.write_bytes(b'#!/system/bin/sh\necho other\n')
+                for cmd in (f'rm {update.PATH}', f'write {other} {update.PATH}',
+                            f'set_inode_field {update.PATH} mode 0100755',
+                            f'ea_set -f {label} {update.PATH} security.selinux'):
+                    ext4._run_debugfs(image, cmd, True)
                 with self.assertRaises(ValueError): update.update(image)
 
 if __name__ == '__main__': unittest.main()
