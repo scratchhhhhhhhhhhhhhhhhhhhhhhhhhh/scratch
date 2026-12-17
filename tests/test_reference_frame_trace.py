@@ -15,6 +15,7 @@ class ReferenceFrameTraceTests(unittest.TestCase):
             self.assertIn(b'nexus.drm_owner_diagnostic=1', result)
             self.assertIn(b'timeout 1600 logcat', result)
             self.assertIn(b'-r 256 -n 2', result)
+            self.assertIn(b'NexusUnmapCaller:V', result)
             self.assertIn(b'boot_id=$boot_id', result)
             self.assertIn(b'dumpsys $service', result)
             self.assertEqual(result.count(trace.MARKER), 1)

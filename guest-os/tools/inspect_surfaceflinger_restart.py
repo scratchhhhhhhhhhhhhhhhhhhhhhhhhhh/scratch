@@ -165,7 +165,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         else:
             tombs.emit_notice('SF_STRACE_SUMMARY', 'not captured or exceeded size bound')
         caller_context = []
-        for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log', 'nexus-frame-trace.log')):
+        for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log', 'nexus-frame-trace.log.2', 'nexus-frame-trace.log.1', 'nexus-frame-trace.log')):
             path = tmp / f'unmap-caller-{index}'
             tombs.command(image, f'dump /{name} {path}')
             if path.is_file() and path.stat().st_size <= tombs.MAX_FILE:

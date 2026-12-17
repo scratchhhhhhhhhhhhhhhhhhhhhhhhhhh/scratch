@@ -16,7 +16,7 @@ case " $(cat /proc/cmdline) " in
   *" nexus.drm_owner_diagnostic=1 "*)
     rm -f /data/nexus-frame-trace.log /data/nexus-frame-trace.log.1 /data/nexus-frame-trace.log.2 /data/nexus-frame-timeline.log
     ( timeout 1600 logcat -b all -v epoch -f /data/nexus-frame-trace.log -r 256 -n 2 \\
-        -s NexusGrallocGuard:V SurfaceFlinger:V HWComposer:V hwc-drm-two:V hwc-drm-device:V \\
+        -s NexusGrallocGuard:V NexusUnmapCaller:V SurfaceFlinger:V HWComposer:V hwc-drm-two:V hwc-drm-device:V \\
         GraphicBufferAllocator:V ActivityTaskManager:V ActivityManager:V '*:S' ) >/data/nexus-frame-capture-status.log 2>&1 &
     (
       echo "NEXUS_FRAME_TIMELINE_BEGIN boot_id=$boot_id"
