@@ -16,5 +16,11 @@ if [ -z "$pid" ]; then echo NEXUS_SF_STRACE_NO_PID >> "$LOG"; exit 0; fi
 printf 'NEXUS_SF_STRACE_ATTACH pid=%s uptime=%s\n' "$pid" "$(cut -d' ' -f1 /proc/uptime)" >> "$LOG"
 # The output pipe caps storage; if the cap is reached, SIGPIPE ends strace and
 # it detaches. timeout is a second independent bound. The observed pid may die.
-timeout 1400 /system/bin/strace -f -ttt -e trace=mmap,munmap,mremap -p "$pid" 2>&1 | head -c 4000000 >> "$LOG"
+# Capture stack and fd paths only when this exact guest strace advertises the
+# options. Stack unwinding is intrusive and may alter the failure's timing.
+help=$(/system/bin/strace --help 2>&1)
+set --
+if echo "$help" | grep -q -- ' -k'; then set -- "$@" -k; echo NEXUS_SF_STRACE_STACK_ENABLED >> "$LOG"; else echo NEXUS_SF_STRACE_STACK_UNAVAILABLE >> "$LOG"; fi
+if echo "$help" | grep -q -- ' -yy'; then set -- "$@" -yy; echo NEXUS_SF_STRACE_FD_PATH_ENABLED >> "$LOG"; else echo NEXUS_SF_STRACE_FD_PATH_UNAVAILABLE >> "$LOG"; fi
+timeout 1400 /system/bin/strace -f -ttt "$@" -e trace=mmap,munmap,mremap -p "$pid" 2>&1 | head -c 4000000 >> "$LOG"
 printf '\nNEXUS_SF_STRACE_PIPE_END uptime=%s\n' "$(cut -d' ' -f1 /proc/uptime)" >> "$LOG"
