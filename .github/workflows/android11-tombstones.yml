@@ -755,6 +755,7 @@ jobs:
           TARGET_ADDRESS: ${{ inputs.map_target_address }}
         run: |
           python3 -m unittest discover -s tests -p test_sf_map_history.py
+          python3 -m unittest discover -s tests -p test_sf_strace_inspection.py
           python3 - <<'PY'
           import importlib.util, os, pathlib, re
           pid, address = os.environ['TARGET_PID'], os.environ['TARGET_ADDRESS']
@@ -767,4 +768,15 @@ jobs:
           module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
           report = module.inspect_address(paths[0].read_text(errors='replace'), pid, int(address, 16))
           print('::notice::MAP_ADDRESS_REPORT=' + report.replace('%','%25').replace('\r','%0D').replace('\n','%0A'), flush=True)
+          traces = list(pathlib.Path('selected').rglob('sf-strace.log'))
+          if len(traces) == 1 and traces[0].stat().st_size <= 4*1024*1024:
+              spec = importlib.util.spec_from_file_location('trace', 'guest-os/tools/inspect_sf_strace.py')
+              trace = importlib.util.module_from_spec(spec); spec.loader.exec_module(trace)
+              text = traces[0].read_text(errors='replace')
+              match = re.search(r'NEXUS_SF_STRACE_ATTACH pid=(\d+)', text)
+              if not match or match.group(1) != pid:
+                  result = 'traced PID differs or absent; not correlating'
+              else:
+                  result = trace.inspect(text, int(address, 16))
+              print('::notice::STRACE_ADDRESS_REPORT=' + result.replace('%','%25').replace('\r','%0D').replace('\n','%0A'), flush=True)
           PY
