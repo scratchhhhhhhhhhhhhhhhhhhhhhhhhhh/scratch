@@ -25,6 +25,10 @@ class ReferenceSfMapTests(unittest.TestCase):
         self.assertNotIn(b'NEXUS_SETTINGS_PROBE_LAUNCH', output)
         with self.assertRaises(ValueError):
             m.transform(original, sampler, settings_script=b'bad probe')
+        caller_logged = m.transform(original, sampler, caller_log=True)
+        self.assertIn(b'NEXUS_UNMAP_LOG_COLLECTOR_LAUNCH', caller_logged)
+        self.assertIn(b'-s NexusUnmapCaller:V', caller_logged)
+        self.assertNotIn(b'NEXUS_UNMAP_LOG_COLLECTOR_LAUNCH', output)
         tracer = (TOOLS / 'diagnostic_sf_strace.sh').read_bytes()
         traced = m.transform(original, sampler, tracer)
         self.assertIn(b'NEXUS_SF_STRACE_COLLECTOR_LAUNCH', traced)

@@ -629,6 +629,7 @@ jobs:
               strace_args=()
               if [ '${{ inputs.sf_strace_diagnostic || false }}' = true ]; then strace_args+=(--strace-diagnostic); fi
               if [ '${{ inputs.settings_probe_diagnostic || false }}' = true ]; then strace_args+=(--settings-probe); fi
+              if [ '${{ inputs.sf_unmap_caller_diagnostic || false }}' = true ]; then strace_args+=(--caller-log); fi
               python3 guest-os/tools/stage_reference_sf_maps.py --vendor "$vendor_for_disk" --output evidence/reference-sf-maps.json "${strace_args[@]}"
             fi
             if [ '${{ inputs.sf_unmap_caller_diagnostic || false }}' = true ]; then
