@@ -26,6 +26,10 @@ on:
         description: 'Optional inspector run containing retained mapping history'
         required: false
         type: string
+      snapshot_run:
+        description: 'Boot run whose android11-disposable-data-snapshot policy identity should be triaged'
+        required: false
+        type: string
       scanout_recovery_run:
         description: 'Optional inspector run containing a selected-active-scanout PNG'
         required: false
@@ -128,6 +132,51 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p test_runtime_permissions_inspection.py
           python3 guest-os/tools/inspect_runtime_permissions.py snapshot/waydroid-data.img.gz
+
+  inspect-captured-policy:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.snapshot_run }}
+          github-token: ${{ github.token }}
+      - name: Identify snapshot permission policy against the pinned capture
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          sys.path.insert(0, 'guest-os/tools')
+          import audit_permission_replay as replay
+          import inspect_runtime_permissions as permissions
+
+          expected = 'c59f86c6e35ba32aa08da2812b16c4be36370d18f5411546d1aa1ee302615b7a'
+          # prepare() fails closed on a hash mismatch, so triage manually.
+          import gzip, shutil, subprocess, tempfile
+          with tempfile.TemporaryDirectory(prefix='policy-triage-') as td:
+              data = Path(td) / 'data.img'
+              with gzip.open(next(Path('snapshot').glob('*.img.gz'), Path('snapshot') / 'waydroid-data.img.gz'), 'rb') as src, data.open('wb') as dst:
+                  shutil.copyfileobj(src, dst)
+              check = subprocess.run(['e2fsck', '-E', 'journal_only', '-y', str(data)], capture_output=True, text=True, timeout=300)
+              xml = Path(td) / 'permissions.xml'
+              replay.dump(data, '/misc_de/0/apexdata/com.android.permission/runtime-permissions.xml', xml)
+              raw = xml.read_bytes()
+              summary = permissions.summarize(raw)
+              legacy = Path(td) / 'legacy.xml'
+              try:
+                  replay.dump(data, '/data/system/users/0/runtime-permissions.xml', legacy)
+                  legacy_summary = permissions.summarize(legacy.read_bytes())
+              except Exception as error:
+                  legacy_summary = {'error': type(error).__name__ + ': ' + str(error)[:200]}
+              report = {'expected_sha256': expected, 'apexdata': summary,
+                        'apexdata_matches_pinned': summary.get('sha256') == expected,
+                        'legacy': legacy_summary}
+              print('CAPTURED_POLICY_TRIAGE=' + json.dumps(report))
+          PY
 
   inspect-system-server-death:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
