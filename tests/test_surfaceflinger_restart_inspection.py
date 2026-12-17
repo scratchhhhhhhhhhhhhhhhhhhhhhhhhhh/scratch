@@ -10,6 +10,16 @@ spec.loader.exec_module(module)
 
 
 class SurfaceFlingerRestartTests(unittest.TestCase):
+    def test_unmap_summary_counts_only_completed_explicit_entries(self):
+        trace = ('[pid 7] 1.0 munmap(0x1000, 4096) = 0\n'
+                 '[pid 8] 1.1 munmap(0x2000, 4096) = 0\n'
+                 'munmap(0x3000, 1234 <unfinished ...>\n')
+        result = module.unmap_length_summary(trace)
+        self.assertIn('length=4096 rc=0 count=2', result)
+        self.assertNotIn('length=1234', result)
+        self.assertIn('not resolved', result)
+        self.assertIn('No completed', module.unmap_length_summary(''))
+
     def test_packed_crash_record_round_trips_or_fails_closed(self):
         text = 'surfaceflinger crash: test\n' * 300
         parts = module.packed_tombstone(text)
