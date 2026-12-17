@@ -18,7 +18,7 @@ printf 'NEXUS_SF_STRACE_ATTACH pid=%s uptime=%s\n' "$pid" "$(cut -d' ' -f1 /proc
 # it detaches. timeout is a second independent bound. The observed pid may die.
 # Capture stack and fd paths only when this exact guest strace advertises the
 # options. Stack unwinding is intrusive and may alter the failure's timing.
-help=$(/system/bin/strace --help 2>&1)
+help=$(/system/bin/strace -h 2>&1)
 printf 'NEXUS_SF_STRACE_HELP_BEGIN\n%s\nNEXUS_SF_STRACE_HELP_END\n' "$help" >> "$LOG"
 set --
 if echo "$help" | grep -Eq -- '(^|[[:space:],])-k([[:space:],]|$)'; then set -- "$@" -k; echo NEXUS_SF_STRACE_STACK_ENABLED >> "$LOG"; else echo NEXUS_SF_STRACE_STACK_UNAVAILABLE >> "$LOG"; fi
