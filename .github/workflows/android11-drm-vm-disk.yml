@@ -97,6 +97,10 @@ on:
         description: 'Fresh replay diagnostic only: request zero animations and seed Android global scales'
         type: boolean
         default: false
+      sf_unmap_caller_diagnostic:
+        description: 'Intrusive disposable munmap interposition to identify direct caller modules'
+        type: boolean
+        default: false
       sf_strace_diagnostic:
         description: 'Intrusive disposable ptrace of graphics mapping syscalls; may perturb timing and crash dumps'
         type: boolean
@@ -504,6 +508,9 @@ jobs:
           set -euo pipefail
           trap 'echo "::error::DISK_ASSEMBLY_FAILED line=$LINENO command=$BASH_COMMAND"' ERR
           drm_mode='${{ inputs.drm_mode || '800x600' }}'
+          if [ '${{ inputs.sf_unmap_caller_diagnostic || false }}' = true ]; then
+            test '${{ inputs.captured_permission_replay || false }}' = true
+          fi
           if [ '${{ inputs.sf_strace_diagnostic || false }}' = true ]; then
             test '${{ inputs.sf_map_diagnostic || false }}' = true
             test '${{ inputs.captured_permission_replay || false }}' = true
@@ -614,6 +621,17 @@ jobs:
               strace_args=()
               if [ '${{ inputs.sf_strace_diagnostic || false }}' = true ]; then strace_args+=(--strace-diagnostic); fi
               python3 guest-os/tools/stage_reference_sf_maps.py --vendor "$vendor_for_disk" --output evidence/reference-sf-maps.json "${strace_args[@]}"
+            fi
+            if [ '${{ inputs.sf_unmap_caller_diagnostic || false }}' = true ]; then
+              test '${{ inputs.sf_master_guard_diagnostic || false }}' = true
+              test '${{ inputs.sf_map_diagnostic || false }}' = true
+              test '${{ inputs.sf_strace_diagnostic || false }}' = true
+              python3 -m unittest discover -s tests -p test_sf_unmap_caller.py
+              clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
+              test -x "$clang"
+              "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/sf_unmap_caller.c -ldl -llog -o candidate/unmap-caller.so
+              python3 guest-os/tools/stage_sf_unmap_caller.py --system "$system_for_disk" --library candidate/unmap-caller.so \
+                --sha256 "$(sha256sum candidate/unmap-caller.so | cut -d' ' -f1)" --output evidence/sf-unmap-caller.json
             fi
             if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
               python3 guest-os/tools/stage_reference_bgra.py --image "$system_for_disk" --output evidence/reference-bgra.json

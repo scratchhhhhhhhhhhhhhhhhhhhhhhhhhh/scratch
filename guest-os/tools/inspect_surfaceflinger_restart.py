@@ -162,6 +162,15 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             tombs.emit_notice('SF_STRACE_SUMMARY', summary[:5000])
         else:
             tombs.emit_notice('SF_STRACE_SUMMARY', 'not captured or exceeded size bound')
+        caller_context = []
+        for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log', 'nexus-frame-trace.log')):
+            path = tmp / f'unmap-caller-{index}'
+            tombs.command(image, f'dump /{name} {path}')
+            if path.is_file() and path.stat().st_size <= tombs.MAX_FILE:
+                lines = [line[:500] for line in path.read_text(encoding='utf-8', errors='replace').splitlines() if 'NexusUnmapCaller' in line]
+                if lines:
+                    caller_context.append(name + ':\n' + '\n'.join(lines[-25:]))
+        tombs.emit_notice('SF_UNMAP_CALLERS', '\n---\n'.join(caller_context)[-6000:] or 'No interposed caller records in bounded retained logs; interception and recording are not guaranteed')
         service_context = []
         for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log')):
             log = tmp / f'map-service-{index}'
