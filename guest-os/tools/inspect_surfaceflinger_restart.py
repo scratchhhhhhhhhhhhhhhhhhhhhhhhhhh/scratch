@@ -138,7 +138,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             tombs.command(image, f'dump /{name} {log}')
             if log.is_file() and log.stat().st_size <= tombs.MAX_FILE:
                 lines = [line[:500] for line in log.read_text(encoding='utf-8', errors='replace').splitlines()
-                         if re.search(r'(?i)nexus-sf-map|nexus-sf-maps|nexus-sf-map-history', line)]
+                         if re.search(r'(?i)nexus[-_]sf[-_]map|nexus[-_]graphics[-_]diag|nexus[-_]diag[-_]boot', line)]
                 if lines:
                     service_context.append(name + ':\n' + '\n'.join(lines[-20:]))
         listing_data = tombs.command(image, 'ls -p /').stdout
