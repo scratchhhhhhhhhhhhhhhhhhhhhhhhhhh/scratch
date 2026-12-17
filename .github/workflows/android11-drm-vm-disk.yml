@@ -600,6 +600,11 @@ jobs:
               python3 -m unittest discover -s tests -p test_reference_frame_trace.py
               python3 guest-os/tools/stage_reference_frame_trace.py --vendor "$vendor_for_disk" --output evidence/reference-frame-trace.json
             fi
+            if [ '${{ inputs.sf_map_diagnostic || false }}' = true ]; then
+              test '${{ inputs.sf_master_guard_diagnostic || false }}' = true
+              python3 -m unittest discover -s tests -p test_reference_sf_maps.py
+              python3 guest-os/tools/stage_reference_sf_maps.py --vendor "$vendor_for_disk" --output evidence/reference-sf-maps.json
+            fi
             if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
               python3 guest-os/tools/stage_reference_bgra.py --image "$system_for_disk" --output evidence/reference-bgra.json
             fi

@@ -1,0 +1,37 @@
+"""Install opt-in procfs mapping observation into the actual replay vendor copy."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import stage_reference_drm_handover as handover
+import stage_reference_frame_trace as trace
+
+MARKER = b'echo NEXUS_GRAPHICS_DIAG_BEGIN\n'
+TAG = b'NEXUS_SF_MAP_COLLECTOR_LAUNCH'
+
+
+def transform(data, script):
+    if data.count(trace.WORKER) != 1 or data.count(MARKER) != 1 or TAG in data:
+        raise ValueError('reference frame-traced diagnostic missing, ambiguous, or already modified')
+    if not script.startswith(b'#!/system/bin/sh\n') or len(script) > 12000:
+        raise ValueError('unexpected mapping sampler')
+    # Child inherits no log FD after its own initial redirection; all writes
+    # are bounded diagnostic files on disposable data, no guest mutation.
+    worker = b'echo ' + TAG + b'\n(\n' + script + b'\n) &\n'
+    return data.replace(MARKER, MARKER + worker, 1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--vendor', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    script = Path(__file__).with_name('diagnostic_sf_maps.sh').read_bytes()
+    result = handover.replace(args.vendor, '/bin/nexus-graphics-diag.sh', lambda data: transform(data, script))
+    result['sampler_sha256'] = hashlib.sha256(script).hexdigest()
+    result['scope'] = 'disposable periodic read-only procfs samples; not proof of buffer lifetime or desktop'
+    args.output.write_text(json.dumps(result, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,30 @@
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+
+TOOLS = Path(__file__).resolve().parents[1] / 'guest-os/tools'
+sys.path.insert(0, str(TOOLS))
+spec = importlib.util.spec_from_file_location('reference_sf_maps', TOOLS / 'stage_reference_sf_maps.py')
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+class ReferenceSfMapTests(unittest.TestCase):
+    def test_insertion_is_opt_in_unique_and_fail_closed(self):
+        original = b'header\n' + m.trace.WORKER + m.MARKER + b'tail\n'
+        sampler = (TOOLS / 'diagnostic_sf_maps.sh').read_bytes()
+        output = m.transform(original, sampler)
+        self.assertEqual(output.count(m.TAG), 1)
+        self.assertIn(sampler, output)
+        self.assertIn(original.replace(m.MARKER, b''), output.replace(m.MARKER + b'echo ' + m.TAG + b'\n(\n' + sampler + b'\n) &\n', b''))
+        with self.assertRaises(ValueError):
+            m.transform(output, sampler)
+        with self.assertRaises(ValueError):
+            m.transform(m.MARKER, sampler)
+        with self.assertRaises(ValueError):
+            m.transform(original, b'not a script')
+
+
+if __name__ == '__main__':
+    unittest.main()
