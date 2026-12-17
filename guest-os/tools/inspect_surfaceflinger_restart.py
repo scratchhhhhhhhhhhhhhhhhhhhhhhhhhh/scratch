@@ -204,7 +204,14 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 if lines:
                     mapcache_context.append(name + ':\n' + '\n'.join(lines[-40:]))
         tombs.emit_notice('SF_MAPCACHE_LOG_FILES', '; '.join(mapcache_files))
-        tombs.emit_notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or 'No persistent DRM-mapping shim records retained in bounded logs')
+        tombs.emit_notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or
+                          ('No NexusMapCache-tag lines matched; raw retained tails:\n' +
+                           '\n---\n'.join(
+                               (name + ':\n' + '\n'.join(
+                                   (tmp / f'mapcache-{index}').read_text(encoding='utf-8', errors='replace').splitlines()[-8:]))
+                               for index, name in enumerate(('nexus-mapcache.log.2', 'nexus-mapcache.log.1', 'nexus-mapcache.log', 'nexus-mapcache-status.log'))
+                               if (tmp / f'mapcache-{index}').is_file() and (tmp / f'mapcache-{index}').stat().st_size > 0)
+                           or 'No persistent DRM-mapping shim records retained in bounded logs'))
         service_context = []
         for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log')):
             log = tmp / f'map-service-{index}'
