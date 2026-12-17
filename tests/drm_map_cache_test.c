@@ -143,6 +143,29 @@ int main(void) {
     CHECK(mapped_at((uintptr_t)vs));
     CHECK(readable(vs));
 
+    /* 9. The direct evidence file records the constructor (via the script's
+     *    NEXUS_MAPCACHE_DIRECT_LOG) and bounded hook events without depending
+     *    on any log daemon (guest failure mode: logd-starved boots lost every
+     *    constructor line). */
+    {
+        const char *direct = getenv("NEXUS_MAPCACHE_DIRECT_LOG");
+        CHECK(direct && *direct);
+        unsigned char *vd = mmap(NULL, LEN_A, PROT_READ | PROT_WRITE, MAP_SHARED, fd_a, 0);
+        CHECK(vd != MAP_FAILED);
+        CHECK(munmap(vd, LEN_A) == 0);
+        FILE *df = fopen(direct, "r");
+        CHECK(df != NULL);
+        char line[256];
+        int loaded = 0, kept = 0;
+        while (fgets(line, sizeof(line), df)) {
+            if (strstr(line, "loaded pid=")) loaded = 1;
+            if (strstr(line, "keep offset=")) kept = 1;
+        }
+        fclose(df);
+        CHECK(loaded);
+        CHECK(kept);
+    }
+
     fprintf(stderr, "drm-map-cache-test OK\n");
     return 0;
 }

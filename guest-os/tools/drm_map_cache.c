@@ -36,6 +36,28 @@
 #else
 #define LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #endif
+#include <fcntl.h>
+
+/* Direct evidence file, independent of logd and of the bounded logcat
+ * collector: if this file exists after a boot, the constructor ran; if it
+ * does not, the linker never executed this library. Writes that cannot be
+ * established (no /data yet, denied, full) are silently skipped. */
+#define DIRECT_LOG_DEFAULT "/data/nexus-mapcache-shim.log"
+
+static char direct_path[128] = DIRECT_LOG_DEFAULT;
+
+static void direct_log(const char *fmt, ...) {
+    char message[256];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(message, sizeof(message), fmt, args);
+    va_end(args);
+    int fd = open(direct_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    ssize_t ignored = write(fd, message, strlen(message));
+    (void)ignored;
+    close(fd);
+}
 
 #define MAX_ENTRIES 512
 #define FIRST_LOG 32
@@ -65,7 +87,10 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
         strncpy(dri_prefix, fake, sizeof(dri_prefix) - 1);
         dri_prefix[sizeof(dri_prefix) - 1] = '\0';
     }
+    const char *direct = getenv("NEXUS_MAPCACHE_DIRECT_LOG");
+    if (direct && *direct) strncpy(direct_path, direct, sizeof(direct_path) - 1);
     LOG("persistent drm map cache loaded pid=%ld prefix=%s cap=%d", (long)getpid(), dri_prefix, MAX_ENTRIES);
+    direct_log("loaded pid=%ld prefix=%s cap=%d\n", (long)getpid(), dri_prefix, MAX_ENTRIES);
 }
 
 static void bounded_log(const char *fmt, ...) {
@@ -77,6 +102,7 @@ static void bounded_log(const char *fmt, ...) {
     vsnprintf(message, sizeof(message), fmt, args);
     va_end(args);
     LOG("%s", message);
+    direct_log("%s\n", message);
 }
 
 static int is_dri_fd(int fd) {

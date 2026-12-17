@@ -136,6 +136,15 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         tombs.emit_notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
                           'No matching SurfaceFlinger tombstone in bounded retained files')
         tombs.emit_notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
+        headers = []
+        for name in tombs.parse_listing(listing):
+            dest = tmp / name
+            if dest.is_file() and dest.stat().st_size <= tombs.MAX_FILE:
+                for line in dest.read_text(encoding='utf-8', errors='replace').splitlines()[:14]:
+                    if re.match(r'(?i)^(pid:|Cmdline:|signal |Abort message:|>>> )', line):
+                        headers.append(name + ' ' + line[:220])
+        tombs.emit_notice('SF_TOMBSTONE_HEADERS', '\n'.join(headers)[:4000] or
+                          'no retained tombstone files carried parseable headers')
         if not first_full_tombstone:
             crash_log = tmp / 'sf-crash-fallback.log'
             tombs.command(image, f'dump /nexus-crash.buf {crash_log}')
@@ -204,6 +213,17 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 if lines:
                     mapcache_context.append(name + ':\n' + '\n'.join(lines[-40:]))
         tombs.emit_notice('SF_MAPCACHE_LOG_FILES', '; '.join(mapcache_files))
+        shim_log = tmp / 'mapcache-shim-direct'
+        tombs.command(image, f'dump /nexus-mapcache-shim.log {shim_log}')
+        if shim_log.is_file() and shim_log.stat().st_size > 0 and shim_log.stat().st_size <= tombs.MAX_FILE:
+            shim_tail = shim_log.read_text(encoding='utf-8', errors='replace').splitlines()
+            tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
+                              'direct shim evidence (constructor ran):\n' + '\n'.join(shim_tail[-30:])[-3000:])
+        elif shim_log.is_file() and shim_log.stat().st_size > tombs.MAX_FILE:
+            tombs.emit_notice('SF_MAPCACHE_SHIM_LOG', 'direct shim log retained but exceeds bound')
+        else:
+            tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
+                              'absent: the shim constructor never executed in any process of this boot')
         tombs.emit_notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or
                           ('No NexusMapCache-tag lines matched; raw retained tails:\n' +
                            '\n---\n'.join(
