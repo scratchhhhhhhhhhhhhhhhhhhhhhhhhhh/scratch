@@ -122,6 +122,11 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         tombs.emit_notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
                           'No matching SurfaceFlinger tombstone in bounded retained files')
         tombs.emit_notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
+        if not first_full_tombstone:
+            crash_log = tmp / 'sf-crash-fallback.log'
+            tombs.command(image, f'dump /nexus-crash.buf {crash_log}')
+            if crash_log.is_file() and crash_log.stat().st_size <= tombs.MAX_FILE:
+                first_full_tombstone = crash_log.read_text(encoding='utf-8', errors='replace')
         map_log = tmp / 'sf-map-history.log'
         tombs.command(image, f'dump /nexus-sf-map-history.log {map_log}')
         if map_log.is_file() and map_log.stat().st_size <= 16 * 1024 * 1024:

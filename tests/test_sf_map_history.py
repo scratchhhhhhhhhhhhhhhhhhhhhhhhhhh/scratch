@@ -24,6 +24,15 @@ class SfMapHistoryTests(unittest.TestCase):
         self.assertIn('complete=False', report)
         self.assertIn('does not prove', report)
 
+    def test_explicit_crash_log_fallback_keeps_pid_and_fault_together(self):
+        history = ('NEXUS_MAP_SAMPLE index=1 uptime=3.00 pid=239\n'
+                   '1000-3000 rw-s 0 00:00 0 /dev/dri/card0\nNEXUS_MAP_SAMPLE_END\n')
+        crash = 'F/libc ( 239): Fatal signal 11, fault addr 0x00002000 in tid 2 (surfaceflinger), pid 239 (surfaceflinger)\n'
+        report = m.summarize(history, crash)
+        self.assertIn('same_pid_samples=1 selected_mapping_hits=1 source=explicit crash log', report)
+        self.assertIn('tombstone_pid=239 fault=0x2000', report)
+        self.assertIn('tombstone_pid=unknown', m.summarize(history, crash.replace('pid 239 (surfaceflinger)', 'pid 239 (other)')))
+
     def test_missing_tombstone_cannot_match(self):
         report = m.summarize('NEXUS_MAP_HISTORY boot_id=x\n', '')
         self.assertIn('tombstone_pid=unknown fault=unknown same_pid_samples=0', report)
