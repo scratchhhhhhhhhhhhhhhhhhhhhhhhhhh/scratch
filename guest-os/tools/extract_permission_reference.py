@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 import audit_permission_replay as replay
 
-EXPECTED = {'system': 'da6eb1a79f6e3d89a0773d525c563d845208d8545407bd80c59d0f3206b98ce7',
-            'vendor': '0f21929851d3848262ef519d590737004b56c0747b9cc874c08f8feb4b323823'}
+EXPECTED = {'system': '5b9d56332ba31428664aa2a70384cc3c0cfc4b77d6cdb7010c25c424d0e68a23',
+            'vendor': '8dc3b90b35751844b71a77499d3e14555b24ca6d70a75f20736e78bcbe2aa394'}
 
 
 def extract(zlag, layout, system_out, vendor_out, output):
@@ -25,9 +25,9 @@ def extract(zlag, layout, system_out, vendor_out, output):
         actual_sha = replay.extract_partition(zlag, layout, Path(output_path), name)
         if actual_sha != EXPECTED[name]:
             raise ValueError('reference ' + name + ' partition hash mismatch')
-    return {'reference_disk_run': '49545320113', 'reference_boot_run': '49546448053',
+    return {'reference_disk_run': '49851948170', 'reference_boot_run': '50049493763',
             'system_sha256': EXPECTED['system'], 'vendor_sha256': EXPECTED['vendor'],
-            'scope': 'exact offline partition bytes; not runtime, security or boot certification'}
+            'scope': 'exact offline partition bytes of the oldest surviving clean replay lineage; not runtime, security or boot certification'}
 
 
 def main():
