@@ -64,6 +64,26 @@ def inspect(disk, evidence):
                 nearest = sorted((a, n) for a, n in entries if a <= address)[-3:]
                 findings.append(f'{label} offset=0x{address:x}; nearest exported symbols=' + repr([(hex(a), n) for a, n in nearest]))
                 findings.append('addr2line: ' + run('addr2line', '-C', '-f', '-e', str(binary), hex(address)).strip())
+            # RBX's first word pointed into read-only SwiftShader data. ELF
+            # relocation records and static symbols may identify that table;
+            # this does not prove that the anonymous instruction belongs to it.
+            try:
+                all_symbols = run('nm', '-n', '-C', str(binary))
+                static = []
+                for line in all_symbols.splitlines():
+                    match = re.match(r'^([0-9a-fA-F]+)\s+\w\s+(.+)$', line)
+                    if match and abs(int(match.group(1), 16) - 0x128b070) <= 4096:
+                        static.append(line)
+                findings.append('nearby static symbols: ' + repr(static[:20]))
+            except subprocess.CalledProcessError:
+                findings.append('static symbols unavailable')
+            relocs = run('readelf', '-rW', str(binary))
+            nearby = []
+            for line in relocs.splitlines():
+                match = re.match(r'^\s*([0-9a-fA-F]{8,16})\s', line)
+                if match and abs(int(match.group(1), 16) - 0x128b070) <= 128:
+                    nearby.append(line[:300])
+            findings.append('nearby relocations: ' + repr(nearby[:30]))
             sha = hashlib.sha256(binary.read_bytes()).hexdigest()
             emit('CRASH_BINARY_' + partition.upper(), f'{path}; build_id={build.group(1)}; sha256={sha}; partition sha256={digest}\n' + '\n'.join(findings) + '\nNearest symbols may be unrelated; raw stack values and object pointers do not establish code ownership.')
 
