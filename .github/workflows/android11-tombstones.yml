@@ -175,7 +175,8 @@ jobs:
               report = {'expected_sha256': expected, 'apexdata': summary,
                         'apexdata_matches_pinned': summary.get('sha256') == expected,
                         'legacy': legacy_summary}
-              print('CAPTURED_POLICY_TRIAGE=' + json.dumps(report))
+              payload = json.dumps(report).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice title=CAPTURED_POLICY_TRIAGE::' + payload[:3500], flush=True)
           PY
 
   inspect-system-server-death:
