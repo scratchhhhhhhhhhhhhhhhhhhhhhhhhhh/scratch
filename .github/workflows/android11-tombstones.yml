@@ -717,7 +717,7 @@ jobs:
           if len(files) != 1:
               raise ValueError('expected exactly one mapping history')
           payload = files[0].read_bytes()
-          if len(payload) > 4 * 1024 * 1024:
+          if len(payload) > 16 * 1024 * 1024:
               raise ValueError('mapping history exceeds bound')
           encoded = base64.b64encode(gzip.compress(payload, mtime=0)).decode('ascii')
           if len(encoded) > 64 * 3000:

@@ -28,7 +28,7 @@ class StageTests(unittest.TestCase):
         self.assertIn('NEXUS_SF_MAP_COLLECTOR_LAUNCH', source)
         self.assertIn("'--sf-map-diagnostic'", source)
         self.assertIn('inputs.sf_map_diagnostic', workflow)
-        self.assertIn('max_samples=400 max_bytes=3000000', script)
+        self.assertIn('max_samples=200 max_bytes=12000000', script)
         self.assertNotIn('kill ', script)
         self.assertNotIn('ptrace', script)
         subprocess.run(['sh', '-n', str(script_path)], check=True)

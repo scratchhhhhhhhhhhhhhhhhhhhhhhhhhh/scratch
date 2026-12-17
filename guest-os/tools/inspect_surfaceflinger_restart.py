@@ -124,7 +124,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         tombs.emit_notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
         map_log = tmp / 'sf-map-history.log'
         tombs.command(image, f'dump /nexus-sf-map-history.log {map_log}')
-        if map_log.is_file() and map_log.stat().st_size <= tombs.MAX_FILE:
+        if map_log.is_file() and map_log.stat().st_size <= 16 * 1024 * 1024:
             history = map_log.read_text(encoding='utf-8', errors='replace')
             if map_history_out is not None:
                 map_history_out.parent.mkdir(parents=True, exist_ok=True)

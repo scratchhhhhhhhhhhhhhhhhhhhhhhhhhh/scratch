@@ -1,4 +1,4 @@
-"""Summarize bounded, filtered procfs samples without inferring buffer lifetime."""
+"""Summarize bounded procfs samples without inferring buffer lifetime."""
 from collections import Counter
 import re
 
@@ -38,5 +38,5 @@ def summarize(history, tombstone):
         result.append(f'match index={sample["index"]} uptime={sample["uptime"]} complete={sample["complete"]} mappings={sample["hits"]}')
     for sample in matching[-3:]:
         result.append(f'last same-pid sample index={sample["index"]} uptime={sample["uptime"]} complete={sample["complete"]}')
-    result.append('Filtered periodic samples only. A miss does not prove the address was unmapped or identify buffer ownership; timing, PID reuse and sampling gaps limit interpretation.')
+    result.append('Periodic samples only (older collectors filtered mappings). A miss does not prove the address was unmapped or identify buffer ownership; timing, PID reuse and sampling gaps limit interpretation.')
     return '\n'.join(result)
