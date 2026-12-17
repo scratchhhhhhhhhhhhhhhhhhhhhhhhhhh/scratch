@@ -46,6 +46,12 @@ def inspect(disk, evidence):
                     stat = subprocess.run(['debugfs', '-R', 'stat ' + guest, str(image)], capture_output=True, text=True, errors='replace', timeout=30)
                     probes.append(guest + ': ' + ('present' if 'Inode:' in stat.stdout else 'not present or unavailable'))
                 emit('CRASH_TOOL_INVENTORY', '; '.join(probes) + '; offline existence only, permissions and runtime support unverified')
+                tracer = root / 'strace-bin'
+                subprocess.run(['debugfs', '-R', f'dump /system/bin/strace {tracer}', str(image)], capture_output=True, timeout=120, check=True)
+                if tracer.is_file() and tracer.stat().st_size:
+                    strings = run('strings', str(tracer)).splitlines()
+                    options = [line for line in strings if any(term in line.lower() for term in ('stack trace', 'stack-trace', 'stacktrace', 'decode-fds', 'print-path', '--help', 'mmap'))]
+                    emit('CRASH_STRACE_STATIC', 'sha256=' + hashlib.sha256(tracer.read_bytes()).hexdigest() + '\n' + '\n'.join(options[:35]) + '\nStatic strings only; options and runtime support unverified')
             binary = root / (partition + '.so')
             subprocess.run(['debugfs', '-R', f'dump {path} {binary}', str(image)], capture_output=True, timeout=120, check=True)
             image.unlink()
