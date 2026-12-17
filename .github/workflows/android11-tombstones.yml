@@ -491,6 +491,10 @@ jobs:
           emit('LAUNCHER_APK_SHA256', report['apk_sha256'])
           emit('LAUNCHER_THEME_RESOURCES', report['theme_resources'][:3500] or 'not captured')
           emit('LAUNCHER_THEME_NOTE', report['note'])
+          vendors = list(pathlib.Path('evidence').rglob('derived-vendor.json'))
+          if len(vendors) == 1:
+              vendor = json.loads(vendors[0].read_text())
+              emit('MAP_STAGE_MANIFEST', json.dumps({'enabled': vendor.get('sf_map_diagnostic'), 'files': [f for f in vendor.get('files', []) if 'sf-map' in f.get('target', '')]}))
           PY
 
   permission-package-comparison:
