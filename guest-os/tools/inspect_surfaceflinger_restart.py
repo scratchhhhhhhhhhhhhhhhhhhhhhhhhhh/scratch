@@ -192,6 +192,19 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                     caller_context.append(name + ':\n' + '\n'.join(lines[-25:]))
         tombs.emit_notice('SF_UNMAP_LOG_FILES', '; '.join(caller_files))
         tombs.emit_notice('SF_UNMAP_CALLERS', '\n---\n'.join(caller_context)[-6000:] or 'No interposed caller records in bounded retained logs; interception and recording are not guaranteed')
+        mapcache_files = []
+        mapcache_context = []
+        for index, name in enumerate(('nexus-mapcache.log.2', 'nexus-mapcache.log.1', 'nexus-mapcache.log', 'nexus-mapcache-status.log')):
+            path = tmp / f'mapcache-{index}'
+            tombs.command(image, f'dump /{name} {path}')
+            mapcache_files.append(f'{name}:bytes={path.stat().st_size}' if path.is_file() else f'{name}:absent')
+            if path.is_file() and path.stat().st_size <= tombs.MAX_FILE:
+                lines = [line[:500] for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
+                         if 'NexusMapCache' in line]
+                if lines:
+                    mapcache_context.append(name + ':\n' + '\n'.join(lines[-40:]))
+        tombs.emit_notice('SF_MAPCACHE_LOG_FILES', '; '.join(mapcache_files))
+        tombs.emit_notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or 'No persistent DRM-mapping shim records retained in bounded logs')
         service_context = []
         for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log')):
             log = tmp / f'map-service-{index}'

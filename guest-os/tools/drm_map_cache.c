@@ -1,0 +1,244 @@
+/* Disposable persistent DRM-mapping shim for SurfaceFlinger.
+ *
+ * Evidence basis (docs/phase3/boot-mapping-control-investigation.md): in
+ * traced boots, SurfaceFlinger threads faulted at addresses that had been
+ * mmap'd MAP_SHARED from /dev/dri/card0 and successfully munmap'd tens of
+ * milliseconds earlier, with the faulting PC inside SwiftShader's
+ * JIT-compiled rasterizer code. Something in the process keeps CPU pointers
+ * into gralloc/GBM buffer mappings beyond their gbm_bo_unmap lifetime.
+ *
+ * This shim keeps every /dev/dri mapping of the process alive: repeated
+ * mmap calls for the same (offset, length) key return the same cached
+ * virtual address instead of a fresh mapping, and munmap of a tracked
+ * range is recorded and skipped so the address space stays valid. GEM
+ * objects destroyed while still mapped are pinned by the kernel VMA
+ * reference, so the memory stays readable; a reused offset could alias a
+ * destroyed buffer, which is why this stays a disposable experiment.
+ *
+ * This changes scheduling and memory behavior; it is a fix candidate for
+ * disposable verification, not a certification.
+ */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#define LOG(...) __android_log_print(ANDROID_LOG_WARN, "NexusMapCache", __VA_ARGS__)
+#else
+#define LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
+#endif
+
+#define MAX_ENTRIES 512
+#define FIRST_LOG 32
+#define PERIOD_LOG 64
+
+typedef struct {
+    uintptr_t vaddr;
+    size_t length;
+    off_t offset;
+    int prot;
+    int flags;
+} entry_t;
+
+static entry_t table[MAX_ENTRIES];
+static int entry_count;
+static unsigned long kept_unmaps, dedup_maps, fresh_maps, real_unmaps, untracked_unmaps;
+static int log_events;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static char dri_prefix[96] = "/dev/dri/";
+
+static __thread int in_hook;
+
+/* Tests can redirect the device prefix; guests never set this. */
+__attribute__((constructor)) static void mapcache_loaded(void) {
+    const char *fake = getenv("NEXUS_MAPCACHE_FAKE_DRI");
+    if (fake && *fake) {
+        strncpy(dri_prefix, fake, sizeof(dri_prefix) - 1);
+        dri_prefix[sizeof(dri_prefix) - 1] = '\0';
+    }
+    LOG("persistent drm map cache loaded pid=%ld prefix=%s cap=%d", (long)getpid(), dri_prefix, MAX_ENTRIES);
+}
+
+static void bounded_log(const char *fmt, ...) {
+    int n = __atomic_add_fetch(&log_events, 1, __ATOMIC_RELAXED);
+    if (n > FIRST_LOG && n % PERIOD_LOG != 0) return;
+    va_list args;
+    va_start(args, fmt);
+    char message[256];
+    vsnprintf(message, sizeof(message), fmt, args);
+    va_end(args);
+    LOG("%s", message);
+}
+
+static int is_dri_fd(int fd) {
+    if (fd < 0) return 0;
+    char path[64], target[192];
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(path, target, sizeof(target) - 1);
+    if (n <= 0) return 0;
+    target[n] = '\0';
+    return strncmp(target, dri_prefix, strlen(dri_prefix)) == 0;
+}
+
+/* A kernel-side replacement or move of tracked pages invalidates the entry. */
+static void untrack_overlapping_locked(uintptr_t start, uintptr_t stop) {
+    for (int i = 0; i < entry_count;) {
+        entry_t *e = &table[i];
+        uintptr_t begin = e->vaddr, end = e->vaddr + e->length;
+        if (start < end && stop > begin) {
+            off_t offset = e->offset;
+            size_t length = e->length;
+            *e = table[--entry_count];
+            __atomic_add_fetch(&untracked_unmaps, 1, __ATOMIC_RELAXED);
+            bounded_log("untrack offset=0x%lx len=%zu va=0x%lx entries=%d",
+                        (unsigned long)offset, length, (unsigned long)begin, entry_count);
+            continue; /* re-check slot i: it now holds a moved entry */
+        }
+        i++;
+    }
+}
+
+void *mmap(void *address, size_t length, int prot, int flags, int fd, off_t offset) {
+    int tracked = 0;
+    if (!in_hook) {
+        in_hook = 1;
+        if ((flags & MAP_FIXED) && length) {
+            pthread_mutex_lock(&lock);
+            untrack_overlapping_locked((uintptr_t)address, (uintptr_t)address + length);
+            pthread_mutex_unlock(&lock);
+        }
+        if (!(flags & MAP_FIXED) && is_dri_fd(fd)) {
+            tracked = 1;
+            pthread_mutex_lock(&lock);
+            for (int i = 0; i < entry_count; i++) {
+                entry_t *e = &table[i];
+                if (e->offset == offset && e->length == length && (e->prot & prot) == prot &&
+                    (e->flags & MAP_PRIVATE) == (flags & MAP_PRIVATE)) {
+                    __atomic_add_fetch(&dedup_maps, 1, __ATOMIC_RELAXED);
+                    bounded_log("dedup offset=0x%lx len=%zu prot=%d va=0x%lx total=%lu",
+                                (unsigned long)offset, length, prot, (unsigned long)e->vaddr, dedup_maps);
+                    pthread_mutex_unlock(&lock);
+                    in_hook = 0;
+                    return (void *)e->vaddr;
+                }
+            }
+            pthread_mutex_unlock(&lock);
+        }
+        in_hook = 0;
+    }
+    long result = syscall(SYS_mmap, address, length, prot, flags, fd, offset);
+    if (tracked && result != -1) {
+        in_hook = 1;
+        pthread_mutex_lock(&lock);
+        if (entry_count < MAX_ENTRIES) {
+            entry_t *e = &table[entry_count++];
+            e->vaddr = (uintptr_t)result;
+            e->length = length;
+            e->offset = offset;
+            e->prot = prot;
+            e->flags = flags;
+            __atomic_add_fetch(&fresh_maps, 1, __ATOMIC_RELAXED);
+            bounded_log("track offset=0x%lx len=%zu prot=%d va=0x%lx entries=%d",
+                        (unsigned long)offset, length, prot, (unsigned long)result, entry_count);
+        } else {
+            bounded_log("table full, passthrough va=0x%lx len=%zu", (unsigned long)result, length);
+        }
+        pthread_mutex_unlock(&lock);
+        in_hook = 0;
+    }
+    return (void *)result;
+}
+
+void *mmap64(void *address, size_t length, int prot, int flags, int fd, off_t offset) {
+    return mmap(address, length, prot, flags, fd, offset);
+}
+
+int munmap(void *address, size_t length) {
+    if (!in_hook && length) {
+        in_hook = 1;
+        pthread_mutex_lock(&lock);
+        for (int i = 0; i < entry_count; i++) {
+            entry_t *e = &table[i];
+            uintptr_t begin = e->vaddr, end = e->vaddr + e->length;
+            uintptr_t start = (uintptr_t)address, stop = start + length;
+            if (start >= begin && stop <= end && stop > start) {
+                __atomic_add_fetch(&kept_unmaps, 1, __ATOMIC_RELAXED);
+                bounded_log("keep offset=0x%lx va=0x%lx len=%zu entries=%d total=%lu",
+                            (unsigned long)e->offset, (unsigned long)begin, length, entry_count, kept_unmaps);
+                pthread_mutex_unlock(&lock);
+                in_hook = 0;
+                return 0;
+            }
+        }
+        untrack_overlapping_locked((uintptr_t)address, (uintptr_t)address + length);
+        pthread_mutex_unlock(&lock);
+        in_hook = 0;
+    }
+    __atomic_add_fetch(&real_unmaps, 1, __ATOMIC_RELAXED);
+    return (int)syscall(SYS_munmap, address, length);
+}
+
+void *mremap(void *old_address, size_t old_size, size_t new_size, int flags, ...) {
+    void *moved_to = NULL;
+    int tracked = 0;
+    off_t moved_offset = 0;
+    if (!in_hook) {
+        in_hook = 1;
+        pthread_mutex_lock(&lock);
+        for (int i = 0; i < entry_count; i++) {
+            entry_t *e = &table[i];
+            uintptr_t begin = e->vaddr, end = e->vaddr + e->length;
+            uintptr_t start = (uintptr_t)old_address, stop = start + old_size;
+            if (start >= begin && stop <= end && stop > start) {
+                tracked = 1;
+                moved_offset = e->offset;
+            }
+        }
+        pthread_mutex_unlock(&lock);
+        in_hook = 0;
+    }
+    long result;
+    if (flags & MREMAP_FIXED) {
+        va_list args;
+        va_start(args, flags);
+        moved_to = va_arg(args, void *);
+        va_end(args);
+        result = syscall(SYS_mremap, old_address, old_size, new_size, flags, moved_to);
+    } else {
+        result = syscall(SYS_mremap, old_address, old_size, new_size, flags);
+    }
+    if (tracked && !in_hook && result != -1) {
+        in_hook = 1;
+        pthread_mutex_lock(&lock);
+        for (int i = 0; i < entry_count; i++) {
+            entry_t *e = &table[i];
+            if ((uintptr_t)old_address >= e->vaddr &&
+                (uintptr_t)old_address + old_size <= e->vaddr + e->length) {
+                if ((uintptr_t)result == e->vaddr) {
+                    e->length = new_size;
+                    bounded_log("grow offset=0x%lx va=0x%lx len=%zu", (unsigned long)moved_offset,
+                                (unsigned long)result, new_size);
+                } else {
+                    off_t offset = e->offset;
+                    size_t length = e->length;
+                    *e = table[--entry_count];
+                    __atomic_add_fetch(&untracked_unmaps, 1, __ATOMIC_RELAXED);
+                    bounded_log("moved offset=0x%lx len=%zu entries=%d", (unsigned long)offset, length, entry_count);
+                }
+                break;
+            }
+        }
+        pthread_mutex_unlock(&lock);
+        in_hook = 0;
+    }
+    return (void *)result;
+}

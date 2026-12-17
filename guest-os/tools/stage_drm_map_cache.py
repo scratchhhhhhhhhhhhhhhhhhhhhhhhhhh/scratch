@@ -1,0 +1,96 @@
+"""Stage the persistent DRM-mapping fix candidate into a disposable replay image.
+
+Evidence basis: docs/phase3/boot-mapping-control-investigation.md records that
+traced SurfaceFlinger threads faulted at addresses mapped from /dev/dri/card0
+and successfully unmapped tens of milliseconds earlier, with the faulting PC
+inside SwiftShader JIT code. This tool installs libnexus_drm_mapcache.so into
+the system image, loads it into SurfaceFlinger via LD_PRELOAD, and starts a
+bounded logcat collector for the shim's NexusMapCache tag in the vendor
+graphics-diagnostic script. It changes SurfaceFlinger memory behavior and is a
+disposable fix candidate, not a certification.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import patch_services_jar as ext4
+import stage_reference_drm_handover as handover
+
+LIBRARY = '/system/lib64/libnexus_drm_mapcache.so'
+PRELOAD_LIBRARY = b'/system/lib64/libnexus_drm_mapcache.so'
+MARKER = b'echo NEXUS_GRAPHICS_DIAG_BEGIN\n'
+TAG = b'NEXUS_MAPCACHE_LOG_COLLECTOR_LAUNCH'
+WORKER = (b'echo ' + TAG + b'\n'
+          b'( timeout 1600 logcat -b all -v epoch -f /data/nexus-mapcache.log '
+          b'-r 256 -n 2 -s NexusMapCache:V \'*:S\' ) >/data/nexus-mapcache-status.log 2>&1 &\n')
+
+
+def inject_preload(data):
+    if PRELOAD_LIBRARY in data:
+        raise ValueError('map cache preload already staged')
+    marker = b'setenv LD_PRELOAD '
+    if marker in data:
+        line_start = data.index(marker)
+        line_end = data.index(b'\n', line_start)
+        line = data[line_start:line_end]
+        return data[:line_end] + b':' + PRELOAD_LIBRARY + data[line_end:]
+    service = b'service surfaceflinger /system/bin/surfaceflinger'
+    if data.count(service) != 1:
+        raise ValueError('unexpected surfaceflinger service definition')
+    i = data.index(service) + len(service)
+    return data[:i] + b'\n    setenv LD_PRELOAD ' + PRELOAD_LIBRARY + data[i:]
+
+
+def inject_collector(data):
+    if data.count(MARKER) != 1 or TAG in data:
+        raise ValueError('graphics diagnostic script missing, ambiguous, or already modified')
+    return data.replace(MARKER, MARKER + WORKER, 1)
+
+
+def stage(system, vendor, library, expected):
+    if not library.is_file() or library.is_symlink() or hashlib.sha256(library.read_bytes()).hexdigest() != expected:
+        raise ValueError('map cache library fingerprint mismatch')
+    system, vendor = Path(system), Path(vendor)
+    rc = next((p for p in ('/system/etc/init/surfaceflinger.rc', '/etc/init/surfaceflinger.rc')
+               if ext4._kind(system, p) == 'regular'), None)
+    libdir = next((p for p in ('/system/lib64', '/lib64') if ext4._kind(system, p) == 'directory'), None)
+    if not rc or not libdir:
+        raise ValueError('missing SurfaceFlinger service or system library directory')
+    target = libdir + '/libnexus_drm_mapcache.so'
+    if ext4._kind(system, target) != 'absent':
+        raise ValueError('map cache library already installed')
+    with tempfile.TemporaryDirectory(prefix='drm-mapcache-') as td:
+        label = Path(td) / 'label'; check = Path(td) / 'check'; checklabel = Path(td) / 'checklabel'
+        ext4._run_debugfs(system, f'ea_get -f {label} {libdir}/libc.so security.selinux')
+        if not label.is_file() or not label.read_bytes():
+            raise ValueError('missing system library label')
+        for cmd in (f'write {library.resolve()} {target}', f'set_inode_field {target} mode 0100644',
+                    f'ea_set -f {label} {target} security.selinux'):
+            ext4._run_debugfs(system, cmd, True)
+        ext4._run_debugfs(system, f'dump {target} {check}')
+        ext4._run_debugfs(system, f'ea_get -f {checklabel} {target} security.selinux')
+        if not check.is_file() or check.read_bytes() != library.read_bytes() or \
+                not checklabel.is_file() or checklabel.read_bytes() != label.read_bytes():
+            raise ValueError('map cache library readback mismatch')
+    updated_rc = handover.replace(system, rc, inject_preload)
+    updated_worker = handover.replace(vendor, '/bin/nexus-graphics-diag.sh', inject_collector)
+    return {'library_sha256': expected,
+            'surfaceflinger_service': updated_rc,
+            'graphics_diagnostic': updated_worker,
+            'scope': 'disposable persistent DRM-mapping fix candidate; not a certification'}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--system', type=Path, required=True)
+    p.add_argument('--vendor', type=Path, required=True)
+    p.add_argument('--library', type=Path, required=True)
+    p.add_argument('--sha256', required=True)
+    p.add_argument('--output', type=Path, required=True)
+    a = p.parse_args()
+    a.output.write_text(json.dumps(stage(a.system, a.vendor, a.library, a.sha256), indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

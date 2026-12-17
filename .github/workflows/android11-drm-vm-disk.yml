@@ -113,6 +113,10 @@ on:
         description: 'Disposable only: collect bounded read-only SurfaceFlinger mapping samples'
         type: boolean
         default: false
+      sf_drm_map_cache_diagnostic:
+        description: 'Disposable persistent DRM-mapping fix candidate (LD_PRELOAD into SurfaceFlinger); not certification'
+        type: boolean
+        default: false
       keyguard_seed_diagnostic:
         description: 'Fresh animation replay only: request lockscreen and setup settings; runtime keyguard behavior unverified'
         type: boolean
@@ -519,6 +523,9 @@ jobs:
           if [ '${{ inputs.sf_unmap_caller_diagnostic || false }}' = true ]; then
             test '${{ inputs.captured_permission_replay || false }}' = true
           fi
+          if [ '${{ inputs.sf_drm_map_cache_diagnostic || false }}' = true ]; then
+            test '${{ inputs.captured_permission_replay || false }}' = true
+          fi
           if [ '${{ inputs.sf_strace_diagnostic || false }}' = true ]; then
             test '${{ inputs.sf_map_diagnostic || false }}' = true
             test '${{ inputs.captured_permission_replay || false }}' = true
@@ -641,6 +648,16 @@ jobs:
               "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/sf_unmap_caller.c -ldl -llog -o candidate/unmap-caller.so
               python3 guest-os/tools/stage_sf_unmap_caller.py --system "$system_for_disk" --library candidate/unmap-caller.so \
                 --sha256 "$(sha256sum candidate/unmap-caller.so | cut -d' ' -f1)" --output evidence/sf-unmap-caller.json
+            fi
+            if [ '${{ inputs.sf_drm_map_cache_diagnostic || false }}' = true ]; then
+              python3 -m unittest discover -s tests -p test_drm_map_cache_stage.py
+              bash guest-os/tools/build_drm_map_cache.sh
+              clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
+              test -x "$clang"
+              "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache.c -llog -o candidate/drm-map-cache.so
+              python3 guest-os/tools/stage_drm_map_cache.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
+                --library candidate/drm-map-cache.so --sha256 "$(sha256sum candidate/drm-map-cache.so | cut -d' ' -f1)" \
+                --output evidence/sf-drm-map-cache.json
             fi
             if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
               python3 guest-os/tools/stage_reference_bgra.py --image "$system_for_disk" --output evidence/reference-bgra.json
