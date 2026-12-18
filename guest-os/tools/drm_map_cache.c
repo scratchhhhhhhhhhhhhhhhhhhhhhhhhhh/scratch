@@ -81,6 +81,8 @@ static char dri_prefix[96] = "/dev/dri/";
 static __thread int in_hook;
 
 /* Tests can redirect the device prefix; guests never set this. */
+static int constructor_ran;
+
 __attribute__((constructor)) static void mapcache_loaded(void) {
     const char *fake = getenv("NEXUS_MAPCACHE_FAKE_DRI");
     if (fake && *fake) {
@@ -89,12 +91,17 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
     }
     const char *direct = getenv("NEXUS_MAPCACHE_DIRECT_LOG");
     if (direct && *direct) strncpy(direct_path, direct, sizeof(direct_path) - 1);
+    constructor_ran = 1;
     LOG("persistent drm map cache loaded pid=%ld prefix=%s cap=%d", (long)getpid(), dri_prefix, MAX_ENTRIES);
+    /* /data and logd may not exist yet when SurfaceFlinger links; the first
+     * hook event replays the constructor proof once storage is reachable. */
     direct_log("loaded pid=%ld prefix=%s cap=%d\n", (long)getpid(), dri_prefix, MAX_ENTRIES);
 }
 
 static void bounded_log(const char *fmt, ...) {
     int n = __atomic_add_fetch(&log_events, 1, __ATOMIC_RELAXED);
+    if (n == 1 && constructor_ran)
+        direct_log("constructor-ran-late pid=%ld prefix=%s\n", (long)getpid(), dri_prefix);
     if (n > FIRST_LOG && n % PERIOD_LOG != 0) return;
     va_list args;
     va_start(args, fmt);

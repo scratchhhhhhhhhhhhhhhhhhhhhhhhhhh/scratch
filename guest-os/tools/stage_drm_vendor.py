@@ -842,6 +842,10 @@ echo "<6>NEXUS_DIAG_BOOT_ID=$boot_id" > /dev/kmsg
 LOG=/data/nexus-graphics-diag.log
 exec >$LOG 2>&1
 echo NEXUS_GRAPHICS_DIAG_BEGIN
+# The kernel's unhandled-signal reporter is the only crash channel that
+# survives when debuggerd's handler is absent: fault IP, address and error
+# code land on the serial console for every fatal signal.
+echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SIGNALS_UNAVAILABLE
 # A separate lightweight lifecycle diary starts before boot completion and
 # continues afterwards. Sampling can miss short-lived PIDs or PID reuse.
 (
