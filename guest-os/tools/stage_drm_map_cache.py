@@ -62,7 +62,7 @@ def inject_preload(data):
     block_end = staged.find(b'\nservice ', i)
     if block_end < 0: block_end = len(staged)
     block = staged[i:block_end]
-    group_match = re.search(rb'(?m)^group[ \t]+([^\n]*)$', block)
+    group_match = re.search(rb'(?m)^[ \t]*group[ \t]+([^\n]*)$', block)
     if group_match:
         names = group_match.group(1).split()
         if b'log' not in names:
