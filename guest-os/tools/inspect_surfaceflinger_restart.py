@@ -107,7 +107,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         priority = {
             'SF_MAPCACHE_SHIM_LOG': 0, 'SF_CRASH_RECORDER': 0, 'SF_PRELOAD_PROBE': 0, 'SF_PRELOAD_PROBE': 0,
             'SF_STACK_NEIGHBORS': 0, 'SF_LINKER_STACK_NEIGHBORS': 0, 'SF_SF_ENV': 0, 'SF_RC_BLOCK': 0,
-            'SF_SHIM_MAPPED': 0, 'SF_SHIM_CTOR_TEST': 0, 'SF_CTOR_MAPS': 0,
+            'SF_SHIM_MAPPED': 0, 'SF_SHIM_CTOR_TEST': 0, 'SF_CTOR_MAPS': 0, 'SF_FULL_MAPS': 0,
             'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
@@ -241,9 +241,9 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         notice('SF_MAPCACHE_LOG_FILES', '; '.join(mapcache_files))
         crash_log = tmp / 'mapcache-sf-crash'
         try:
-            tombs.command(image, f'dump /data/nexus-sf-crash.log {crash_log}')
+            tombs.command(image, f'dump /nexus-sf-crash.log {crash_log}')
             if not crash_log.is_file() or crash_log.stat().st_size == 0:
-                tombs.command(image, f'dump /data/anr/nexus-sf-crash.log {crash_log}')
+                tombs.command(image, f'dump /anr/nexus-sf-crash.log {crash_log}')
         except Exception:
             crash_log = None
         if crash_log is not None and crash_log.is_file() and crash_log.stat().st_size > 0:
@@ -258,7 +258,8 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             # The shim's DIRECT_LOG_DEFAULT is /data/anr/nexus-mapcache-shim.log;
             # earlier inspections only read the data-partition root and reported
             # 'absent' while evidence sat unread. Read every candidate path.
-            for candidate in ('/data/anr/nexus-mapcache-shim.log',
+            for candidate in ('/anr/nexus-mapcache-shim.log',
+                              '/data/anr/nexus-mapcache-shim.log',
                               '/data/nexus-mapcache-shim.log',
                               '/nexus-mapcache-shim.log'):
                 tombs.command(image, f'dump {candidate} {shim_log}')
@@ -287,12 +288,16 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         # service's LD_PRELOAD environ line, whether the shim is mapped in the
         # running process, whether the shim loads at all under LD_PRELOAD in a
         # root shell, and the shim constructor's own /data maps sink.
+        # The snapshot root IS the data partition root: a guest /data/... file
+        # appears at /... here (the /data/... spellings below are the guest-side
+        # paths kept for reference in the notice text).
         for candidate, label in (
-            ('/data/nexus-sf-env.txt', 'SF_SF_ENV'),
-            ('/data/nexus-sf-rc.log', 'SF_RC_BLOCK'),
-            ('/data/nexus-sf-shim-maps.log', 'SF_SHIM_MAPPED'),
-            ('/data/nexus-shim-ctor-test.log', 'SF_SHIM_CTOR_TEST'),
-            ('/data/nexus-ctor-maps.log', 'SF_CTOR_MAPS'),
+            ('/nexus-sf-env.txt', 'SF_SF_ENV'),
+            ('/nexus-sf-rc.log', 'SF_RC_BLOCK'),
+            ('/nexus-sf-shim-maps.log', 'SF_SHIM_MAPPED'),
+            ('/nexus-shim-ctor-test.log', 'SF_SHIM_CTOR_TEST'),
+            ('/nexus-ctor-maps.log', 'SF_CTOR_MAPS'),
+            ('/nexus-sf-full-maps.log', 'SF_FULL_MAPS'),
         ):
             try:
                 sink = tmp / ('sink-' + label.lower())
@@ -307,7 +312,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 notice(label, 'read failed: ' + type(error).__name__ + ': ' + str(error)[:200])
         try:
             full_maps = tmp / 'sf-full-maps'
-            tombs.command(image, f'dump /data/nexus-sf-full-maps.log {full_maps}')
+            tombs.command(image, f'dump /nexus-sf-full-maps.log {full_maps}')
             if full_maps.is_file() and full_maps.stat().st_size > 0 and full_maps.stat().st_size <= tombs.MAX_FILE:
                 lines = full_maps.read_text(encoding='utf-8', errors='replace').splitlines()
                 stack_index = next((i for i, l in enumerate(lines) if l.rstrip().endswith('[stack]')), None)
