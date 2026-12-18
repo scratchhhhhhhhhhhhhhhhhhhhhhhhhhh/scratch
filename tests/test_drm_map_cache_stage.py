@@ -44,6 +44,12 @@ class MapCacheStageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.inject_collector(b'echo nothing here\n')
 
+    def test_worker_runs_ld_preload_discriminators(self):
+        self.assertIn(b'/system/lib64/libnexus_mapcache_minimal.so', m.WORKER)
+        self.assertIn(b'/data/nexus-minimal-ctor-test.log', m.WORKER)
+        self.assertIn(b'/data/nexus-both-ctor-test.log', m.WORKER)
+        self.assertIn(b'libnexus_drm_mapcache.so:/system/lib64/libnexus_mapcache_minimal.so', m.WORKER)
+
 
 if __name__ == '__main__':
     unittest.main()

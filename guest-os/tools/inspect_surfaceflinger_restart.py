@@ -105,9 +105,12 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
 
     def flush_notices():
         priority = {
-            'SF_MAPCACHE_SHIM_LOG': 0, 'SF_CRASH_RECORDER': 0, 'SF_PRELOAD_PROBE': 0, 'SF_PRELOAD_PROBE': 0,
-            'SF_STACK_NEIGHBORS': 0, 'SF_LINKER_STACK_NEIGHBORS': 0, 'SF_SF_ENV': 0, 'SF_RC_BLOCK': 0,
-            'SF_SHIM_MAPPED': 0, 'SF_SHIM_CTOR_TEST': 0, 'SF_CTOR_RAN': 0, 'SF_STACK_GROWTH': 0, 'SF_SHIM_CTOR_TEST_LATE': 0, 'SF_SHIM_FILE': 0, 'SF_CTOR_MAPS': 0, 'SF_FULL_MAPS': 0,
+            'SF_MINIMAL_CTOR_TEST': 0, 'SF_BOTH_CTOR_TEST': 0, 'SF_LINKER_MAPS': 0,
+            'SF_PRELOAD_PROBE': 0,
+            'SF_RC_BLOCK': 0, 'SF_SF_ENV': 0, 'SF_SHIM_CTOR_TEST': 0,
+            'SF_STACK_GROWTH': 0, 'SF_SHIM_CTOR_TEST_LATE': 0, 'SF_SHIM_FILE': 0,
+            'SF_SHIM_MAPPED': 1, 'SF_MAPCACHE_SHIM_LOG': 1, 'SF_CRASH_RECORDER': 1,
+            'SF_STACK_NEIGHBORS': 1, 'SF_LINKER_STACK_NEIGHBORS': 1,
             'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
@@ -284,24 +287,25 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             notice('SF_MAPCACHE_SHIM_LOG',
                               'shim evidence read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
         # The staged probe worker writes per-facet sinks beside the probe log;
-        # each answers one staging question: the rc block in flight, the
-        # service's LD_PRELOAD environ line, whether the shim is mapped in the
-        # running process, whether the shim loads at all under LD_PRELOAD in a
-        # root shell, and the shim constructor's own /data maps sink.
+        # each answers one staging question. The three LD_PRELOAD discriminators
+        # come first: a minimal constructor-only .so, both libraries together,
+        # and the full shim's pre-ctor linker-maps capture — together they
+        # separate "guest LD_PRELOAD is broken" from "this ELF kills the loader"
+        # and from "the hook fires but the constructor never does".
         # The snapshot root IS the data partition root: a guest /data/... file
         # appears at /... here (the /data/... spellings below are the guest-side
         # paths kept for reference in the notice text).
         for candidate, label in (
-            ('/nexus-sf-env.txt', 'SF_SF_ENV'),
-            ('/nexus-sf-rc.log', 'SF_RC_BLOCK'),
-            ('/nexus-sf-shim-maps.log', 'SF_SHIM_MAPPED'),
-            ('/nexus-shim-ctor-test.log', 'SF_SHIM_CTOR_TEST'),
-            ('/nexus-ctor-ran.log', 'SF_CTOR_RAN'),
+            ('/nexus-minimal-ctor-test.log', 'SF_MINIMAL_CTOR_TEST'),
+            ('/nexus-both-ctor-test.log', 'SF_BOTH_CTOR_TEST'),
+            ('/nexus-linker-maps.log', 'SF_LINKER_MAPS'),
             ('/nexus-stack-growth.log', 'SF_STACK_GROWTH'),
+            ('/nexus-shim-ctor-test.log', 'SF_SHIM_CTOR_TEST'),
             ('/nexus-shim-ctor-test-late.log', 'SF_SHIM_CTOR_TEST_LATE'),
             ('/nexus-shim-file.log', 'SF_SHIM_FILE'),
-            ('/nexus-ctor-maps.log', 'SF_CTOR_MAPS'),
-            ('/nexus-sf-full-maps.log', 'SF_FULL_MAPS'),
+            ('/nexus-sf-rc.log', 'SF_RC_BLOCK'),
+            ('/nexus-sf-env.txt', 'SF_SF_ENV'),
+            ('/nexus-sf-shim-maps.log', 'SF_SHIM_MAPPED'),
         ):
             try:
                 sink = tmp / ('sink-' + label.lower())

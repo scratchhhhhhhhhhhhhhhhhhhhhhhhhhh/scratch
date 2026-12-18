@@ -4,6 +4,7 @@
 set -euo pipefail
 mkdir -p candidate
 gcc -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache.c -o candidate/drm-map-cache-host.so
+gcc -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache_minimal.c -o candidate/drm-map-cache-minimal-host.so
 gcc -std=c11 -Wall -Wextra -Werror tests/drm_map_cache_test.c -o candidate/drm-map-cache-test -lpthread
 fake=$(mktemp -d /tmp/nexus-fake-dri.XXXXXX)
 direct=$(mktemp /tmp/nexus-mapcache-direct.XXXXXX)
@@ -14,4 +15,10 @@ grep -q 'loaded pid=' "$direct"
 grep -q 'keep offset=' "$direct"
 rm -rf "$fake" "$direct"
 rm -f /tmp/nexus-mapcache-plain.bin
+# The minimal discriminator library must prove its constructor under preload.
+minlog=$(mktemp /tmp/nexus-minimal.XXXXXX)
+rm -f "$minlog"
+NEXUS_MINIMAL_LOG_PATH="$minlog" LD_PRELOAD="$PWD/candidate/drm-map-cache-minimal-host.so" /bin/true
+grep -q 'NEXUS_MINIMAL CTOR-RAN' "$minlog"
+rm -f "$minlog"
 echo '::notice::DRM_MAP_CACHE=disposable persistent-mapping experiment, not certification'
