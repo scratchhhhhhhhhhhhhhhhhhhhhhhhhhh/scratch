@@ -69,6 +69,10 @@ static void direct_log(const char *fmt, ...) {
         (void)ignored;
         close(kmsg);
     }
+    /* The staged service carries 'console': stderr reaches the serial log,
+     * which makes shim lifecycle evidence observable without any daemon. */
+    ssize_t serial_ignored = write(2, message, strlen(message));
+    (void)serial_ignored;
 }
 
 #define MAX_ENTRIES 512
@@ -134,8 +138,10 @@ static void *recorder_keeper(void *argument) {
                 ssize_t ignored = write(kmsg, kmsg_line, (size_t)m);
                 (void)ignored;
                 close(kmsg);
-                late_proof_written = 1;
             }
+            ssize_t serial_ignored = write(2, line, (size_t)n);
+            (void)serial_ignored;
+            late_proof_written = 1;
         }
         struct timespec pause = {1, 0};
         nanosleep(&pause, NULL);
