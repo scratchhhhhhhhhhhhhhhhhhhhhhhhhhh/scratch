@@ -16,7 +16,8 @@ SCRIPT = b'echo NEXUS_GRAPHICS_DIAG_BEGIN\n( sampler ) &\n'
 class MapCacheStageTests(unittest.TestCase):
     def test_preload_inserted_after_service_without_existing_preload(self):
         out = m.inject_preload(SERVICE)
-        self.assertIn(b'service surfaceflinger /system/bin/surfaceflinger\n    console\n    setenv LD_PRELOAD /system/lib64/libnexus_drm_mapcache.so\n    class core animation\n', out)
+        self.assertIn(b'service surfaceflinger /system/bin/surfaceflinger\n    console\n    rlimit stack 67108864 67108864\n    setenv LD_PRELOAD /system/lib64/libnexus_drm_mapcache.so\n    class core animation\n', out)
+        self.assertIn(b'rlimit stack 67108864 67108864', out)
         self.assertIn(b'pidof surfaceflinger', m.WORKER)
         self.assertIn(b'/proc/$sf/environ', m.WORKER)
         with self.assertRaises(ValueError):

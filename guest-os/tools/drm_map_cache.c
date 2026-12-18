@@ -93,10 +93,19 @@ static int constructor_ran;
 static void crash_recorder(int number, siginfo_t *info, void *context);
 
 static void rearm_crash_recorder(void) {
+    /* The observed crash is a stack-exhaustion fault; without SA_ONSTACK the
+     * recorder itself would fault on the exhausted stack and never write. */
+    static char alternate_stack[128 * 1024];
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = alternate_stack;
+    ss.ss_size = sizeof(alternate_stack);
+    ss.ss_flags = 0;
+    sigaltstack(&ss, NULL);
     struct sigaction action;
     memset(&action, 0, sizeof(action));
     action.sa_sigaction = crash_recorder;
-    action.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER;
+    action.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER | SA_ONSTACK;
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL);
     sigaction(SIGFPE, &action, NULL);
@@ -105,9 +114,9 @@ static void rearm_crash_recorder(void) {
 static void crash_recorder(int number, siginfo_t *info, void *context) {
     char header[192];
     int n = snprintf(header, sizeof(header),
-                     "fatal-signal number=%d code=%d fault-addr=%p pid=%ld\n",
+                     "fatal-signal number=%d code=%d fault-addr=%p pid=%ld constructor-ran=%d\n",
                      number, info ? info->si_code : 0, info ? info->si_addr : NULL,
-                     (long)getpid());
+                     (long)getpid(), constructor_ran);
     int fd = open("/data/nexus-sf-crash.log", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd >= 0) {
         ssize_t ignored = write(fd, header, (size_t)n);
@@ -144,13 +153,7 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
     const char *direct = getenv("NEXUS_MAPCACHE_DIRECT_LOG");
     if (direct && *direct) strncpy(direct_path, direct, sizeof(direct_path) - 1);
     constructor_ran = 1;
-    struct sigaction action;
-    memset(&action, 0, sizeof(action));
-    action.sa_sigaction = crash_recorder;
-    action.sa_flags = SA_SIGINFO | SA_RESETHAND;
-    sigaction(SIGSEGV, &action, NULL);
-    sigaction(SIGBUS, &action, NULL);
-    sigaction(SIGFPE, &action, NULL);
+    rearm_crash_recorder();
     LOG("persistent drm map cache loaded pid=%ld prefix=%s cap=%d", (long)getpid(), dri_prefix, MAX_ENTRIES);
     /* /data and logd may not exist yet when SurfaceFlinger links; the first
      * hook event replays the constructor proof once storage is reachable. */

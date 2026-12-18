@@ -46,9 +46,15 @@ def inject_preload(data):
     if data.count(service) != 1:
         raise ValueError('unexpected surfaceflinger service definition')
     i = data.index(service) + len(service)
-    # 'console' sends the service stderr to the serial console so a failed
-    # LD_PRELOAD link becomes visible; disposable diagnostics only.
-    return data[:i] + b'\n    console\n    setenv LD_PRELOAD ' + PRELOAD_LIBRARY + data[i:]
+    # Fix candidate for the observed SIGSEGV mode: the kernel register dumps
+    # show SurfaceFlinger's main thread faulting on stack spills just below
+    # the mapped main-stack region while executing JIT-compiled SwiftShader
+    # code, i.e. the 8 MiB default RLIMIT_STACK is exhausted. init accepts
+    # 'rlimit stack <cur> <max>' per service; 64 MiB leaves headroom without
+    # affecting other services. 'console' sends service stderr to the serial
+    # console so a failed LD_PRELOAD link stays visible. Disposable only.
+    return data[:i] + (b'\n    console\n    rlimit stack 67108864 67108864\n'
+                       b'    setenv LD_PRELOAD ' + PRELOAD_LIBRARY + data[i:])
 
 
 def inject_collector(data):
