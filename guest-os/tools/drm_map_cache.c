@@ -48,15 +48,153 @@
 
 static char direct_path[128] = DIRECT_LOG_DEFAULT;
 
-static void direct_log(const char *fmt, ...) {
-    char message[256];
-    va_list args;
-    va_start(args, fmt);
-    vsnprintf(message, sizeof(message), fmt, args);
-    va_end(args);
+/* ---- main-stack wall workaround --------------------------------------------
+ * Kernel fatal-signal dumps (boots 50237705215 and 50242717537) show every
+ * shim-loaded process dying inside rearm_crash_recorder: the main stack VMA
+ * cannot grow by even a single page because a mapping sits directly adjacent
+ * below it, so any non-leaf call made at constructor depth (rearm's memset,
+ * pthread_create, __android_log_print, vsnprintf) faults pushing a return
+ * address. All constructor work therefore runs on this static replacement
+ * stack, and every logging entry point switches to it as well so hooks never
+ * deepen the main stack beyond what the guest already does. */
+static char safe_stack[262144] __attribute__((aligned(64)));
+static volatile int safe_stack_busy;
+static __thread int in_safe_call;
+
+__attribute__((noinline)) static void safe_call(void (*function)(void)) {
+    if (in_safe_call) {
+        function();
+        return;
+    }
+    for (int attempt = 0; attempt < 1000000; attempt++) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&safe_stack_busy, &expected, 1, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            void *top = (void *)(((uintptr_t)safe_stack + sizeof(safe_stack) - 256) &
+                                 (uintptr_t)~0xF);
+            in_safe_call = 1;
+            void *saved_rsp;
+            __asm__ __volatile__(
+                "movq %%rsp, %[saved]\n\t"
+                "movq %[top], %%rsp\n\t"
+                "call *%[fn]\n\t"
+                "movq %[saved], %%rsp"
+                : [saved] "=r"(saved_rsp)
+                : [top] "r"(top), [fn] "r"(function)
+                : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
+                  "memory", "cc");
+            in_safe_call = 0;
+            __atomic_store_n(&safe_stack_busy, 0, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+    /* Another thread is holding the safe stack; the caller's stack is usually
+     * deep enough by hook time, so degrade instead of blocking forever. */
+    function();
+}
+
+/* ---- constructor evidence: /proc/self/maps head+tail ----------------------
+ * The tail carries the [stack] VMA and whatever sits directly below it: the
+ * identity of the growth-blocking mapping. Emission uses raw syscall() leaves
+ * plus static buffers, so the dump cannot deepen any stack that cannot grow.
+ * fd 2 is wired to /dev/console by the staged 'console' option and reaches the
+ * serial log directly; /dev/kmsg is attempted best-effort (absent nodes and
+ * DAC denials are silently skipped). */
+#define MAPS_CAPTURE_CAP 32768
+static char maps_capture[MAPS_CAPTURE_CAP];
+static char maps_line[448];
+
+static void maps_emit_prefixed(long kmsg_fd, const char *raw, size_t raw_length) {
+    /* raw already carries "<6>"; stderr sees the same text without it. */
+    (void)!syscall(__NR_write, 2, raw + 3, (long)(raw_length - 3));
+    if (kmsg_fd >= 0) {
+        (void)!syscall(__NR_write, kmsg_fd, raw, (long)raw_length);
+    }
+}
+
+__attribute__((noinline)) static void dump_maps_head_tail(void) {
+    long maps = syscall(__NR_openat, (long)AT_FDCWD, "/proc/self/maps", O_RDONLY, 0L);
+    if (maps < 0) return;
+    long kmsg = syscall(__NR_openat, (long)AT_FDCWD, "/dev/kmsg", O_WRONLY | O_APPEND, 0L);
+    size_t filled = 0;
+    int ringed = 0;
+    for (;;) {
+        if (filled >= MAPS_CAPTURE_CAP / 2) {
+            memmove(maps_capture, maps_capture + (MAPS_CAPTURE_CAP / 2),
+                    filled - (MAPS_CAPTURE_CAP / 2));
+            filled -= MAPS_CAPTURE_CAP / 2;
+            ringed = 1;
+        }
+        long got = syscall(__NR_read, maps, maps_capture + filled,
+                           (long)(MAPS_CAPTURE_CAP - 1 - filled));
+        if (got <= 0) break;
+        filled += (size_t)got;
+    }
+    syscall(__NR_close, maps);
+    maps_capture[filled] = '\0';
+    const char *const end = maps_capture + filled;
+
+    int marked = snprintf(maps_line, sizeof(maps_line),
+                          "<6>NEXUS_MAPCACHE CONSTRUCTOR-ENTERED pid=%ld rsp-approx=%p cap=%zu\n",
+                          (long)getpid(), (void *)&maps, filled);
+    maps_emit_prefixed(kmsg, maps_line, (size_t)marked);
+
+    /* Head: the first five whole lines (exe/linker context). */
+    const char *cursor = maps_capture;
+    if (ringed) {
+        const char *first_newline = memchr(maps_capture, '\n', filled);
+        if (first_newline) cursor = first_newline + 1;
+    }
+    for (int head = 0; head < 5 && cursor < end;) {
+        const char *newline = memchr(cursor, '\n',
+                                     (size_t)(end - cursor));
+        if (!newline) break;
+        size_t length = (size_t)(newline - cursor);
+        if (length > sizeof(maps_line) - 64) length = sizeof(maps_line) - 64;
+        memcpy(maps_line, "<6>NEXUS_MAPCACHE MAP ", 22);
+        memcpy(maps_line + 22, cursor, length);
+        maps_line[22 + length] = '\n';
+        maps_emit_prefixed(kmsg, maps_line, (size_t)22 + length + 1);
+        cursor = newline + 1;
+        head++;
+    }
+    /* Tail: the last forty whole lines (stack region and the wall below it). */
+    const char *tail = end;
+    for (int have = 0; have < 40 && tail > maps_capture;) {
+        tail--;
+        if (*tail == '\n') have++;
+    }
+    if (tail > maps_capture && *tail == '\n') tail++;
+    int total = 0;
+    for (const char *scan = maps_capture; scan < end; scan++)
+        if (*scan == '\n') total++;
+    if (total > 45) {
+        int note = snprintf(maps_line, sizeof(maps_line),
+                            "<6>NEXUS_MAPCACHE MAPS-SNIP total-lines=%d head=5 tail=40\n", total);
+        maps_emit_prefixed(kmsg, maps_line, (size_t)note);
+    }
+    while (tail < end) {
+        const char *newline = memchr(tail, '\n',
+                                     (size_t)(end - tail));
+        size_t length = newline ? (size_t)(newline - tail)
+                                : (size_t)(end - tail);
+        if (length > sizeof(maps_line) - 64) length = sizeof(maps_line) - 64;
+        memcpy(maps_line, "<6>NEXUS_MAPCACHE MAP ", 22);
+        memcpy(maps_line + 22, tail, length);
+        maps_line[22 + length] = '\n';
+        maps_emit_prefixed(kmsg, maps_line, (size_t)22 + length + 1);
+        if (!newline) break;
+        tail = newline + 1;
+    }
+    if (kmsg >= 0) syscall(__NR_close, kmsg);
+}
+
+static char direct_pending[256];
+
+static void direct_log_on_safe(void) {
     int fd = open(direct_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd >= 0) {
-        ssize_t ignored = write(fd, message, strlen(message));
+        ssize_t ignored = write(fd, direct_pending, strlen(direct_pending));
         (void)ignored;
         close(fd);
     }
@@ -65,15 +203,23 @@ static void direct_log(const char *fmt, ...) {
     int kmsg = open("/dev/kmsg", O_WRONLY | O_APPEND | O_CLOEXEC);
     if (kmsg >= 0) {
         char kmsg_line[300];
-        int n = snprintf(kmsg_line, sizeof(kmsg_line), "<6>NEXUS_MAPCACHE %s", message);
+        int n = snprintf(kmsg_line, sizeof(kmsg_line), "<6>NEXUS_MAPCACHE %s", direct_pending);
         ssize_t ignored = write(kmsg, kmsg_line, (size_t)n);
         (void)ignored;
         close(kmsg);
     }
     /* The staged service carries 'console': stderr reaches the serial log,
      * which makes shim lifecycle evidence observable without any daemon. */
-    ssize_t serial_ignored = write(2, message, strlen(message));
+    ssize_t serial_ignored = write(2, direct_pending, strlen(direct_pending));
     (void)serial_ignored;
+}
+
+static void direct_log(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(direct_pending, sizeof(direct_pending), fmt, args);
+    va_end(args);
+    safe_call(direct_log_on_safe);
 }
 
 #define MAX_ENTRIES 512
@@ -129,6 +275,20 @@ static void *recorder_keeper(void *argument) {
             if (fd >= 0) {
                 ssize_t ignored = write(fd, line, (size_t)n);
                 (void)ignored;
+                /* The running process's maps land in the evidence file too:
+                 * the data-snapshot inspection reads the stack region and the
+                 * mapping directly below it, which the ctor dump only mirrors
+                 * to the serial console. */
+                int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+                if (maps >= 0) {
+                    char buffer[4096];
+                    ssize_t got;
+                    while ((got = read(maps, buffer, sizeof(buffer))) > 0) {
+                        ignored = write(fd, buffer, (size_t)got);
+                        (void)ignored;
+                    }
+                    close(maps);
+                }
                 close(fd);
                 late_proof_written = 1;
             }
@@ -142,7 +302,6 @@ static void *recorder_keeper(void *argument) {
             }
             ssize_t serial_ignored = write(2, line, (size_t)n);
             (void)serial_ignored;
-            late_proof_written = 1;
         }
         struct timespec pause = {1, 0};
         nanosleep(&pause, NULL);
@@ -188,6 +347,11 @@ static void crash_recorder(int number, siginfo_t *info, void *context) {
         (void)ignored;
         close(kmsg);
     }
+    /* fd 2 is /dev/console for staged services: the most direct serial sink. */
+    ssize_t serial_header = write(2, header, (size_t)n);
+    (void)serial_header;
+    ssize_t serial_pc = write(2, pc, (size_t)m);
+    (void)serial_pc;
     int fd = open("/data/nexus-sf-crash.log", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd >= 0) {
         ssize_t ignored = write(fd, header, (size_t)n);
@@ -209,7 +373,11 @@ static void crash_recorder(int number, siginfo_t *info, void *context) {
     signal(number, SIG_DFL);
 }
 
-__attribute__((constructor)) static void mapcache_loaded(void) {
+__attribute__((noinline)) static void ctor_on_safe_stack(void) {
+    /* Evidence first: the process maps, so the stack extent and whatever sits
+     * directly below it are visible before anything else can fault. This runs
+     * on the static safe stack with syscall leaves only. */
+    dump_maps_head_tail();
     const char *fake = getenv("NEXUS_MAPCACHE_FAKE_DRI");
     if (fake && *fake) {
         strncpy(dri_prefix, fake, sizeof(dri_prefix) - 1);
@@ -217,43 +385,6 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
     }
     const char *direct = getenv("NEXUS_MAPCACHE_DIRECT_LOG");
     if (direct && *direct) strncpy(direct_path, direct, sizeof(direct_path) - 1);
-    constructor_ran = 1;
-    /* First thing: the process maps, so the stack extent and whatever sits
-     * below it are visible even if later constructor steps fault. */
-    {
-        int kmsg = open("/dev/kmsg", O_WRONLY | O_APPEND | O_CLOEXEC);
-        if (kmsg >= 0) {
-            const char marker[] = "<6>NEXUS_MAPCACHE constructor entered pid=";
-            ssize_t ignored = write(kmsg, marker, sizeof(marker) - 1);
-            (void)ignored;
-            char pidline[32];
-            int n = snprintf(pidline, sizeof(pidline), "%ld\n", (long)getpid());
-            ignored = write(kmsg, pidline, (size_t)n);
-            (void)ignored;
-            char buffer[512];
-            ssize_t got;
-            int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-            if (maps >= 0) {
-                int lines_written = 0;
-                while (lines_written < 40 && (got = read(maps, buffer, sizeof(buffer) - 1)) > 0) {
-                    buffer[got] = '\0';
-                    char *cursor = buffer;
-                    while (cursor && *cursor && lines_written < 40) {
-                        char *newline = strchr(cursor, '\n');
-                        if (newline) *newline = '\0';
-                        char entry[320];
-                        int m = snprintf(entry, sizeof(entry), "<6>NEXUS_MAPCACHE MAP %s\n", cursor);
-                        ignored = write(kmsg, entry, (size_t)m);
-                        (void)ignored;
-                        lines_written++;
-                        cursor = newline ? newline + 1 : NULL;
-                    }
-                }
-                close(maps);
-            }
-            close(kmsg);
-        }
-    }
     rearm_crash_recorder();
     pthread_t keeper;
     if (pthread_create(&keeper, NULL, recorder_keeper, NULL) == 0)
@@ -264,18 +395,39 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
     direct_log("loaded pid=%ld prefix=%s cap=%d\n", (long)getpid(), dri_prefix, MAX_ENTRIES);
 }
 
-static void bounded_log(const char *fmt, ...) {
+__attribute__((constructor)) static void mapcache_loaded(void) {
+    /* Static writes only here: at constructor depth the main stack cannot grow
+     * (see the safe-stack note above), so every call is deferred to the safe
+     * stack. */
+    constructor_ran = 1;
+    safe_call(ctor_on_safe_stack);
+}
+
+static va_list bounded_va;
+static const char *bounded_fmt;
+
+static void bounded_log_on_safe(void) {
     int n = __atomic_add_fetch(&log_events, 1, __ATOMIC_RELAXED);
     if (n == 1 && constructor_ran)
         direct_log("constructor-ran-late pid=%ld prefix=%s\n", (long)getpid(), dri_prefix);
     if (n > FIRST_LOG && n % PERIOD_LOG != 0) return;
-    va_list args;
-    va_start(args, fmt);
     char message[256];
-    vsnprintf(message, sizeof(message), fmt, args);
-    va_end(args);
+    vsnprintf(message, sizeof(message), bounded_fmt, bounded_va);
     LOG("%s", message);
     direct_log("%s\n", message);
+}
+
+static void bounded_log(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    /* The copied va_list points into this frame's register save area, which
+     * stays alive until safe_call returns. Concurrent hooks may overwrite the
+     * staging slots; event counts stay exact and labels may mix, which is
+     * acceptable for a diagnostic build. */
+    memcpy(bounded_va, args, sizeof(va_list));
+    va_end(args);
+    bounded_fmt = fmt;
+    safe_call(bounded_log_on_safe);
 }
 
 static int is_dri_fd(int fd) {
