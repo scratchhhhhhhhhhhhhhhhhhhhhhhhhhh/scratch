@@ -59,7 +59,12 @@ static char direct_path[128] = DIRECT_LOG_DEFAULT;
  * deepen the main stack beyond what the guest already does. */
 static char safe_stack[262144] __attribute__((aligned(64)));
 static volatile int safe_stack_busy;
-static __thread int in_safe_call;
+/* Plain static, not __thread: the guest's bionic kills every process that
+ * touches this library's TLS before its constructors run (observed boots
+ * 50353791813/50359800215: the interposer's leaf-only prologue completes,
+ * then the process dies with no ctor marker). Cross-thread false positives
+ * merely degrade to the direct-call fallback below. */
+static int in_safe_call;
 
 __attribute__((noinline)) static void safe_call(void (*function)(void)) {
     if (in_safe_call) {
@@ -250,7 +255,19 @@ static int log_events;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static char dri_prefix[96] = "/dev/dri/";
 
-static __thread int in_hook;
+/* Plain global atomic, not __thread: TLS is banned in this library (see the
+ * in_safe_call note). The exchange-based guard serializes hook bodies
+ * across threads; a lost race only means the concurrent call takes the
+ * always-correct raw-syscall passthrough instead of tracking. */
+static volatile int in_hook;
+
+static int hook_guard_acquire(void) {
+    return !__atomic_exchange_n(&in_hook, 1, __ATOMIC_ACQ_REL);
+}
+
+static void hook_guard_release(void) {
+    __atomic_store_n(&in_hook, 0, __ATOMIC_RELEASE);
+}
 
 /* Tests can redirect the device prefix; guests never set this. */
 static int constructor_ran;
@@ -550,8 +567,7 @@ void *mmap(void *address, size_t length, int prot, int flags, int fd, off_t offs
     /* No rearm here: the recorder runs on the guest's main stack, and the
      * observed stack wall faults any non-leaf call made at hook depth (the
      * keeper thread re-arms once per second, which is enough). */
-    if (!in_hook) {
-        in_hook = 1;
+    if (hook_guard_acquire()) {
         if ((flags & MAP_FIXED) && length) {
             pthread_mutex_lock(&lock);
             untrack_overlapping_locked((uintptr_t)address, (uintptr_t)address + length);
@@ -568,17 +584,16 @@ void *mmap(void *address, size_t length, int prot, int flags, int fd, off_t offs
                     bounded_log("dedup offset=0x%lx len=%zu prot=%d va=0x%lx total=%lu",
                                 (unsigned long)offset, length, prot, (unsigned long)e->vaddr, dedup_maps);
                     pthread_mutex_unlock(&lock);
-                    in_hook = 0;
+                    hook_guard_release();
                     return (void *)e->vaddr;
                 }
             }
             pthread_mutex_unlock(&lock);
         }
-        in_hook = 0;
+        hook_guard_release();
     }
     long result = syscall(SYS_mmap, address, length, prot, flags, fd, offset);
-    if (tracked && result != -1) {
-        in_hook = 1;
+    if (tracked && result != -1 && hook_guard_acquire()) {
         pthread_mutex_lock(&lock);
         if (entry_count < MAX_ENTRIES) {
             entry_t *e = &table[entry_count++];
@@ -594,7 +609,7 @@ void *mmap(void *address, size_t length, int prot, int flags, int fd, off_t offs
             bounded_log("table full, passthrough va=0x%lx len=%zu", (unsigned long)result, length);
         }
         pthread_mutex_unlock(&lock);
-        in_hook = 0;
+        hook_guard_release();
     }
     return (void *)result;
 }
@@ -606,8 +621,7 @@ void *mmap64(void *address, size_t length, int prot, int flags, int fd, off_t of
 int munmap(void *address, size_t length) {
     if (!__atomic_load_n(&linker_maps_captured, __ATOMIC_ACQUIRE))
         capture_linker_maps();
-    if (!in_hook && length) {
-        in_hook = 1;
+    if (length && hook_guard_acquire()) {
         pthread_mutex_lock(&lock);
         for (int i = 0; i < entry_count; i++) {
             entry_t *e = &table[i];
@@ -618,13 +632,13 @@ int munmap(void *address, size_t length) {
                 bounded_log("keep offset=0x%lx va=0x%lx len=%zu entries=%d total=%lu",
                             (unsigned long)e->offset, (unsigned long)begin, length, entry_count, kept_unmaps);
                 pthread_mutex_unlock(&lock);
-                in_hook = 0;
+                hook_guard_release();
                 return 0;
             }
         }
         untrack_overlapping_locked((uintptr_t)address, (uintptr_t)address + length);
         pthread_mutex_unlock(&lock);
-        in_hook = 0;
+        hook_guard_release();
     }
     __atomic_add_fetch(&real_unmaps, 1, __ATOMIC_RELAXED);
     return (int)syscall(SYS_munmap, address, length);
@@ -634,8 +648,7 @@ void *mremap(void *old_address, size_t old_size, size_t new_size, int flags, ...
     void *moved_to = NULL;
     int tracked = 0;
     off_t moved_offset = 0;
-    if (!in_hook) {
-        in_hook = 1;
+    if (hook_guard_acquire()) {
         pthread_mutex_lock(&lock);
         for (int i = 0; i < entry_count; i++) {
             entry_t *e = &table[i];
@@ -647,7 +660,7 @@ void *mremap(void *old_address, size_t old_size, size_t new_size, int flags, ...
             }
         }
         pthread_mutex_unlock(&lock);
-        in_hook = 0;
+        hook_guard_release();
     }
     long result;
     if (flags & MREMAP_FIXED) {
@@ -659,8 +672,7 @@ void *mremap(void *old_address, size_t old_size, size_t new_size, int flags, ...
     } else {
         result = syscall(SYS_mremap, old_address, old_size, new_size, flags);
     }
-    if (tracked && !in_hook && result != -1) {
-        in_hook = 1;
+    if (tracked && result != -1 && hook_guard_acquire()) {
         pthread_mutex_lock(&lock);
         for (int i = 0; i < entry_count; i++) {
             entry_t *e = &table[i];
@@ -681,7 +693,7 @@ void *mremap(void *old_address, size_t old_size, size_t new_size, int flags, ...
             }
         }
         pthread_mutex_unlock(&lock);
-        in_hook = 0;
+        hook_guard_release();
     }
     return (void *)result;
 }

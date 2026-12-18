@@ -106,12 +106,13 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
     def flush_notices():
         priority = {
             'SF_MINIMAL_CTOR_TEST': 0, 'SF_BOTH_CTOR_TEST': 0, 'SF_LINKER_MAPS': 0,
-            'SF_PRELOAD_PROBE': 0,
-            'SF_RC_BLOCK': 0, 'SF_SF_ENV': 0, 'SF_SHIM_CTOR_TEST': 0,
+            'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_LOG_FILES': 0, 'SF_WORKER_STARTED': 0,
+            'SF_SHIM_CTOR_TEST': 0,
             'SF_STACK_GROWTH': 0, 'SF_SHIM_CTOR_TEST_LATE': 0, 'SF_SHIM_FILE': 0,
-            'SF_SHIM_MAPPED': 1, 'SF_MAPCACHE_SHIM_LOG': 1, 'SF_CRASH_RECORDER': 1,
+            'SF_RC_BLOCK': 1, 'SF_SF_ENV': 1, 'SF_SHIM_MAPPED': 1,
+            'SF_MAPCACHE_SHIM_LOG': 1, 'SF_CRASH_RECORDER': 1,
             'SF_STACK_NEIGHBORS': 1, 'SF_LINKER_STACK_NEIGHBORS': 1,
-            'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1, 'SF_MAPCACHE_LOG_FILES': 2,
+            'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
         }
@@ -286,19 +287,48 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         except Exception as error:
             notice('SF_MAPCACHE_SHIM_LOG',
                               'shim evidence read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
+        # The shim's first interposed mmap call captures /proc/self/maps before
+        # any constructor runs; the analysis below answers three questions at
+        # once: how far dynamic linking had progressed, whether the shim (or
+        # the minimal discriminator) was mapped at that point, and what sits
+        # directly below the main-stack VMA.
+        linker_maps = tmp / 'linker-maps'
+        try:
+            tombs.command(image, f'dump /nexus-linker-maps.log {linker_maps}')
+        except Exception:
+            linker_maps = None
+        if linker_maps is not None and linker_maps.is_file() and linker_maps.stat().st_size > 0:
+            lmap_lines = linker_maps.read_text(encoding='utf-8', errors='replace').splitlines()
+            mapcache_lines = [line for line in lmap_lines if 'mapcache' in line or 'minimal' in line]
+            lstack_index = next((i for i, l in enumerate(lmap_lines) if l.rstrip().endswith('[stack]')), None)
+            lparts = ['total lines=%d' % len(lmap_lines)]
+            lparts.append('mapcache/minimal mappings:\n' +
+                          ('\n'.join(mapcache_lines[:12]) if mapcache_lines else 'NONE (shim not mapped when the hook fired)'))
+            if lstack_index is not None:
+                lparts.append('[stack]: ' + lmap_lines[lstack_index])
+                below = lmap_lines[max(0, lstack_index - 6):lstack_index]
+                lparts.append('six mappings below [stack]:\n' + ('\n'.join(below) if below else 'NONE (nothing below the stack VMA)'))
+            else:
+                lparts.append('no [stack] line in the capture')
+            lparts.append('tail:\n' + '\n'.join(lmap_lines[-6:]))
+            notice('SF_LINKER_MAPS', '\n---\n'.join(lparts)[:3200])
+        elif linker_maps is not None and linker_maps.is_file():
+            notice('SF_LINKER_MAPS', '/nexus-linker-maps.log is empty')
+        else:
+            notice('SF_LINKER_MAPS', 'absent: no shim-loaded process ever reached the first interposed mmap')
         # The staged probe worker writes per-facet sinks beside the probe log;
-        # each answers one staging question. The three LD_PRELOAD discriminators
-        # come first: a minimal constructor-only .so, both libraries together,
-        # and the full shim's pre-ctor linker-maps capture — together they
-        # separate "guest LD_PRELOAD is broken" from "this ELF kills the loader"
-        # and from "the hook fires but the constructor never does".
+        # each answers one staging question. The LD_PRELOAD discriminators come
+        # first: a minimal constructor-only .so, both libraries together, and
+        # the full shim alone — together they separate "guest LD_PRELOAD is
+        # broken" from "this ELF kills the loader" and from "the hook fires
+        # but the constructor never does".
         # The snapshot root IS the data partition root: a guest /data/... file
         # appears at /... here (the /data/... spellings below are the guest-side
         # paths kept for reference in the notice text).
         for candidate, label in (
             ('/nexus-minimal-ctor-test.log', 'SF_MINIMAL_CTOR_TEST'),
             ('/nexus-both-ctor-test.log', 'SF_BOTH_CTOR_TEST'),
-            ('/nexus-linker-maps.log', 'SF_LINKER_MAPS'),
+            ('/nexus-worker-started.log', 'SF_WORKER_STARTED'),
             ('/nexus-stack-growth.log', 'SF_STACK_GROWTH'),
             ('/nexus-shim-ctor-test.log', 'SF_SHIM_CTOR_TEST'),
             ('/nexus-shim-ctor-test-late.log', 'SF_SHIM_CTOR_TEST_LATE'),
