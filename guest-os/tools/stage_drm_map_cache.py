@@ -25,7 +25,8 @@ TAG = b'NEXUS_MAPCACHE_LOG_COLLECTOR_LAUNCH'
 WORKER = (b'echo ' + TAG + b'\n'
           b'( timeout 1600 logcat -b all -v epoch -f /data/nexus-mapcache.log '
           b'-r 256 -n 2 -s NexusMapCache:V \'*:S\' ) >/data/nexus-mapcache-status.log 2>&1 &\n'
-          b'( timeout 180 sh -c \'i=0; while [ $i -lt 24 ]; do '
+          b'( timeout 900 sh -c \'LD_PRELOAD=/system/lib64/libnexus_drm_mapcache.so /system/bin/sh -c "echo shim-test-shell-ran" > /data/nexus-shim-ctor-test.log 2>&1; '
+          b'i=0; while [ $i -lt 300 ]; do '
           b'sf=$(pidof surfaceflinger); if [ -n "$sf" ]; then '
           b'cp /proc/$sf/maps /data/nexus-sf-full-maps.log 2>/dev/null; '
           b'cp /proc/$sf/status /data/nexus-sf-status.log 2>/dev/null; '
@@ -33,11 +34,8 @@ WORKER = (b'echo ' + TAG + b'\n'
           b'tr "\\0" "\\n" </proc/$sf/environ | grep -a LD_PRELOAD > /data/nexus-sf-env.txt 2>/dev/null; '
           b'grep -a -A 14 "service surfaceflinger" /system/etc/init/surfaceflinger.rc > /data/nexus-sf-rc.log 2>/dev/null; '
           b'grep -a mapcache /proc/$sf/maps > /data/nexus-sf-shim-maps.log 2>/dev/null; '
-          b'echo "probe $i pid=$sf alive=$(kill -0 $sf 2>/dev/null && echo yes || echo no)" >> /data/nexus-sf-env.log 2>/dev/null; '
-          b'if [ ! -f /data/nexus-shim-ctor-test.log ]; then '
-          b'LD_PRELOAD=/system/lib64/libnexus_drm_mapcache.so /system/bin/sh -c "echo shim-test-shell-ran" '
-          b'> /data/nexus-shim-ctor-test.log 2>&1; fi; fi; '
-          b'i=$((i+1)); sleep 5; done\' ) >/dev/null 2>&1 &\n')
+          b'echo "probe $i pid=$sf alive=$(kill -0 $sf 2>/dev/null && echo yes || echo no)" >> /data/nexus-sf-env.log 2>/dev/null; fi; '
+          b'i=$((i+1)); sleep 3; done\' ) >/dev/null 2>&1 &\n')
 
 
 def inject_preload(data):
