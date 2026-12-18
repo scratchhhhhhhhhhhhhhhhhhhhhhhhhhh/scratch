@@ -90,6 +90,18 @@ static int constructor_ran;
 #include <signal.h>
 #include <unistd.h>
 
+static void crash_recorder(int number, siginfo_t *info, void *context);
+
+static void rearm_crash_recorder(void) {
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = crash_recorder;
+    action.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER;
+    sigaction(SIGSEGV, &action, NULL);
+    sigaction(SIGBUS, &action, NULL);
+    sigaction(SIGFPE, &action, NULL);
+}
+
 static void crash_recorder(int number, siginfo_t *info, void *context) {
     char header[192];
     int n = snprintf(header, sizeof(header),
@@ -189,6 +201,7 @@ static void untrack_overlapping_locked(uintptr_t start, uintptr_t stop) {
 
 void *mmap(void *address, size_t length, int prot, int flags, int fd, off_t offset) {
     int tracked = 0;
+    rearm_crash_recorder();
     if (!in_hook) {
         in_hook = 1;
         if ((flags & MAP_FIXED) && length) {
@@ -243,6 +256,7 @@ void *mmap64(void *address, size_t length, int prot, int flags, int fd, off_t of
 }
 
 int munmap(void *address, size_t length) {
+    rearm_crash_recorder();
     if (!in_hook && length) {
         in_hook = 1;
         pthread_mutex_lock(&lock);

@@ -41,6 +41,9 @@ static void install_probe(void) {
 
 /* Returns 1 when the byte at address is readable without a fatal signal. */
 static int readable(volatile unsigned char *address) {
+    /* The shim re-arms its own recorder from every mmap/munmap hook, so the
+     * probe must reclaim the handlers on every call. */
+    install_probe();
     if (sigsetjmp(probe_jump, 1) == 0) {
         probe_armed = 1;
         volatile unsigned char value = *address;
