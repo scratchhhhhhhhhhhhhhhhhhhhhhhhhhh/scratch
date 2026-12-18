@@ -140,19 +140,12 @@ static void probe_stack_layout(void) {
  * outside: the parent survives, the child dies at the wall, and the
  * captured maps show which VMA sits below [stack] in every such process. */
 static void probe_android_child_layout(void) {
+    static char buffer[262144];
     {pid_t pid=fork();
      if(pid==0) {
-        /* system-as-root images expose the partition root directly: try the
-         * nested path first, then the partition root. */
         /* Post-switch root: the child's ELF interpreter /system/bin/linker64
          * resolves here, exactly as for Android services. init is validated
          * to exist and dies at the wall during linking like every service. */
-        DIR *bin=opendir("/system/bin");
-        if(bin) {
-            struct dirent *de;int shown=0;
-            while((de=readdir(bin))&&shown<24) {printf("NEXUS_ANDROID_BIN %s\n",de->d_name);shown++;}
-            closedir(bin);
-        } else printf("NEXUS_ANDROID_BIN opendir failed errno=%d\n",errno);
         errno=0;execl("/system/bin/init","init","-x",(char*)NULL);
         int e1=errno;errno=0;
         execl("/system/bin/sh","sh","-c","exit 0",(char*)NULL);
@@ -160,35 +153,40 @@ static void probe_android_child_layout(void) {
         _exit(127);
      } else if(pid>0) {
         char path[64];snprintf(path,sizeof(path),"/proc/%d/maps",(int)pid);
-        static char buffer[262144];
-        int printed=0;
-        for(int i=0;i<3000 && !printed;i++) {
+        static char saved[262144];
+        ssize_t saved_len=0;
+        int captured=0,status=0;
+        for(int i=0;i<3000;i++) {
             int fd=open(path,O_RDONLY);
             if(fd>=0) {
                 ssize_t got=read(fd,buffer,sizeof(buffer)-1);
                 close(fd);
                 if(got>0) {
                     buffer[got]='\0';
-                    int lines=0;long offsets[8192];int tail=0;
-                    for(char *s=buffer;*s;s++) if(*s=='\n') {
-                        lines++;
-                        if(lines<=8192) offsets[tail++]=s-buffer+1;
-                    }
-                    int start=0;
-                    if(lines>44) start=offsets[tail-45>=0?tail-45:0];
-                    printf("NEXUS_ANDROID_CHILD_MAPS_BEGIN tick=%d lines=%d\n",i,lines);
-                    fputs(buffer+start,stdout);
-                    printf("NEXUS_ANDROID_CHILD_MAPS_END\n");
-                    printed=1;
+                    memcpy(saved,buffer,(size_t)got+1);
+                    saved_len=got;
+                    captured=1;
                 }
             }
+            if(waitpid(pid,&status,WNOHANG)==pid) break;
             usleep(1000);
         }
-        if(!printed) printf("NEXUS_ANDROID_CHILD_MAPS missed\n");
-        int status=0;waitpid(pid,&status,0);
+        waitpid(pid,&status,0);
         printf("NEXUS_ANDROID_CHILD_EXIT status=%d exited=%d code=%d sig=%d\n",
                status,WIFEXITED(status),WIFEXITED(status)?WEXITSTATUS(status):-1,
                WIFSIGNALED(status)?WTERMSIG(status):-1);
+        if(captured&&saved_len>0) {
+            int lines=0;long offsets[8192];int tail=0;
+            for(char *sp=saved;*sp;sp++) if(*sp=='\n') {
+                lines++;
+                if(lines<=8192) offsets[tail++]=sp-saved+1;
+            }
+            int start=0;
+            if(lines>44) start=offsets[tail-45>=0?tail-45:0];
+            printf("NEXUS_ANDROID_CHILD_MAPS_BEGIN bytes=%zd lines=%d\n",saved_len,lines);
+            fputs(saved+start,stdout);
+            printf("NEXUS_ANDROID_CHILD_MAPS_END\n");
+        } else printf("NEXUS_ANDROID_CHILD_MAPS missed\n");
      } else printf("NEXUS_ANDROID_CHILD fork_failed errno=%d\n",errno);}
 }
 int main(void) {
