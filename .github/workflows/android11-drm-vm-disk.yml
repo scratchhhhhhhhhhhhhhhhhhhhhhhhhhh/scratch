@@ -667,12 +667,15 @@ jobs:
             clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
             test -x "$clang"
             "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache.c -llog -o candidate/drm-map-cache.so
-            readelf -d candidate/drm-map-cache.so | grep -E 'NEEDED|INIT_ARRAY|SONAME' | head -6 > candidate/drm-map-cache-elf.txt || true
-            (echo 'DRM_MAP_CACHE_ELF=' && cat candidate/drm-map-cache-elf.txt) > evidence/drm-map-cache-elf.txt
             python3 guest-os/tools/stage_drm_map_cache.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
               --library candidate/drm-map-cache.so --sha256 "$(sha256sum candidate/drm-map-cache.so | cut -d' ' -f1)" \
               --output evidence/sf-drm-map-cache.json
           fi
+          { readelf -d candidate/drm-map-cache.so | grep -E 'NEEDED|INIT|SONAME' | head -8
+            echo '--- dynsyms ---'
+            readelf --dyn-syms -W candidate/drm-map-cache.so | grep -E 'GLOBAL.*mmap|GLOBAL.*munmap|GLOBAL.*mremap' | head -8
+          } > evidence/drm-map-cache-elf.txt || true
+          if [ -f evidence/drm-map-cache-elf.txt ]; then echo "::notice::DRM_MAP_CACHE_ELF=$(cat evidence/drm-map-cache-elf.txt | tr '\n' '|' | tr '%' 'p')"; fi
           python3 -m unittest discover -s tests -p test_no_bootanimation.py
           noanim_args=()
           if [ '${{ inputs.captured_permission_replay || false }}' = true ]; then
