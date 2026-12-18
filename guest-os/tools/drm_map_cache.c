@@ -460,7 +460,9 @@ static void untrack_overlapping_locked(uintptr_t start, uintptr_t stop) {
 
 void *mmap(void *address, size_t length, int prot, int flags, int fd, off_t offset) {
     int tracked = 0;
-    rearm_crash_recorder();
+    /* No rearm here: the recorder runs on the guest's main stack, and the
+     * observed stack wall faults any non-leaf call made at hook depth (the
+     * keeper thread re-arms once per second, which is enough). */
     if (!in_hook) {
         in_hook = 1;
         if ((flags & MAP_FIXED) && length) {
@@ -515,7 +517,6 @@ void *mmap64(void *address, size_t length, int prot, int flags, int fd, off_t of
 }
 
 int munmap(void *address, size_t length) {
-    rearm_crash_recorder();
     if (!in_hook && length) {
         in_hook = 1;
         pthread_mutex_lock(&lock);
