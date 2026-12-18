@@ -37,6 +37,7 @@
 #define LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #endif
 #include <fcntl.h>
+#include <string.h>
 #include <time.h>
 
 /* Direct evidence file, independent of logd and of the bounded logcat
@@ -217,6 +218,42 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
     const char *direct = getenv("NEXUS_MAPCACHE_DIRECT_LOG");
     if (direct && *direct) strncpy(direct_path, direct, sizeof(direct_path) - 1);
     constructor_ran = 1;
+    /* First thing: the process maps, so the stack extent and whatever sits
+     * below it are visible even if later constructor steps fault. */
+    {
+        int kmsg = open("/dev/kmsg", O_WRONLY | O_APPEND | O_CLOEXEC);
+        if (kmsg >= 0) {
+            const char marker[] = "<6>NEXUS_MAPCACHE constructor entered pid=";
+            ssize_t ignored = write(kmsg, marker, sizeof(marker) - 1);
+            (void)ignored;
+            char pidline[32];
+            int n = snprintf(pidline, sizeof(pidline), "%ld\n", (long)getpid());
+            ignored = write(kmsg, pidline, (size_t)n);
+            (void)ignored;
+            char buffer[512];
+            ssize_t got;
+            int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+            if (maps >= 0) {
+                int lines_written = 0;
+                while (lines_written < 40 && (got = read(maps, buffer, sizeof(buffer) - 1)) > 0) {
+                    buffer[got] = '\0';
+                    char *cursor = buffer;
+                    while (cursor && *cursor && lines_written < 40) {
+                        char *newline = strchr(cursor, '\n');
+                        if (newline) *newline = '\0';
+                        char entry[320];
+                        int m = snprintf(entry, sizeof(entry), "<6>NEXUS_MAPCACHE MAP %s\n", cursor);
+                        ignored = write(kmsg, entry, (size_t)m);
+                        (void)ignored;
+                        lines_written++;
+                        cursor = newline ? newline + 1 : NULL;
+                    }
+                }
+                close(maps);
+            }
+            close(kmsg);
+        }
+    }
     rearm_crash_recorder();
     pthread_t keeper;
     if (pthread_create(&keeper, NULL, recorder_keeper, NULL) == 0)
