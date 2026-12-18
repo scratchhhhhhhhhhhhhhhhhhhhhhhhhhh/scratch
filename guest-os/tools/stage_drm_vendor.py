@@ -1357,10 +1357,13 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
         touch /data/nexus-sysserver2.done
         timeout 45 logcat -d -v epoch -t 8000 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
         echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
-        # The last records before the guest went quiet are the ones that matter,
-        # and their epoch stamps say whether it went quiet at all.
-        grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote|ActivityManager' \
-            /data/nexus-sysserver2.log | cut -c1-150 | tail -22 \
+        # RenderEngine's 'EGL information' line is the gralloc-ready marker the
+        # boot verifier greps for in the serial; the SwiftShader, gralloc and
+        # hwcomposer tags are the same story for the display pipeline. Mirror
+        # them beside the framework tags or the gate stays blind to a healthy
+        # graphics stack.
+        grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote|ActivityManager|RenderEngine|EGL information|SwiftShader|gralloc|hwcomposer|hwc-drm|allocator' \
+            /data/nexus-sysserver2.log | cut -c1-150 | tail -40 \
             | sed 's/^/NEXUS_SYSSERVER2 /' > /dev/kmsg
         echo "NEXUS_LOGSPAN first=$(head -1 /data/nexus-sysserver2.log | cut -c1-19) \
 last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
