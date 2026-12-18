@@ -33,9 +33,10 @@ WORKER = (b'echo ' + TAG + b'\n'
           b'tr "\\0" "\\n" </proc/$sf/environ | grep -a LD_PRELOAD > /data/nexus-sf-env.txt 2>/dev/null; '
           b'grep -a -A 14 "service surfaceflinger" /system/etc/init/surfaceflinger.rc > /data/nexus-sf-rc.log 2>/dev/null; '
           b'grep -a mapcache /proc/$sf/maps > /data/nexus-sf-shim-maps.log 2>/dev/null; '
-          b'echo probe-done pid=$sf > /data/nexus-sf-env.log 2>/dev/null; '
+          b'echo "probe $i pid=$sf alive=$(kill -0 $sf 2>/dev/null && echo yes || echo no)" >> /data/nexus-sf-env.log 2>/dev/null; '
+          b'if [ ! -f /data/nexus-shim-ctor-test.log ]; then '
           b'LD_PRELOAD=/system/lib64/libnexus_drm_mapcache.so /system/bin/sh -c "echo shim-test-shell-ran" '
-          b'> /data/nexus-shim-ctor-test.log 2>&1; break; fi; '
+          b'> /data/nexus-shim-ctor-test.log 2>&1; fi; fi; '
           b'i=$((i+1)); sleep 5; done\' ) >/dev/null 2>&1 &\n')
 
 

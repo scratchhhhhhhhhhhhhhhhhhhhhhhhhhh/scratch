@@ -106,7 +106,9 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
     def flush_notices():
         priority = {
             'SF_MAPCACHE_SHIM_LOG': 0, 'SF_CRASH_RECORDER': 0, 'SF_PRELOAD_PROBE': 0, 'SF_PRELOAD_PROBE': 0,
-            'SF_STACK_NEIGHBORS': 0, 'SF_LINKER_STACK_NEIGHBORS': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS': 1, 'SF_SHIM_CTOR_TEST': 1, 'SF_MAPCACHE_LOG_FILES': 2,
+            'SF_STACK_NEIGHBORS': 0, 'SF_LINKER_STACK_NEIGHBORS': 0, 'SF_SF_ENV': 0, 'SF_RC_BLOCK': 0,
+            'SF_SHIM_MAPPED': 0, 'SF_SHIM_CTOR_TEST': 0, 'SF_CTOR_MAPS': 0,
+            'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
         }
@@ -280,6 +282,29 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         except Exception as error:
             notice('SF_MAPCACHE_SHIM_LOG',
                               'shim evidence read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
+        # The staged probe worker writes per-facet sinks beside the probe log;
+        # each answers one staging question: the rc block in flight, the
+        # service's LD_PRELOAD environ line, whether the shim is mapped in the
+        # running process, whether the shim loads at all under LD_PRELOAD in a
+        # root shell, and the shim constructor's own /data maps sink.
+        for candidate, label in (
+            ('/data/nexus-sf-env.txt', 'SF_SF_ENV'),
+            ('/data/nexus-sf-rc.log', 'SF_RC_BLOCK'),
+            ('/data/nexus-sf-shim-maps.log', 'SF_SHIM_MAPPED'),
+            ('/data/nexus-shim-ctor-test.log', 'SF_SHIM_CTOR_TEST'),
+            ('/data/nexus-ctor-maps.log', 'SF_CTOR_MAPS'),
+        ):
+            try:
+                sink = tmp / ('sink-' + label.lower())
+                tombs.command(image, f'dump {candidate} {sink}')
+                if sink.is_file() and sink.stat().st_size > 0 and sink.stat().st_size <= tombs.MAX_FILE:
+                    notice(label, candidate + ':\n' + sink.read_text(encoding='utf-8', errors='replace')[:2200])
+                elif sink.is_file():
+                    notice(label, candidate + ' retained but exceeds bound; bytes=%d' % sink.stat().st_size)
+                else:
+                    notice(label, 'absent (probe never captured it, or the source read failed)')
+            except Exception as error:
+                notice(label, 'read failed: ' + type(error).__name__ + ': ' + str(error)[:200])
         try:
             full_maps = tmp / 'sf-full-maps'
             tombs.command(image, f'dump /data/nexus-sf-full-maps.log {full_maps}')
