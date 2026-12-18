@@ -467,8 +467,39 @@ static void untrack_overlapping_locked(uintptr_t start, uintptr_t stop) {
     }
 }
 
+/* The Android-side kernel dumps show shim-loaded processes dying during
+ * dynamic linking, before any constructor runs, with RSP at the stack VMA
+ * bottom. The mmap hook is the only code of ours that executes that early,
+ * so the first interposed mapping captures /proc/self/maps with raw
+ * syscall leaves: the layout of a dying process, including whatever sits
+ * below [stack] and blocks growth. */
+static volatile int linker_maps_captured;
+
+static void capture_linker_maps(void) {
+    if (__atomic_load_n(&linker_maps_captured, __ATOMIC_ACQUIRE)) return;
+    long maps = syscall(__NR_openat, (long)AT_FDCWD, "/proc/self/maps", O_RDONLY, 0L);
+    if (maps >= 0) {
+        long out = syscall(__NR_openat, (long)AT_FDCWD, "/data/nexus-linker-maps.log",
+                           O_WRONLY | O_CREAT | O_TRUNC, 0644L);
+        if (out >= 0) {
+            char buffer[512];
+            for (;;) {
+                long got = syscall(__NR_read, maps, buffer, (long)sizeof(buffer) - 1);
+                if (got <= 0) break;
+                buffer[got] = '\0';
+                (void)!syscall(__NR_write, out, buffer, got);
+            }
+            syscall(__NR_close, out);
+        }
+        syscall(__NR_close, maps);
+    }
+    __atomic_store_n(&linker_maps_captured, 1, __ATOMIC_RELEASE);
+}
+
 void *mmap(void *address, size_t length, int prot, int flags, int fd, off_t offset) {
     int tracked = 0;
+    if (!__atomic_load_n(&linker_maps_captured, __ATOMIC_ACQUIRE))
+        capture_linker_maps();
     /* No rearm here: the recorder runs on the guest's main stack, and the
      * observed stack wall faults any non-leaf call made at hook depth (the
      * keeper thread re-arms once per second, which is enough). */
@@ -526,6 +557,8 @@ void *mmap64(void *address, size_t length, int prot, int flags, int fd, off_t of
 }
 
 int munmap(void *address, size_t length) {
+    if (!__atomic_load_n(&linker_maps_captured, __ATOMIC_ACQUIRE))
+        capture_linker_maps();
     if (!in_hook && length) {
         in_hook = 1;
         pthread_mutex_lock(&lock);

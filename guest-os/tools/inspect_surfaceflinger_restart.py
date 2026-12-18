@@ -106,7 +106,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
     def flush_notices():
         priority = {
             'SF_MAPCACHE_SHIM_LOG': 0, 'SF_CRASH_RECORDER': 0, 'SF_PRELOAD_PROBE': 0, 'SF_PRELOAD_PROBE': 0,
-            'SF_STACK_NEIGHBORS': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS': 1, 'SF_SHIM_CTOR_TEST': 1, 'SF_MAPCACHE_LOG_FILES': 2,
+            'SF_STACK_NEIGHBORS': 0, 'SF_LINKER_STACK_NEIGHBORS': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS': 1, 'SF_SHIM_CTOR_TEST': 1, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
         }
@@ -299,6 +299,25 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 notice('SF_STACK_NEIGHBORS', 'full maps capture absent (probe died before cp, or /data unwritable)')
         except Exception as error:
             notice('SF_STACK_NEIGHBORS', 'full maps read failed: ' + type(error).__name__ + ': ' + str(error)[:200])
+        try:
+            linker_maps = tmp / 'linker-maps'
+            tombs.command(image, f'dump /data/nexus-linker-maps.log {linker_maps}')
+            if linker_maps.is_file() and linker_maps.stat().st_size > 0 and linker_maps.stat().st_size <= tombs.MAX_FILE:
+                lines = linker_maps.read_text(encoding='utf-8', errors='replace').splitlines()
+                stack_index = next((i for i, l in enumerate(lines) if l.rstrip().endswith('[stack]')), None)
+                if stack_index is not None:
+                    window = lines[max(0, stack_index - 8):stack_index + 10]
+                    notice('SF_LINKER_STACK_NEIGHBORS', 'linker-time maps, [stack] at line %d of %d; eight mappings before and nine after:\n'
+                           % (stack_index + 1, len(lines)) + '\n'.join(window)[:2800])
+                else:
+                    notice('SF_LINKER_STACK_NEIGHBORS', 'no [stack] line among %d linker-time maps lines; tail:\n' % len(lines)
+                           + '\n'.join(lines[-14:])[:1500])
+            elif linker_maps.is_file():
+                notice('SF_LINKER_STACK_NEIGHBORS', 'linker-time maps retained but exceeds bound; bytes=%d' % linker_maps.stat().st_size)
+            else:
+                notice('SF_LINKER_STACK_NEIGHBORS', 'linker-time maps absent (hook never fired or /data unwritable)')
+        except Exception as error:
+            notice('SF_LINKER_STACK_NEIGHBORS', 'linker maps read failed: ' + type(error).__name__ + ': ' + str(error)[:200])
         try:
             ctor_maps = tmp / 'ctor-maps'
             tombs.command(image, f'dump /data/nexus-ctor-maps.log {ctor_maps}')
