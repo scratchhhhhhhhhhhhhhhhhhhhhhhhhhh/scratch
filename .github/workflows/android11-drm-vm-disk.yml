@@ -138,7 +138,7 @@ on:
         type: string
         required: false
 permissions:
-  contents: read
+  contents: write
   actions: read
 jobs:
   disk:
@@ -770,3 +770,17 @@ jobs:
           path: evidence/
           if-no-files-found: warn
           retention-days: 7
+      - name: Publish disk to the rolling release cache
+        # Cross-run actions/download-artifact@v4 has failed for whole hours
+        # while same-run downloads kept working; the boot job fills missing
+        # cross-run downloads from this release instead.
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp phase3-guest.zlag "disk-${{ github.run_id }}.zlag"
+          tar czf "evidence-${{ github.run_id }}.tgz" evidence
+          gh release view android11-disk-cache >/dev/null 2>&1 || \
+            gh release create android11-disk-cache --prerelease --title android11-disk-cache --notes "Rolling storage bypass for cross-run artifact download outages"
+          gh release upload android11-disk-cache "disk-${{ github.run_id }}.zlag" "evidence-${{ github.run_id }}.tgz" --clobber
+          echo "::notice::DISK_RELEASE_ASSET=disk-${{ github.run_id }}.zlag"

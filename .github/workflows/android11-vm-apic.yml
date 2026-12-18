@@ -115,6 +115,7 @@ jobs:
           name: phase3-vm-initramfs
           path: vm-init
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           # Always the Android-configured kernel. The previous default was a
           # Phase 2 *test* kernel built from tinyconfig, which has no MULTIUSER,
@@ -125,17 +126,51 @@ jobs:
           run-id: ${{ inputs.android_kernel_run || '47300729095' }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: ${{ inputs.disk_run != '' && 'android11-drm-experimental-disk' || 'experimental-android11-unbootable-disk' }}
           path: android-disk
           run-id: ${{ inputs.disk_run || '47162022187' }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: ${{ inputs.disk_run != '' && 'android11-drm-disk-evidence' || 'waydroid-android11-inventory' }}
           path: inventory
           run-id: ${{ inputs.disk_run || '47162022187' }}
           github-token: ${{ github.token }}
+      - name: Fill missing cross-run downloads from the rolling release cache
+        # Cross-run artifact downloads have failed for whole hours while
+        # same-run downloads kept working; the disk and kernel workflows
+        # publish the same payloads to the android11-disk-cache release, so a
+        # failed download is healed here instead of wasting the run.
+        if: ${{ inputs.disk_run != '' }}
+        shell: pwsh
+        run: |
+          $env:GH_TOKEN = '${{ github.token }}'
+          $kernelRun = '${{ inputs.android_kernel_run || '47300729095' }}'
+          $diskRun = '${{ inputs.disk_run }}'
+          if (-not (Test-Path 'apic-kernel/bzImage')) {
+            gh release download android11-disk-cache --repo $env:GITHUB_REPOSITORY --pattern "android-vm-linux-kernel-$kernelRun.tgz" --output kernel-cache.tgz
+            if (-not (Test-Path 'kernel-cache.tgz')) { throw "release cache has no android-vm-linux-kernel-$kernelRun.tgz" }
+            New-Item -ItemType Directory -Force -Path apic-kernel | Out-Null
+            tar -xzf kernel-cache.tgz -C apic-kernel
+          }
+          if (-not (Test-Path 'android-disk/phase3-guest.zlag')) {
+            gh release download android11-disk-cache --repo $env:GITHUB_REPOSITORY --pattern "disk-$diskRun.zlag" --output disk-cache.zlag
+            if (-not (Test-Path 'disk-cache.zlag')) { throw "release cache has no disk-$diskRun.zlag" }
+            New-Item -ItemType Directory -Force -Path android-disk | Out-Null
+            Move-Item disk-cache.zlag android-disk/phase3-guest.zlag
+          }
+          if (-not (Test-Path 'inventory') -or -not (Get-ChildItem inventory -ErrorAction SilentlyContinue)) {
+            gh release download android11-disk-cache --repo $env:GITHUB_REPOSITORY --pattern "evidence-$diskRun.tgz" --output evidence-cache.tgz
+            if (-not (Test-Path 'evidence-cache.tgz')) { throw "release cache has no evidence-$diskRun.tgz" }
+            New-Item -ItemType Directory -Force -Path inventory | Out-Null
+            tar -xzf evidence-cache.tgz -C inventory
+          }
+          if (-not (Test-Path 'android-disk/phase3-guest.zlag')) { throw 'release-cache fallback did not produce android-disk/phase3-guest.zlag' }
+          if (-not (Test-Path 'apic-kernel/bzImage')) { throw 'release-cache fallback did not produce apic-kernel/bzImage' }
+          Get-ChildItem apic-kernel, android-disk, inventory | Select-Object Name, Length
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Build native engine and run host tests
         shell: python

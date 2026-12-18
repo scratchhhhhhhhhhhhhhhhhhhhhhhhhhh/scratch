@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
 permissions:
-  contents: read
+  contents: write
 jobs:
   kernel:
     runs-on: ubuntu-24.04
@@ -115,3 +115,16 @@ jobs:
           name: android-vm-linux-kernel
           path: android-vm-kernel/
           retention-days: 14
+      - name: Publish kernel to the rolling release cache
+        # Cross-run actions/download-artifact@v4 has failed for whole hours
+        # while same-run downloads kept working; the boot job fills missing
+        # cross-run downloads from this release instead.
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar czf "android-vm-linux-kernel-${{ github.run_id }}.tgz" -C android-vm-kernel .
+          gh release view android11-disk-cache >/dev/null 2>&1 || \
+            gh release create android11-disk-cache --prerelease --title android11-disk-cache --notes "Rolling storage bypass for cross-run artifact download outages"
+          gh release upload android11-disk-cache "android-vm-linux-kernel-${{ github.run_id }}.tgz" --clobber
+          echo "::notice::KERNEL_RELEASE_ASSET=android-vm-linux-kernel-${{ github.run_id }}.tgz"
