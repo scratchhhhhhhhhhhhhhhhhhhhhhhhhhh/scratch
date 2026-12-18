@@ -143,10 +143,10 @@ static void probe_android_child_layout(void) {
      if(pid==0) {
         /* system-as-root images expose the partition root directly: try the
          * nested path first, then the partition root. */
-        errno=0;execl("/newroot/system/bin/sh","sh","-c","exit 0",(char*)NULL);
-        int e1=errno;errno=0;
-        execl("/newroot/bin/sh","sh","-c","exit 0",(char*)NULL);
-        printf("NEXUS_ANDROID_CHILD exec failed e1=%d e2=%d\n",e1,errno);
+        /* Post-switch root: the child's ELF interpreter /system/bin/linker64
+         * resolves here, exactly as for Android services. */
+        errno=0;execl("/system/bin/sh","sh","-c","exit 0",(char*)NULL);
+        printf("NEXUS_ANDROID_CHILD exec failed errno=%d\n",errno);
         _exit(127);
      } else if(pid>0) {
         char path[64];snprintf(path,sizeof(path),"/proc/%d/maps",(int)pid);
