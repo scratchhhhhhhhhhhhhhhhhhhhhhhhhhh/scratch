@@ -407,7 +407,11 @@ __attribute__((noinline)) static void ctor_on_safe_stack(void) {
 __attribute__((constructor)) static void mapcache_loaded(void) {
     /* Static writes only here: at constructor depth the main stack cannot grow
      * (see the safe-stack note above), so every call is deferred to the safe
-     * stack. */
+     * stack. This raw marker is a leaf-syscall write on the current stack: if
+     * a boot dies before emitting it, the crash predates the constructor body
+     * (linker-level load failure), and if it appears but the process still
+     * dies, the safe-call path itself is the crash site. */
+    (void)!syscall(__NR_write, 2, "NEXUS_MAPCACHE CTOR-ENTERED-RAW\n", 30);
     constructor_ran = 1;
     safe_call(ctor_on_safe_stack);
 }
