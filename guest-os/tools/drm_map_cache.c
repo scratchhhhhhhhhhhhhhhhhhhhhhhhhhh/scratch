@@ -83,6 +83,46 @@ static __thread int in_hook;
 /* Tests can redirect the device prefix; guests never set this. */
 static int constructor_ran;
 
+/* debuggerd never produced a tombstone in this image, so the shim installs
+ * its own bounded fatal-signal recorder: the fault address, faulting PC and
+ * /proc/self/maps land in a direct evidence file, then the default handler
+ * is restored and the signal re-raised so init still observes the crash. */
+#include <signal.h>
+#include <unistd.h>
+
+static void crash_recorder(int number, siginfo_t *info, void *context) {
+    char header[192];
+    int n = snprintf(header, sizeof(header),
+                     "fatal-signal number=%d code=%d fault-addr=%p pid=%ld\n",
+                     number, info ? info->si_code : 0, info ? info->si_addr : NULL,
+                     (long)getpid());
+    int fd = open("/data/nexus-sf-crash.log", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        ssize_t ignored = write(fd, header, (size_t)n);
+        (void)ignored;
+        char buffer[4096];
+        ssize_t got;
+        int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+        if (maps >= 0) {
+            while ((got = read(maps, buffer, sizeof(buffer))) > 0) {
+                ignored = write(fd, buffer, (size_t)got);
+                (void)ignored;
+            }
+            close(maps);
+        }
+        ucontext_t *uc = (ucontext_t *)context;
+        if (uc) {
+            char pc[96];
+            int m = snprintf(pc, sizeof(pc), "faulting-rip=%p\n",
+                             (void *)uc->uc_mcontext.gregs[REG_RIP]);
+            ignored = write(fd, pc, (size_t)m);
+            (void)ignored;
+        }
+        close(fd);
+    }
+    signal(number, SIG_DFL);
+}
+
 __attribute__((constructor)) static void mapcache_loaded(void) {
     const char *fake = getenv("NEXUS_MAPCACHE_FAKE_DRI");
     if (fake && *fake) {
@@ -92,6 +132,13 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
     const char *direct = getenv("NEXUS_MAPCACHE_DIRECT_LOG");
     if (direct && *direct) strncpy(direct_path, direct, sizeof(direct_path) - 1);
     constructor_ran = 1;
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = crash_recorder;
+    action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigaction(SIGSEGV, &action, NULL);
+    sigaction(SIGBUS, &action, NULL);
+    sigaction(SIGFPE, &action, NULL);
     LOG("persistent drm map cache loaded pid=%ld prefix=%s cap=%d", (long)getpid(), dri_prefix, MAX_ENTRIES);
     /* /data and logd may not exist yet when SurfaceFlinger links; the first
      * hook event replays the constructor proof once storage is reachable. */

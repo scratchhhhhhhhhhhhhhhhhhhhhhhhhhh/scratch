@@ -105,7 +105,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
 
     def flush_notices():
         priority = {
-            'SF_MAPCACHE_SHIM_LOG': 0, 'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_MAPCACHE_LOG_FILES': 2,
+            'SF_MAPCACHE_SHIM_LOG': 0, 'SF_CRASH_RECORDER': 0, 'SF_PRELOAD_PROBE': 0, 'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
         }
@@ -236,6 +236,18 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 if lines:
                     mapcache_context.append(name + ':\n' + '\n'.join(lines[-40:]))
         notice('SF_MAPCACHE_LOG_FILES', '; '.join(mapcache_files))
+        crash_log = tmp / 'mapcache-sf-crash'
+        try:
+            tombs.command(image, f'dump /data/nexus-sf-crash.log {crash_log}')
+        except Exception:
+            crash_log = None
+        if crash_log is not None and crash_log.is_file() and crash_log.stat().st_size > 0:
+            text = crash_log.read_text(encoding='utf-8', errors='replace')
+            if crash_log.stat().st_size > tombs.MAX_FILE:
+                markers = [line for line in text.splitlines() if 'faulting-rip' in line or 'fatal-signal' in line]
+                notice('SF_CRASH_RECORDER', 'recorder log exceeds bound; head + markers:\n' + text[:1100] + '\n' + '\n'.join(markers[-6:])[:800])
+            else:
+                notice('SF_CRASH_RECORDER', 'shim fatal-signal recorder:\n' + text[:2300])
         try:
             shim_log = tmp / 'mapcache-shim-direct'
             tombs.command(image, f'dump /nexus-mapcache-shim.log {shim_log}')
