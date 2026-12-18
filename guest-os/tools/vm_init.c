@@ -9,6 +9,7 @@
 #include <sys/sysmacros.h>
 #include <grp.h>
 #include <sys/syscall.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -97,6 +98,40 @@ static void probe_version(void) {
 static void require_dir(const char *p) {
     struct stat st;if(lstat(p,&st)||!S_ISDIR(st.st_mode)) {errno=ENOTDIR;fail(p);}
 }
+/* The Android-side fatal-signal dumps show every process dying with its
+ * stack pointer within one page of the stack VMA bottom, which means the
+ * kernel refuses to expand the main stack downward. PID1 is statically
+ * linked and shallow, so it survives to report the layout that the dynamic
+ * linker never survives to report: its full maps, its RLIMIT_STACK, and
+ * whether a forked child can grow its stack through 1024 frames (~4 MiB). */
+static int __attribute__((noinline)) stack_sinker(int depth) {
+    volatile char frame[4096];
+    frame[0]=(char)depth;frame[4095]=(char)depth;
+    if(depth<=0) return frame[0]+frame[4095];
+    return stack_sinker(depth-1)+1;
+}
+static void probe_stack_layout(void) {
+    FILE *maps=fopen("/proc/self/maps","r");
+    if(maps) {
+        char line[1024];int count=0;
+        printf("NEXUS_PID1_MAPS_BEGIN\n");
+        while(fgets(line,sizeof(line),maps)&&count<200) {printf("NEXUS_PID1_MAP %s",line);count++;}
+        fclose(maps);
+        printf("NEXUS_PID1_MAPS_END lines=%d\n",count);
+    } else printf("NEXUS_PID1_MAPS unavailable errno=%d\n",errno);
+    struct rlimit rl;
+    if(!getrlimit(RLIMIT_STACK,&rl))
+        printf("NEXUS_PID1_RLIMIT_STACK cur=%lu max=%lu\n",(unsigned long)rl.rlim_cur,(unsigned long)rl.rlim_max);
+    else printf("NEXUS_PID1_RLIMIT_STACK unavailable errno=%d\n",errno);
+    {pid_t pid=fork();
+     if(pid==0) _exit(stack_sinker(1024)&0xff);
+     else if(pid>0) {
+        int status=0;waitpid(pid,&status,0);
+        printf("NEXUS_PID1_STACK_GROWTH_PROBE status=%d exited=%d exitcode=%d sig=%d\n",
+               status,WIFEXITED(status),WIFEXITED(status)?WEXITSTATUS(status):-1,
+               WIFSIGNALED(status)?WTERMSIG(status):-1);
+     } else printf("NEXUS_PID1_STACK_GROWTH_PROBE fork_failed errno=%d\n",errno);}
+}
 int main(void) {
     if(getpid()!=1) {fprintf(stderr,"Must run as PID1\n");return 1;}
     setvbuf(stdout,NULL,_IONBF,0);setvbuf(stderr,NULL,_IONBF,0);
@@ -141,6 +176,7 @@ int main(void) {
      * is actually writable, and in the initramfs rootfs as a fallback. */
     probe_tmpfs("/newroot/data");
     probe_tmpfs("/");
+    probe_stack_layout();
     puts("NEXUS_VM_MOUNTS_COMPLETE system=ro vendor=ro data=rw");
     if(!has_handoff()) {
         puts("NEXUS_USERSPACE_READY"); /* Linux mount diagnostic only */
