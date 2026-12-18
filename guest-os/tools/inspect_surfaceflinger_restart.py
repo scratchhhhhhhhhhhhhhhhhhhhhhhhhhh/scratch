@@ -105,7 +105,8 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
 
     def flush_notices():
         priority = {
-            'SF_MAPCACHE_SHIM_LOG': 0, 'SF_CRASH_RECORDER': 0, 'SF_PRELOAD_PROBE': 0, 'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_MAPCACHE_LOG_FILES': 2,
+            'SF_MAPCACHE_SHIM_LOG': 0, 'SF_CRASH_RECORDER': 0, 'SF_PRELOAD_PROBE': 0, 'SF_PRELOAD_PROBE': 0,
+            'SF_STACK_NEIGHBORS': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS': 1, 'SF_SHIM_CTOR_TEST': 1, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
         }
@@ -279,6 +280,40 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         except Exception as error:
             notice('SF_MAPCACHE_SHIM_LOG',
                               'shim evidence read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
+        try:
+            full_maps = tmp / 'sf-full-maps'
+            tombs.command(image, f'dump /data/nexus-sf-full-maps.log {full_maps}')
+            if full_maps.is_file() and full_maps.stat().st_size > 0 and full_maps.stat().st_size <= tombs.MAX_FILE:
+                lines = full_maps.read_text(encoding='utf-8', errors='replace').splitlines()
+                stack_index = next((i for i, l in enumerate(lines) if l.rstrip().endswith('[stack]')), None)
+                if stack_index is not None:
+                    window = lines[max(0, stack_index - 6):stack_index + 8]
+                    notice('SF_STACK_NEIGHBORS', 'stack VMA at line %d of %d; six mappings before and seven after:\n'
+                           % (stack_index + 1, len(lines)) + '\n'.join(window)[:2600])
+                else:
+                    notice('SF_STACK_NEIGHBORS', 'no [stack] line among %d maps lines; tail:\n' % len(lines)
+                           + '\n'.join(lines[-12:])[:1300])
+            elif full_maps.is_file():
+                notice('SF_STACK_NEIGHBORS', 'full maps retained but exceeds bound; bytes=%d' % full_maps.stat().st_size)
+            else:
+                notice('SF_STACK_NEIGHBORS', 'full maps capture absent (probe died before cp, or /data unwritable)')
+        except Exception as error:
+            notice('SF_STACK_NEIGHBORS', 'full maps read failed: ' + type(error).__name__ + ': ' + str(error)[:200])
+        try:
+            ctor_maps = tmp / 'ctor-maps'
+            tombs.command(image, f'dump /data/nexus-ctor-maps.log {ctor_maps}')
+            if ctor_maps.is_file() and ctor_maps.stat().st_size > 0 and ctor_maps.stat().st_size <= tombs.MAX_FILE:
+                lines = ctor_maps.read_text(encoding='utf-8', errors='replace').splitlines()
+                notice('SF_CTOR_MAPS', '%d captured lines; last 24:\n' % len(lines) + '\n'.join(lines[-24:])[:2600])
+        except Exception:
+            pass
+        try:
+            ctor_test = tmp / 'shim-ctor-test'
+            tombs.command(image, f'dump /data/nexus-shim-ctor-test.log {ctor_test}')
+            if ctor_test.is_file() and ctor_test.stat().st_size > 0:
+                notice('SF_SHIM_CTOR_TEST', ctor_test.read_text(encoding='utf-8', errors='replace')[-700:])
+        except Exception:
+            pass
         try:
             notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or
                           ('No NexusMapCache-tag lines matched; raw retained tails:\n' +

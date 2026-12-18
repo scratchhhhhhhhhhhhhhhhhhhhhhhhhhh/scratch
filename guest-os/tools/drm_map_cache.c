@@ -134,6 +134,15 @@ __attribute__((noinline)) static void dump_maps_head_tail(void) {
     maps_capture[filled] = '\0';
     const char *const end = maps_capture + filled;
 
+    /* File sink: whenever /data is mounted (probe-time processes), the full
+     * capture lands in the data snapshot regardless of console routing. */
+    long out = syscall(__NR_openat, (long)AT_FDCWD, "/data/nexus-ctor-maps.log",
+                       O_WRONLY | O_APPEND | O_CREAT, 0644L);
+    if (out >= 0) {
+        (void)!syscall(__NR_write, out, maps_capture, (long)filled);
+        syscall(__NR_close, out);
+    }
+
     int marked = snprintf(maps_line, sizeof(maps_line),
                           "<6>NEXUS_MAPCACHE CONSTRUCTOR-ENTERED pid=%ld rsp-approx=%p cap=%zu\n",
                           (long)getpid(), (void *)&maps, filled);

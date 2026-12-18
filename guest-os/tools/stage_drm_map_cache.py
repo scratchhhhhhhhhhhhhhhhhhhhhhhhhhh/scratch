@@ -27,16 +27,16 @@ WORKER = (b'echo ' + TAG + b'\n'
           b'-r 256 -n 2 -s NexusMapCache:V \'*:S\' ) >/data/nexus-mapcache-status.log 2>&1 &\n'
           b'( timeout 180 sh -c \'i=0; while [ $i -lt 24 ]; do '
           b'sf=$(pidof surfaceflinger); if [ -n "$sf" ]; then '
-          b'echo "probe $i pid=$sf"; '
-          b'grep -a -A 14 "service surfaceflinger" /system/etc/init/surfaceflinger.rc; '
-          b'echo "sf-status:"; head -10 /proc/$sf/status; '
-          b'echo "sf-limits:"; grep -a "stack size" /proc/$sf/limits; '
-          b'echo "sf-env:"; tr "\\0" "\\n" </proc/$sf/environ | grep -a LD_PRELOAD; '
-          b'echo "sf-maps:"; grep -a mapcache /proc/$sf/maps; '
-          b'echo "shim-file:"; ls -l /system/lib64/libnexus_drm_mapcache.so; '
-          b'echo "shim-constructor-test:"; LD_PRELOAD=/system/lib64/libnexus_drm_mapcache.so '
-          b'/system/bin/sh -c "echo shim-test-shell-ran" 2>&1; break; fi; '
-          b'i=$((i+1)); sleep 5; done\' ) >/data/nexus-sf-env.log 2>&1 &\n')
+          b'cp /proc/$sf/maps /data/nexus-sf-full-maps.log 2>/dev/null; '
+          b'cp /proc/$sf/status /data/nexus-sf-status.log 2>/dev/null; '
+          b'grep -a "stack size" /proc/$sf/limits > /data/nexus-sf-limits.log 2>/dev/null; '
+          b'tr "\\0" "\\n" </proc/$sf/environ | grep -a LD_PRELOAD > /data/nexus-sf-env.txt 2>/dev/null; '
+          b'grep -a -A 14 "service surfaceflinger" /system/etc/init/surfaceflinger.rc > /data/nexus-sf-rc.log 2>/dev/null; '
+          b'grep -a mapcache /proc/$sf/maps > /data/nexus-sf-shim-maps.log 2>/dev/null; '
+          b'echo probe-done pid=$sf > /data/nexus-sf-env.log 2>/dev/null; '
+          b'LD_PRELOAD=/system/lib64/libnexus_drm_mapcache.so /system/bin/sh -c "echo shim-test-shell-ran" '
+          b'> /data/nexus-shim-ctor-test.log 2>&1; break; fi; '
+          b'i=$((i+1)); sleep 5; done\' ) >/dev/null 2>&1 &\n')
 
 
 def inject_preload(data):
