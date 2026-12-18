@@ -157,10 +157,16 @@ jobs:
             tar -xzf kernel-cache.tgz -C apic-kernel
           }
           if (-not (Test-Path 'android-disk/phase3-guest.zlag')) {
-            gh release download android11-disk-cache --repo $env:GITHUB_REPOSITORY --pattern "disk-$diskRun.zlag" --output disk-cache.zlag
-            if (-not (Test-Path 'disk-cache.zlag')) { throw "release cache has no disk-$diskRun.zlag" }
+            gh release download android11-disk-cache --repo $env:GITHUB_REPOSITORY --pattern "disk-$diskRun.zlag.part-*" --output disk-parts/
+            gh release download android11-disk-cache --repo $env:GITHUB_REPOSITORY --pattern "disk-$diskRun.sha256" --output disk-cache.sha256
+            $partFiles = Get-ChildItem 'disk-parts/disk-*.zlag.part-*' | Sort-Object Name
+            if ($partFiles.Count -eq 0) { throw "release cache has no disk-$diskRun.zlag parts" }
             New-Item -ItemType Directory -Force -Path android-disk | Out-Null
-            Move-Item disk-cache.zlag android-disk/phase3-guest.zlag
+            $list = ($partFiles | ForEach-Object { $_.FullName }) -join '+'
+            cmd /c copy /b $list 'android-disk\phase3-guest.zlag'
+            $expected = (Get-Content 'disk-cache.sha256' | Where-Object { $_ -notmatch '/' } | Select-Object -First 1).Split(' ')[0]
+            $actual = (Get-FileHash -Algorithm SHA256 'android-disk/phase3-guest.zlag').Hash.ToLower()
+            if ($expected -ne $actual) { throw "reassembled disk sha256 mismatch: $actual vs $expected" }
           }
           if (-not (Test-Path 'inventory') -or -not (Get-ChildItem inventory -ErrorAction SilentlyContinue)) {
             gh release download android11-disk-cache --repo $env:GITHUB_REPOSITORY --pattern "evidence-$diskRun.tgz" --output evidence-cache.tgz

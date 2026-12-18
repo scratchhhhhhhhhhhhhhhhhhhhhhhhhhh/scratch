@@ -773,14 +773,46 @@ jobs:
       - name: Publish disk to the rolling release cache
         # Cross-run actions/download-artifact@v4 has failed for whole hours
         # while same-run downloads kept working; the boot job fills missing
-        # cross-run downloads from this release instead.
+        # cross-run downloads from this release instead. Single-shot uploads
+        # of the ~900 MB disk payload drop mid-transfer, so the payload is
+        # split into 200 MB parts with per-part retries and a checksum
+        # manifest the boot job verifies after reassembly.
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp phase3-guest.zlag "disk-${{ github.run_id }}.zlag"
+          split -b 200m -d "disk-${{ github.run_id }}.zlag" "disk-${{ github.run_id }}.zlag.part-"
+          rm "disk-${{ github.run_id }}.zlag"
+          sha256sum "disk-${{ github.run_id }}.zlag" 2>/dev/null || true
+          cat "disk-${{ github.run_id }}.zlag.part-"* > /tmp/reassembled.zlag
+          sha256sum /tmp/reassembled.zlag "phase3-guest.zlag" > "disk-${{ github.run_id }}.sha256"
+          rm /tmp/reassembled.zlag
           tar czf "evidence-${{ github.run_id }}.tgz" evidence
           gh release view android11-disk-cache >/dev/null 2>&1 || \
             gh release create android11-disk-cache --prerelease --title android11-disk-cache --notes "Rolling storage bypass for cross-run artifact download outages"
-          gh release upload android11-disk-cache "disk-${{ github.run_id }}.zlag" "evidence-${{ github.run_id }}.tgz" --clobber
-          echo "::notice::DISK_RELEASE_ASSET=disk-${{ github.run_id }}.zlag"
+          parts=(disk-"${{ github.run_id }}".zlag.part-*)
+          for attempt in 1 2 3 4; do
+            ok=1
+            for part in "${parts[@]}"; do
+              if ! gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "$part"; then
+                gh release upload android11-disk-cache "$part" --clobber || ok=0
+              fi
+            done
+            if ! gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "evidence-${{ github.run_id }}.tgz"; then
+              gh release upload android11-disk-cache "evidence-${{ github.run_id }}.tgz" --clobber || ok=0
+            fi
+            missing=0
+            for part in "${parts[@]}"; do
+              gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "$part" || missing=1
+            done
+            gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "evidence-${{ github.run_id }}.tgz" || missing=1
+            [ "$missing" = 0 ] && ok=1 && break
+            echo "release upload attempt $attempt incomplete; retrying"
+            sleep 20
+          done
+          gh release upload android11-disk-cache "disk-${{ github.run_id }}.sha256" --clobber || true
+          for part in "${parts[@]}"; do
+            gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "$part" || { echo "::error::release cache missing $part"; exit 1; }
+          done
+          echo "::notice::DISK_RELEASE_PARTS=${{ github.run_id }} count=${#parts[@]}"
