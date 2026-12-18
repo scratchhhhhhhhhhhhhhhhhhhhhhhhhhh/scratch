@@ -105,7 +105,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
 
     def flush_notices():
         priority = {
-            'SF_MAPCACHE_SHIM_LOG': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_MAPCACHE_LOG_FILES': 2,
+            'SF_MAPCACHE_SHIM_LOG': 0, 'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
         }
@@ -239,6 +239,12 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         try:
             shim_log = tmp / 'mapcache-shim-direct'
             tombs.command(image, f'dump /nexus-mapcache-shim.log {shim_log}')
+            env_log = tmp / 'mapcache-sf-env'
+            tombs.command(image, f'dump /nexus-sf-env.log {env_log}')
+            if env_log.is_file() and env_log.stat().st_size > 0 and env_log.stat().st_size <= tombs.MAX_FILE:
+                notice('SF_PRELOAD_PROBE', env_log.read_text(encoding='utf-8', errors='replace')[-2000:])
+            elif env_log.is_file():
+                notice('SF_PRELOAD_PROBE', 'retained probe log exceeds bound')
             if shim_log.is_file() and shim_log.stat().st_size > 0 and shim_log.stat().st_size <= tombs.MAX_FILE:
                 shim_tail = shim_log.read_text(encoding='utf-8', errors='replace').splitlines()
                 notice('SF_MAPCACHE_SHIM_LOG',
