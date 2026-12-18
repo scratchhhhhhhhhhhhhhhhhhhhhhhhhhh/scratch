@@ -226,7 +226,6 @@ int main(void) {
     probe_tmpfs("/newroot/data");
     probe_tmpfs("/");
     probe_stack_layout();
-    probe_android_child_layout();
     puts("NEXUS_VM_MOUNTS_COMPLETE system=ro vendor=ro data=rw");
     if(!has_handoff()) {
         puts("NEXUS_USERSPACE_READY"); /* Linux mount diagnostic only */
@@ -270,6 +269,7 @@ int main(void) {
         printf("NEXUS_POSTSWITCH_PROBE finished status=%d\n",status);
         fflush(stdout);
      }}
+    probe_android_child_layout();
     puts("NEXUS_VM_ANDROID_INIT_EXEC /init");
     char *const args[]={"/init",NULL};
     char *const env[]={"PATH=/system/bin:/system/xbin:/vendor/bin",NULL};
