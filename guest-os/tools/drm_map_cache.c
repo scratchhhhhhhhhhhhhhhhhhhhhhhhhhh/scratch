@@ -37,6 +37,7 @@
 #define LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #endif
 #include <fcntl.h>
+#include <time.h>
 
 /* Direct evidence file, independent of logd and of the bounded logcat
  * collector: if this file exists after a boot, the constructor ran; if it
@@ -93,6 +94,7 @@ static __thread int in_hook;
 
 /* Tests can redirect the device prefix; guests never set this. */
 static int constructor_ran;
+static int late_proof_written;
 
 /* debuggerd never produced a tombstone in this image, so the shim installs
  * its own bounded fatal-signal recorder: the fault address, faulting PC and
@@ -102,6 +104,44 @@ static int constructor_ran;
 #include <unistd.h>
 
 static void crash_recorder(int number, siginfo_t *info, void *context);
+
+/* debuggerd_init overrides any handler installed by this constructor after
+ * main starts, and the mmap hooks never fire for vendor-namespace libraries
+ * (linkerconfig namespaces), so a detached thread re-arms the recorder every
+ * second for a bounded time and replays the constructor proof once /data is
+ * reachable. */
+static void rearm_crash_recorder(void);
+
+static void *recorder_keeper(void *argument) {
+    (void)argument;
+    for (int second = 0; second < 900; second++) {
+        rearm_crash_recorder();
+        if (second % 5 == 0 && !late_proof_written) {
+            char line[192];
+            int n = snprintf(line, sizeof(line), "constructor-ran-late pid=%ld prefix=%s\n",
+                             (long)getpid(), dri_prefix);
+            int fd = open(direct_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+            if (fd >= 0) {
+                ssize_t ignored = write(fd, line, (size_t)n);
+                (void)ignored;
+                close(fd);
+                late_proof_written = 1;
+            }
+            int kmsg = open("/dev/kmsg", O_WRONLY | O_APPEND | O_CLOEXEC);
+            if (kmsg >= 0) {
+                char kmsg_line[240];
+                int m = snprintf(kmsg_line, sizeof(kmsg_line), "<6>NEXUS_MAPCACHE %s", line);
+                ssize_t ignored = write(kmsg, kmsg_line, (size_t)m);
+                (void)ignored;
+                close(kmsg);
+                late_proof_written = 1;
+            }
+        }
+        struct timespec pause = {1, 0};
+        nanosleep(&pause, NULL);
+    }
+    return NULL;
+}
 
 static void rearm_crash_recorder(void) {
     /* The observed crash is a stack-exhaustion fault; without SA_ONSTACK the
@@ -172,6 +212,9 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
     if (direct && *direct) strncpy(direct_path, direct, sizeof(direct_path) - 1);
     constructor_ran = 1;
     rearm_crash_recorder();
+    pthread_t keeper;
+    if (pthread_create(&keeper, NULL, recorder_keeper, NULL) == 0)
+        pthread_detach(keeper);
     LOG("persistent drm map cache loaded pid=%ld prefix=%s cap=%d", (long)getpid(), dri_prefix, MAX_ENTRIES);
     /* /data and logd may not exist yet when SurfaceFlinger links; the first
      * hook event replays the constructor proof once storage is reachable. */
