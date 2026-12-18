@@ -112,11 +112,24 @@ static void rearm_crash_recorder(void) {
 }
 
 static void crash_recorder(int number, siginfo_t *info, void *context) {
-    char header[192];
+    char header[224];
     int n = snprintf(header, sizeof(header),
-                     "fatal-signal number=%d code=%d fault-addr=%p pid=%ld constructor-ran=%d\n",
+                     "<6>NEXUS_SF_CRASH number=%d code=%d fault-addr=%p pid=%ld constructor-ran=%d\n",
                      number, info ? info->si_code : 0, info ? info->si_addr : NULL,
                      (long)getpid(), constructor_ran);
+    ucontext_t *uc = (ucontext_t *)context;
+    char pc[128];
+    int m = snprintf(pc, sizeof(pc), "<6>NEXUS_SF_CRASH faulting-rip=%p\n",
+                     uc ? (void *)uc->uc_mcontext.gregs[REG_RIP] : NULL);
+    /* /dev/kmsg reaches the serial console even when /data is unusable. */
+    int kmsg = open("/dev/kmsg", O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (kmsg >= 0) {
+        ssize_t ignored = write(kmsg, header, (size_t)n);
+        (void)ignored;
+        ignored = write(kmsg, pc, (size_t)m);
+        (void)ignored;
+        close(kmsg);
+    }
     int fd = open("/data/nexus-sf-crash.log", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd >= 0) {
         ssize_t ignored = write(fd, header, (size_t)n);
@@ -131,14 +144,8 @@ static void crash_recorder(int number, siginfo_t *info, void *context) {
             }
             close(maps);
         }
-        ucontext_t *uc = (ucontext_t *)context;
-        if (uc) {
-            char pc[96];
-            int m = snprintf(pc, sizeof(pc), "faulting-rip=%p\n",
-                             (void *)uc->uc_mcontext.gregs[REG_RIP]);
-            ignored = write(fd, pc, (size_t)m);
-            (void)ignored;
-        }
+        ignored = write(fd, pc, (size_t)m);
+        (void)ignored;
         close(fd);
     }
     signal(number, SIG_DFL);
