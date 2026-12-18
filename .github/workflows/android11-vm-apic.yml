@@ -316,13 +316,11 @@ jobs:
             name = log.stem.upper()
             found = {k: (v in text) for k, v in STAGES.items()}
             errors = [l for l in lines if any(f in l for f in FAILURES)]
-            print(f'::notice::TRACE_{name}_STAGES=' + escape(json.dumps(found)), flush=True)
-            print(f'::notice::TRACE_{name}_ERRORS={len(errors)}', flush=True)
-            print('::notice::TRACE_' + name + '_FIRST_ERRORS=' + escape('\n'.join(errors[:18])), flush=True)
-            print('::notice::TRACE_' + name + '_TAIL=' + escape('\n'.join(lines[-30:])), flush=True)
-            packed = base64.b64encode(gzip.compress(text.encode('utf-8', 'replace'), 9)).decode()
-            print(f'::notice::TRACE_{name}_LINES={len(lines)}', flush=True)
-            print(f'::notice::TRACE_{name}_PACKED={len(packed)}', flush=True)
+            # GitHub keeps at most 10 notice annotations per step: pack the
+            # per-log findings into one notice so later logs cannot be lost.
+            payload = (f'STAGES={json.dumps(found)}\nERRORS={len(errors)}\n' +
+                       'FIRST_ERRORS=' + escape('\n'.join(errors[:8])) + '\nTAIL=' + escape('\n'.join(lines[-22:])))
+            print('::notice::TRACE_' + name + '=' + payload[:3800], flush=True)
       - name: Carry compressed serial logs
         if: always()
         shell: python
@@ -334,7 +332,8 @@ jobs:
             text = log.read_text(errors='replace')
             name = log.stem.upper().replace('WAYDROID-', '')
             packed = base64.b64encode(gzip.compress(text.encode('utf-8', 'replace'), 9)).decode()
-            print(f'::notice::GZ_{name}_LEN={len(packed)}', flush=True)
+            # Chunks self-terminate; a LEN notice would spend the 10-notice
+            # per-step budget for no information.
             for index, start in enumerate(range(0, len(packed), 3800)):
               print(f'::notice::GZ_{name}_{index}=' + packed[start:start + 3800], flush=True)
       - uses: actions/upload-artifact@v4

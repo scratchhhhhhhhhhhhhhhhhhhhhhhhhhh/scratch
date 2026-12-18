@@ -95,6 +95,29 @@ def unmap_length_summary(text):
 
 
 def inspect(snapshot, emit_packed=False, map_history_out=None):
+    # GitHub keeps at most 10 notice annotations per step; every surplus
+    # notice is dropped silently. Buffer all findings and emit at most ten
+    # packed notices so later evidence cannot be lost.
+    pending = []
+
+    def notice(label, text):
+        pending.append((label, str(text)))
+
+    def flush_notices():
+        priority = {
+            'SF_MAPCACHE_SHIM_LOG': 0, 'SF_MAPCACHE_RECORDS': 1, 'SF_MAPCACHE_LOG_FILES': 2,
+            'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
+            'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
+        }
+        order = sorted(range(len(pending)), key=lambda i: (priority.get(pending[i][0], 90), i))
+        budget = 10
+        kept = order[:budget]
+        dropped_labels = [pending[i][0] for i in order[budget:]]
+        for position, index in enumerate(kept):
+            label, text = pending[index]
+            if position == len(kept) - 1 and dropped_labels:
+                text = text[:3300] + '\n[notices dropped by annotation budget: ' + ', '.join(dropped_labels)[:300] + ']'
+            tombs.emit_notice(label, text)
     with tempfile.TemporaryDirectory(prefix='sf-restart-') as directory:
         tmp = Path(directory)
         image = tmp / 'data.raw'
@@ -111,7 +134,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 raise ValueError('snapshot is not ext filesystem')
         replay = tombs.replay_journal(image)
         listing = tombs.command(image, 'ls -p /tombstones').stdout
-        tombs.emit_notice('SF_RESTART_TOMBSTONE_LIST', listing[-1800:] or 'not captured')
+        notice('SF_RESTART_TOMBSTONE_LIST', listing[-1800:] or 'not captured')
         matches = []
         contexts = []
         packed_emitted = False
@@ -129,13 +152,13 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                     contexts.append(name + '\n' + fault_context(full))
                     if emit_packed and not packed_emitted:
                         parts = packed_tombstone(full)
-                        tombs.emit_notice('SF_TOMBSTONE_PACKED_PARTS', str(len(parts)))
+                        notice('SF_TOMBSTONE_PACKED_PARTS', str(len(parts)))
                         for part_index, part in enumerate(parts):
-                            tombs.emit_notice('SF_TOMBSTONE_PACKED_' + str(part_index), part)
+                            notice('SF_TOMBSTONE_PACKED_' + str(part_index), part)
                         packed_emitted = True
-        tombs.emit_notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
+        notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
                           'No matching SurfaceFlinger tombstone in bounded retained files')
-        tombs.emit_notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
+        notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
         headers = []
         for name in tombs.parse_listing(listing):
             dest = tmp / name
@@ -143,7 +166,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 for line in dest.read_text(encoding='utf-8', errors='replace').splitlines()[:14]:
                     if re.match(r'(?i)^(pid:|Cmdline:|signal |Abort message:|>>> )', line):
                         headers.append(name + ' ' + line[:220])
-        tombs.emit_notice('SF_TOMBSTONE_HEADERS', '\n'.join(headers)[:4000] or
+        notice('SF_TOMBSTONE_HEADERS', '\n'.join(headers)[:4000] or
                           'no retained tombstone files carried parseable headers')
         if not first_full_tombstone:
             crash_log = tmp / 'sf-crash-fallback.log'
@@ -155,13 +178,13 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         if map_log.is_file() and map_log.stat().st_size <= 16 * 1024 * 1024:
             history = map_log.read_text(encoding='utf-8', errors='replace')
             mapped = [line[:400] for line in history.splitlines() if 'libnexus_unmap_caller.so' in line]
-            tombs.emit_notice('SF_UNMAP_LIBRARY_MAPS', f'matching_lines={len(mapped)}; ' + ('\n'.join(mapped[-4:]) if mapped else 'No matching sampled maps; load/interception not established'))
+            notice('SF_UNMAP_LIBRARY_MAPS', f'matching_lines={len(mapped)}; ' + ('\n'.join(mapped[-4:]) if mapped else 'No matching sampled maps; load/interception not established'))
             if map_history_out is not None:
                 map_history_out.parent.mkdir(parents=True, exist_ok=True)
                 map_history_out.write_text(history, encoding='utf-8')
-            tombs.emit_notice('SF_MAP_HISTORY', sf_maps.summarize(history, first_full_tombstone)[:6000])
+            notice('SF_MAP_HISTORY', sf_maps.summarize(history, first_full_tombstone)[:6000])
         else:
-            tombs.emit_notice('SF_MAP_HISTORY', 'not captured or exceeded size bound')
+            notice('SF_MAP_HISTORY', 'not captured or exceeded size bound')
         fd_log = tmp / 'sf-fd-history.log'
         tombs.command(image, f'dump /nexus-sf-fd-history.log {fd_log}')
         if fd_log.is_file() and fd_log.stat().st_size <= tombs.MAX_FILE:
@@ -169,9 +192,9 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             if map_history_out is not None:
                 map_history_out.parent.mkdir(parents=True, exist_ok=True)
                 map_history_out.with_name('sf-fd-history.log').write_text(fd_data, encoding='utf-8')
-            tombs.emit_notice('SF_FD_HISTORY', f'bytes={fd_log.stat().st_size} samples={fd_data.count("NEXUS_SF_FD_SAMPLE")} end={"NEXUS_SF_FD_END" in fd_data}; sampled only, descriptor reuse possible')
+            notice('SF_FD_HISTORY', f'bytes={fd_log.stat().st_size} samples={fd_data.count("NEXUS_SF_FD_SAMPLE")} end={"NEXUS_SF_FD_END" in fd_data}; sampled only, descriptor reuse possible')
         else:
-            tombs.emit_notice('SF_FD_HISTORY', 'not captured or exceeded size bound')
+            notice('SF_FD_HISTORY', 'not captured or exceeded size bound')
         trace_log = tmp / 'sf-strace.log'
         tombs.command(image, f'dump /nexus-sf-strace.log {trace_log}')
         if trace_log.is_file() and trace_log.stat().st_size <= tombs.MAX_FILE:
@@ -184,10 +207,10 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             summary = (f'bytes={trace_log.stat().st_size} lines={len(trace_lines)}\n' +
                        '\n'.join(markers[:20]) + '\n...first lines...\n' + '\n'.join(trace_lines[:8]) +
                        '\n...last lines...\n' + '\n'.join(trace_lines[-12:]))
-            tombs.emit_notice('SF_STRACE_UNMAP_LENGTHS', unmap_length_summary(trace_data))
-            tombs.emit_notice('SF_STRACE_SUMMARY', summary[:5000])
+            notice('SF_STRACE_UNMAP_LENGTHS', unmap_length_summary(trace_data))
+            notice('SF_STRACE_SUMMARY', summary[:5000])
         else:
-            tombs.emit_notice('SF_STRACE_SUMMARY', 'not captured or exceeded size bound')
+            notice('SF_STRACE_SUMMARY', 'not captured or exceeded size bound')
         caller_context = []
         caller_files = []
         for index, name in enumerate(('nexus-unmap-caller.log.2', 'nexus-unmap-caller.log.1', 'nexus-unmap-caller.log', 'nexus-unmap-caller-status.log', 'nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log', 'nexus-frame-trace.log.2', 'nexus-frame-trace.log.1', 'nexus-frame-trace.log')):
@@ -199,8 +222,8 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 lines = [line[:500] for line in path.read_text(encoding='utf-8', errors='replace').splitlines() if 'NexusUnmapCaller' in line or name.startswith('nexus-unmap-caller')]
                 if lines:
                     caller_context.append(name + ':\n' + '\n'.join(lines[-25:]))
-        tombs.emit_notice('SF_UNMAP_LOG_FILES', '; '.join(caller_files))
-        tombs.emit_notice('SF_UNMAP_CALLERS', '\n---\n'.join(caller_context)[-6000:] or 'No interposed caller records in bounded retained logs; interception and recording are not guaranteed')
+        notice('SF_UNMAP_LOG_FILES', '; '.join(caller_files))
+        notice('SF_UNMAP_CALLERS', '\n---\n'.join(caller_context)[-6000:] or 'No interposed caller records in bounded retained logs; interception and recording are not guaranteed')
         mapcache_files = []
         mapcache_context = []
         for index, name in enumerate(('nexus-mapcache.log.2', 'nexus-mapcache.log.1', 'nexus-mapcache.log', 'nexus-mapcache-status.log')):
@@ -212,24 +235,24 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                          if 'NexusMapCache' in line]
                 if lines:
                     mapcache_context.append(name + ':\n' + '\n'.join(lines[-40:]))
-        tombs.emit_notice('SF_MAPCACHE_LOG_FILES', '; '.join(mapcache_files))
+        notice('SF_MAPCACHE_LOG_FILES', '; '.join(mapcache_files))
         try:
             shim_log = tmp / 'mapcache-shim-direct'
             tombs.command(image, f'dump /nexus-mapcache-shim.log {shim_log}')
             if shim_log.is_file() and shim_log.stat().st_size > 0 and shim_log.stat().st_size <= tombs.MAX_FILE:
                 shim_tail = shim_log.read_text(encoding='utf-8', errors='replace').splitlines()
-                tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
+                notice('SF_MAPCACHE_SHIM_LOG',
                                   'direct shim evidence (constructor ran):\n' + '\n'.join(shim_tail[-30:])[-3000:])
             elif shim_log.is_file() and shim_log.stat().st_size > tombs.MAX_FILE:
-                tombs.emit_notice('SF_MAPCACHE_SHIM_LOG', 'direct shim log retained but exceeds bound')
+                notice('SF_MAPCACHE_SHIM_LOG', 'direct shim log retained but exceeds bound')
             else:
-                tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
+                notice('SF_MAPCACHE_SHIM_LOG',
                                   'absent: the shim constructor never executed in any process of this boot')
         except Exception as error:
-            tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
+            notice('SF_MAPCACHE_SHIM_LOG',
                               'shim evidence read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
         try:
-            tombs.emit_notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or
+            notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or
                           ('No NexusMapCache-tag lines matched; raw retained tails:\n' +
                            '\n---\n'.join(
                                (name + ':\n' + '\n'.join(
@@ -238,7 +261,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                                if (tmp / f'mapcache-{index}').is_file() and (tmp / f'mapcache-{index}').stat().st_size > 0)
                            or 'No persistent DRM-mapping shim records retained in bounded logs'))
         except Exception as error:
-            tombs.emit_notice('SF_MAPCACHE_RECORDS', 'mapcache record read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
+            notice('SF_MAPCACHE_RECORDS', 'mapcache record read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
         service_context = []
         for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log')):
             log = tmp / f'map-service-{index}'
@@ -250,7 +273,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                     service_context.append(name + ':\n' + '\n'.join(lines[-20:]))
         listing_data = tombs.command(image, 'ls -p /').stdout
         relevant = [line for line in listing_data.splitlines() if 'map' in line.lower()]
-        tombs.emit_notice('SF_MAP_SERVICE_CONTEXT', ('\n---\n'.join(service_context) + '\nroot entries: ' + repr(relevant))[:6000])
+        notice('SF_MAP_SERVICE_CONTEXT', ('\n---\n'.join(service_context) + '\nroot entries: ' + repr(relevant))[:6000])
         lifecycle = []
         crashes = []
         files = ('local/tmp/nexus-boot-progress.log', 'nexus-crash.buf', 'nexus-crash2.buf',
@@ -269,9 +292,10 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 lifecycle.append(name + ':\n' + life[:2000])
             if crash:
                 crashes.append(name + ':\n' + crash[:3500])
-        tombs.emit_notice('SF_RESTART_LIFECYCLE', '\n---\n'.join(lifecycle)[:7500] or 'no matching lifecycle records retained')
-        tombs.emit_notice('SF_RESTART_CRASH_LOGS', '\n---\n'.join(crashes)[:7500] or 'no explicitly matching crash records retained')
-        tombs.emit_notice('SF_RESTART_SCOPE', 'Retained logs and tombstones only; missing evidence does not exclude a crash. Journal replay: ' + replay[:300])
+        notice('SF_RESTART_LIFECYCLE', '\n---\n'.join(lifecycle)[:7500] or 'no matching lifecycle records retained')
+        notice('SF_RESTART_CRASH_LOGS', '\n---\n'.join(crashes)[:7500] or 'no explicitly matching crash records retained')
+        notice('SF_RESTART_SCOPE', 'Retained logs and tombstones only; missing evidence does not exclude a crash. Journal replay: ' + replay[:300])
+    flush_notices()
 
 
 def main():
