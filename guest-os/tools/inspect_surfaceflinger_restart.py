@@ -107,7 +107,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         priority = {
             'SF_MAPCACHE_SHIM_LOG': 0, 'SF_CRASH_RECORDER': 0, 'SF_PRELOAD_PROBE': 0, 'SF_PRELOAD_PROBE': 0,
             'SF_STACK_NEIGHBORS': 0, 'SF_LINKER_STACK_NEIGHBORS': 0, 'SF_SF_ENV': 0, 'SF_RC_BLOCK': 0,
-            'SF_SHIM_MAPPED': 0, 'SF_SHIM_CTOR_TEST': 0, 'SF_CTOR_MAPS': 0, 'SF_FULL_MAPS': 0,
+            'SF_SHIM_MAPPED': 0, 'SF_SHIM_CTOR_TEST': 0, 'SF_SHIM_CTOR_TEST_LATE': 0, 'SF_SHIM_FILE': 0, 'SF_CTOR_MAPS': 0, 'SF_FULL_MAPS': 0,
             'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
             'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
@@ -296,6 +296,8 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             ('/nexus-sf-rc.log', 'SF_RC_BLOCK'),
             ('/nexus-sf-shim-maps.log', 'SF_SHIM_MAPPED'),
             ('/nexus-shim-ctor-test.log', 'SF_SHIM_CTOR_TEST'),
+            ('/nexus-shim-ctor-test-late.log', 'SF_SHIM_CTOR_TEST_LATE'),
+            ('/nexus-shim-file.log', 'SF_SHIM_FILE'),
             ('/nexus-ctor-maps.log', 'SF_CTOR_MAPS'),
             ('/nexus-sf-full-maps.log', 'SF_FULL_MAPS'),
         ):
