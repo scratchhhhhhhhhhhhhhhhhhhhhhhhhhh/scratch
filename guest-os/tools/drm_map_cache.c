@@ -404,6 +404,40 @@ __attribute__((noinline)) static void ctor_on_safe_stack(void) {
     direct_log("loaded pid=%ld prefix=%s cap=%d\n", (long)getpid(), dri_prefix, MAX_ENTRIES);
 }
 
+/* Deliberate main-stack growth experiment: each frame consumes ~4 KiB, so
+ * depth 48 needs ~192 KiB and must cross the ~132 KiB initial stack VMA edge,
+ * forcing the kernel to expand the main stack on demand. The constructor logs
+ * start and survival markers around it, so a boot that dies between them has
+ * proven that main-stack growth itself is broken in the guest. */
+__attribute__((noinline)) static int growth_probe(int depth) {
+    volatile char pad[4096];
+    pad[0] = (char)depth;
+    pad[4095] = (char)depth;
+    if (depth > 0) return growth_probe(depth - 1) + pad[0];
+    return pad[4095];
+}
+
+static void growth_mark(const char *text, size_t length) {
+    long fd = syscall(__NR_openat, (long)AT_FDCWD, "/data/nexus-stack-growth.log",
+                      O_WRONLY | O_APPEND | O_CREAT, 0644L);
+    if (fd >= 0) {
+        (void)!syscall(__NR_write, fd, text, (long)length);
+        syscall(__NR_close, fd);
+    }
+}
+
+__attribute__((noinline)) static void growth_experiment(void) {
+    growth_mark("start depth=48\n", 16);
+    int result = growth_probe(48);
+    char line[64];
+    long n = 0;
+    const char *prefix = "survived result=";
+    for (long i = 0; prefix[i]; i++) line[n++] = prefix[i];
+    line[n++] = (char)('0' + (result & 0x7f));
+    line[n++] = '\n';
+    growth_mark(line, (size_t)n);
+}
+
 __attribute__((constructor)) static void mapcache_loaded(void) {
     /* Static writes only here: at constructor depth the main stack cannot grow
      * (see the safe-stack note above), so every call is deferred to the safe
@@ -421,6 +455,7 @@ __attribute__((constructor)) static void mapcache_loaded(void) {
         }
     }
     constructor_ran = 1;
+    growth_experiment();
     safe_call(ctor_on_safe_stack);
 }
 
