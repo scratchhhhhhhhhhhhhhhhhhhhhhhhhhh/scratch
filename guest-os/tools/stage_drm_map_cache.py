@@ -11,6 +11,7 @@ disposable fix candidate, not a certification.
 """
 import argparse
 import hashlib
+import re
 import json
 from pathlib import Path
 import tempfile
@@ -53,8 +54,24 @@ def inject_preload(data):
     # 'rlimit stack <cur> <max>' per service; 64 MiB leaves headroom without
     # affecting other services. 'console' sends service stderr to the serial
     # console so a failed LD_PRELOAD link stays visible. Disposable only.
-    return data[:i] + (b'\n    console\n    rlimit stack 67108864 67108864\n'
-                       b'    setenv LD_PRELOAD ' + PRELOAD_LIBRARY + data[i:])
+    staged = data[:i] + (b'\n    console\n    rlimit stack 67108864 67108864\n'
+                         b'    setenv LD_PRELOAD ' + PRELOAD_LIBRARY + data[i:])
+    # The recorder writes crash evidence to /dev/kmsg; /dev/kmsg is root:log
+    # 0664, so the service needs the 'log' supplementary group. Scoped to the
+    # SurfaceFlinger service block only.
+    block_end = staged.find(b'\nservice ', i)
+    if block_end < 0: block_end = len(staged)
+    block = staged[i:block_end]
+    group_match = re.search(rb'(?m)^group[ \t]+([^\n]*)$', block)
+    if group_match:
+        names = group_match.group(1).split()
+        if b'log' not in names:
+            new_line = b'group ' + b' '.join(names + [b'log']) + b'\n'
+            block = block[:group_match.start()] + new_line + block[group_match.end():]
+        updated_block = block
+    else:
+        raise ValueError('SurfaceFlinger service has no group line to extend for kmsg evidence')
+    return staged[:i] + updated_block + staged[block_end:]
 
 
 def inject_collector(data):

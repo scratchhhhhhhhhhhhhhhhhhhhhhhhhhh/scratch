@@ -8,7 +8,7 @@ spec = importlib.util.spec_from_file_location('mapcache_stage', TOOLS / 'stage_d
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
-SERVICE = b'service surfaceflinger /system/bin/surfaceflinger\n    class core animation\n'
+SERVICE = b'service surfaceflinger /system/bin/surfaceflinger\n    class core animation\n    group graphics drmrpc\n'
 GUARD = b'service surfaceflinger /system/bin/surfaceflinger\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n    class core\n'
 SCRIPT = b'echo NEXUS_GRAPHICS_DIAG_BEGIN\n( sampler ) &\n'
 
@@ -18,6 +18,7 @@ class MapCacheStageTests(unittest.TestCase):
         out = m.inject_preload(SERVICE)
         self.assertIn(b'service surfaceflinger /system/bin/surfaceflinger\n    console\n    rlimit stack 67108864 67108864\n    setenv LD_PRELOAD /system/lib64/libnexus_drm_mapcache.so\n    class core animation\n', out)
         self.assertIn(b'rlimit stack 67108864 67108864', out)
+        self.assertIn(b'group graphics drmrpc log\n', out)
         self.assertIn(b'pidof surfaceflinger', m.WORKER)
         self.assertIn(b'/proc/$sf/environ', m.WORKER)
         with self.assertRaises(ValueError):

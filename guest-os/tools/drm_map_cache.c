@@ -42,7 +42,7 @@
  * collector: if this file exists after a boot, the constructor ran; if it
  * does not, the linker never executed this library. Writes that cannot be
  * established (no /data yet, denied, full) are silently skipped. */
-#define DIRECT_LOG_DEFAULT "/data/nexus-mapcache-shim.log"
+#define DIRECT_LOG_DEFAULT "/data/anr/nexus-mapcache-shim.log"
 
 static char direct_path[128] = DIRECT_LOG_DEFAULT;
 
@@ -53,10 +53,21 @@ static void direct_log(const char *fmt, ...) {
     vsnprintf(message, sizeof(message), fmt, args);
     va_end(args);
     int fd = open(direct_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
-    if (fd < 0) return;
-    ssize_t ignored = write(fd, message, strlen(message));
-    (void)ignored;
-    close(fd);
+    if (fd >= 0) {
+        ssize_t ignored = write(fd, message, strlen(message));
+        (void)ignored;
+        close(fd);
+    }
+    /* The SurfaceFlinger service carries the 'log' group on staged images, so
+     * /dev/kmsg mirrors the same line onto the serial console. */
+    int kmsg = open("/dev/kmsg", O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (kmsg >= 0) {
+        char kmsg_line[300];
+        int n = snprintf(kmsg_line, sizeof(kmsg_line), "<6>NEXUS_MAPCACHE %s", message);
+        ssize_t ignored = write(kmsg, kmsg_line, (size_t)n);
+        (void)ignored;
+        close(kmsg);
+    }
 }
 
 #define MAX_ENTRIES 512

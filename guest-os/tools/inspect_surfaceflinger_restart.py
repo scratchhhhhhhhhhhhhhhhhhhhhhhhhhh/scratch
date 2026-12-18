@@ -239,6 +239,8 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         crash_log = tmp / 'mapcache-sf-crash'
         try:
             tombs.command(image, f'dump /data/nexus-sf-crash.log {crash_log}')
+            if not crash_log.is_file() or crash_log.stat().st_size == 0:
+                tombs.command(image, f'dump /data/anr/nexus-sf-crash.log {crash_log}')
         except Exception:
             crash_log = None
         if crash_log is not None and crash_log.is_file() and crash_log.stat().st_size > 0:
