@@ -200,24 +200,32 @@ static void run_child_case(const char *label, int stack_mib, int delay_s,
 }
 
 static void probe_android_child_layout(void) {
-    {char argv_sh[]="/system/bin/sh";
-     char *const argv_sh_c[]={argv_sh,"-c","exit 0",(char*)NULL};
-     run_child_case("sh-default",-1,0,"/system/bin/sh",argv_sh_c);}
+    /* Which interpreters actually exist (this image is debloated): */
+    for(const char *p[]={"/system/bin/sh","/system/bin/mksh","/system/bin/toybox",
+                         "/system/bin/linker64","/system/bin/bootstrap/linker64",
+                         "/system/bin/app_process64","/system/bin/init",NULL},**v=p;*v;v++) {
+        errno=0;
+        if(access(*v,X_OK)) printf("NEXUS_BIN_CHECK %s absent errno=%d\n",*v,errno);
+        else printf("NEXUS_BIN_CHECK %s present\n",*v);
+    }
+    {char argv_init[]="/system/bin/init";
+     char *const argv_init_c[]={argv_init,"-x",(char*)NULL};
+     run_child_case("init-default",-1,0,"/system/bin/init",argv_init_c);}
     {char argv_proc[]="/system/bin/app_process64";
      char *const argv_proc_c[]={argv_proc,"/system/bin","--zygote","-xlogo",(char*)NULL};
      run_child_case("app-default",-1,0,"/system/bin/app_process64",argv_proc_c);}
-    {char argv_sh[]="/system/bin/sh";
-     char *const argv_sh_c[]={argv_sh,"-c","exit 0",(char*)NULL};
-     run_child_case("sh-64mib",64,0,"/system/bin/sh",argv_sh_c);}
-    {char argv_sh[]="/system/bin/sh";
-     char *const argv_sh_c[]={argv_sh,"-c","exit 0",(char*)NULL};
-     run_child_case("sh-8kib",0,0,"/system/bin/sh",argv_sh_c);}
-    {char argv_sh[]="/system/bin/sh";
-     char *const argv_sh_c[]={argv_sh,"-c","exit 0",(char*)NULL};
-     run_child_case("sh-late",-1,12,"/system/bin/sh",argv_sh_c);}
+    {char argv_init[]="/system/bin/init";
+     char *const argv_init_c[]={argv_init,"-x",(char*)NULL};
+     run_child_case("init-64mib",64,0,"/system/bin/init",argv_init_c);}
+    {char argv_init[]="/system/bin/init";
+     char *const argv_init_c[]={argv_init,(char*)NULL};
+     run_child_case("init-noarg",-1,0,"/system/bin/init",argv_init_c);}
     {char argv_proc[]="/system/bin/app_process64";
      char *const argv_proc_c[]={argv_proc,"/system/bin","--zygote","-xlogo",(char*)NULL};
      run_child_case("app-late",-1,12,"/system/bin/app_process64",argv_proc_c);}
+    {char argv_init[]="/system/bin/init";
+     char *const argv_init_c[]={argv_init,"-x",(char*)NULL};
+     run_child_case("init-late",-1,12,"/system/bin/init",argv_init_c);}
 }
 int main(void) {
     if(getpid()!=1) {fprintf(stderr,"Must run as PID1\n");return 1;}
