@@ -23,7 +23,14 @@ MARKER = b'echo NEXUS_GRAPHICS_DIAG_BEGIN\n'
 TAG = b'NEXUS_MAPCACHE_LOG_COLLECTOR_LAUNCH'
 WORKER = (b'echo ' + TAG + b'\n'
           b'( timeout 1600 logcat -b all -v epoch -f /data/nexus-mapcache.log '
-          b'-r 256 -n 2 -s NexusMapCache:V \'*:S\' ) >/data/nexus-mapcache-status.log 2>&1 &\n')
+          b'-r 256 -n 2 -s NexusMapCache:V \'*:S\' ) >/data/nexus-mapcache-status.log 2>&1 &\n'
+          b'( timeout 120 sh -c \'i=0; while [ $i -lt 24 ]; do '
+          b'sf=$(pidof surfaceflinger); if [ -n "$sf" ]; then '
+          b'echo "probe $i pid=$sf"; '
+          b'tr "\\0" "\\n" </proc/$sf/environ | grep -a LD_PRELOAD; '
+          b'grep -a mapcache /proc/$sf/maps; '
+          b'ls -l /system/lib64/libnexus_drm_mapcache.so; break; fi; '
+          b'i=$((i+1)); sleep 5; done\' ) >/data/nexus-sf-env.log 2>&1 &\n')
 
 
 def inject_preload(data):
@@ -39,7 +46,9 @@ def inject_preload(data):
     if data.count(service) != 1:
         raise ValueError('unexpected surfaceflinger service definition')
     i = data.index(service) + len(service)
-    return data[:i] + b'\n    setenv LD_PRELOAD ' + PRELOAD_LIBRARY + data[i:]
+    # 'console' sends the service stderr to the serial console so a failed
+    # LD_PRELOAD link becomes visible; disposable diagnostics only.
+    return data[:i] + b'\n    console\n    setenv LD_PRELOAD ' + PRELOAD_LIBRARY + data[i:]
 
 
 def inject_collector(data):
