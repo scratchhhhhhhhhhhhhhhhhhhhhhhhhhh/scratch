@@ -139,31 +139,37 @@ static void probe_stack_layout(void) {
  * Android dynamically-linked shell and polls /proc/<child>/maps from the
  * outside: the parent survives, the child dies at the wall, and the
  * captured maps show which VMA sits below [stack] in every such process. */
-static void probe_android_child_layout(void) {
-    static char buffer[262144];
+static char child_buffer[262144];
+static char child_saved[262144];
+
+/* One fork+exec experiment: the parent captures the child's final maps so a
+ * crash carries its own [stack] neighborhood on serial. */
+static void run_child_case(const char *label, int stack_mib, int delay_s,
+                           const char *path, char *const argv[]) {
+    printf("NEXUS_CHILD_CASE %s begin stack_mib=%d delay=%d\n",label,stack_mib,delay_s);
     {pid_t pid=fork();
      if(pid==0) {
-        /* Post-switch root: the child's ELF interpreter /system/bin/linker64
-         * resolves here, exactly as for Android services. init is validated
-         * to exist and dies at the wall during linking like every service. */
-        errno=0;execl("/system/bin/init","init","-x",(char*)NULL);
-        int e1=errno;errno=0;
-        execl("/system/bin/sh","sh","-c","exit 0",(char*)NULL);
-        printf("NEXUS_ANDROID_CHILD exec failed e1=%d e2=%d\n",e1,errno);
+        if(delay_s) sleep(delay_s);
+        if(stack_mib>=0) {
+            struct rlimit rl;
+            rl.rlim_cur=(rlim_t)stack_mib*1024*1024;
+            rl.rlim_max=RLIM_INFINITY;
+            setrlimit(RLIMIT_STACK,&rl);
+        }
+        execve(path,argv,environ);
+        printf("NEXUS_CHILD_CASE %s exec failed errno=%d\n",label,errno);
         _exit(127);
      } else if(pid>0) {
-        char path[64];snprintf(path,sizeof(path),"/proc/%d/maps",(int)pid);
-        static char saved[262144];
+        char pathbuf[64];snprintf(pathbuf,sizeof(pathbuf),"/proc/%d/maps",(int)pid);
         ssize_t saved_len=0;
         int captured=0,status=0;
-        for(int i=0;i<3000;i++) {
-            int fd=open(path,O_RDONLY);
+        for(int i=0;i<20000;i++) {
+            int fd=open(pathbuf,O_RDONLY);
             if(fd>=0) {
-                ssize_t got=read(fd,buffer,sizeof(buffer)-1);
+                ssize_t got=read(fd,child_buffer,sizeof(child_buffer)-1);
                 close(fd);
                 if(got>0) {
-                    buffer[got]='\0';
-                    memcpy(saved,buffer,(size_t)got+1);
+                    memcpy(child_saved,child_buffer,(size_t)got+1);
                     saved_len=got;
                     captured=1;
                 }
@@ -171,23 +177,47 @@ static void probe_android_child_layout(void) {
             if(waitpid(pid,&status,WNOHANG)==pid) break;
             usleep(1000);
         }
+        /* A surviving child (e.g. a zygote that will not exit) must not hang
+         * PID1: kill it after the bounded observe window. */
+        kill(pid,SIGKILL);
         waitpid(pid,&status,0);
-        printf("NEXUS_ANDROID_CHILD_EXIT status=%d exited=%d code=%d sig=%d\n",
-               status,WIFEXITED(status),WIFEXITED(status)?WEXITSTATUS(status):-1,
+        printf("NEXUS_CHILD_CASE %s exit status=%d exited=%d code=%d sig=%d\n",
+               label,status,WIFEXITED(status),WIFEXITED(status)?WEXITSTATUS(status):-1,
                WIFSIGNALED(status)?WTERMSIG(status):-1);
         if(captured&&saved_len>0) {
-            int lines=0;long offsets[8192];int tail=0;
-            for(char *sp=saved;*sp;sp++) if(*sp=='\n') {
+            int lines=0;long offsets[16384];int tail=0;
+            for(char *sp=child_saved;*sp;sp++) if(*sp=='\n') {
                 lines++;
-                if(lines<=8192) offsets[tail++]=sp-saved+1;
+                if(lines<=16384) offsets[tail++]=sp-child_saved+1;
             }
             int start=0;
             if(lines>44) start=offsets[tail-45>=0?tail-45:0];
-            printf("NEXUS_ANDROID_CHILD_MAPS_BEGIN bytes=%zd lines=%d\n",saved_len,lines);
-            fputs(saved+start,stdout);
-            printf("NEXUS_ANDROID_CHILD_MAPS_END\n");
-        } else printf("NEXUS_ANDROID_CHILD_MAPS missed\n");
-     } else printf("NEXUS_ANDROID_CHILD fork_failed errno=%d\n",errno);}
+            printf("NEXUS_CHILD_CASE_MAPS %s bytes=%zd lines=%d\n",label,saved_len,lines);
+            fputs(child_saved+start,stdout);
+            printf("NEXUS_CHILD_CASE_MAPS_END %s\n",label);
+        } else printf("NEXUS_CHILD_CASE_MAPS %s missed\n",label);
+     } else printf("NEXUS_CHILD_CASE %s fork_failed errno=%d\n",label,errno);}
+}
+
+static void probe_android_child_layout(void) {
+    {char argv_sh[]="/system/bin/sh";
+     char *const argv_sh_c[]={argv_sh,"-c","exit 0",(char*)NULL};
+     run_child_case("sh-default",-1,0,"/system/bin/sh",argv_sh_c);}
+    {char argv_proc[]="/system/bin/app_process64";
+     char *const argv_proc_c[]={argv_proc,"/system/bin","--zygote","-xlogo",(char*)NULL};
+     run_child_case("app-default",-1,0,"/system/bin/app_process64",argv_proc_c);}
+    {char argv_sh[]="/system/bin/sh";
+     char *const argv_sh_c[]={argv_sh,"-c","exit 0",(char*)NULL};
+     run_child_case("sh-64mib",64,0,"/system/bin/sh",argv_sh_c);}
+    {char argv_sh[]="/system/bin/sh";
+     char *const argv_sh_c[]={argv_sh,"-c","exit 0",(char*)NULL};
+     run_child_case("sh-8kib",0,0,"/system/bin/sh",argv_sh_c);}
+    {char argv_sh[]="/system/bin/sh";
+     char *const argv_sh_c[]={argv_sh,"-c","exit 0",(char*)NULL};
+     run_child_case("sh-late",-1,12,"/system/bin/sh",argv_sh_c);}
+    {char argv_proc[]="/system/bin/app_process64";
+     char *const argv_proc_c[]={argv_proc,"/system/bin","--zygote","-xlogo",(char*)NULL};
+     run_child_case("app-late",-1,12,"/system/bin/app_process64",argv_proc_c);}
 }
 int main(void) {
     if(getpid()!=1) {fprintf(stderr,"Must run as PID1\n");return 1;}
