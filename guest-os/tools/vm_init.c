@@ -132,6 +132,50 @@ static void probe_stack_layout(void) {
                WIFSIGNALED(status)?WTERMSIG(status):-1);
      } else printf("NEXUS_PID1_STACK_GROWTH_PROBE fork_failed errno=%d\n",errno);}
 }
+/* Android-spawned processes die at the stack wall during dynamic linking
+ * before any observer inside them can run. PID1 itself is healthy (the
+ * 1024-frame probe above passes), so it forks a child that execs the
+ * Android dynamically-linked shell and polls /proc/<child>/maps from the
+ * outside: the parent survives, the child dies at the wall, and the
+ * captured maps show which VMA sits below [stack] in every such process. */
+static void probe_android_child_layout(void) {
+    {pid_t pid=fork();
+     if(pid==0) {
+        execl("/newroot/system/bin/sh","sh","-c","exit 0",(char*)NULL);
+        _exit(127);
+     } else if(pid>0) {
+        char path[64];snprintf(path,sizeof(path),"/proc/%d/maps",(int)pid);
+        static char buffer[262144];
+        int printed=0;
+        for(int i=0;i<3000 && !printed;i++) {
+            int fd=open(path,O_RDONLY);
+            if(fd>=0) {
+                ssize_t got=read(fd,buffer,sizeof(buffer)-1);
+                close(fd);
+                if(got>0) {
+                    buffer[got]='\0';
+                    int lines=0;long offsets[8192];int tail=0;
+                    for(char *s=buffer;*s;s++) if(*s=='\n') {
+                        lines++;
+                        if(lines<=8192) offsets[tail++]=s-buffer+1;
+                    }
+                    int start=0;
+                    if(lines>44) start=offsets[tail-45>=0?tail-45:0];
+                    printf("NEXUS_ANDROID_CHILD_MAPS_BEGIN tick=%d lines=%d\n",i,lines);
+                    fputs(buffer+start,stdout);
+                    printf("NEXUS_ANDROID_CHILD_MAPS_END\n");
+                    printed=1;
+                }
+            }
+            usleep(1000);
+        }
+        if(!printed) printf("NEXUS_ANDROID_CHILD_MAPS missed\n");
+        int status=0;waitpid(pid,&status,0);
+        printf("NEXUS_ANDROID_CHILD_EXIT status=%d exited=%d code=%d sig=%d\n",
+               status,WIFEXITED(status),WIFEXITED(status)?WEXITSTATUS(status):-1,
+               WIFSIGNALED(status)?WTERMSIG(status):-1);
+     } else printf("NEXUS_ANDROID_CHILD fork_failed errno=%d\n",errno);}
+}
 int main(void) {
     if(getpid()!=1) {fprintf(stderr,"Must run as PID1\n");return 1;}
     setvbuf(stdout,NULL,_IONBF,0);setvbuf(stderr,NULL,_IONBF,0);
@@ -177,6 +221,7 @@ int main(void) {
     probe_tmpfs("/newroot/data");
     probe_tmpfs("/");
     probe_stack_layout();
+    probe_android_child_layout();
     puts("NEXUS_VM_MOUNTS_COMPLETE system=ro vendor=ro data=rw");
     if(!has_handoff()) {
         puts("NEXUS_USERSPACE_READY"); /* Linux mount diagnostic only */
