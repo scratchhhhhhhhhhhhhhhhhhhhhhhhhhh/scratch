@@ -10,6 +10,7 @@
 #include <grp.h>
 #include <sys/syscall.h>
 #include <sys/resource.h>
+#include <dirent.h>
 #include <sys/wait.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -144,9 +145,18 @@ static void probe_android_child_layout(void) {
         /* system-as-root images expose the partition root directly: try the
          * nested path first, then the partition root. */
         /* Post-switch root: the child's ELF interpreter /system/bin/linker64
-         * resolves here, exactly as for Android services. */
-        errno=0;execl("/system/bin/sh","sh","-c","exit 0",(char*)NULL);
-        printf("NEXUS_ANDROID_CHILD exec failed errno=%d\n",errno);
+         * resolves here, exactly as for Android services. init is validated
+         * to exist and dies at the wall during linking like every service. */
+        DIR *bin=opendir("/system/bin");
+        if(bin) {
+            struct dirent *de;int shown=0;
+            while((de=readdir(bin))&&shown<24) {printf("NEXUS_ANDROID_BIN %s\n",de->d_name);shown++;}
+            closedir(bin);
+        } else printf("NEXUS_ANDROID_BIN opendir failed errno=%d\n",errno);
+        errno=0;execl("/system/bin/init","init","-x",(char*)NULL);
+        int e1=errno;errno=0;
+        execl("/system/bin/sh","sh","-c","exit 0",(char*)NULL);
+        printf("NEXUS_ANDROID_CHILD exec failed e1=%d e2=%d\n",e1,errno);
         _exit(127);
      } else if(pid>0) {
         char path[64];snprintf(path,sizeof(path),"/proc/%d/maps",(int)pid);
