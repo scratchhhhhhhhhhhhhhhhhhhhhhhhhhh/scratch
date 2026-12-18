@@ -33,7 +33,9 @@ WORKER = (b'echo ' + TAG + b'\n'
           b'echo "sf-limits:"; grep -a "stack size" /proc/$sf/limits; '
           b'echo "sf-env:"; tr "\\0" "\\n" </proc/$sf/environ | grep -a LD_PRELOAD; '
           b'echo "sf-maps:"; grep -a mapcache /proc/$sf/maps; '
-          b'echo "shim-file:"; ls -l /system/lib64/libnexus_drm_mapcache.so; break; fi; '
+          b'echo "shim-file:"; ls -l /system/lib64/libnexus_drm_mapcache.so; '
+          b'echo "shim-constructor-test:"; LD_PRELOAD=/system/lib64/libnexus_drm_mapcache.so '
+          b'/system/bin/sh -c "echo shim-test-shell-ran" 2>&1; break; fi; '
           b'i=$((i+1)); sleep 5; done\' ) >/data/nexus-sf-env.log 2>&1 &\n')
 
 

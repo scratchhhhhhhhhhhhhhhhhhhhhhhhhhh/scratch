@@ -667,6 +667,8 @@ jobs:
             clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
             test -x "$clang"
             "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache.c -llog -o candidate/drm-map-cache.so
+            readelf -d candidate/drm-map-cache.so | grep -E 'NEEDED|INIT_ARRAY|SONAME' | head -6 > candidate/drm-map-cache-elf.txt || true
+            (echo 'DRM_MAP_CACHE_ELF=' && cat candidate/drm-map-cache-elf.txt) > evidence/drm-map-cache-elf.txt
             python3 guest-os/tools/stage_drm_map_cache.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
               --library candidate/drm-map-cache.so --sha256 "$(sha256sum candidate/drm-map-cache.so | cut -d' ' -f1)" \
               --output evidence/sf-drm-map-cache.json
