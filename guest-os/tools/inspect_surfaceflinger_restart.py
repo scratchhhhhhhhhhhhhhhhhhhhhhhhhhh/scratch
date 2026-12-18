@@ -105,7 +105,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
 
     def flush_notices():
         priority = {
-            'SF_MINIMAL_CTOR_TEST': 0, 'SF_BOTH_CTOR_TEST': 0, 'SF_LINKER_MAPS': 0,
+            'SF_GRAPHICS_LOGCAT': 0, 'SF_MINIMAL_CTOR_TEST': 0, 'SF_BOTH_CTOR_TEST': 0, 'SF_LINKER_MAPS': 0,
             'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_LOG_FILES': 0, 'SF_WORKER_STARTED': 0,
             'SF_SHIM_CTOR_TEST': 0,
             'SF_STACK_GROWTH': 0, 'SF_SHIM_CTOR_TEST_LATE': 0, 'SF_SHIM_FILE': 0,
@@ -316,6 +316,37 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             notice('SF_LINKER_MAPS', '/nexus-linker-maps.log is empty')
         else:
             notice('SF_LINKER_MAPS', 'absent: no shim-loaded process ever reached the first interposed mmap')
+        # The diary's second drain is an unfiltered logcat tail; it is the only
+        # place RenderEngine/SwiftShader/gralloc/hwcomposer lines survive, and
+        # RenderEngine's 'EGL information' line is exactly what the
+        # gralloc_ready gate greps for in the serial. Extract every graphics
+        # line here so the gate's absence can be split into "EGL never
+        # initialized" versus "the line exists but no mirror carries it".
+        try:
+            sys2 = tmp / 'sysserver2'
+            tombs.command(image, f'dump /nexus-sysserver2.log {sys2}')
+            if sys2.is_file() and sys2.stat().st_size > 0 and sys2.stat().st_size <= tombs.MAX_FILE * 4:
+                pattern = re.compile(
+                    r'RenderEngine|SwiftShader|gralloc|Gralloc|GRALLOC|hwcomposer|HWC|'
+                    r'hwc-drm|EGL|allocator|Allocator|mapper|Mapper|gbm|GLES|EGL-SW',
+                    re.IGNORECASE)
+                graphics_lines = [line[:150] for line in
+                                  sys2.read_text(encoding='utf-8', errors='replace').splitlines()
+                                  if pattern.search(line)]
+                heads = graphics_lines[:6]
+                tails = graphics_lines[-26:]
+                summary = 'graphics logcat lines=%d of %s total' % (
+                    len(graphics_lines),
+                    str(sys2.stat().st_size) + ' bytes')
+                notice('SF_GRAPHICS_LOGCAT', summary + '\n--- head ---\n' +
+                       ('\n'.join(heads) if heads else 'NONE') +
+                       '\n--- tail ---\n' + ('\n'.join(tails) if tails else 'NONE'))
+            elif sys2.is_file():
+                notice('SF_GRAPHICS_LOGCAT', 'nexus-sysserver2.log exceeds the read bound: bytes=%d' % sys2.stat().st_size)
+            else:
+                notice('SF_GRAPHICS_LOGCAT', 'absent: the diary drain never ran')
+        except Exception as error:
+            notice('SF_GRAPHICS_LOGCAT', 'read failed: ' + type(error).__name__ + ': ' + str(error)[:200])
         # The staged probe worker writes per-facet sinks beside the probe log;
         # each answers one staging question. The LD_PRELOAD discriminators come
         # first: a minimal constructor-only .so, both libraries together, and
@@ -336,6 +367,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             ('/nexus-sf-rc.log', 'SF_RC_BLOCK'),
             ('/nexus-sf-env.txt', 'SF_SF_ENV'),
             ('/nexus-sf-shim-maps.log', 'SF_SHIM_MAPPED'),
+            ('/nexus-logcat-tail.log', 'SF_LOGCAT_TAIL'),
         ):
             try:
                 sink = tmp / ('sink-' + label.lower())
