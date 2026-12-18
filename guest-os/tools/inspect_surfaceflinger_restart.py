@@ -252,11 +252,19 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 notice('SF_CRASH_RECORDER', 'shim fatal-signal recorder:\n' + text[:2300])
         try:
             shim_log = tmp / 'mapcache-shim-direct'
-            tombs.command(image, f'dump /nexus-mapcache-shim.log {shim_log}')
+            # The shim's DIRECT_LOG_DEFAULT is /data/anr/nexus-mapcache-shim.log;
+            # earlier inspections only read the data-partition root and reported
+            # 'absent' while evidence sat unread. Read every candidate path.
+            for candidate in ('/data/anr/nexus-mapcache-shim.log',
+                              '/data/nexus-mapcache-shim.log',
+                              '/nexus-mapcache-shim.log'):
+                tombs.command(image, f'dump {candidate} {shim_log}')
+                if shim_log.is_file() and shim_log.stat().st_size > 0:
+                    break
             env_log = tmp / 'mapcache-sf-env'
             tombs.command(image, f'dump /nexus-sf-env.log {env_log}')
             if env_log.is_file() and env_log.stat().st_size > 0 and env_log.stat().st_size <= tombs.MAX_FILE:
-                notice('SF_PRELOAD_PROBE', env_log.read_text(encoding='utf-8', errors='replace')[-2000:])
+                notice('SF_PRELOAD_PROBE', env_log.read_text(encoding='utf-8', errors='replace')[-3500:])
             elif env_log.is_file():
                 notice('SF_PRELOAD_PROBE', 'retained probe log exceeds bound')
             if shim_log.is_file() and shim_log.stat().st_size > 0 and shim_log.stat().st_size <= tombs.MAX_FILE:
