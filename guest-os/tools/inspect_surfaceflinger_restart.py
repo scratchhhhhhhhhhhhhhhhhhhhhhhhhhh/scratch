@@ -213,18 +213,23 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 if lines:
                     mapcache_context.append(name + ':\n' + '\n'.join(lines[-40:]))
         tombs.emit_notice('SF_MAPCACHE_LOG_FILES', '; '.join(mapcache_files))
-        shim_log = tmp / 'mapcache-shim-direct'
-        tombs.command(image, f'dump /nexus-mapcache-shim.log {shim_log}')
-        if shim_log.is_file() and shim_log.stat().st_size > 0 and shim_log.stat().st_size <= tombs.MAX_FILE:
-            shim_tail = shim_log.read_text(encoding='utf-8', errors='replace').splitlines()
+        try:
+            shim_log = tmp / 'mapcache-shim-direct'
+            tombs.command(image, f'dump /nexus-mapcache-shim.log {shim_log}')
+            if shim_log.is_file() and shim_log.stat().st_size > 0 and shim_log.stat().st_size <= tombs.MAX_FILE:
+                shim_tail = shim_log.read_text(encoding='utf-8', errors='replace').splitlines()
+                tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
+                                  'direct shim evidence (constructor ran):\n' + '\n'.join(shim_tail[-30:])[-3000:])
+            elif shim_log.is_file() and shim_log.stat().st_size > tombs.MAX_FILE:
+                tombs.emit_notice('SF_MAPCACHE_SHIM_LOG', 'direct shim log retained but exceeds bound')
+            else:
+                tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
+                                  'absent: the shim constructor never executed in any process of this boot')
+        except Exception as error:
             tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
-                              'direct shim evidence (constructor ran):\n' + '\n'.join(shim_tail[-30:])[-3000:])
-        elif shim_log.is_file() and shim_log.stat().st_size > tombs.MAX_FILE:
-            tombs.emit_notice('SF_MAPCACHE_SHIM_LOG', 'direct shim log retained but exceeds bound')
-        else:
-            tombs.emit_notice('SF_MAPCACHE_SHIM_LOG',
-                              'absent: the shim constructor never executed in any process of this boot')
-        tombs.emit_notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or
+                              'shim evidence read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
+        try:
+            tombs.emit_notice('SF_MAPCACHE_RECORDS', '\n---\n'.join(mapcache_context)[-6000:] or
                           ('No NexusMapCache-tag lines matched; raw retained tails:\n' +
                            '\n---\n'.join(
                                (name + ':\n' + '\n'.join(
@@ -232,6 +237,8 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                                for index, name in enumerate(('nexus-mapcache.log.2', 'nexus-mapcache.log.1', 'nexus-mapcache.log', 'nexus-mapcache-status.log'))
                                if (tmp / f'mapcache-{index}').is_file() and (tmp / f'mapcache-{index}').stat().st_size > 0)
                            or 'No persistent DRM-mapping shim records retained in bounded logs'))
+        except Exception as error:
+            tombs.emit_notice('SF_MAPCACHE_RECORDS', 'mapcache record read failed: ' + type(error).__name__ + ': ' + str(error)[:300])
         service_context = []
         for index, name in enumerate(('nexus-sysserver.log', 'nexus-sysserver2.log', 'nexus-sysserver3.log', 'nexus-graphics-diag.log')):
             log = tmp / f'map-service-{index}'
