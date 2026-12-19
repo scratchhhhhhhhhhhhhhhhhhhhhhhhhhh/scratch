@@ -16,6 +16,15 @@ import tempfile
 
 PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160',
+              # The allocator must use the render node, never the primary
+              # node: boot 50469950939's debugfs clients table shows the
+              # default card0 allocator holding DRM master ("master y") at
+              # diary ticks 12 and 24 while the composer holds none, and a
+              # composer without master falls back to a headless
+              # null-display, which is exactly the black-scanout blocker.
+              # Render nodes cannot grant master at all, so the allocator
+              # keeps its buffer path and can never evict the display owner.
+              'gralloc.gbm.device': '/dev/dri/renderD128',
               # Diagnostic mode filter: string found in the exact hashed HAL;
               # runtime selection and KMS commit must still be observed.
               'debug.drm.mode.force': '800x600@60',

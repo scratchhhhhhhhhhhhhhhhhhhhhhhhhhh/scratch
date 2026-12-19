@@ -322,8 +322,14 @@ class StageTests(unittest.TestCase):
     def test_gralloc_render_node_is_opt_in_and_does_not_change_permissions(self):
         properties = m.requested_gralloc_render_node(m.PROPERTIES)
         self.assertEqual(properties['gralloc.gbm.device'], '/dev/dri/renderD128')
-        self.assertNotIn('gralloc.gbm.device', m.PROPERTIES)
-        self.assertEqual({k: v for k, v in properties.items() if k != 'gralloc.gbm.device'}, m.PROPERTIES)
+        # The render node is now the default, not opt-in: the debugfs clients
+        # table (boot 50469950939) showed the card0-defaulted allocator
+        # holding DRM master, which locks the composer out of the display and
+        # produces a black scanout. Render nodes cannot grant master, so the
+        # base properties must always carry the render node and the opt-in
+        # helper stays a no-op over it.
+        self.assertEqual(m.PROPERTIES['gralloc.gbm.device'], '/dev/dri/renderD128')
+        self.assertEqual(properties, m.PROPERTIES)
         self.assertIn(b'gralloc.gbm.device', m.HOME_DIAG_SH)
 
     def test_insecure_rendering_experiment_is_explicit_and_isolated(self):
