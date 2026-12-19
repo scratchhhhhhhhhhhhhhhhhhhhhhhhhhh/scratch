@@ -698,8 +698,14 @@ input_collector=$!
         # or took master, so this answers "who holds master at composer time"
         # directly. SET1 failing here means someone holds it; the matrix's
         # handover steps stay diagnostic either way and master is dropped.
-        timeout 15 /vendor/bin/nexus-drm-probe --master-matrix 2>&1
+        timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > /data/nexus-master-matrix-late.tmp 2>&1
         echo "NEXUS_HOTPLUG_RESOURCE_PROBE_END rc=$?"
+        sed 's/^/<6>/' /data/nexus-master-matrix-late.tmp > /dev/kmsg 2>/dev/null
+        cat /data/nexus-master-matrix-late.tmp
+        composer_pid=$(pidof android.hardware.graphics.composer 2>/dev/null | cut -d' ' -f1)
+        [ -n "$composer_pid" ] && [ -r "/proc/$composer_pid/status" ] \
+            && sed -n 's/^Uid:/<6>NEXUS_HOTPLUG_COMPOSER_UID /p' "/proc/$composer_pid/status" > /dev/kmsg 2>/dev/null \
+            || echo "<6>NEXUS_HOTPLUG_COMPOSER_UID none" > /dev/kmsg 2>/dev/null
         echo NEXUS_HOTPLUG_LOG_BEGIN
         timeout 10 logcat -d -v brief -t 3000 > /data/nexus-hotplug-logcat.tmp 2>&1
         echo "NEXUS_HOTPLUG_LOG_RC $?"
@@ -1155,13 +1161,20 @@ esac
         # diagnostic runs as root. A master claim that works as root but
         # fails as system is a privilege gate, not kernel contention, and
         # the two-fd matrix reproduces the composer's self-contention path.
+        # Each matrix is a dozen short lines, so mirroring it to the kernel
+        # console keeps the verdict readable even when the inspection sink
+        # truncates the tail of the early log.
         echo NEXUS_DRM_MASTER_MATRIX_ROOT_BEGIN
-        timeout 15 /vendor/bin/nexus-drm-probe --master-matrix 2>&1
+        timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > /data/nexus-master-matrix-root.tmp 2>&1
         echo "NEXUS_DRM_MASTER_MATRIX_ROOT_END rc=$?"
+        sed 's/^/<6>/' /data/nexus-master-matrix-root.tmp > /dev/kmsg 2>/dev/null
+        cat /data/nexus-master-matrix-root.tmp
         if [ -x /system/bin/setpriv ]; then
             echo NEXUS_DRM_MASTER_MATRIX_SYSTEM_BEGIN
-            timeout 15 setpriv --reuid 1000 --regid 1000 --clear-groups /vendor/bin/nexus-drm-probe --master-matrix 2>&1
+            timeout 15 setpriv --reuid 1000 --regid 1000 --clear-groups /vendor/bin/nexus-drm-probe --master-matrix > /data/nexus-master-matrix-system.tmp 2>&1
             echo "NEXUS_DRM_MASTER_MATRIX_SYSTEM_END rc=$?"
+            sed 's/^/<6>/' /data/nexus-master-matrix-system.tmp > /dev/kmsg 2>/dev/null
+            cat /data/nexus-master-matrix-system.tmp
         else
             echo NEXUS_DRM_MASTER_MATRIX_SYSTEM_UNAVAILABLE
         fi
