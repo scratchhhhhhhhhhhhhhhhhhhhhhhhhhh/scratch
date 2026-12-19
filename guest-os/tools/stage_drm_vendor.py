@@ -2700,7 +2700,12 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 cleaned=wrap_allocator_for_primary(cleaned)
                 install(GRALLOC_WAIT_SH,'/bin/nexus-gralloc-wait.sh',0o755,label_script)
             if guard is not None:
-                cleaned=inject_allocator_guard(cleaned)
+                # The guard .so is installed for the COMPOSER's master-retry
+                # preload (inject_composer_trace above) only. The allocator
+                # keeps its stock rc: denying it master crash-looped the HAL
+                # (boot 50498478967), and minigbm's own take/drop protocol
+                # (it imports both drmSetMaster and drmDropMaster) is what
+                # the composer's retry waits on.
                 install(guard.read_bytes(),'/lib64/libnexus_gralloc_guard.so',0o644,label_hal)
             if cleaned!=allocator_data:
                 label_allocator=get_label(allocator_rc,'allocator-rc-label')

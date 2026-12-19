@@ -268,8 +268,22 @@ int drmSetMaster(int fd) {
             while (rc < 0 && (errno == EINTR || errno == EAGAIN));
         }
         int saved = errno;
-        LOG("composer drmSetMaster fd=%d rc=%d errno=%d fallback=%d", fd, rc, rc < 0 ? saved : 0, next == NULL);
-        errno = saved;
+        /* The allocator imports drmSetMaster AND drmDropMaster: it holds
+         * master in windows around its own mode-setting ioctls and releases
+         * it again, so an EBUSY here is a held window, not a permanent
+         * denial. The composer's init ran exactly once into such a window
+         * and gave up (boots 50469950939/50524880525: allocator master=y,
+         * composer master=n, null-display). Retry while the holder's window
+         * closes instead of surrendering the display on the first EBUSY. */
+        int attempts = 1;
+        while (rc < 0 && saved == EBUSY && next != NULL && attempts < 300) {
+            usleep(200000);
+            rc = next(fd);
+            if (rc < 0) { saved = errno; } else { saved = 0; }
+            attempts++;
+        }
+        LOG("composer drmSetMaster fd=%d rc=%d errno=%d attempts=%d fallback=%d", fd, rc, rc < 0 ? saved : 0, attempts, next == NULL);
+        errno = rc < 0 ? saved : 0;
         return rc;
     }
     LOG("denied drmSetMaster fd=%d errno=%d", fd, EPERM);
