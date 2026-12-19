@@ -747,8 +747,8 @@ input_collector=$!
             || echo "<6>NEXUS_HOTPLUG_COMPOSER_UID none" > /dev/kmsg 2>/dev/null
         # The late matrix proves somebody holds master by composer time; the
         # debugfs clients table names that holder with pid and command.
-        if [ ! -d /sys/kernel/debug/dri/0 ]; then
-            mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+        if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
+            mount -t debugfs debugfs /sys/kernel/debug > /dev/kmsg 2>&1
         fi
         if [ -r /sys/kernel/debug/dri/0/clients ]; then
             echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_BEGIN" > /dev/kmsg 2>/dev/null
@@ -1328,11 +1328,12 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
     # 24 after it; the debugfs clients table names whoever holds master by
     # pid and command, and the matrix re-tests the claim from this context.
     if [ "$i" = 12 ] || [ "$i" = 24 ]; then
-        if [ ! -d /sys/kernel/debug/dri/0 ]; then
-            mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+        if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
+            mount -t debugfs debugfs /sys/kernel/debug > /dev/kmsg 2>&1
         fi
-        echo "<6>NEXUS_DIARY_DRM_CLIENTS tick=$i" > /dev/kmsg 2>/dev/null
-        sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients > /dev/kmsg 2>/dev/null
+        echo "<6>NEXUS_DIARY_DRM_CLIENTS tick=$i mounted=$(grep -c debugfs /proc/mounts 2>/dev/null)" > /dev/kmsg 2>/dev/null
+        ls /sys/kernel/debug/dri 2>&1 | sed 's/^/<6>NEXUS_DIARY_DRI /' > /dev/kmsg 2>/dev/null
+        sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients > /dev/kmsg 2>&1
         timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > "/data/nexus-master-matrix-diary-$i.tmp" 2>&1
         sed 's/^/<6>/' "/data/nexus-master-matrix-diary-$i.tmp" > /dev/kmsg 2>/dev/null
         rm -f "/data/nexus-master-matrix-diary-$i.tmp"
@@ -2758,9 +2759,17 @@ def main():
         p.error('--gralloc and --gralloc-sha256 must be given together')
     if bool(a.drm_probe)!=bool(a.drm_probe_sha256):
         p.error('--drm-probe and --drm-probe-sha256 must be given together')
+    # The allocator-behind-composer-master wrapper is the certified display
+    # configuration, not a diagnostic: the debugfs clients table
+    # (boot 50469950939) showed the ungated allocator holding DRM master,
+    # which locks the composer out of the display and paints the scanout
+    # black. It stages on every disk regardless of the diagnostic input,
+    # whose plumbing through the wake-diagnostic flag list proved unreliable
+    # (boot 50483708563: the staged allocator rc was the unwrapped original).
+    primary_order=True
     try:
         result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
-                     a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,a.gralloc_primary_order_diagnostic,
+                     a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,primary_order,
                      a.gralloc_master_guard,a.gralloc_master_guard_sha256,a.wake_diagnostic,a.sf_map_diagnostic)
     except Exception as error:  # checks annotate stderr-less failures; job logs may be unavailable
         print(f'::error::DRM_STAGE_FAILURE={type(error).__name__}: {error}',flush=True)
