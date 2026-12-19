@@ -1141,11 +1141,13 @@ esac
             cat "$f" 2>&1
         done
         if [ -f /vendor/bin/nexus-gralloc-wait.sh ] || [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
-            echo NEXUS_DRM_EARLY_PROBE_SKIPPED_PRIMARY_ORDER
-        else
-            timeout 15 /vendor/bin/nexus-drm-probe 2>&1
-            echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
+            echo NEXUS_DRM_EARLY_PROBE_GUARD_PRESENT_STILL_PROBING
         fi
+        # The master verdict must come from before any userspace claimant
+        # starts; skipping it when the gralloc guard is staged left the
+        # master question unmeasured on exactly the disks under test.
+        timeout 15 /vendor/bin/nexus-drm-probe 2>&1
+        echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
         echo NEXUS_DRM_EARLY_END
     } > /data/nexus-drm-early.log 2>&1
 ) &
