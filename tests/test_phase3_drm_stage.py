@@ -680,7 +680,12 @@ getevent() { /bin/sleep 0.3; }
                     b'    capabilities SYS_NICE\n\nservice other /bin/true\n    user root\n')
         out = m.override_composer_service(original)
         self.assertIn(b'    override\n', out)
-        self.assertIn(b'    capabilities SYS_ADMIN SYS_NICE\n', out)
+        # The composer runs as root again: the uid-system experiment locked
+        # it out of DRM master (the probe's SET_MASTER verdicts prove root
+        # can claim it, and the gold boot painted pixels under root), while
+        # boots 50498478967/50491210183 pinned every non-root variant to a
+        # black scanout or worse.
+        self.assertIn(b'    user root\n', out)
         self.assertIn(b'    group graphics drmrpc readproc\n', out)
         self.assertIn(b'service other /bin/true\n    user root', out)
         self.assertEqual(out.count(b'service vendor.hwcomposer-2-1'), 1)
@@ -695,9 +700,8 @@ getevent() { /bin/sleep 0.3; }
             b'    onrestart restart surfaceflinger\n\nservice other /bin/true\n    user host\n')
         out=m.rewrite_composer_service(rc)
         self.assertNotIn(b'--desktop_file_hint',out)
-        self.assertIn(b'    user system\n',out)
+        self.assertIn(b'    user root\n',out)
         self.assertIn(b'    group graphics drmrpc readproc\n',out)
-        self.assertIn(b'    capabilities SYS_ADMIN SYS_NICE\n',out)
         self.assertIn(b'on post-fs-data\n    mkdir /data/x\n',out)
         self.assertIn(b'service other /bin/true\n    user host\n',out)
         self.assertEqual(out.count(b'service vendor.hwcomposer-2-1'),1)
@@ -799,8 +803,7 @@ getevent() { /bin/sleep 0.3; }
                                 str(root/'derived.img')],check=True,capture_output=True)
                 text=dump.read_text()
                 self.assertNotIn('--desktop_file_hint',text)
-                self.assertIn('user system',text)
-                self.assertIn('capabilities SYS_ADMIN SYS_NICE',text)
+                self.assertIn('user root',text)
             finally: os.environ['PATH']=old
 
     def test_absent_waydroid_init_rc_is_reported_not_required(self):
