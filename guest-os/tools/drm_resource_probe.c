@@ -60,6 +60,19 @@ int main(int argc, char **argv) {
     int fd=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);
     if (fd<0) {printf("NEXUS_DRM_PROBE_OPEN errno=%d\n",errno);return 1;}
     puts("NEXUS_DRM_PROBE_OPEN ok");
+    /* Master is the whole composer question: who may claim it, and what the
+     * kernel answers when nobody else should have it. The probe runs at
+     * post-fs-data, before the composer, allocator, or SurfaceFlinger start,
+     * so a failure here is the kernel's own answer, not a userspace race. */
+    errno=0;
+    int mrc=ioctl(fd,DRM_IOCTL_SET_MASTER,0);
+    int merr=mrc<0?errno:0;
+    printf("NEXUS_DRM_PROBE_SET_MASTER rc=%d errno=%d message=%s\n",mrc,merr,strerror(merr));
+    if (mrc==0) {
+        errno=0;
+        int drc=ioctl(fd,DRM_IOCTL_DROP_MASTER,0);
+        printf("NEXUS_DRM_PROBE_DROP_MASTER rc=%d errno=%d message=%s\n",drc,drc<0?errno:0,strerror(drc<0?errno:0));
+    }
     caps(fd,DRM_CLIENT_CAP_UNIVERSAL_PLANES,"UNIVERSAL_PLANES");
     caps(fd,DRM_CLIENT_CAP_ATOMIC,"ATOMIC");
     uint32_t crtcs[MAX_OBJECTS]={0}, encoders[MAX_OBJECTS]={0}, connectors[MAX_OBJECTS]={0};
