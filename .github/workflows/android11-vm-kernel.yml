@@ -76,7 +76,19 @@ jobs:
           if [ '${{ inputs.drm_debugfs_diagnostic || false }}' = true ]; then
             scripts/config -e DEBUG_FS
           fi
+          # The virtio_gpu fbdev client claims DRM master at probe time and the
+          # runtime drm.fbdev_emulation=0 parameter does not stop it (boot
+          # 50440610197 carried the parameter yet still probed fb1 and the
+          # composer kept failing with "DRM/KMS master access required",
+          # falling back to a headless null-display). The kernel fbcon renders
+          # nothing this pipeline needs — the display is the composer's atomic
+          # KMS path — so fbdev emulation is disabled at the config level and
+          # the composer becomes the only master claimant.
+          scripts/config -d DRM_FBDEV_EMULATION
           make olddefconfig
+          if grep -q '^CONFIG_DRM_FBDEV_EMULATION=y' .config; then
+            echo '::error::fbdev emulation still enabled'; exit 1
+          fi
           if [ '${{ inputs.drm_debugfs_diagnostic || false }}' = true ]; then
             grep -q '^CONFIG_DEBUG_FS=y' .config || { echo '::error::debugfs not enabled'; exit 1; }
           fi
