@@ -2759,14 +2759,13 @@ def main():
         p.error('--gralloc and --gralloc-sha256 must be given together')
     if bool(a.drm_probe)!=bool(a.drm_probe_sha256):
         p.error('--drm-probe and --drm-probe-sha256 must be given together')
-    # The allocator-behind-composer-master wrapper is the certified display
-    # configuration, not a diagnostic: the debugfs clients table
-    # (boot 50469950939) showed the ungated allocator holding DRM master,
-    # which locks the composer out of the display and paints the scanout
-    # black. It stages on every disk regardless of the diagnostic input,
-    # whose plumbing through the wake-diagnostic flag list proved unreliable
-    # (boot 50483708563: the staged allocator rc was the unwrapped original).
-    primary_order=True
+    # The wrapper's 600 s hold does more harm than good when staged without
+    # the guard: boot 50491210183 collapsed when the delayed allocator left
+    # hwservicemanager and its clients waiting (SIGPIPE cascade at ~420 s).
+    # The certified configuration is instead the master-REFUSING guard,
+    # always built and passed by the disk workflow; the wrapper stays a
+    # flag-gated ordering experiment.
+    primary_order=a.gralloc_primary_order_diagnostic
     try:
         result=stage(a.source,a.composer,a.output,a.manifest,a.source_sha256,a.composer_sha256,
                      a.gralloc,a.gralloc_sha256,a.drm_probe,a.drm_probe_sha256,primary_order,
