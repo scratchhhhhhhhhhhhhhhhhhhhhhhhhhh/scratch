@@ -713,6 +713,40 @@ echo NEXUS_WALLPAPER_FILES_END
     } > /data/nexus-input-diag.log 2>&1
 ) &
 input_collector=$!
+# Who opens the primary node, and when? The kernel hands implicit DRM master
+# to the FIRST opener of card0, so the first process in this window is the
+# master holder the composer loses to, whatever its command line is. Enumerate
+# /proc fd symlinks every 2 s for 900 s and print one line only when the set
+# of openers changes: a handful of lines total, no debugfs, no card0 open of
+# our own. PIDs are resolved to names once per change.
+(
+  previous=none
+  count=0
+  while [ "$count" -lt 450 ]; do
+    seen=""
+    for piddir in /proc/[0-9]*; do
+      pid=${piddir##*/}
+      for fd in $piddir/fd/*; do
+        case "$(readlink "$fd" 2>/dev/null)" in
+          /dev/dri/card0) seen="$seen $pid";;
+        esac
+      done
+    done
+    [ -z "$seen" ] && seen=none
+    if [ "$seen" != "$previous" ]; then
+      names=""
+      for pid in $seen; do
+        comm=$(cat "/proc/$pid/comm" 2>/dev/null || echo unknown)
+        names="$names $pid:$comm"
+      done
+      echo "<6>NEXUS_CARD0_OPENERS uptime=$(cut -d' ' -f1 /proc/uptime) pids=$names" > /dev/kmsg 2>/dev/null
+      previous=$seen
+    fi
+    sleep 2
+    count=$((count + 1))
+  done
+  echo "<6>NEXUS_CARD0_WATCHER_END uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+) &
 # Run connector evidence independently of allocator/lshal, so a slow binder
 # query cannot suppress the device and KMS state observations.
 (
