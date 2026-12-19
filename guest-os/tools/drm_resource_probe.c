@@ -53,9 +53,40 @@ static int render_dumb_probe(void) {
     }
     close(fd);return 0;
 }
+int master_matrix_probe(void) {
+    /* Reproduce the composer's master acquisition exactly: open card0 more
+     * than once, claim master on each fd in turn, and hand over between
+     * fds. EBUSY on the second fd while the first holds master is the
+     * self-contention signature; EPERM without root is a privilege gate.
+     * Step rc values land in one line each so a single serial/inspection
+     * read answers every master hypothesis at once. */
+    int fd1=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);
+    if (fd1<0) {int error=errno;printf("NEXUS_MASTER_MATRIX_OPEN1 rc=-1 errno=%d message=%s\n",error,strerror(error));return 1;}
+    int uid=getuid();
+    printf("NEXUS_MASTER_MATRIX uid=%d\n",uid);
+    errno=0;int s1=ioctl(fd1,DRM_IOCTL_SET_MASTER,0);
+    printf("NEXUS_MASTER_MATRIX_SET1 fd=1 rc=%d errno=%d message=%s\n",s1,s1<0?errno:0,strerror(s1<0?errno:0));
+    int fd2=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);
+    if (fd2<0) {int error=errno;printf("NEXUS_MASTER_MATRIX_OPEN2 rc=-1 errno=%d message=%s\n",error,strerror(error));close(fd1);return 1;}
+    errno=0;int s2=ioctl(fd2,DRM_IOCTL_SET_MASTER,0);
+    printf("NEXUS_MASTER_MATRIX_SET2 fd=2 rc=%d errno=%d message=%s\n",s2,s2<0?errno:0,strerror(s2<0?errno:0));
+    if (s1==0) {
+        errno=0;int d1=ioctl(fd1,DRM_IOCTL_DROP_MASTER,0);
+        printf("NEXUS_MASTER_MATRIX_DROP1 fd=1 rc=%d errno=%d message=%s\n",d1,d1<0?errno:0,strerror(d1<0?errno:0));
+        errno=0;int s3=ioctl(fd2,DRM_IOCTL_SET_MASTER,0);
+        printf("NEXUS_MASTER_MATRIX_SET3 fd=2-after-handover rc=%d errno=%d message=%s\n",s3,s3<0?errno:0,strerror(s3<0?errno:0));
+        if (s3==0) {errno=0;int d2=ioctl(fd2,DRM_IOCTL_DROP_MASTER,0);
+            printf("NEXUS_MASTER_MATRIX_DROP2 fd=2 rc=%d errno=%d message=%s\n",d2,d2<0?errno:0,strerror(d2<0?errno:0));}
+    } else if (s2==0) {
+        errno=0;int d2=ioctl(fd2,DRM_IOCTL_DROP_MASTER,0);
+        printf("NEXUS_MASTER_MATRIX_DROP2 fd=2 rc=%d errno=%d message=%s\n",d2,d2<0?errno:0,strerror(d2<0?errno:0));
+    }
+    close(fd2);close(fd1);return 0;
+}
 int main(int argc, char **argv) {
     setvbuf(stdout,NULL,_IONBF,0);
     if (argc==2 && strcmp(argv[1],"--render-dumb")==0) return render_dumb_probe();
+    if (argc==2 && strcmp(argv[1],"--master-matrix")==0) return master_matrix_probe();
     if (argc!=1) {fprintf(stderr,"unknown probe mode\n");return 2;}
     int fd=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);
     if (fd<0) {printf("NEXUS_DRM_PROBE_OPEN errno=%d\n",errno);return 1;}

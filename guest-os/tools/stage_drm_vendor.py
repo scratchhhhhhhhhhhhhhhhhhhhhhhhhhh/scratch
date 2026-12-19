@@ -692,11 +692,14 @@ input_collector=$!
         done
         echo NEXUS_HOTPLUG_RESOURCE_PROBE_BEGIN
         if [ -f /vendor/bin/nexus-gralloc-wait.sh ] || [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
-            echo NEXUS_HOTPLUG_RESOURCE_PROBE_SKIPPED_ALLOCATOR_DIAGNOSTIC
-        else
-            timeout 15 /vendor/bin/nexus-drm-probe 2>&1
-            echo "NEXUS_HOTPLUG_RESOURCE_PROBE_END rc=$?"
+            echo NEXUS_HOTPLUG_RESOURCE_PROBE_GUARD_PRESENT_STILL_PROBING
         fi
+        # Late master verdict: by now the composer already chose null-display
+        # or took master, so this answers "who holds master at composer time"
+        # directly. SET1 failing here means someone holds it; the matrix's
+        # handover steps stay diagnostic either way and master is dropped.
+        timeout 15 /vendor/bin/nexus-drm-probe --master-matrix 2>&1
+        echo "NEXUS_HOTPLUG_RESOURCE_PROBE_END rc=$?"
         echo NEXUS_HOTPLUG_LOG_BEGIN
         timeout 10 logcat -d -v brief -t 3000 > /data/nexus-hotplug-logcat.tmp 2>&1
         echo "NEXUS_HOTPLUG_LOG_RC $?"
@@ -1148,6 +1151,20 @@ esac
         # master question unmeasured on exactly the disks under test.
         timeout 15 /vendor/bin/nexus-drm-probe 2>&1
         echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
+        # The composer runs as uid system under the rc override while this
+        # diagnostic runs as root. A master claim that works as root but
+        # fails as system is a privilege gate, not kernel contention, and
+        # the two-fd matrix reproduces the composer's self-contention path.
+        echo NEXUS_DRM_MASTER_MATRIX_ROOT_BEGIN
+        timeout 15 /vendor/bin/nexus-drm-probe --master-matrix 2>&1
+        echo "NEXUS_DRM_MASTER_MATRIX_ROOT_END rc=$?"
+        if [ -x /system/bin/setpriv ]; then
+            echo NEXUS_DRM_MASTER_MATRIX_SYSTEM_BEGIN
+            timeout 15 setpriv --reuid 1000 --regid 1000 --clear-groups /vendor/bin/nexus-drm-probe --master-matrix 2>&1
+            echo "NEXUS_DRM_MASTER_MATRIX_SYSTEM_END rc=$?"
+        else
+            echo NEXUS_DRM_MASTER_MATRIX_SYSTEM_UNAVAILABLE
+        fi
         echo NEXUS_DRM_EARLY_END
     } > /data/nexus-drm-early.log 2>&1
 ) &
