@@ -262,7 +262,13 @@ class StageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.wrap_allocator_for_primary(source.replace(b'@2.0-service', b'@2.1-service'))
         self.assertEqual(m.requested_gralloc_primary_node({})['gralloc.gbm.device'], '/dev/dri/card0')
-        self.assertIn(b'exit 1', m.GRALLOC_WAIT_SH)
+        # The wrapper gates on the composer verifiably holding DRM master in
+        # the debugfs clients table; on timeout it starts the allocator
+        # anyway, because a masterless gralloc can still allocate while a
+        # missing one stops the boot.
+        self.assertIn(b'NEXUS_GRALLOC_WAIT_COMPOSER_MASTER', m.GRALLOC_WAIT_SH)
+        self.assertIn(b'/sys/kernel/debug/dri/0/clients', m.GRALLOC_WAIT_SH)
+        self.assertIn(b'starting-anyway', m.GRALLOC_WAIT_SH)
         # The master verdict must be measured before any userspace claimant
         # starts, so the probe runs even when the gralloc guard is staged;
         # only a note records that the guard branch was present.
@@ -322,14 +328,13 @@ class StageTests(unittest.TestCase):
     def test_gralloc_render_node_is_opt_in_and_does_not_change_permissions(self):
         properties = m.requested_gralloc_render_node(m.PROPERTIES)
         self.assertEqual(properties['gralloc.gbm.device'], '/dev/dri/renderD128')
-        # The render node is now the default, not opt-in: the debugfs clients
-        # table (boot 50469950939) showed the card0-defaulted allocator
-        # holding DRM master, which locks the composer out of the display and
-        # produces a black scanout. Render nodes cannot grant master, so the
-        # base properties must always carry the render node and the opt-in
-        # helper stays a no-op over it.
-        self.assertEqual(m.PROPERTIES['gralloc.gbm.device'], '/dev/dri/renderD128')
-        self.assertEqual(properties, m.PROPERTIES)
+        # The base properties deliberately carry no gralloc device: boot
+        # 50472263962 proved the pinned minigbm cannot allocate on a render
+        # node ("failed to create BO"), so the primary node stays the
+        # allocator's device and the composer's master claim is protected by
+        # ordering instead (the wrapper's composer-master gate).
+        self.assertNotIn('gralloc.gbm.device', m.PROPERTIES)
+        self.assertEqual({k: v for k, v in properties.items() if k != 'gralloc.gbm.device'}, m.PROPERTIES)
         self.assertIn(b'gralloc.gbm.device', m.HOME_DIAG_SH)
 
     def test_insecure_rendering_experiment_is_explicit_and_isolated(self):

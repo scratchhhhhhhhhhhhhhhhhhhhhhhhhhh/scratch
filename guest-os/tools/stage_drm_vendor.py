@@ -16,15 +16,14 @@ import tempfile
 
 PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160',
-              # The allocator must use the render node, never the primary
-              # node: boot 50469950939's debugfs clients table shows the
-              # default card0 allocator holding DRM master ("master y") at
-              # diary ticks 12 and 24 while the composer holds none, and a
-              # composer without master falls back to a headless
-              # null-display, which is exactly the black-scanout blocker.
-              # Render nodes cannot grant master at all, so the allocator
-              # keeps its buffer path and can never evict the display owner.
-              'gralloc.gbm.device': '/dev/dri/renderD128',
+              # The allocator stays on the primary node (minigbm default
+              # card0): boot 50472263962 proved this pinned build cannot
+              # allocate on the render node at all ("GRALLOC-GBM: failed to
+              # create BO"). Its master claim is instead ordered behind the
+              # composer's by the wrapper below, because the debugfs clients
+              # table in boot 50469950939 (ticks 12 and 24) showed the
+              # allocator holding DRM master while the composer held none,
+              # which is exactly the black-scanout blocker.
               # Diagnostic mode filter: string found in the exact hashed HAL;
               # runtime selection and KMS commit must still be observed.
               'debug.drm.mode.force': '800x600@60',
@@ -266,17 +265,34 @@ def requested_gralloc_primary_node(properties_map):
 
 
 GRALLOC_WAIT_SH = b'''#!/system/bin/sh
-# A card fd is only an ordering observation, not a master or allocation proof.
+# The allocator must not win the DRM master race: whoever claims master first
+# owns the display, and the allocator holding master means a black scanout
+# (clients table, boot 50469950939). The composer is the only process that
+# needs master, so this wrapper starts the allocator only after the composer
+# verifiably holds it. The check reads the debugfs clients table, which names
+# the command and its master flag directly. A card fd alone is only an
+# ordering observation, not a master proof, so the fd marker is accepted only
+# after a grace period, and on timeout the allocator starts anyway: a gralloc
+# without master can still allocate (dumb buffers need no master), while a
+# missing gralloc stops the whole boot.
 count=0
 while [ "$count" -lt 120 ]; do
-    if [ -f /data/local/tmp/nexus-composer-card-ready ]; then
+    if [ -r /sys/kernel/debug/dri/0/clients ]; then
+        composer_pid=$(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null | cut -d' ' -f1)
+        if [ -n "$composer_pid" ] && tail -n +2 /sys/kernel/debug/dri/0/clients 2>/dev/null | awk -v pid="$composer_pid" '$2 == pid && $5 == "y" {found=1} END {exit !found}'; then
+            echo "NEXUS_GRALLOC_WAIT_COMPOSER_MASTER pid=$composer_pid wait=$count uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+            exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
+        fi
+    elif [ -f /data/local/tmp/nexus-composer-card-ready ]; then
+        sleep 5
+        echo "NEXUS_GRALLOC_WAIT_FD_MARKER grace uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
         exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
     fi
     sleep 1
     count=$((count + 1))
 done
-echo "NEXUS_GRALLOC_WAIT_TIMEOUT uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
-exit 1
+echo "NEXUS_GRALLOC_WAIT_TIMEOUT uptime=$(cut -d' ' -f1 /proc/uptime) starting-anyway" >> /data/local/tmp/nexus-primary-order.log
+exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
 '''
 
 
