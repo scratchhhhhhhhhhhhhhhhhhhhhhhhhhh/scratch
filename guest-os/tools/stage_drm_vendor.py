@@ -706,6 +706,18 @@ input_collector=$!
         [ -n "$composer_pid" ] && [ -r "/proc/$composer_pid/status" ] \
             && sed -n 's/^Uid:/<6>NEXUS_HOTPLUG_COMPOSER_UID /p' "/proc/$composer_pid/status" > /dev/kmsg 2>/dev/null \
             || echo "<6>NEXUS_HOTPLUG_COMPOSER_UID none" > /dev/kmsg 2>/dev/null
+        # The late matrix proves somebody holds master by composer time; the
+        # debugfs clients table names that holder with pid and command.
+        if [ ! -d /sys/kernel/debug/dri/0 ]; then
+            mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+        fi
+        if [ -r /sys/kernel/debug/dri/0/clients ]; then
+            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_BEGIN" > /dev/kmsg 2>/dev/null
+            sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients > /dev/kmsg 2>/dev/null
+            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_END" > /dev/kmsg 2>/dev/null
+        else
+            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_UNAVAILABLE" > /dev/kmsg 2>/dev/null
+        fi
         echo NEXUS_HOTPLUG_LOG_BEGIN
         timeout 10 logcat -d -v brief -t 3000 > /data/nexus-hotplug-logcat.tmp 2>&1
         echo "NEXUS_HOTPLUG_LOG_RC $?"
