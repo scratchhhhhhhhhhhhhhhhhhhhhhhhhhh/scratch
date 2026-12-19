@@ -379,7 +379,17 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
                 sink = tmp / ('sink-' + label.lower())
                 tombs.command(image, f'dump {candidate} {sink}')
                 if sink.is_file() and sink.stat().st_size > 0 and sink.stat().st_size <= tombs.MAX_FILE:
-                    notice(label, candidate + ':\n' + sink.read_text(encoding='utf-8', errors='replace')[:2200])
+                    text = sink.read_text(encoding='utf-8', errors='replace')
+                    if label == 'SF_DRM_EARLY':
+                        # The master matrix verdicts are the whole point of
+                        # this file, and they sit at its tail where the
+                        # notice budget truncated them twice. Emit them
+                        # first, whole, then the head for context.
+                        matrix = [l for l in text.splitlines()
+                                  if 'MATRIX' in l or 'SET_MASTER' in l or 'DROP_MASTER' in l]
+                        head = text.splitlines()[:14]
+                        text = '\n'.join(matrix + ['--- head ---'] + head)
+                    notice(label, candidate + ':\n' + text[:2200])
                 elif sink.is_file():
                     notice(label, candidate + ' is empty (the source read or grep produced nothing)')
                 else:
