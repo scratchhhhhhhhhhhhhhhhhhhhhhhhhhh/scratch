@@ -1807,6 +1807,23 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
                 | sed 's/^/NEXUS_ZYGOTE_CRASH /' > /dev/kmsg
         fi
         [ -n "$zy_now" ] && zy_seen=$zy_now
+        # Two bounded mid-boot snapshots of the DRM clients table and the
+        # master matrix. The post-fs-data window proves master free and the
+        # late hotplug run proved it held, but that collector's schedule is
+        # unreliable under vCPU starvation; the diary tick demonstrably runs
+        # through the whole boot. Tick 12 lands near composer start, tick 24
+        # after its null-display decision; the clients table names the holder
+        # by pid and command.
+        if [ "$i" = 12 ] || [ "$i" = 24 ]; then
+            if [ ! -d /sys/kernel/debug/dri/0 ]; then
+                mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+            fi
+            echo "<6>NEXUS_DIARY_DRM_CLIENTS tick=$i" > /dev/kmsg 2>/dev/null
+            sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients > /dev/kmsg 2>/dev/null
+            timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > "/data/nexus-master-matrix-diary-$i.tmp" 2>&1
+            sed 's/^/<6>/' "/data/nexus-master-matrix-diary-$i.tmp" > /dev/kmsg 2>/dev/null
+            rm -f "/data/nexus-master-matrix-diary-$i.tmp"
+        fi
         # What the framework is doing, sampled while it is alive: the tail of the
         # main buffer names the last thing that happened, which is what a boot
         # that dies without a crash report has to be diagnosed from.
