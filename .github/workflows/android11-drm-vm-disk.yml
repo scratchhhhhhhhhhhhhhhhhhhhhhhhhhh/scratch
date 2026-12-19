@@ -238,14 +238,14 @@ jobs:
           echo 'ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642  gralloc.gbm.so' | sha256sum -c -
           mkdir candidate
           mkdir -p evidence
-          # The master-refusing allocator guard is the certified display
-          # configuration, not a diagnostic: the debugfs clients table
-          # (boot 50469950939) showed the allocator claiming DRM master and
-          # locking the composer out of the display, and delaying the
-          # allocator behind the composer (boot 50491210183) starves
-          # hwservicemanager instead. The guard keeps the allocator starting
-          # normally while refusing it the master claim.
-          bash guest-os/tools/build_gralloc_guard.sh
+          # The master-refusing allocator guard stayed behind its diagnostic
+          # flag: boot 50498478967 showed the preloaded guard breaking the
+          # composer's card0 authentication (auth magic EACCES) and putting
+          # the allocator into an interface_start crash loop. The certified
+          # configuration is the stock root composer plus a plain allocator:
+          # the probe's SET_MASTER verdicts prove root can claim master, and
+          # the gold boot painted pixels under exactly that identity.
+          if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then bash guest-os/tools/build_gralloc_guard.sh; fi
           if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ] && [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' != true ]; then echo '::error::SF guard requires allocator guard'; exit 1; fi
           python3 guest-os/tools/audit_gralloc_calls.py --elf gralloc.gbm.so --output evidence/gralloc-call-audit.txt
           python3 guest-os/tools/audit_gralloc_calls.py --kind composer --elf hwcomposer.drm.so --output evidence/composer-call-audit.txt
@@ -471,9 +471,11 @@ jobs:
           echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
           gcc -std=c11 -D_GNU_SOURCE -static -O2 -Wall -Wextra -Werror -I/usr/include/libdrm guest-os/tools/drm_resource_probe.c -o nexus-drm-probe
           probe_hash=$(sha256sum nexus-drm-probe | cut -d' ' -f1)
-          guard_hash=$(sha256sum candidate/guard-android.so | cut -d' ' -f1)
-          render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
-          echo "::notice::GUARD_STAGED=guard-android.so sha256=$guard_hash"
+          if [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' = true ]; then
+            guard_hash=$(sha256sum candidate/guard-android.so | cut -d' ' -f1)
+            render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
+            echo "::notice::GUARD_STAGED=guard-android.so sha256=$guard_hash"
+          fi
           if [ '${{ inputs.sf_map_diagnostic || false }}' = true ]; then
             render_args+=(--sf-map-diagnostic)
           fi

@@ -234,8 +234,8 @@ HAL_NAME = re.compile(rb'<name>\s*vendor\.waydroid\.[A-Za-z0-9_.]*\s*</name>')
 # AOSP composer service identity: no Waydroid desktop hint, no host user.
 COMPOSER_SERVICE = (
     b'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service\n'
-    b'    override\n    class hal animation\n    user system\n    group graphics drmrpc readproc\n'
-    b'    capabilities SYS_ADMIN SYS_NICE\n    onrestart restart surfaceflinger\n'
+    b'    override\n    class hal animation\n    user root\n    group graphics drmrpc readproc\n'
+    b'    onrestart restart surfaceflinger\n'
     b'    writepid /dev/cpuset/system-background/tasks\n')
 SERVICE = re.compile(rb'^service\s+vendor\.hwcomposer-2-1\s.*$', re.M)
 UEVENTD = b'''# Experimental VM device permissions; not a production SELinux policy.\n/dev/graphics/* 0660 system graphics\n/dev/dri/* 0660 system graphics\n/dev/dri/card0 0666 system graphics\n/dev/dri/renderD128 0666 system graphics\n/dev/ashmem 0666 root root\n/dev/binder 0666 root root\n/dev/hwbinder 0666 root root\n/dev/vndbinder 0666 root root\n# Disposable diagnostics only: grants every app access to raw input.\n/dev/input/* 0666 system input\n'''
