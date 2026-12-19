@@ -1163,6 +1163,16 @@ while [ $i -lt 90 ]; do
     if [ -d /data/local/tmp ]; then
         echo "NEXUS_BOOT_PROGRESS tick=$i uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed) system_server=$(pidof system_server) surfaceflinger=$(pidof surfaceflinger)" >> /data/local/tmp/nexus-boot-progress.log
     fi
+    # Heavy collectors run only when the shim-diagnostic worker staged the
+    # full-evidence flag. Measured guest time says the per-tick logcat and
+    # dmesg drains cost 100-330 s of tick time on two vCPUs (boots
+    # 50428873616/50434379186 crawled with them), which starves dexopt past
+    # any certification window. Certification boots never stage the flag, so
+    # their diary stays at the cheap progress lines and the one-shot drains.
+    nexus_diag_full=0
+    if [ -f /data/nexus-diag-full.flag ]; then
+        nexus_diag_full=1
+    fi
     # One cheap line per five ticks (50 s) proves the diary is still alive and
     # says how far into wall time the boot actually got. Every tick would be
     # costly; a shifted tick would be invisible.
@@ -1235,6 +1245,7 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
     # am_proc_died with an explicit reason. That buffer is separate from the
     # main one the boot is writing, so reading it does not disturb the boot.
     # A death is reported the moment it appears rather than six ticks later.
+    if [ "$nexus_diag_full" = 1 ]; then
     timeout 10 logcat -b events -d -v brief 2>/dev/null > /data/nexus-events.buf || true
     grep -E 'am_kill|am_proc_died|am_low_memory|lmkd' /data/nexus-events.buf \
         > /data/nexus-events.kills 2>/dev/null || true
@@ -1256,17 +1267,20 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
             fi
         fi
     fi
+    fi
     # The kernel's own record: an OOM kill is printed here with the task and the
     # reclaim state. Only new lines are mirrored.
     # `out of memory` and `invoked oom` are the kernel OOM killer's own words;
     # matching the bare words `kill`/`oom` instead pulls in init's
     # "Successfully killed process cgroup" cleanup lines and this script's own
     # markers, which dmesg reads back out of the ring.
-    dmesg 2>/dev/null | grep -E 'invoked oom-killer|Out of memory: Killed process|oom_reaper' \
-        > /data/nexus-dmesg.kills 2>/dev/null || true
-    if [ -s /data/nexus-dmesg.kills ] && ! cmp -s /data/nexus-dmesg.kills /data/nexus-dmesg.last; then
-        cp /data/nexus-dmesg.kills /data/nexus-dmesg.last
-        cut -c1-150 /data/nexus-dmesg.kills | tail -4 | sed 's/^/NEXUS_OOM /' > /dev/kmsg
+    if [ "$nexus_diag_full" = 1 ]; then
+      dmesg 2>/dev/null | grep -E 'invoked oom-killer|Out of memory: Killed process|oom_reaper' \
+          > /data/nexus-dmesg.kills 2>/dev/null || true
+      if [ -s /data/nexus-dmesg.kills ] && ! cmp -s /data/nexus-dmesg.kills /data/nexus-dmesg.last; then
+          cp /data/nexus-dmesg.kills /data/nexus-dmesg.last
+          cut -c1-150 /data/nexus-dmesg.kills | tail -4 | sed 's/^/NEXUS_OOM /' > /dev/kmsg
+      fi
     fi
     # The crash buffer was drained on every tick, and measured guest time says
     # each pass cost about 35 s under this load, so the watcher was starving the
@@ -1282,7 +1296,7 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
     if [ $((i % 6)) -eq 0 ]; then
         crash_tick=1
     fi
-    if [ "$crash_tick" = 1 ]; then
+    if [ "$nexus_diag_full" = 1 ] && [ "$crash_tick" = 1 ]; then
     timeout 10 logcat -b crash -d -v brief 2>&1 > /data/nexus-crash.buf
     grep -E 'Fatal signal|Abort message|Runtime aborting' /data/nexus-crash.buf \
         | sort -u > /data/nexus-fatal.new
