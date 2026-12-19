@@ -106,6 +106,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
     def flush_notices():
         priority = {
             'SF_DRM_EARLY': 0, 'SF_GRAPHICS_LOGCAT': 0, 'SF_BOOT_PROGRESS': 0,
+            'SF_PRIMARY_ORDER': 0,
             'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_LOG_FILES': 0,
             'SF_SHIM_FILE': 1, 'SF_MINIMAL_CTOR_TEST': 1, 'SF_MINIMAL_CTOR_TEST_LATE': 2,
             'SF_WORKER_STARTED': 2, 'SF_STACK_GROWTH': 2, 'SF_LINKER_MAPS': 2,
@@ -362,6 +363,10 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             ('/nexus-minimal-ctor-test-late.log', 'SF_MINIMAL_CTOR_TEST_LATE'),
             ('/nexus-worker-started.log', 'SF_WORKER_STARTED'),
             ('/local/tmp/nexus-boot-progress.log', 'SF_BOOT_PROGRESS'),
+            # The allocator wrapper's master-gate decisions: when the wrapper
+            # released the allocator, and against which proof. This is the
+            # only record of whether the master ordering held.
+            ('/local/tmp/nexus-primary-order.log', 'SF_PRIMARY_ORDER'),
             ('/nexus-stack-growth.log', 'SF_STACK_GROWTH'),
             ('/nexus-shim-file.log', 'SF_SHIM_FILE'),
             ('/nexus-sf-rc.log', 'SF_RC_BLOCK'),
