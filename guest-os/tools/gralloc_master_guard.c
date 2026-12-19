@@ -258,27 +258,28 @@ DEFINE_OPENAT(openat64)
 int drmSetMaster(int fd) {
     if (trace_only()) {
         int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "drmSetMaster");
+        /* One attempt through whichever path exists, then bounded retries on
+         * EBUSY through the SAME path. RTLD_NEXT can be NULL in the
+         * composer's linker namespace (boot 50532803332: fallback=1 meant
+         * the retry loop never ran); the raw ioctl is equally valid and
+         * must retry too. */
         int rc;
         if (next) {
             rc = next(fd);
         } else {
-            /* The vendor HAL may be local to a different linker namespace.
-             * Fall back to the real ioctl, never a synthetic success. */
             do { rc = ioctl(fd, _IO('d', 0x1e), 0); }
             while (rc < 0 && (errno == EINTR || errno == EAGAIN));
         }
-        int saved = errno;
-        /* The allocator imports drmSetMaster AND drmDropMaster: it holds
-         * master in windows around its own mode-setting ioctls and releases
-         * it again, so an EBUSY here is a held window, not a permanent
-         * denial. The composer's init ran exactly once into such a window
-         * and gave up (boots 50469950939/50524880525: allocator master=y,
-         * composer master=n, null-display). Retry while the holder's window
-         * closes instead of surrendering the display on the first EBUSY. */
+        int saved = rc < 0 ? errno : 0;
         int attempts = 1;
-        while (rc < 0 && saved == EBUSY && next != NULL && attempts < 300) {
+        while (rc < 0 && saved == EBUSY && attempts < 300) {
             usleep(200000);
-            rc = next(fd);
+            if (next) {
+                rc = next(fd);
+            } else {
+                do { rc = ioctl(fd, _IO('d', 0x1e), 0); }
+                while (rc < 0 && (errno == EINTR || errno == EAGAIN));
+            }
             if (rc < 0) { saved = errno; } else { saved = 0; }
             attempts++;
         }
