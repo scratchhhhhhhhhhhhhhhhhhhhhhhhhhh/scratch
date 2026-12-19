@@ -276,22 +276,36 @@ GRALLOC_WAIT_SH = b'''#!/system/bin/sh
 # without master can still allocate (dumb buffers need no master), while a
 # missing gralloc stops the whole boot.
 count=0
-while [ "$count" -lt 120 ]; do
+# The clients table is the only master proof, but debugfs is not mounted
+# this early (boot 50476804713: the check silently failed, the wrapper fell
+# to its timeout, and the allocator won the master race again 155 s before
+# the composer's claim). Mount it here, inside the wrapper, before gating.
+if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
+    mkdir -p /sys/kernel/debug
+    mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+fi
+# The composer reaches its KMS claim ~150-300 s into a slow first boot, so a
+# short budget would release the allocator into the same race the wrapper
+# exists to prevent.
+while [ "$count" -lt 600 ]; do
     if [ -r /sys/kernel/debug/dri/0/clients ]; then
         composer_pid=$(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null | cut -d' ' -f1)
         if [ -n "$composer_pid" ] && tail -n +2 /sys/kernel/debug/dri/0/clients 2>/dev/null | awk -v pid="$composer_pid" '$2 == pid && $5 == "y" {found=1} END {exit !found}'; then
             echo "NEXUS_GRALLOC_WAIT_COMPOSER_MASTER pid=$composer_pid wait=$count uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+            echo "<6>NEXUS_GRALLOC_WAIT_COMPOSER_MASTER pid=$composer_pid wait=$count" > /dev/kmsg 2>/dev/null
             exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
         fi
     elif [ -f /data/local/tmp/nexus-composer-card-ready ]; then
         sleep 5
         echo "NEXUS_GRALLOC_WAIT_FD_MARKER grace uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
+        echo "<6>NEXUS_GRALLOC_WAIT_FD_MARKER grace" > /dev/kmsg 2>/dev/null
         exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
     fi
     sleep 1
     count=$((count + 1))
 done
 echo "NEXUS_GRALLOC_WAIT_TIMEOUT uptime=$(cut -d' ' -f1 /proc/uptime) starting-anyway" >> /data/local/tmp/nexus-primary-order.log
+echo "<6>NEXUS_GRALLOC_WAIT_TIMEOUT starting-anyway" > /dev/kmsg 2>/dev/null
 exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
 '''
 
