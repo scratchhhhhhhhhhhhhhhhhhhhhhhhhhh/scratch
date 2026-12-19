@@ -1234,14 +1234,31 @@ esac
             echo "NEXUS_DRM_EARLY_PARAMETER $f"
             cat "$f" 2>&1
         done
+        # The fbdev client used to run the connector's initial detect; with
+        # fbdev emulation disabled the connector stays "unknown" with zero
+        # modes, so even a composer that wins master finds no pipeline and
+        # falls back to null-display (boot 50517130878: no master error, yet
+        # "No pipelines available"). Writing "detect" forces the connector's
+        # detect function to run and flip the connector to connected with its
+        # mode list before any composer starts. Idempotent and cheap.
+        for status_file in /sys/class/drm/card*-*/status; do
+            [ -e "$status_file" ] || continue
+            echo detect > "$status_file" 2>/dev/null
+            echo "NEXUS_DRM_EARLY_DETECT $status_file -> $(cat "$status_file" 2>&1)"
+        done
         if [ -f /vendor/bin/nexus-gralloc-wait.sh ] || [ -f /vendor/lib64/libnexus_gralloc_guard.so ]; then
             echo NEXUS_DRM_EARLY_PROBE_GUARD_PRESENT_STILL_PROBING
         fi
         # The master verdict must come from before any userspace claimant
         # starts; skipping it when the gralloc guard is staged left the
-        # master question unmeasured on exactly the disks under test.
-        timeout 15 /vendor/bin/nexus-drm-probe 2>&1
+        # master question unmeasured on exactly the disks under test. The
+        # probe's full output is mirrored to the console: it is short, and
+        # its SET_MASTER and CONNECTOR lines are the boot's master-and-pipe
+        # verdict, readable without a snapshot inspection.
+        timeout 15 /vendor/bin/nexus-drm-probe > /data/nexus-drm-probe-early.out 2>&1
         echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
+        sed 's/^/<6>/' /data/nexus-drm-probe-early.out > /dev/kmsg 2>/dev/null
+        cat /data/nexus-drm-probe-early.out
         # The composer runs as uid system under the rc override while this
         # diagnostic runs as root. A master claim that works as root but
         # fails as system is a privilege gate, not kernel contention, and
@@ -1362,6 +1379,14 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
     # 24 after it; the debugfs clients table names whoever holds master by
     # pid and command, and the matrix re-tests the claim from this context.
     if [ "$i" = 12 ] || [ "$i" = 24 ]; then
+        # Fallback detect: if the early window raced the connector state or
+        # the connector reset later, force the detect again and record the
+        # resulting status on the console.
+        for status_file in /sys/class/drm/card*-*/status; do
+            [ -e "$status_file" ] || continue
+            echo detect > "$status_file" 2>/dev/null
+        done
+        echo "<6>NEXUS_DIARY_DETECT $(cat /sys/class/drm/card0-Virtual-1/status 2>&1)" > /dev/kmsg 2>/dev/null
         if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
             mount -t debugfs debugfs /sys/kernel/debug > /dev/kmsg 2>&1
         fi
