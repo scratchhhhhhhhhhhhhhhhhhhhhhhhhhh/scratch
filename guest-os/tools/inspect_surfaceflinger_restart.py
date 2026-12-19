@@ -105,11 +105,12 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
 
     def flush_notices():
         priority = {
-            'SF_GRAPHICS_LOGCAT': 0, 'SF_MINIMAL_CTOR_TEST': 0, 'SF_MINIMAL_CTOR_TEST_LATE': 0, 'SF_LINKER_MAPS': 0,
-            'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_LOG_FILES': 0, 'SF_WORKER_STARTED': 0,
-            'SF_SHIM_CTOR_TEST': 0,
-            'SF_STACK_GROWTH': 0, 'SF_SHIM_CTOR_TEST_LATE': 0, 'SF_SHIM_FILE': 0,
-            'SF_BOOT_PROGRESS': 0, 'SF_DRM_EARLY': 0, 'SF_RC_BLOCK': 1, 'SF_SF_ENV': 1, 'SF_SHIM_MAPPED': 1,
+            'SF_DRM_EARLY': 0, 'SF_GRAPHICS_LOGCAT': 0, 'SF_BOOT_PROGRESS': 0,
+            'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_LOG_FILES': 0,
+            'SF_SHIM_FILE': 1, 'SF_MINIMAL_CTOR_TEST': 1, 'SF_MINIMAL_CTOR_TEST_LATE': 2,
+            'SF_WORKER_STARTED': 2, 'SF_STACK_GROWTH': 2, 'SF_LINKER_MAPS': 2,
+            'SF_SHIM_CTOR_TEST': 3, 'SF_SHIM_CTOR_TEST_LATE': 3,
+            'SF_RC_BLOCK': 1, 'SF_SF_ENV': 1, 'SF_SHIM_MAPPED': 1,
             'SF_MAPCACHE_SHIM_LOG': 1, 'SF_CRASH_RECORDER': 1,
             'SF_STACK_NEIGHBORS': 1, 'SF_LINKER_STACK_NEIGHBORS': 1,
             'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1,
