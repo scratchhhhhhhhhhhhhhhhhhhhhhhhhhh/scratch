@@ -104,10 +104,12 @@ jobs:
     runs-on: windows-2022
     # Setup and artifact download take about three minutes and the reporting
     # steps are seconds. The default 600 s run therefore costs about 13 minutes.
-    # A diagnostic run of up to 1800 s needs about 35 minutes, so the cap is
-    # forty; the harness also stops the moment the launcher appears, so a boot
-    # that works never costs the cap.
-    timeout-minutes: 40
+    # A diagnostic run of up to 1800 s needs about 35 minutes, so the cap was
+    # forty; certification windows now reach 2600 s (cold-data dexopt on two
+    # vCPUs costs more than the old 1300 s assumption), which needs about 50
+    # minutes of wall clock, so the cap is ninety. The harness also stops the
+    # moment the launcher appears, so a boot that works never costs the cap.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
