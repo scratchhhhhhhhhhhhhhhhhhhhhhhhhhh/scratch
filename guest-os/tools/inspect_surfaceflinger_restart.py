@@ -105,7 +105,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
 
     def flush_notices():
         priority = {
-            'SF_GRAPHICS_LOGCAT': 0, 'SF_MINIMAL_CTOR_TEST': 0, 'SF_BOTH_CTOR_TEST': 0, 'SF_LINKER_MAPS': 0,
+            'SF_GRAPHICS_LOGCAT': 0, 'SF_MINIMAL_CTOR_TEST': 0, 'SF_MINIMAL_CTOR_TEST_LATE': 0, 'SF_LINKER_MAPS': 0,
             'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_LOG_FILES': 0, 'SF_WORKER_STARTED': 0,
             'SF_SHIM_CTOR_TEST': 0,
             'SF_STACK_GROWTH': 0, 'SF_SHIM_CTOR_TEST_LATE': 0, 'SF_SHIM_FILE': 0,
@@ -358,12 +358,10 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         # paths kept for reference in the notice text).
         for candidate, label in (
             ('/nexus-minimal-ctor-test.log', 'SF_MINIMAL_CTOR_TEST'),
-            ('/nexus-both-ctor-test.log', 'SF_BOTH_CTOR_TEST'),
+            ('/nexus-minimal-ctor-test-late.log', 'SF_MINIMAL_CTOR_TEST_LATE'),
             ('/nexus-worker-started.log', 'SF_WORKER_STARTED'),
             ('/local/tmp/nexus-boot-progress.log', 'SF_BOOT_PROGRESS'),
             ('/nexus-stack-growth.log', 'SF_STACK_GROWTH'),
-            ('/nexus-shim-ctor-test.log', 'SF_SHIM_CTOR_TEST'),
-            ('/nexus-shim-ctor-test-late.log', 'SF_SHIM_CTOR_TEST_LATE'),
             ('/nexus-shim-file.log', 'SF_SHIM_FILE'),
             ('/nexus-sf-rc.log', 'SF_RC_BLOCK'),
             ('/nexus-sf-env.txt', 'SF_SF_ENV'),

@@ -110,11 +110,15 @@ static char maps_capture[MAPS_CAPTURE_CAP];
 static char maps_line[448];
 
 static void maps_emit_prefixed(long kmsg_fd, const char *raw, size_t raw_length) {
-    /* raw already carries "<6>"; stderr sees the same text without it. */
+    /* raw already carries "<6>"; stderr sees the same text without it. The
+     * /dev/kmsg path is intentionally gone: a 90-line burst per shimmed
+     * process at the 115200-baud console coincided with whole-guest freezes
+     * (boots 50411800443/50415240298 went silent immediately after the late
+     * test's dump), and fd 2 plus the /data file carry the same evidence
+     * without a printk storm. The fd is kept in the signature so call sites
+     * stay unchanged. */
+    (void)kmsg_fd;
     (void)!syscall(__NR_write, 2, raw + 3, (long)(raw_length - 3));
-    if (kmsg_fd >= 0) {
-        (void)!syscall(__NR_write, kmsg_fd, raw, (long)raw_length);
-    }
 }
 
 __attribute__((noinline)) static void dump_maps_head_tail(void) {
