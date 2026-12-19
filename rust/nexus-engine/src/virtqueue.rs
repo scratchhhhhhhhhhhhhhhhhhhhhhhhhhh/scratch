@@ -10,6 +10,8 @@ fn read16(m:&GuestMemory<'_>,address:u64)->Result<u16,String> {let mut b=[0;2];m
 pub struct SplitQueue {size:u16,desc:u64,avail:u64,used:u64,last_avail:u16,next_used:u16}
 pub struct Chain {pub head:u16,pub descriptors:Vec<Descriptor>,pub notify:bool}
 impl SplitQueue {
+    pub fn used_addr(&self)->u64 {self.used}
+    pub fn next_used(&self)->u16 {self.next_used}
     pub fn new(m:&GuestMemory<'_>,size:u16,desc:u64,avail:u64,used:u64)->Result<Self,String> {
         if size==0||size>MAX_QUEUE||!size.is_power_of_two()||desc%16!=0||avail%2!=0||used%4!=0 {return Err("Invalid split queue size/alignment".into());}
         let regions=[(desc,16*u64::from(size),false),(avail,4+2*u64::from(size),false),(used,4+8*u64::from(size),true)];

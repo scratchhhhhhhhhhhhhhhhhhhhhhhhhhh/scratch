@@ -1,8 +1,8 @@
 use nexus_engine::{image::{self,Image},whp};
 use std::path::Path;
 fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
-    let boot_command=matches!(args.get(1).map(String::as_str),Some("boot-kernel"|"boot-kernel-disk-create"|"boot-kernel-disk-open"|"probe-android-init-create"|"probe-android-init-open"|"probe-android-observe-create"|"probe-android-home-create"));
-    let mut dma_failure=None;let mut cpu_count=None;let mut apic_probe=false;let mut args=args;let mut ram=nexus_engine::kernel::DEFAULT_RAM;let mut surface=None;let mut live=false;let mut bridge_probe=false;let mut bridge_apk=None;let mut bridge_home_check=false;let mut ram_set=false;let mut renderer=nexus_engine::kernel::Renderer::Software;let mut audio_probe=false;let mut audio_backend=nexus_engine::kernel::AudioBackendKind::Null;let mut gpu_probe=false;
+    let boot_command=matches!(args.get(1).map(String::as_str),Some("boot-kernel"|"boot-kernel-disk-create"|"boot-kernel-disk-open"|"probe-android-init-create"|"probe-android-init-open"|"probe-android-observe-create"|"probe-android-observe-open"|"probe-android-home-create"));
+    let mut dma_failure=None;let mut cpu_count=None;let mut apic_probe=false;let mut args=args;let mut ram=nexus_engine::kernel::DEFAULT_RAM;let mut surface=None;let mut live=false;let mut bridge_probe=false;let mut bridge_apk=None;let mut bridge_home_check=false;let mut ram_set=false;let mut renderer=nexus_engine::kernel::Renderer::Software;let mut audio_probe=false;let mut audio_backend=nexus_engine::kernel::AudioBackendKind::Null;let mut gpu_probe=false;let mut input_probe=false;
     if boot_command {
         while let Some(option)=args.last() {
             if let Some(path)=option.strip_prefix("--bridge-apk-smoke=") {
@@ -32,6 +32,7 @@ fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
                 renderer=parsed;
             } else if option=="--audio-probe" {if audio_probe {return Err("Duplicate --audio-probe".into());}audio_probe=true;
             } else if option=="--gpu-probe" {if gpu_probe {return Err("Duplicate --gpu-probe".into());}gpu_probe=true;
+            } else if option=="--input-probe" {if input_probe {return Err("Duplicate --input-probe".into());}input_probe=true;
             } else if let Some(value)=option.strip_prefix("--audio-backend=") {
                 let parsed=nexus_engine::kernel::AudioBackendKind::parse(value)?;
                 audio_backend=parsed;
@@ -108,21 +109,22 @@ fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
             let p=nexus_engine::kernel::KernelPlan::build(&image,None,"",nexus_engine::kernel::DEFAULT_RAM)?;
             println!("Linux boot plan: protocol=0x{:x}, entry=0x{:x}, runtime_end=0x{:x}, regions={}. Header/layout validation only.",p.protocol,p.entry,p.runtime_end,p.regions.len());Ok(())
         }
-        Some(command @ ("boot-kernel"|"boot-kernel-disk-create"|"boot-kernel-disk-open"|"probe-android-init-create"|"probe-android-init-open"|"probe-android-observe-create"|"probe-android-home-create")) if (command=="boot-kernel"&&(args.len()==5||args.len()==6))||(command!="boot-kernel"&&args.len()==8) => {
+        Some(command @ ("boot-kernel"|"boot-kernel-disk-create"|"boot-kernel-disk-open"|"probe-android-init-create"|"probe-android-init-open"|"probe-android-observe-create"|"probe-android-observe-open"|"probe-android-home-create")) if (command=="boot-kernel"&&(args.len()==5||args.len()==6))||(command!="boot-kernel"&&args.len()==8) => {
             if bridge_apk.is_some()&&command!="probe-android-observe-create" {return Err("APK smoke requires probe-android-observe-create with a new disposable COW overlay".into());}
             if bridge_home_check&&(command!="probe-android-home-create"||bridge_apk.is_some()) {return Err("Clean-launch Home check requires probe-android-home-create with no APK smoke".into());}
             use nexus_engine::kernel;
             let image=kernel::read_input(Path::new(&args[2]))?;
             let initrd=if args.len()>=6 {Some(kernel::read_input(Path::new(&args[5]))?)} else {None};
             let mut plan=kernel::KernelPlan::build(&image,initrd.as_deref(),&args[4],ram)?;
-            if apic_probe&&(command.starts_with("probe-android-")||live||surface.is_some()||bridge_apk.is_some()) {return Err("--apic-probe supports headless Linux only, not Android/APK/player".into());}
+            if apic_probe&&(bridge_apk.is_some()||bridge_home_check||command=="probe-android-home-create") {return Err("APIC Android APK/Home bridge is not implemented; use init or observe diagnostics".into());}
             plan.dma_failure=dma_failure;plan.apic_probe=apic_probe;plan.cpu_count=cpu_count.unwrap_or(1);
             plan.renderer=renderer;
-            plan.audio_probe=audio_probe;plan.audio_backend=audio_backend;plan.gpu_probe=gpu_probe;
+            plan.audio_probe=audio_probe;plan.audio_backend=audio_backend;plan.gpu_probe=gpu_probe;plan.input_probe=input_probe;
             plan.validate_regions()?;
             plan.bridge_probe=bridge_probe||bridge_apk.is_some();plan.bridge_apk=bridge_apk;plan.bridge_home_check=bridge_home_check;
             plan.android_init_probe=command.starts_with("probe-android-");
-            plan.android_observe=command=="probe-android-observe-create";
+            plan.android_observe=matches!(command,"probe-android-observe-create"|"probe-android-observe-open");
+            if live&&input_probe {return Err("--input-probe is scripted and cannot be combined with a live player".into());}
             if live&&surface.is_none() {return Err("--window currently requires an exclusive --framebuffer=NEW-file.ppm capture path".into());}
             let window=if live {Some(nexus_engine::player::Window::open()?)} else {None};
             plan.player=window.as_ref().map(|w|w.session.clone());
@@ -289,7 +291,7 @@ fn execute(args:&[String],start:std::time::Instant)->Result<(),String> {
             }
         }
         Some("boot") => Err("Android boot is not implemented. Refusing to pretend this is a working emulator or launch QEMU.".into()),
-        _ => Err("Usage: nexus-engine import-raw <stopped-raw.img> <new-gustimg.zlag> | verify <gustimg.zlag> | whp-probe | cpu-smoke | io-smoke | cancel-smoke | protected-smoke | long-smoke | timer-irq-smoke | mmio-smoke | net-smoke | net-mmio-smoke | audio-smoke | audio-real-smoke | audio-mmio-smoke | platform-mmio-smoke | gpu-mmio-smoke | ata-pio-smoke <test.zlag> | ata-cow-smoke <test.zlag> <NEW-overlay.cow> | boot-test-sector <test.zlag> | firmware-boot-smoke | kernel-contract-smoke | physical-check | inspect-kernel <bzImage> | boot-kernel <bzImage> <NEW-serial.log> <cmdline> [initramfs] | boot-kernel-disk-create <bzImage> <NEW-serial.log> <cmdline> <initramfs> <base.zlag> <NEW-overlay.cow> | boot-kernel-disk-open <bzImage> <NEW-serial.log> <cmdline> <initramfs> <base.zlag> <existing-overlay.cow> | probe-android-init-create <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <NEW-overlay.cow> (second-stage init probe only, not Android Home) | probe-android-init-open <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <existing-overlay.cow> | probe-android-observe-create <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <NEW-overlay.cow> (second-stage init + userspace observe) | probe-android-home-create <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <NEW-overlay.cow> (clean-launch usable-Home certification, no APK; pair with --bridge-home-check) | graphics-smoke-hardware <NEW-64x64.rgba> | graphics-smoke-warp <NEW-64x64.rgba> | graphics-present-smoke | gpu-present-smoke | capabilities (boot-kernel accepts experimental --apic-probe with --cpus=1..8 (headless Linux initramfs/disk, no Android/player); kernel boot commands accept trailing --bridge-probe (query-only integration checkpoint), --bridge-home-check (clean-launch Android Home certification), --bridge-apk-smoke=<apk> (APK install over COM2), --window (software console player), --ram-mib=128..3072, --renderer=software|hardware (software is the only implemented renderer; hardware is refused), --gpu-probe (activate the VirtIO-MMIO GPU device) and --framebuffer=NEW-file.ppm; software scanout, not GPU acceleration)".into())
+        _ => Err("Usage: nexus-engine import-raw <stopped-raw.img> <new-gustimg.zlag> | verify <gustimg.zlag> | whp-probe | cpu-smoke | io-smoke | cancel-smoke | protected-smoke | long-smoke | timer-irq-smoke | mmio-smoke | net-smoke | net-mmio-smoke | audio-smoke | audio-real-smoke | audio-mmio-smoke | platform-mmio-smoke | gpu-mmio-smoke | ata-pio-smoke <test.zlag> | ata-cow-smoke <test.zlag> <NEW-overlay.cow> | boot-test-sector <test.zlag> | firmware-boot-smoke | kernel-contract-smoke | physical-check | inspect-kernel <bzImage> | boot-kernel <bzImage> <NEW-serial.log> <cmdline> [initramfs] | boot-kernel-disk-create <bzImage> <NEW-serial.log> <cmdline> <initramfs> <base.zlag> <NEW-overlay.cow> | boot-kernel-disk-open <bzImage> <NEW-serial.log> <cmdline> <initramfs> <base.zlag> <existing-overlay.cow> | probe-android-init-create <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <NEW-overlay.cow> (second-stage init probe only, not Android Home) | probe-android-init-open <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <existing-overlay.cow> | probe-android-observe-create <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <NEW-overlay.cow> (second-stage init + userspace observe) | probe-android-observe-open <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <existing-overlay.cow> (disposable observe diagnostic, not certification) | probe-android-home-create <bzImage> <NEW-serial.log> <cmdline> <original-initrd> <base.zlag> <NEW-overlay.cow> (clean-launch usable-Home certification, no APK; pair with --bridge-home-check) | graphics-smoke-hardware <NEW-64x64.rgba> | graphics-smoke-warp <NEW-64x64.rgba> | graphics-present-smoke | gpu-present-smoke | capabilities (boot-kernel accepts experimental --apic-probe with --cpus=1..8 (headless Linux initramfs/disk and experimental Android init/observe; Android Home/APK and player unsupported); kernel boot commands accept trailing --bridge-probe (query-only integration checkpoint), --bridge-home-check (clean-launch Android Home certification), --bridge-apk-smoke=<apk> (APK install over COM2), --window (software console player), --ram-mib=128..3072, --renderer=software|hardware (software is the only implemented renderer; hardware is refused), --gpu-probe (activate the VirtIO-MMIO GPU device) and --framebuffer=NEW-file.ppm; software scanout, not GPU acceleration)".into())
     }
 }
 fn main() { let start=std::time::Instant::now(); if let Err(error)=execute(&std::env::args().collect::<Vec<_>>(),start) { eprintln!("Nexus native engine: {error}"); std::process::exit(1); } }

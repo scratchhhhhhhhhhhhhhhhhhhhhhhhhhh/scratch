@@ -5,6 +5,11 @@ use crate::io::IoExit;
 pub struct EarlyUart {regs:[u8;8],divisor:[u8;2],tx_pending:bool,rx:Option<u8>,overrun:bool,modem_delta:u8,pub output:Vec<u8>}
 impl EarlyUart {
     pub fn can_receive(&self)->bool {self.rx.is_none()&&self.regs[4]&0x10==0}
+    /// Stopped-VM snapshot for diagnosing serial interrupt progress; no reads
+    /// here acknowledge an interrupt or consume guest-visible UART state.
+    pub fn diagnostic(&self)->(u8,u8,u8,bool,bool,bool) {
+        (self.regs[1],self.regs[4],self.interrupt_id(),self.tx_pending,self.rx.is_some(),self.irq_asserted())
+    }
     pub fn receive(&mut self,byte:u8)->Result<(),String> {
         if !self.can_receive() {return Err("UART receiver busy or in loopback".into());}self.rx=Some(byte);Ok(())
     }
@@ -93,6 +98,12 @@ mod tests {
         u.receive(b'a').unwrap();assert!(u.irq_asserted());assert!(!u.can_receive());assert!(u.receive(b'b').is_err());
         assert_eq!(u.access(io(0x3fa,false,0)).unwrap(),Some(4));assert_eq!(u.access(io(0x3f8,false,0)).unwrap(),Some(97));
         assert!(!u.irq_asserted());assert!(u.can_receive());u.receive(b'b').unwrap();assert!(u.irq_asserted());
+    }
+    #[test] fn diagnostic_does_not_acknowledge_or_consume() {
+        let mut u=EarlyUart::default();u.access(io(0x3fc,true,8)).unwrap();u.access(io(0x3f9,true,1)).unwrap();u.receive(b'a').unwrap();
+        assert_eq!(u.diagnostic(),(1,8,4,false,true,true));
+        assert_eq!(u.diagnostic(),(1,8,4,false,true,true));
+        assert_eq!(u.access(io(0x3f8,false,0)).unwrap(),Some(97));
     }
     #[test] fn strict_ports_and_widths() {
         let mut u=EarlyUart::default();assert!(u.access(io(0x70,false,0)).is_err());

@@ -1,0 +1,33 @@
+name: Inspect Android 11 candidate inventory
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-inspect-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: waydroid-android11-inventory
+          run-id: 47162022187
+          path: evidence
+          github-token: ${{ github.token }}
+      - name: Summarize source, partitions and actual Android payload
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          audits={p.name:json.loads(p.read_text()) for p in Path('evidence').rglob('*.audit.json')}
+          for name,data in audits.items():
+            commands=data['commands']; results={}
+            for key in ['stat /init','stat /system/bin/init','stat /system/bin/ueventd','stat /system/bin/servicemanager','stat /system/bin/hwservicemanager','stat /system/bin/vndservicemanager','stat /system/etc/NOTICE.html.gz']:
+              results[key]='Inode:' in commands.get(key,{}).get('stdout','')
+            hw=commands.get('ls -p /lib64/hw',{}).get('stdout','')
+            results['hardware_libraries']=[line for line in hw.splitlines() if 'hwcomposer' in line or 'gralloc.' in line]
+            print('::notice::PHASE3_FACTS_'+name+'='+json.dumps(results))
+          PY

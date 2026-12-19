@@ -46,7 +46,7 @@ void note(QFormLayout *form, const QString &text) {
 }
 
 SettingsDialog::SettingsDialog(bool running, QWidget *parent) : QDialog(parent) {
-    setWindowTitle("Settings · Project Nexus"); resize(1120, 670); setMinimumSize(680, 530);
+    setWindowTitle("Settings · Z LAG Engine"); resize(1120, 670); setMinimumSize(680, 530);
     setObjectName("emulatorSettings");
     setStyleSheet(R"(
       QDialog#emulatorSettings { background:#0d0f14; color:#f3f4f6; }
@@ -158,7 +158,7 @@ SettingsDialog::SettingsDialog(bool running, QWidget *parent) : QDialog(parent) 
     auto refresh = [=] { report->setPlainText(playerDiagnostics(QCoreApplication::applicationDirPath()) + "\n\n" + hostGraphicsReport() + (sessionDiagnostics ? "\n\nCurrent session:\n" + sessionDiagnostics() : "\n\nNo player session attached.")); };
     connect(refreshReport, &QPushButton::clicked, this, refresh);
     connect(copyReport, &QPushButton::clicked, this, [=] { refresh(); QApplication::clipboard()->setText(report->toPlainText()); });
-    addPage("About", "Project Nexus · native Qt player and Rust gesture core", &form);
+    addPage("About", "Z LAG Engine · native Qt player and Rust gesture core", &form);
     note(form, QString("Host: %1 · %2\n").arg(QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture()));
     note(form, "Engine: QEMU x86_64\nInput: QMP pointer / experimental virtio multitouch\nKeymaps: v3 profiles with legacy import\n\nAndroid version, virtualization availability and game compatibility depend on the installed guest and host. No ARM translation or commercial-emulator compatibility is claimed.");
     auto *footer = new QHBoxLayout; footer->setContentsMargins(24, 16, 24, 16);

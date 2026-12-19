@@ -173,11 +173,19 @@ void KeymapOverlay::paintEvent(QPaintEvent *) {
         }
 
         for (const auto &b : currentProfile.taps) {
-            if (!b.showOverlay) continue;
+            // A control is drawn only when both of the profile's switches agree:
+            // `showOverlay` is the author's, `visibleInOverlay` is what an
+            // imported `.cfg` says the runtime would compute. A control with an
+            // enable condition is drawn dimmed rather than hidden, because the
+            // editor cannot evaluate conditions while no game is running.
+            if (!b.showOverlay || !b.visibleInOverlay) continue;
             QString badge = keyShortBadge(b.key);
             if (b.repeat) badge += QStringLiteral("↻");
             else if (b.burstCount > 1) badge += QStringLiteral("×%1").arg(b.burstCount);
-            drawKeyPill(&p, QPointF(b.x * w, b.y * h), badge);
+            const bool conditional = !b.enableCondition.trimmed().isEmpty();
+            drawKeyPill(&p, QPointF(b.x * w, b.y * h),
+                        conditional ? badge + QStringLiteral("?") : badge,
+                        conditional ? QColor("#9ca3af") : QColor("#7cf7c4"));
         }
 
         if (currentProfile.aim.enabled && currentProfile.aim.showOverlay) {

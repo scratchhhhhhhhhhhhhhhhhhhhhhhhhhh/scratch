@@ -1,5 +1,6 @@
 #pragma once
 #include "keymap.h"
+#include "keymapcfg.h"
 #include <QDialog>
 #include <QPixmap>
 
@@ -39,9 +40,16 @@ private:
     void applyPreset(const QString &presetId);
     void importSchemeFile();
     void exportSchemeFile();
+    void importCfgFile();
+    void exportCfgFile();
     void createNewScheme();
 
     QString schemesDirectory;
+    // A control scheme imported from a `.cfg`, kept alongside the studio's own
+    // profile: the profile is what the editor and engine use, the scheme is what
+    // an export writes back, so fields the editor does not model survive.
+    CfgScheme importedCfg;
+    bool hasImportedCfg = false;
     QString currentSchemeName = QStringLiteral("default");
     QList<KeymapProfile> undoStack;
     QList<KeymapProfile> redoStack;

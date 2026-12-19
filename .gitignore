@@ -13,6 +13,7 @@ __pycache__/
 
 # Local CI evidence and downloaded inspection files
 .cache/
+/decode_rdret.py
 
 # Native-engine local build/test containers
 *.zlag

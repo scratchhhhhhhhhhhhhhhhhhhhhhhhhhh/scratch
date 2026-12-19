@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "brand": "Nexus",
+  "os_label": "Nexus OS",
+  "boot": {
+    "background": "#0b0d17",
+    "badge_fill": "#162844",
+    "accent": "#63b7ff",
+    "foreground": "#e0efff",
+    "badge_letter": "N"
+  }
+}

@@ -64,7 +64,7 @@ impl AudioBackendKind {
 #[derive(Debug)]
 pub struct KernelPlan {
     pub dma_failure:Option<DmaFailure>,pub cpu_count:u32,pub apic_probe:bool,pub regions:Vec<Region>, pub ram_bytes:usize,pub entry:u64,pub protocol:u16,
-    pub runtime_end:usize,pub initrd_address:Option<usize>,pub framebuffer_output:Option<std::path::PathBuf>,pub android_init_probe:bool,pub android_observe:bool,pub bridge_probe:bool,pub bridge_apk:Option<std::path::PathBuf>,pub bridge_home_check:bool,pub player:Option<std::sync::Arc<crate::player::Session>>,pub renderer:Renderer,pub net_probe:bool,pub audio_probe:bool,pub audio_backend:AudioBackendKind,pub gpu_probe:bool,
+    pub runtime_end:usize,pub initrd_address:Option<usize>,pub framebuffer_output:Option<std::path::PathBuf>,pub android_init_probe:bool,pub android_observe:bool,pub bridge_probe:bool,pub bridge_apk:Option<std::path::PathBuf>,pub bridge_home_check:bool,pub player:Option<std::sync::Arc<crate::player::Session>>,pub renderer:Renderer,pub net_probe:bool,pub audio_probe:bool,pub audio_backend:AudioBackendKind,pub gpu_probe:bool,pub input_probe:bool,
 }
 impl KernelPlan {
     pub fn build(image:&[u8],initrd:Option<&[u8]>,command:&str,ram:usize)->Result<Self,String> {
@@ -118,7 +118,7 @@ impl KernelPlan {
             put32(&mut regions[0].bytes,0x218,at as u32);put32(&mut regions[0].bytes,0x21c,data.len() as u32);
             regions.push(Region{address:at,bytes:data.to_vec()});initrd_address=Some(at);
         }
-        let p=Self{dma_failure:None,cpu_count:1,apic_probe:false,regions,ram_bytes:ram,entry:address as u64,protocol,runtime_end,initrd_address,framebuffer_output:None,android_init_probe:false,android_observe:false,bridge_probe:false,bridge_apk:None,bridge_home_check:false,player:None,renderer:Renderer::Software,net_probe:false,audio_probe:false,audio_backend:AudioBackendKind::Null,gpu_probe:false};p.validate_regions()?;Ok(p)
+        let p=Self{dma_failure:None,cpu_count:1,apic_probe:false,regions,ram_bytes:ram,entry:address as u64,protocol,runtime_end,initrd_address,framebuffer_output:None,android_init_probe:false,android_observe:false,bridge_probe:false,bridge_apk:None,bridge_home_check:false,player:None,renderer:Renderer::Software,net_probe:false,audio_probe:false,audio_backend:AudioBackendKind::Null,gpu_probe:false,input_probe:false};p.validate_regions()?;Ok(p)
     }
     /// Linux early TSC calibration handoff for vendors which don't consume CPUID15.
     /// Kernel versions lacking this parameter still need a verified clocksource gate.
@@ -131,7 +131,9 @@ impl KernelPlan {
         let params=&self.regions.iter().find(|r|r.address==BOOT_PARAMS).ok_or("Missing boot_params")?.bytes;
         if params.len()<0x23c {return Err("Truncated clock boot_params".into());}
         let cap=(u32_at(params,0x238) as usize).min(4096);
-        let mut result=format!("{text} tsc_early_khz={}",hz/1000).into_bytes();result.push(0);
+        let input_arg="virtio_mmio.device=4K@0xd0007000:9";
+        let add_input=self.player.is_some()&&!text.split_ascii_whitespace().any(|s|s==input_arg);
+        let mut result=format!("{text}{} tsc_early_khz={}",if add_input {format!(" {input_arg}")} else {String::new()},hz/1000).into_bytes();result.push(0);
         if result.len()>cap {return Err("TSC handoff exceeds kernel command-line capacity".into());}
         let end=CMDLINE.checked_add(result.len()).ok_or("Clock command overflow")?;
         if end>self.ram_bytes||self.regions.iter().any(|r|r.address!=CMDLINE&&r.address<end&&CMDLINE<r.address+r.bytes.len()) {return Err("Clock command overlaps another load region".into());}
@@ -152,13 +154,16 @@ impl KernelPlan {
     /// constructed and wired into the platform at `MMIO_GPU_BASE`; a guest OS
     /// with a VirtIO-GPU driver can then negotiate and submit 2D commands.
     pub fn with_gpu_probe(mut self)->Self {self.gpu_probe=true;self}
+    /// Activate the VirtIO-MMIO input device for the boot. The input device is
+    /// constructed and wired into the platform at `MMIO_INPUT_BASE`; a guest OS
+    /// with a VirtIO-input driver can then negotiate and receive injected events.
+    pub fn with_input_probe(mut self)->Self {self.input_probe=true;self}
     pub fn validate_regions(&self)->Result<(),String> {
         if self.dma_failure.is_some()&&(!self.apic_probe||self.cpu_count<2) {return Err("DMA failure injection requires SMP/APIC".into());}
         if !(1..=8).contains(&self.cpu_count)||(!self.apic_probe&&self.cpu_count!=1) {return Err("Multiple CPUs require the explicit APIC profile (1..8 CPUs)".into());}
         if self.renderer==Renderer::Hardware {return Err("Hardware renderer is not implemented; guest GPU acceleration is unavailable, use software".into());}
         if self.net_probe&&self.apic_probe {return Err("Net device probe requires the single-vCPU platform path, not the APIC profile".into());}
         if self.audio_probe&&self.apic_probe {return Err("Audio device probe requires the single-vCPU platform path, not the APIC profile".into());}
-        if self.gpu_probe&&self.apic_probe {return Err("GPU device probe requires the single-vCPU platform path, not the APIC profile".into());}
         if self.audio_backend==AudioBackendKind::Real&&!self.audio_probe {return Err("Real audio backend requires the audio device probe (--audio-probe)".into());}
         for (i,r) in self.regions.iter().enumerate() {
             let end=r.address.checked_add(r.bytes.len()).ok_or("Kernel region overflow")?;
@@ -213,14 +218,14 @@ mod tests {
         p.apic_probe=true;p.cpu_count=2;
         assert!(p.validate_regions().is_err(),"audio_probe must be refused with APIC profile");
     }
-    #[test] fn gpu_probe_requires_single_vcpu_platform_path() {
+    #[test] fn gpu_and_scripted_input_are_valid_apic_probe_plans() {
         let mut p=KernelPlan::build(&contract_image(),None,"nexus",DEFAULT_RAM).unwrap();
         assert!(!p.gpu_probe);
         p=p.with_gpu_probe();
         assert!(p.gpu_probe);
         p.validate_regions().unwrap();
         p.apic_probe=true;p.cpu_count=2;
-        assert!(p.validate_regions().is_err(),"gpu_probe must be refused with APIC profile");
+        p.input_probe=true;assert!(p.validate_regions().is_ok());
     }
     #[test] fn real_audio_backend_requires_audio_probe() {
         let mut p=KernelPlan::build(&contract_image(),None,"nexus",DEFAULT_RAM).unwrap();
