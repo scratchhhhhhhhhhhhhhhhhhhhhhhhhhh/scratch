@@ -367,6 +367,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             ('/nexus-sf-env.txt', 'SF_SF_ENV'),
             ('/nexus-sf-shim-maps.log', 'SF_SHIM_MAPPED'),
             ('/nexus-logcat-tail.log', 'SF_LOGCAT_TAIL'),
+            ('/nexus-drm-early.log', 'SF_DRM_EARLY'),
         ):
             try:
                 sink = tmp / ('sink-' + label.lower())
