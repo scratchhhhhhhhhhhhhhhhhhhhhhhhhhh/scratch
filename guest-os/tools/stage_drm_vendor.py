@@ -1283,6 +1283,21 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
             esac
         fi
     fi
+    # Mid-boot DRM master snapshots in the diary's own progress loop, which
+    # demonstrably survives the whole boot where the logcat-heavy collectors
+    # stall. Tick 12 lands near the composer's device-open decision and tick
+    # 24 after it; the debugfs clients table names whoever holds master by
+    # pid and command, and the matrix re-tests the claim from this context.
+    if [ "$i" = 12 ] || [ "$i" = 24 ]; then
+        if [ ! -d /sys/kernel/debug/dri/0 ]; then
+            mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+        fi
+        echo "<6>NEXUS_DIARY_DRM_CLIENTS tick=$i" > /dev/kmsg 2>/dev/null
+        sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients > /dev/kmsg 2>/dev/null
+        timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > "/data/nexus-master-matrix-diary-$i.tmp" 2>&1
+        sed 's/^/<6>/' "/data/nexus-master-matrix-diary-$i.tmp" > /dev/kmsg 2>/dev/null
+        rm -f "/data/nexus-master-matrix-diary-$i.tmp"
+    fi
     # Why did that process die? Three independent senders are possible: the
     # kernel OOM killer, lmkd, and ActivityManager's own low-memory kill, and
     # only the last one names itself -- in the *events* buffer, as am_kill /
