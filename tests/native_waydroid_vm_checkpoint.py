@@ -590,6 +590,17 @@ def main():
          'rcupdate.rcu_expedited=0 rcupdate.rcu_cpu_stall_suppress=1 '
          'rcupdate.rcu_cpu_stall_timeout=120 nohz=off '
          'virtio_mmio.device=4K@0xd0000000:5 '
+         # drm.fbdev_emulation=0 stops the kernel's virtio_gpudrmfb client from
+         # taking DRM master at probe time. On the historical display-success
+         # kernel build (run 47300729095) the composer took master over the
+         # kernel client, but the pinned build (50302560421) refuses the
+         # handoff and every composer since logs "DRM/KMS master access
+         # required" then falls back to a headless null-display (boots
+         # 50359800215, 50421167754). The kernel client renders nothing that
+         # the pipeline needs — the display is the composer's atomic KMS path —
+         # so removing the competing claim is safe. Unknown-parameter boots
+         # proceed with the parameter ignored.
+         'drm.fbdev_emulation=0 '
          'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init '
          # `androidboot.` prefixes become the `ro.boot.*` properties, which are
          # set before init runs and cannot be rewritten by a later build.prop.
