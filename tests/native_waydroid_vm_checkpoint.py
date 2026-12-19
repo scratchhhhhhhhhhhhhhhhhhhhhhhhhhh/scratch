@@ -689,20 +689,16 @@ def main():
         # only because the AOSP string never existed here. Accept both
         # spellings so the gate measures render-engine readiness, not the
         # vendor's phrasing.
-        checks={'mount_system':'NEXUS_VM_INIT_MOUNT_OK target=/newroot source=/dev/vda1',
-                'mount_vendor':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/vendor source=/dev/vda2',
-                'mount_data':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/data source=/dev/vda3',
-                'mounts_complete':'NEXUS_VM_MOUNTS_COMPLETE',
-                'handoff_exec':'NEXUS_VM_ANDROID_INIT_EXEC',
-                'android_second_stage':'init: init second stage started!',
-                'surfaceflinger_started':"starting service 'surfaceflinger'"}
-        for name, token in (('gralloc_ready', 'EGL information'),
-                            ('gralloc_ready', 'OpenGL ES informations')):
-            if token in serial:
-                checks['gralloc_ready'] = True
-                break
-        else:
-            checks['gralloc_ready'] = False
+        checks={name:token in serial for name,token in {
+            'mount_system':'NEXUS_VM_INIT_MOUNT_OK target=/newroot source=/dev/vda1',
+            'mount_vendor':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/vendor source=/dev/vda2',
+            'mount_data':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/data source=/dev/vda3',
+            'mounts_complete':'NEXUS_VM_MOUNTS_COMPLETE',
+            'handoff_exec':'NEXUS_VM_ANDROID_INIT_EXEC',
+            'android_second_stage':'init: init second stage started!',
+            'surfaceflinger_started':"starting service 'surfaceflinger'",
+        }.items()}
+        checks['gralloc_ready'] = ('EGL information' in serial) or ('OpenGL ES informations' in serial)
         if stage == 'handoff':
             checks['fresh_boot_completed'] = fresh_boot_completed(serial)
         timings=timing_json(Path(str(log.resolve())+'.timing.json'))

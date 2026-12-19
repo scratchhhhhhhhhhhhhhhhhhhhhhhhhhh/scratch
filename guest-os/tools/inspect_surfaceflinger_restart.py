@@ -109,7 +109,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_LOG_FILES': 0, 'SF_WORKER_STARTED': 0,
             'SF_SHIM_CTOR_TEST': 0,
             'SF_STACK_GROWTH': 0, 'SF_SHIM_CTOR_TEST_LATE': 0, 'SF_SHIM_FILE': 0,
-            'SF_BOOT_PROGRESS': 0, 'SF_RC_BLOCK': 1, 'SF_SF_ENV': 1, 'SF_SHIM_MAPPED': 1,
+            'SF_BOOT_PROGRESS': 0, 'SF_DRM_EARLY': 0, 'SF_RC_BLOCK': 1, 'SF_SF_ENV': 1, 'SF_SHIM_MAPPED': 1,
             'SF_MAPCACHE_SHIM_LOG': 1, 'SF_CRASH_RECORDER': 1,
             'SF_STACK_NEIGHBORS': 1, 'SF_LINKER_STACK_NEIGHBORS': 1,
             'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1,
