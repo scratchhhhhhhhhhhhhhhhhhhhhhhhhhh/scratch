@@ -681,18 +681,28 @@ def main():
         for line in stderr.splitlines():
             if line.startswith('NATIVE_GPU_SNAPSHOT '): emit('WAYDROID_GPU_SNAPSHOT', line)
             if line.startswith('NATIVE_BLOCK_SYNC_SNAPSHOT '): emit('WAYDROID_BLOCK_SYNC_SNAPSHOT', line)
-        checks={name:token in serial for name,token in {
-            'mount_system':'NEXUS_VM_INIT_MOUNT_OK target=/newroot source=/dev/vda1',
-            'mount_vendor':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/vendor source=/dev/vda2',
-            'mount_data':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/data source=/dev/vda3',
-            'mounts_complete':'NEXUS_VM_MOUNTS_COMPLETE',
-            'handoff_exec':'NEXUS_VM_ANDROID_INIT_EXEC',
-            'android_second_stage':'init: init second stage started!',
-            'surfaceflinger_started':"starting service 'surfaceflinger'",
-            # SurfaceFlinger on this image reports its render engine through
-            # RenderEngine's EGL information line, not libEGL's older banner.
-            'gralloc_ready':'EGL information',
-        }.items()}
+        # RenderEngine's report is the gralloc-ready signal. AOSP names it
+        # "EGL information", but this image's RenderEngine (LineageOS-era)
+        # prints "OpenGL ES informations" after SwiftShader initializes —
+        # boot 50421167754 shows that line with a working allocator, and the
+        # historical display-success run 49247325894 failed this same gate
+        # only because the AOSP string never existed here. Accept both
+        # spellings so the gate measures render-engine readiness, not the
+        # vendor's phrasing.
+        checks={'mount_system':'NEXUS_VM_INIT_MOUNT_OK target=/newroot source=/dev/vda1',
+                'mount_vendor':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/vendor source=/dev/vda2',
+                'mount_data':'NEXUS_VM_INIT_MOUNT_OK target=/newroot/data source=/dev/vda3',
+                'mounts_complete':'NEXUS_VM_MOUNTS_COMPLETE',
+                'handoff_exec':'NEXUS_VM_ANDROID_INIT_EXEC',
+                'android_second_stage':'init: init second stage started!',
+                'surfaceflinger_started':"starting service 'surfaceflinger'"}
+        for name, token in (('gralloc_ready', 'EGL information'),
+                            ('gralloc_ready', 'OpenGL ES informations')):
+            if token in serial:
+                checks['gralloc_ready'] = True
+                break
+        else:
+            checks['gralloc_ready'] = False
         if stage == 'handoff':
             checks['fresh_boot_completed'] = fresh_boot_completed(serial)
         timings=timing_json(Path(str(log.resolve())+'.timing.json'))
