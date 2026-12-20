@@ -330,6 +330,10 @@ def inject_allocator_guard(data):
     block_end = start + end_match.start() if end_match else len(data)
     if b'LD_PRELOAD' in data[start:block_end]:
         raise ValueError('allocator already has a preload setting')
+    # v4 guard: windowed mode for the allocator — master is never idled
+    # (dropped at open, claims released instantly) and each primary-node
+    # dumb-buffer create is bracketed with a transient acquire/drop so the
+    # composer's bounded retry always finds a free device.
     return data[:start] + b'\n    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so\n    setenv NEXUS_GUARD_MODE windowed' + data[start:]
 
 

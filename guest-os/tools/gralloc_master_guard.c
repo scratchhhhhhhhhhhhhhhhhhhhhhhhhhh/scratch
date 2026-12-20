@@ -155,6 +155,9 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) __asm__("ioct
 int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
     int (*next)(int, unsigned long, ...) = (int (*)(int, unsigned long, ...))dlsym(RTLD_NEXT, "ioctl");
     if (!next) { errno = ENOSYS; return -1; }
+    int rc;
+    int saved = errno;
+    unsigned long nr = request & 0xff;
     /* Snapshot the caller's arrays before the ioctl as well as after it.
      * Pre-call observations are not evidence that a commit succeeded. */
     static unsigned int atomic_input_count;
@@ -170,15 +173,7 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
         }
         errno = saved_before;
     }
-    int rc = next(fd, request, argument);
-    int saved = errno;
-    unsigned long nr = request & 0xff;
-    /* Windowed arbitration: a successful dumb-buffer allocation on the
-     * primary node is the allocator's only moment of genuine master need.
-     * The instant it completes, master is dropped so the composer's bounded
-     * SET_MASTER retry can win the device. Non-master dumb creates
-     * (render-allowed) and every failure path leave the device untouched. */
-    if (!trace_only() && windowed_mode() && rc == 0 && request == 0xc04064a0ul) { /* DRM_IOCTL_MODE_CREATE_DUMB as this minigbm encodes it (boot 50498478967 trace) */
+    if (!trace_only() && windowed_mode() && request == 0xc04064a0ul) { /* DRM_IOCTL_MODE_CREATE_DUMB as this minigbm encodes it (boot 50498478967 trace) */
         char link[64], target[128];
         /* Host tests have no card0 node; the fake's fd resolves to /dev/null,
          * so the primary-target comparison can be overridden per test run. */
@@ -190,14 +185,37 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
         if (n >= 0) {
             target[n] = '\0';
             if (strcmp(target, primary) == 0) {
+                /* v4 create bracket: re-acquire master for exactly the
+                 * duration of this ioctl. Dropping at open made the very
+                 * next dumb create fail (boot 50498478967) because an
+                 * unauthenticated, masterless fd cannot allocate on the
+                 * primary node; holding across the ioctl only. When the
+                 * acquire is denied the create runs masterless and its
+                 * real result passes through untouched. */
                 errno = 0;
-                int drc = next(fd, _IO('d', 0x1f), 0); /* DRM_IOCTL_DROP_MASTER */
-                int derr = drc < 0 ? errno : 0;
-                LOG("windowed drop after dumb create fd=%d rc=%d errno=%d", fd, drc, derr);
+                int arc;
+                do { arc = next(fd, _IO('d', 0x1e), 0); } /* DRM_IOCTL_SET_MASTER */
+                while (arc < 0 && (errno == EINTR || errno == EAGAIN));
+                int aerr = arc < 0 ? errno : 0;
+                int acquired = arc == 0;
+                LOG("windowed dumb-create pre-acquire fd=%d rc=%d errno=%d", fd, arc, aerr);
+                errno = 0;
+                rc = next(fd, request, argument);
+                saved = errno;
+                if (acquired) {
+                    errno = 0;
+                    int drc = next(fd, _IO('d', 0x1f), 0); /* DRM_IOCTL_DROP_MASTER */
+                    int derr = drc < 0 ? errno : 0;
+                    LOG("windowed drop after dumb create fd=%d rc=%d errno=%d", fd, drc, derr);
+                }
+                goto traced;
             }
         }
         errno = saved;
     }
+    rc = next(fd, request, argument);
+    saved = errno;
+traced: ;
     if (trace_ioctls() && ((request >> 8) & 0xff) == 'd' &&
         (nr == 0x09 || nr == 0x2e || nr == 0x11 || nr == 0x1e || nr == 0x1f || nr == 0xa0 ||
          nr == 0xa2 || nr == 0xa7 || nr == 0xaa || nr == 0xb2 || nr == 0xb8 || nr == 0xbc) && trace_budget(nr)) {
@@ -255,12 +273,16 @@ static int finish_open(const char *path, int fd) {
             return fd;
         }
         if (windowed_mode()) {
-            /* Allocator: the implicit master from this open must stay held
-             * until the buffer allocation's own ioctl completes — dropping
-             * here made the very next dumb-buffer create fail and
-             * crash-looped the HAL (boot 50498478967). nexus_ioctl drops
-             * master right after each CREATE_DUMB instead. */
-            LOG("primary open fd=%d window-open", fd);
+            /* v4: even the allocator's implicit master from open is dropped
+             * at once. Keeping it until "the allocation's own ioctl" left a
+             * permanent holder whenever the HAL stayed idle — no dumb
+             * create ever came, so the composer's 300 retries starved
+             * (boots 50610819389/50639802630). nexus_ioctl re-acquires
+             * master around each primary-node CREATE_DUMB instead. */
+            errno = 0;
+            int rc = ioctl(fd, _IO('d', 0x1f)); /* DRM_IOCTL_DROP_MASTER */
+            int error = rc < 0 ? errno : 0;
+            LOG("primary open fd=%d window-open drop rc=%d errno=%d", fd, rc, error);
         } else {
             /* Every other preloaded process (SurfaceFlinger's in-process
              * GBM mapper above all): the implicit master from a card0 open
@@ -351,6 +373,20 @@ int drmSetMaster(int fd) {
         while (rc < 0 && (errno == EINTR || errno == EAGAIN));
     }
     int saved = rc < 0 ? errno : 0;
+    /* v4: no guarded process may idle-hold master. A successful real claim
+     * is released immediately; the caller's later master-only ioctls then
+     * fail the same way they would had the claim never landed, which is
+     * exactly the state SurfaceFlinger's mapper already survives in the
+     * gold boot. The allocator's genuine master need is served by the
+     * CREATE_DUMB bracket in nexus_ioctl. */
+    if (rc == 0) {
+        errno = 0;
+        int drc;
+        do { drc = ioctl(fd, _IO('d', 0x1f), 0); } /* DRM_IOCTL_DROP_MASTER */
+        while (drc < 0 && (errno == EINTR || errno == EAGAIN));
+        int derr = drc < 0 ? errno : 0;
+        LOG("drmSetMaster acquire dropped fd=%d rc=%d errno=%d claim_rc=0", fd, drc, derr);
+    }
     if (!windowed_mode()) {
         /* Non-allocator processes never fabricate master claims; SF's
          * mapper must see a real failure so its fallbacks behave. */
@@ -358,13 +394,13 @@ int drmSetMaster(int fd) {
         errno = saved;
         return rc;
     }
-    /* Windowed arbitration for the allocator: try the real claim once (the
-     * implicit master from open usually covers it), then report success even
-     * when the display owner holds master. The allocator must survive
-     * without master — dumb-buffer creation is render-allowed, and denying
-     * the call crashed the HAL in a boot that shall not be repeated
-     * (50498478967). The hold, when granted, ends at the first CREATE_DUMB
-     * (nexus_ioctl drops it), so the composer's retry path can always win. */
+    /* Windowed arbitration for the allocator: try the real claim once, then
+     * report success even when the display owner holds master. The allocator
+     * must survive without master — and any real claim it did land was
+     * already released above, so it never idles as holder. Denying the call
+     * outright crashed the HAL in a boot that shall not be repeated
+     * (50498478967); genuine allocation windows are served by the
+     * CREATE_DUMB bracket in nexus_ioctl. */
     LOG("windowed drmSetMaster fd=%d real_rc=%d errno=%d success-reported", fd, rc, saved);
     errno = 0;
     return 0;
