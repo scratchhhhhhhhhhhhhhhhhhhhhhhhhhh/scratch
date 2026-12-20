@@ -14,7 +14,10 @@ int main(void) {
     int fd = op("/dev/dri/card0", O_RDWR);
     if (fd < 0 || drops() != 0 || auth_count() != 1 || errno != EDOM) return 2;
     errno = 0;
-    if (set(fd) != -1 || errno != EBUSY) return 3;
+    /* v4 fake: the bounded trace-mode retry wins on the third attempt (the
+     * fake grants every third claim), which is the certified handover the
+     * composer needs. */
+    if (set(fd) != 0 || errno != 0) return 3;
     errno = 0;
     if (is(fd) != 0 || errno != EACCES) return 4;
     close(fd);
