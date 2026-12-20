@@ -101,11 +101,13 @@ class HwcInspectionTests(unittest.TestCase):
 
     def test_guard_master_evidence_does_not_infer_ownership(self):
         text = ('W/NexusGrallocGuard: diagnostic interposer loaded\n'
-                'W/NexusGrallocGuard: primary open fd=5 drop_master_rc=-1 errno=13\n'
+                'W/NexusGrallocGuard: primary open fd=5 window-open\n'
+                'W/NexusGrallocGuard: windowed drop after dumb create fd=5 rc=0 errno=0\n'
                 'E/hwc-drm-device: DRM/KMS master access required\n'
                 'unrelated line\n')
         result = module.master_guard_log(text)
-        self.assertIn('drop_master_rc=-1', result)
+        self.assertIn('window-open', result)
+        self.assertIn('windowed drop after dumb create', result)
         self.assertIn('master access required', result)
         self.assertNotIn('unrelated', result)
 

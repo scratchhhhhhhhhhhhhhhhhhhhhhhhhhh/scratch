@@ -21,6 +21,9 @@ int __openat_2(int dirfd, const char *path, int flags) {
 int ioctl(int fd, unsigned long request, ...) {
     (void)fd;
     if (request == _IO('d', 0x1f)) { drops++; return 0; }
+    /* The dumb-buffer create as minigbm encodes it (0xc04064a0): the windowed
+     * guard must drop master right after this succeeds. */
+    if (request == 0xc04064a0ul) { return 0; }
     if (request == _IO('d', 0x1e)) { errno = EBUSY; return -1; }
     if (request == _IOW('d', 0x11, unsigned int)) {
         va_list args; va_start(args, request);

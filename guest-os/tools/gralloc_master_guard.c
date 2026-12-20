@@ -158,6 +158,31 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
     int rc = next(fd, request, argument);
     int saved = errno;
     unsigned long nr = request & 0xff;
+    /* Windowed arbitration: a successful dumb-buffer allocation on the
+     * primary node is the allocator's only moment of genuine master need.
+     * The instant it completes, master is dropped so the composer's bounded
+     * SET_MASTER retry can win the device. Non-master dumb creates
+     * (render-allowed) and every failure path leave the device untouched. */
+    if (!trace_only() && rc == 0 && request == 0xc04064a0ul) { /* DRM_IOCTL_MODE_CREATE_DUMB as this minigbm encodes it (boot 50498478967 trace) */
+        char link[64], target[128];
+        /* Host tests have no card0 node; the fake's fd resolves to /dev/null,
+         * so the primary-target comparison can be overridden per test run. */
+        const char *primary = "/dev/dri/card0";
+        const char *override_target = getenv("NEXUS_TEST_PRIMARY_TARGET");
+        if (override_target) primary = override_target;
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(link, target, sizeof(target) - 1);
+        if (n >= 0) {
+            target[n] = '\0';
+            if (strcmp(target, primary) == 0) {
+                errno = 0;
+                int drc = next(fd, _IO('d', 0x1f), 0); /* DRM_IOCTL_DROP_MASTER */
+                int derr = drc < 0 ? errno : 0;
+                LOG("windowed drop after dumb create fd=%d rc=%d errno=%d", fd, drc, derr);
+            }
+        }
+        errno = saved;
+    }
     if (trace_ioctls() && ((request >> 8) & 0xff) == 'd' &&
         (nr == 0x09 || nr == 0x2e || nr == 0x11 || nr == 0x1e || nr == 0x1f || nr == 0xa0 ||
          nr == 0xa2 || nr == 0xa7 || nr == 0xaa || nr == 0xb2 || nr == 0xb8 || nr == 0xbc) && trace_budget(nr)) {
@@ -214,10 +239,12 @@ static int finish_open(const char *path, int fd) {
             errno = saved;
             return fd;
         }
-        errno = 0;
-        int rc = ioctl(fd, _IO('d', 0x1f)); /* DRM_IOCTL_DROP_MASTER */
-        int error = rc < 0 ? errno : 0;
-        LOG("primary open fd=%d drop_master_rc=%d errno=%d", fd, rc, error);
+        /* Windowed arbitration: the implicit master from this open must stay
+         * held until the buffer allocation's own ioctl completes — dropping
+         * here made the very next dumb-buffer create fail and crash-looped
+         * the HAL (boot 50498478967). nexus_ioctl drops master right after
+         * each CREATE_DUMB instead, so the hold lasts microseconds. */
+        LOG("primary open fd=%d window-open", fd);
     }
     errno = saved;
     return fd;
@@ -287,9 +314,25 @@ int drmSetMaster(int fd) {
         errno = rc < 0 ? saved : 0;
         return rc;
     }
-    LOG("denied drmSetMaster fd=%d errno=%d", fd, EPERM);
-    errno = EPERM;
-    return -1;
+    /* Windowed arbitration for the allocator: try the real claim once (the
+     * implicit master from open usually covers it), then report success even
+     * when the display owner holds master. The allocator must survive
+     * without master — dumb-buffer creation is render-allowed, and denying
+     * the call crashed the HAL in a boot that shall not be repeated
+     * (50498478967). The hold, when granted, ends at the first CREATE_DUMB
+     * (nexus_ioctl drops it), so the composer's retry path can always win. */
+    int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "drmSetMaster");
+    int rc;
+    if (next) {
+        rc = next(fd);
+    } else {
+        do { rc = ioctl(fd, _IO('d', 0x1e), 0); }
+        while (rc < 0 && (errno == EINTR || errno == EAGAIN));
+    }
+    int saved = rc < 0 ? errno : 0;
+    LOG("windowed drmSetMaster fd=%d real_rc=%d errno=%d success-reported", fd, rc, saved);
+    errno = 0;
+    return 0;
 }
 int drmIsMaster(int fd) {
     int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "drmIsMaster");
