@@ -330,7 +330,7 @@ def inject_allocator_guard(data):
     block_end = start + end_match.start() if end_match else len(data)
     if b'LD_PRELOAD' in data[start:block_end]:
         raise ValueError('allocator already has a preload setting')
-    return data[:start] + b'\n    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so' + data[start:]
+    return data[:start] + b'\n    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so\n    setenv NEXUS_GUARD_MODE windowed' + data[start:]
 
 
 def requested_rendering_experiment(properties_map, ueventd):

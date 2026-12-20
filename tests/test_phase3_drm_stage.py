@@ -247,6 +247,10 @@ class StageTests(unittest.TestCase):
         result = m.inject_allocator_guard(src)
         self.assertEqual(result.count(b'LD_PRELOAD'), 1)
         self.assertIn(b'LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so', result)
+        # The allocator is the only process allowed to hold master across its
+        # own dumb-buffer ioctl, so its preload must select the windowed
+        # mode; every other preloaded process defaults to drop-at-open.
+        self.assertIn(b'setenv NEXUS_GUARD_MODE windowed', result)
         self.assertEqual(result.split(b'service other')[1], src.split(b'service other')[1])
         with self.assertRaises(ValueError):
             m.inject_allocator_guard(result)

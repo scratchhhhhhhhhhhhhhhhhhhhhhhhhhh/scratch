@@ -14,7 +14,8 @@ grep -q 'kms atomic rc=-1 errno=22 flags=0x100 objects=1' candidate/kms-trace-te
 grep -q 'kms atomic object_id=42 property_id=11 value=1' candidate/kms-trace-test.log
 grep -q 'kms atomic payload unreadable' candidate/kms-trace-test.log
 gcc -std=c11 -Wall -Wextra -Werror tests/gralloc_master_guard_test.c -ldl -o candidate/guard-test
-LD_PRELOAD="$PWD/candidate/guard-host.so:$PWD/candidate/guard-fake.so" candidate/guard-test
+NEXUS_GUARD_MODE=windowed LD_PRELOAD="$PWD/candidate/guard-host.so:$PWD/candidate/guard-fake.so" candidate/guard-test windowed
+LD_PRELOAD="$PWD/candidate/guard-host.so:$PWD/candidate/guard-fake.so" candidate/guard-test dropopen
 gcc -std=c11 -Wall -Wextra -Werror tests/composer_trace_test.c -ldl -o candidate/composer-trace-test
 NEXUS_DRM_TRACE_ONLY=1 LD_PRELOAD="$PWD/candidate/guard-host.so:$PWD/candidate/guard-fake.so" candidate/composer-trace-test
 gcc -std=c11 -Wall -Wextra -Werror -DFAKE_NO_DRM -fPIC -shared tests/gralloc_guard_fake.c -o candidate/guard-fake-no-drm.so

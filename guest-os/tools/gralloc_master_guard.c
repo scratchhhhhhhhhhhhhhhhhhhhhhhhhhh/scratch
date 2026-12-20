@@ -30,6 +30,21 @@ static bool trace_only(void) {
     const char *value = getenv("NEXUS_DRM_TRACE_ONLY");
     return value && strcmp(value, "1") == 0;
 }
+/* Process role, selected by the staging that preloads this library. The
+ * allocator ("windowed") may hold master across its own allocation ioctl and
+ * reports a denied claim as success so it survives the composer holding the
+ * display; every other preloaded process (SurfaceFlinger's in-process GBM
+ * mapper) must never keep master at all, so its default mode drops the
+ * implicit master immediately after each card0 open — the mapper's imports
+ * and maps are render-allowed and need no master. */
+static int cached_windowed_mode = -1; /* -1 unknown, 0 drop-open, 1 windowed */
+static bool windowed_mode(void) {
+    if (cached_windowed_mode < 0) {
+        const char *value = getenv("NEXUS_GUARD_MODE");
+        cached_windowed_mode = (value && strcmp(value, "windowed") == 0) ? 1 : 0;
+    }
+    return cached_windowed_mode == 1;
+}
 static bool trace_ioctls(void) {
     const char *value = getenv("NEXUS_DRM_TRACE_IOCTL");
     return trace_only() || (value && strcmp(value, "1") == 0);
@@ -163,7 +178,7 @@ int nexus_ioctl(int fd, unsigned long request, uintptr_t argument) {
      * The instant it completes, master is dropped so the composer's bounded
      * SET_MASTER retry can win the device. Non-master dumb creates
      * (render-allowed) and every failure path leave the device untouched. */
-    if (!trace_only() && rc == 0 && request == 0xc04064a0ul) { /* DRM_IOCTL_MODE_CREATE_DUMB as this minigbm encodes it (boot 50498478967 trace) */
+    if (!trace_only() && windowed_mode() && rc == 0 && request == 0xc04064a0ul) { /* DRM_IOCTL_MODE_CREATE_DUMB as this minigbm encodes it (boot 50498478967 trace) */
         char link[64], target[128];
         /* Host tests have no card0 node; the fake's fd resolves to /dev/null,
          * so the primary-target comparison can be overridden per test run. */
@@ -239,12 +254,25 @@ static int finish_open(const char *path, int fd) {
             errno = saved;
             return fd;
         }
-        /* Windowed arbitration: the implicit master from this open must stay
-         * held until the buffer allocation's own ioctl completes — dropping
-         * here made the very next dumb-buffer create fail and crash-looped
-         * the HAL (boot 50498478967). nexus_ioctl drops master right after
-         * each CREATE_DUMB instead, so the hold lasts microseconds. */
-        LOG("primary open fd=%d window-open", fd);
+        if (windowed_mode()) {
+            /* Allocator: the implicit master from this open must stay held
+             * until the buffer allocation's own ioctl completes — dropping
+             * here made the very next dumb-buffer create fail and
+             * crash-looped the HAL (boot 50498478967). nexus_ioctl drops
+             * master right after each CREATE_DUMB instead. */
+            LOG("primary open fd=%d window-open", fd);
+        } else {
+            /* Every other preloaded process (SurfaceFlinger's in-process
+             * GBM mapper above all): the implicit master from a card0 open
+             * is held forever by a process that never allocates, which is
+             * exactly how the composer lost the display in every boot since
+             * 50469950939. Drop it at once; imports and maps are
+             * render-allowed and keep working masterless. */
+            errno = 0;
+            int rc = ioctl(fd, _IO('d', 0x1f)); /* DRM_IOCTL_DROP_MASTER */
+            int error = rc < 0 ? errno : 0;
+            LOG("primary open fd=%d drop-at-open rc=%d errno=%d", fd, rc, error);
+        }
     }
     errno = saved;
     return fd;
@@ -314,13 +342,6 @@ int drmSetMaster(int fd) {
         errno = rc < 0 ? saved : 0;
         return rc;
     }
-    /* Windowed arbitration for the allocator: try the real claim once (the
-     * implicit master from open usually covers it), then report success even
-     * when the display owner holds master. The allocator must survive
-     * without master — dumb-buffer creation is render-allowed, and denying
-     * the call crashed the HAL in a boot that shall not be repeated
-     * (50498478967). The hold, when granted, ends at the first CREATE_DUMB
-     * (nexus_ioctl drops it), so the composer's retry path can always win. */
     int (*next)(int) = (int (*)(int))dlsym(RTLD_NEXT, "drmSetMaster");
     int rc;
     if (next) {
@@ -330,6 +351,20 @@ int drmSetMaster(int fd) {
         while (rc < 0 && (errno == EINTR || errno == EAGAIN));
     }
     int saved = rc < 0 ? errno : 0;
+    if (!windowed_mode()) {
+        /* Non-allocator processes never fabricate master claims; SF's
+         * mapper must see a real failure so its fallbacks behave. */
+        LOG("drop-open drmSetMaster fd=%d rc=%d errno=%d", fd, rc, saved);
+        errno = saved;
+        return rc;
+    }
+    /* Windowed arbitration for the allocator: try the real claim once (the
+     * implicit master from open usually covers it), then report success even
+     * when the display owner holds master. The allocator must survive
+     * without master — dumb-buffer creation is render-allowed, and denying
+     * the call crashed the HAL in a boot that shall not be repeated
+     * (50498478967). The hold, when granted, ends at the first CREATE_DUMB
+     * (nexus_ioctl drops it), so the composer's retry path can always win. */
     LOG("windowed drmSetMaster fd=%d real_rc=%d errno=%d success-reported", fd, rc, saved);
     errno = 0;
     return 0;
