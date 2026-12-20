@@ -37,15 +37,34 @@ def stage(image, guard, expected, manifest):
             return proc.stdout
         def exists(path):
             return 'Inode:' in run('stat ' + path)
-        rc = next((p for p in ('/system/etc/init/surfaceflinger.rc', '/etc/init/surfaceflinger.rc') if exists(p)), None)
+        # The ACTIVE surfaceflinger service in this image is the block init
+        # actually parses. The stock AOSP rc also defines the service, but
+        # init logs "ignored duplicate definition" for it and uses the
+        # Waydroid rc — boot 50624972250's snapshot showed zero guard lines
+        # from SF because the preload landed on the ignored duplicate. Each
+        # candidate is inspected and the first one that actually contains
+        # the service line wins.
+        pattern = re.compile(rb'(?m)^service[ \t]+surfaceflinger[ \t]+/system/bin/surfaceflinger\b')
+        rc = None
+        original = None
+        for candidate in ('/vendor/etc/init/hw/init.waydroid.rc', '/etc/init/init.waydroid.rc',
+                          '/system/etc/init/surfaceflinger.rc', '/etc/init/surfaceflinger.rc'):
+            if not exists(candidate):
+                continue
+            probe = tmp / ('probe-' + candidate.strip('/').replace('/', '_'))
+            run(f'dump {candidate} {probe}')
+            content = probe.read_bytes()
+            if len(pattern.findall(content)) == 1:
+                rc = candidate
+                original = probe
+                break
         libdir = next((p for p in ('/system/lib64', '/lib64') if exists(p)), None)
         if not rc or not libdir:
             raise ValueError('missing surfaceflinger rc or system library directory')
         lib = libdir + '/libnexus_sf_guard.so'
         if exists(lib):
             raise ValueError('guard already exists')
-        original = tmp / 'original.rc'
-        run(f'dump {rc} {original}')
+        # The candidate dump already holds the unmodified rc bytes.
         payload = inject(original.read_bytes())
         label = tmp / 'rc-label'
         run(f'ea_get -f {label} {rc} security.selinux')
