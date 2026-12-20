@@ -2700,12 +2700,19 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 cleaned=wrap_allocator_for_primary(cleaned)
                 install(GRALLOC_WAIT_SH,'/bin/nexus-gralloc-wait.sh',0o755,label_script)
             if guard is not None:
-                # The guard .so is installed for the COMPOSER's master-retry
-                # preload (inject_composer_trace above) only. The allocator
-                # keeps its stock rc: denying it master crash-looped the HAL
-                # (boot 50498478967), and minigbm's own take/drop protocol
-                # (it imports both drmSetMaster and drmDropMaster) is what
-                # the composer's retry waits on.
+                # Windowed arbitration needs BOTH processes. The composer's
+                # preload (inject_composer_trace above) retries SET_MASTER
+                # for 60 s; the allocator's preload (inject_allocator_guard
+                # below) runs in windowed mode: its claims are forwarded, and
+                # master is dropped immediately after each successful
+                # dumb-buffer create, so the composer's retry always finds
+                # the device free. The old denial design (boot 50498478967)
+                # crashed the HAL; the windowed design keeps every allocator
+                # ioctl valid while shrinking master holds to microseconds.
+                # Boot 50603474513 proved the retry alone is useless against
+                # the stock allocator's continuous hold: attempts=300 all
+                # EBUSY.
+                cleaned=inject_allocator_guard(cleaned)
                 install(guard.read_bytes(),'/lib64/libnexus_gralloc_guard.so',0o644,label_hal)
             if cleaned!=allocator_data:
                 label_allocator=get_label(allocator_rc,'allocator-rc-label')
