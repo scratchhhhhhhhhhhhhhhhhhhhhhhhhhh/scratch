@@ -17,7 +17,12 @@ def inject(data):
     if len(matches) != 1 or b'LD_PRELOAD' in data:
         raise ValueError('unexpected surfaceflinger service or existing preload')
     i = matches[0].end()
-    return data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n    setenv NEXUS_DRM_TRACE_IOCTL 1' + data[i:]
+    # Trace mode stays off for SurfaceFlinger: the per-call readlink/log
+    # machinery runs on every close under fd churn, and the post-boot crash
+    # (SIGSEGV with pc inside heap memory in an SF worker thread, boots
+    # BB/BD) points at corruption in exactly that path. Drop-at-open alone
+    # is what the composer's win requires.
+    return data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so' + data[i:]
 
 
 def stage(image, guard, expected, manifest):
