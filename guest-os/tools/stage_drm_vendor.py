@@ -1977,6 +1977,15 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
             timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
                 | grep -E 'PackageManager|privapp|Priv-app|permission' \
                 | cut -c1-150 | tail -8 | sed 's/^/NEXUS_SS_PKG /' > /dev/kmsg
+            # RenderEngine's GL report is the gralloc-ready evidence the
+            # checkpoint greps the serial for. Its line is printed once at
+            # SurfaceFlinger start, so the big tail-window dumps scroll it
+            # away and the full dump loses to its own timeout under churn
+            # load; a tag-filtered scan reads the ring and prints only the
+            # report lines, which survives the load.
+            timeout 15 logcat -d -v brief -s RenderEngine:V EGL-SW:V SwiftShader:V 2>/dev/null \
+                | grep -aiE 'OpenGL ES informations|EGL information|SwiftShader' \
+                | cut -c1-160 | tail -4 | sed 's/^/NEXUS_RENGINE /' > /dev/kmsg
         fi
         continue
     fi
@@ -1991,6 +2000,9 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
     timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' \
         'ActivityTaskManager:*' 'WindowManager:*' 'PackageManager:*' 'Launcher3:*' \
         'Zygote:*' 'SurfaceFlinger:*' 'Composer:*' 'RenderEngine:*' 'EGL-SW:*' '*:F' '*:E' 2>&1 | tail -400
+    timeout 15 logcat -d -v brief -s RenderEngine:V EGL-SW:V SwiftShader:V 2>/dev/null \
+        | grep -aiE 'OpenGL ES informations|EGL information|SwiftShader' \
+        | cut -c1-160 | tail -4 | sed 's/^/NEXUS_RENGINE /'
 done
 echo NEXUS_GRAPHICS_DIAG_END
 '''
