@@ -1992,15 +1992,15 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
             timeout 15 logcat -d -v brief -s RenderEngine:V EGL-SW:V SwiftShader:V 2>/dev/null \
                 | grep -aiE 'OpenGL ES informations|EGL information|SwiftShader' \
                 | cut -c1-160 | tail -4 | sed 's/^/NEXUS_RENGINE /' > /dev/kmsg
-            # RenderEngine's GL report is the gralloc-ready evidence the
-            # checkpoint greps the serial for. Its line is printed once at
-            # SurfaceFlinger start, so the big tail-window dumps scroll it
-            # away and the full dump loses to its own timeout under churn
-            # load; a tag-filtered scan reads the ring and prints only the
-            # report lines, which survives the load.
-            timeout 15 logcat -d -v brief -s RenderEngine:V EGL-SW:V SwiftShader:V 2>/dev/null \
-                | grep -aiE 'OpenGL ES informations|EGL information|SwiftShader' \
-                | cut -c1-160 | tail -4 | sed 's/^/NEXUS_RENGINE /' > /dev/kmsg
+            # The harness stops the guest the moment the serial shows the
+            # launcher displaying, which is what freezes the scanout on a
+            # drawn desktop instead of a post-churn black screen. The
+            # Displayed line lives on ActivityTaskManager's tag, which no
+            # other serial dump carries; a one-line tag-filtered scan is
+            # the same cheap pattern as the RenderEngine scan above.
+            timeout 12 logcat -d -v brief -s ActivityTaskManager:V 2>/dev/null \
+                | grep -m1 'Displayed com.android.launcher3' \
+                | cut -c1-160 | sed 's/^/NEXUS_LAUNCHER_DISPLAYED /' > /dev/kmsg
         fi
         continue
     fi
