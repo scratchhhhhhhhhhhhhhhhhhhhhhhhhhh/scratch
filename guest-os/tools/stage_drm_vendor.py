@@ -1945,38 +1945,53 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
         # What the framework is doing, sampled while it is alive: the tail of the
         # main buffer names the last thing that happened, which is what a boot
         # that dies without a crash report has to be diagnosed from.
+        # Budget: a `logcat -d -t 4000` costs ~35 s of guest time on two
+        # vCPUs (see below), so running three of them every minute
+        # livelocked the box against system_server and starved the
+        # watchdog into killing the framework long after boot had
+        # completed (boots AL/AR/AS/AV). The heavy dumps now run every
+        # sixth tick with tighter tails; the cheap step line stays on
+        # every third tick.
         if [ -n "$sp_now" ] && [ $((i % 3)) -eq 0 ]; then
             echo "NEXUS_SS_ALIVE pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            # `-t 400` over the main buffer is a small fraction of a tick and
+            # names the phase startOtherServices reached.
+            timeout 15 logcat -d -v brief -t 400 2>/dev/null \
+                | grep -oE 'SystemServerTiming\([^)]*\): [A-Za-z_0-9]+' \
+                | sed 's/.*: //' | tail -6 | tr '\n' ' ' \
+                | sed 's/^/NEXUS_SS_STEP /' > /dev/kmsg
+        fi
+        if [ -n "$sp_now" ] && [ $((i % 6)) -eq 0 ]; then
             # A full `logcat -d` costs about 35 s of guest time under this load,
             # which is a third of a tick and more than the framework can spare.
             # One narrow dump answers the only question that matters -- how far
             # startOtherServices got and what it is waiting on -- for a fraction
             # of that. `-t` bounds it from the tail so a growing buffer does not
             # grow the cost.
-            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+            timeout 20 logcat -d -v brief -t 1200 2>/dev/null \
                 | grep -E 'SystemServerTiming|Start[A-Z][A-Za-z]+(Service|Manager)|Watchdog|Blocked in|SystemServer: ' \
                 | cut -c1-150 | tail -12 | sed 's/^/NEXUS_SS_PHASE /' > /dev/kmsg
-            # The phase sample above is behind the once-a-minute gate, and an
-            # early boot spends its whole budget inside two minutes: the phases
-            # that matter were never printed because the gate opened at 60 s.
-            # `-t 400` over the same buffer is a small fraction of that cost and
-            # runs on every tick while the framework is alive.
-            timeout 15 logcat -d -v brief -t 400 2>/dev/null \
-                | grep -oE 'SystemServerTiming\([^)]*\): [A-Za-z_0-9]+' \
-                | sed 's/.*: //' | tail -6 | tr '\n' ' ' \
-                | sed 's/^/NEXUS_SS_STEP /' > /dev/kmsg
             # A watchdog warning names the one subsystem that blocks the
             # framework, and it is cheap to ask for by name. WAITED_HALF means
             # half of the (multiplied) timeout has already gone by, so this line
             # arrives before the kill, while a stack can still be taken.
-            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+            timeout 20 logcat -d -v brief -t 1200 2>/dev/null \
                 | grep -E 'WAITED_HALF|Watchdog.*(Blocked|blocked)|Watchdog: ' \
                 | cut -c1-190 | tail -10 | sed 's/^/NEXUS_WATCHDOG /' > /dev/kmsg
             # PackageManager is where a privileged-permission abort happens; its
             # last words are worth their own line, before the abort.
-            timeout 20 logcat -d -v brief -t 4000 2>/dev/null \
+            timeout 20 logcat -d -v brief -t 1200 2>/dev/null \
                 | grep -E 'PackageManager|privapp|Priv-app|permission' \
                 | cut -c1-150 | tail -8 | sed 's/^/NEXUS_SS_PKG /' > /dev/kmsg
+            # RenderEngine's GL report is the gralloc-ready evidence the
+            # checkpoint greps the serial for. Its line is printed once at
+            # SurfaceFlinger start, so the big tail-window dumps scroll it
+            # away and the full dump loses to its own timeout under churn
+            # load; a tag-filtered scan reads the ring and prints only the
+            # report lines, which survives the load.
+            timeout 15 logcat -d -v brief -s RenderEngine:V EGL-SW:V SwiftShader:V 2>/dev/null \
+                | grep -aiE 'OpenGL ES informations|EGL information|SwiftShader' \
+                | cut -c1-160 | tail -4 | sed 's/^/NEXUS_RENGINE /' > /dev/kmsg
             # RenderEngine's GL report is the gralloc-ready evidence the
             # checkpoint greps the serial for. Its line is printed once at
             # SurfaceFlinger start, so the big tail-window dumps scroll it
