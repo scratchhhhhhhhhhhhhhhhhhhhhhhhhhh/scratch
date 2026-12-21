@@ -1990,7 +1990,7 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
     echo "NEXUS_SAMPLE $i" >/dev/kmsg
     timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' \
         'ActivityTaskManager:*' 'WindowManager:*' 'PackageManager:*' 'Launcher3:*' \
-        'Zygote:*' 'SurfaceFlinger:*' 'Composer:*' '*:F' '*:E' 2>&1 | tail -400
+        'Zygote:*' 'SurfaceFlinger:*' 'Composer:*' 'RenderEngine:*' 'EGL-SW:*' '*:F' '*:E' 2>&1 | tail -400
 done
 echo NEXUS_GRAPHICS_DIAG_END
 '''
