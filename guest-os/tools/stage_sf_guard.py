@@ -22,7 +22,19 @@ def inject(data):
     # (SIGSEGV with pc inside heap memory in an SF worker thread, boots
     # BB/BD) points at corruption in exactly that path. Drop-at-open alone
     # is what the composer's win requires.
-    return data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so' + data[i:]
+    data = data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so' + data[i:]
+    # The tombstone of the surviving SIGSEGV (boot 50996940584,
+    # tombstone_01) is SwiftShader's Reactor JIT crashing on an unmapped
+    # page at SurfaceFlinger's first real composition. One crash must not
+    # reset the whole framework: the service's onrestart carries
+    # `restart zygote`, whose cascade restarts zygote and every child HAL,
+    # erasing the completed boot each time. Init restarts SurfaceFlinger by
+    # itself, so dropping the cascade line turns a composition crash into a
+    # bounded retry instead of a framework reset.
+    stripped, hits = re.subn(rb'(?m)^\s*onrestart\s+restart\s+zygote\s*\n', b'', data)
+    if hits != 1:
+        raise ValueError('expected exactly one onrestart restart zygote, got %d' % hits)
+    return stripped
 
 
 def stage(image, guard, expected, manifest):
