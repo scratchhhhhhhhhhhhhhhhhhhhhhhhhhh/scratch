@@ -102,7 +102,34 @@ def stage(image, guard, expected, manifest):
             run(f'dump {guest} {check}')
             if check.read_bytes() != expected_bytes:
                 raise ValueError('image readback mismatch: ' + guest)
+        # lmkd silently SIGKILLs the biggest task — zygote — under post-boot
+        # PSI spikes, and its kills are invisible on serial (boots BF/BD/BR
+        # swept services with signal 9 and reset the completed boot). The
+        # staged ro.lmk properties race lmkd's on-init start; making the
+        # daemon a no-op removes the ordering race entirely. The kernel OOM
+        # path stays as the true last resort.
+        lmkd_rc = '/system/etc/init/lmkd.rc'
+        if exists(lmkd_rc):
+            lmkd_probe = tmp / 'lmkd-rc'
+            run(f'dump {lmkd_rc} {lmkd_probe}')
+            lmkd_payload, hits = re.subn(rb'(?m)^service lmkd /system/bin/lmkd\s*$',
+                                         b'service lmkd /system/bin/true\n    oneshot',
+                                         lmkd_probe.read_bytes())
+            if hits != 1:
+                raise ValueError('expected exactly one lmkd service line, got %d' % hits)
+            lmkd_label = tmp / 'lmkd-label'
+            run(f'ea_get -f {lmkd_label} {lmkd_rc} security.selinux')
+            lmkd_modified = tmp / 'lmkd-modified.rc'; lmkd_modified.write_bytes(lmkd_payload)
+            run('rm ' + lmkd_rc, True)
+            run(f'write {lmkd_modified} {lmkd_rc}', True)
+            run(f'set_inode_field {lmkd_rc} mode 0100644', True)
+            run(f'ea_set -f {lmkd_label} {lmkd_rc} security.selinux', True)
+            lmkd_check = tmp / 'lmkd-check'
+            run(f'dump {lmkd_rc} {lmkd_check}')
+            if lmkd_check.read_bytes() != lmkd_payload:
+                raise ValueError('image readback mismatch: ' + lmkd_rc)
         Path(manifest).write_text(json.dumps({'rc': rc, 'library': lib, 'guard_sha256': expected,
+                                              'lmkd_neutralized': True,
                                               'scope': 'disposable diagnostic, not certification'}, indent=2) + '\n')
 
 
