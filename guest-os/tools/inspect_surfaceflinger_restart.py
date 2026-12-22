@@ -174,6 +174,9 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         notice('SF_RESTART_TOMBSTONES', '\n---\n'.join(matches)[:7500] or
                           'No matching SurfaceFlinger tombstone in bounded retained files')
         notice('SF_RESTART_FAULT_CONTEXT', '\n---\n'.join(contexts)[:5000] or 'no matching tombstone')
+        # Identity-agnostic fallback: every crash in the boot matters when the
+        # restarting cascade hides which process faulted first.
+        notice('SF_TOMBSTONE_FULL_ANY', first_full_tombstone[:7500] or 'no retained tombstone body')
         headers = []
         for name in tombs.parse_listing(listing):
             dest = tmp / name
