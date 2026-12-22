@@ -42,6 +42,14 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'hwc.drm.device': '/dev/dri/card0',
               # Request deferred Zygote driver loading; timing is unverified.
               'ro.zygote.disable_gl_preload': 'true',
+              # Post-boot churn (verification, dex2oat residue) spikes PSI on
+              # two-to-four vCPUs, and lmkd's kill of the biggest task —
+              # zygote — is invisible on serial: boots BF/BD/BM lost the
+              # completed boot to an unlogged SIGKILL. Zero minfree levels
+              # leave lmkd alive but idle for the observe window; the kernel
+              # OOM path stays as the true last resort.
+              'ro.lmk.use_psi': 'false',
+              'ro.lmk.minfree_levels': '0:0',
               # Requested extract-only diagnostic configuration. Properties
               # do not prove that dex2oat will avoid crashes or that Home renders.
               'dalvik.vm.dex2oat-filter': 'extract',
