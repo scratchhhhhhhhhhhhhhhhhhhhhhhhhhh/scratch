@@ -104,19 +104,25 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
         pending.append((label, str(text)))
 
     def flush_notices():
+        # Tombstone evidence outranks the never-present shim probes: the
+        # post-boot SIGSEGV/SIGABRT pair needs its backtrace and abort
+        # message above the annotation budget, and the shim/mapcache
+        # notices are 'absent' in every current boot.
         priority = {
             'SF_DRM_EARLY': 0, 'SF_GRAPHICS_LOGCAT': 0, 'SF_BOOT_PROGRESS': 0,
             'SF_PRIMARY_ORDER': 0,
-            'SF_PRELOAD_PROBE': 0, 'SF_MAPCACHE_LOG_FILES': 0,
-            'SF_SHIM_FILE': 1, 'SF_MINIMAL_CTOR_TEST': 1, 'SF_MINIMAL_CTOR_TEST_LATE': 2,
-            'SF_WORKER_STARTED': 2, 'SF_STACK_GROWTH': 2, 'SF_LINKER_MAPS': 2,
-            'SF_SHIM_CTOR_TEST': 3, 'SF_SHIM_CTOR_TEST_LATE': 3,
-            'SF_RC_BLOCK': 1, 'SF_SF_ENV': 1, 'SF_SHIM_MAPPED': 1,
-            'SF_MAPCACHE_SHIM_LOG': 1, 'SF_CRASH_RECORDER': 1,
-            'SF_STACK_NEIGHBORS': 1, 'SF_LINKER_STACK_NEIGHBORS': 1,
-            'SF_MAPCACHE_RECORDS': 1, 'SF_CTOR_MAPS_TAIL': 1,
-            'SF_RESTART_TOMBSTONES': 3, 'SF_RESTART_FAULT_CONTEXT': 4, 'SF_TOMBSTONE_HEADERS': 5,
-            'SF_RESTART_TOMBSTONE_LIST': 6, 'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
+            'SF_RESTART_TOMBSTONES': 0, 'SF_RESTART_FAULT_CONTEXT': 0,
+            'SF_TOMBSTONE_HEADERS': 1, 'SF_RESTART_TOMBSTONE_LIST': 1,
+            'SF_PRELOAD_PROBE': 2, 'SF_MAPCACHE_LOG_FILES': 2,
+            'SF_RC_BLOCK': 2, 'SF_SF_ENV': 2, 'SF_CRASH_RECORDER': 2,
+            'SF_SHIM_FILE': 8, 'SF_MINIMAL_CTOR_TEST': 8, 'SF_MINIMAL_CTOR_TEST_LATE': 8,
+            'SF_WORKER_STARTED': 8, 'SF_STACK_GROWTH': 8, 'SF_LINKER_MAPS': 8,
+            'SF_SHIM_CTOR_TEST': 8, 'SF_SHIM_CTOR_TEST_LATE': 8,
+            'SF_SF_ENV': 2, 'SF_SHIM_MAPPED': 8,
+            'SF_MAPCACHE_SHIM_LOG': 8,
+            'SF_STACK_NEIGHBORS': 8, 'SF_LINKER_STACK_NEIGHBORS': 8,
+            'SF_MAPCACHE_RECORDS': 8, 'SF_CTOR_MAPS_TAIL': 8,
+            'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
         }
         order = sorted(range(len(pending)), key=lambda i: (priority.get(pending[i][0], 90), i))
         budget = 10
