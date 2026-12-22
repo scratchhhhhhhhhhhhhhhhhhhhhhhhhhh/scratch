@@ -112,6 +112,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             'SF_DRM_EARLY': 0, 'SF_GRAPHICS_LOGCAT': 0, 'SF_BOOT_PROGRESS': 0,
             'SF_PRIMARY_ORDER': 0,
             'SF_RESTART_TOMBSTONES': 0, 'SF_RESTART_FAULT_CONTEXT': 0,
+            'SF_TOMBSTONE_FULL_ANY': 0,
             'SF_TOMBSTONE_HEADERS': 1, 'SF_RESTART_TOMBSTONE_LIST': 1,
             'SF_PRELOAD_PROBE': 2, 'SF_MAPCACHE_LOG_FILES': 2,
             'SF_RC_BLOCK': 2, 'SF_SF_ENV': 2, 'SF_CRASH_RECORDER': 2,
@@ -125,7 +126,7 @@ def inspect(snapshot, emit_packed=False, map_history_out=None):
             'SF_UNMAP_LOG_FILES': 7, 'SF_STRACE_SUMMARY': 8,
         }
         order = sorted(range(len(pending)), key=lambda i: (priority.get(pending[i][0], 90), i))
-        budget = 10
+        budget = 16
         kept = order[:budget]
         dropped_labels = [pending[i][0] for i in order[budget:]]
         for position, index in enumerate(kept):
