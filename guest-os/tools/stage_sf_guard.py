@@ -155,9 +155,59 @@ def stage(image, guard, expected, manifest):
             if ini_check.read_bytes() != ini_payload:
                 raise ValueError('image readback mismatch: ' + ini_path)
             ini_paths.append(ini_path)
+        # The same race crashes app processes: the launcher's RenderThread
+        # died in the identical JIT'd shader read (boot CB, dropbox
+        # system_app_native_crash) and the desktop can only freeze scanout if
+        # the launcher draws. The primary zygote is preloaded so every 64-bit
+        # app inherits the no-trim mallopt. The 32-bit zygote_secondary must
+        # NOT preload a 64-bit library, so only the app_process64 service
+        # block is touched.
+        zygote_rc_path = next((p for p in ('/system/etc/init/hw/init.zygote64_32.rc',
+                                           '/system/etc/init/hw/init.zygote64.rc') if exists(p)), None)
+        if zygote_rc_path:
+            z_probe = tmp / 'zygote-rc'
+            run(f'dump {zygote_rc_path} {z_probe}')
+            z_original = z_probe.read_bytes()
+            block = re.search(rb'(?ms)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b.*?(?=^service |\Z)',
+                              z_original)
+            if not block:
+                raise ValueError('no app_process64 zygote service block in ' + zygote_rc_path)
+            zy_text = block.group(0)
+            preload_value = b'/system/lib64/libnexus_sf_guard.so'
+            preload_line = re.search(rb'(?m)^([ \t]*setenv LD_PRELOAD[ \t]+)([^\n]*)$', zy_text)
+            if preload_line:
+                if b'libnexus_sf_guard.so' in preload_line.group(2):
+                    raise ValueError('zygote already preloads the guard')
+                zy_payload = zy_text[:preload_line.start()] + preload_line.group(1) + \
+                    preload_line.group(2) + b':' + preload_value + \
+                    zy_text[preload_line.end():]
+            else:
+                header = re.search(rb'(?m)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b[^\n]*$',
+                                   zy_text)
+                zy_payload = zy_text[:header.end()] + \
+                    b'\n    setenv LD_PRELOAD ' + preload_value + \
+                    zy_text[header.end():]
+            zy_modified = z_original[:block.start()] + zy_payload + z_original[block.end():]
+            if zy_modified.count(b'libnexus_sf_guard.so') != 1:
+                raise ValueError('expected exactly one zygote preload line')
+            z_label = tmp / 'zygote-label'
+            run(f'ea_get -f {z_label} {zygote_rc_path} security.selinux')
+            z_file = tmp / 'zygote-modified.rc'; z_file.write_bytes(zy_modified)
+            run('rm ' + zygote_rc_path, True)
+            run(f'write {z_file} {zygote_rc_path}', True)
+            run(f'set_inode_field {zygote_rc_path} mode 0100644', True)
+            run(f'ea_set -f {z_label} {zygote_rc_path} security.selinux', True)
+            z_check = tmp / 'zygote-check'
+            run(f'dump {zygote_rc_path} {z_check}')
+            if z_check.read_bytes() != zy_modified:
+                raise ValueError('image readback mismatch: ' + zygote_rc_path)
+            zygote_preload = True
+        else:
+            zygote_preload = False
         Path(manifest).write_text(json.dumps({'rc': rc, 'library': lib, 'guard_sha256': expected,
                                               'lmkd_neutralized': True,
                                               'swiftshader_ini': ini_paths,
+                                              'zygote_preload': zygote_preload,
                                               'scope': 'disposable diagnostic, not certification'}, indent=2) + '\n')
 
 

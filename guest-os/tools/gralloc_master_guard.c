@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/syscall.h>
+#include <malloc.h>
 #include <inttypes.h>
 #include <limits.h>
 #ifdef __ANDROID__
@@ -430,4 +431,18 @@ int drmIsMaster(int fd) {
 }
 __attribute__((constructor)) static void loaded(void) {
     LOG("diagnostic interposer loaded trace_only=%d", trace_only());
+    /* SwiftShader 4.1 executes JIT'd shader routines on a rasterizer worker
+     * while the issuing thread frees the routine's constants block; glibc
+     * then munmaps the freed page under the running worker and the process
+     * dies with SIGSEGV in [anon:libc_malloc] code reading one page past
+     * the constants (boots BT/BU/BZ/CB/CH: pc 0x38e/0x395, fault addr =
+     * rcx + rax*4, consecutive SIMD lanes, fresh=true boots included).
+     * Raising both thresholds keeps every freed chunk mapped: the race
+     * degrades to reading stale but valid memory. ThreadCount=1 in
+     * SwiftShader.ini cannot fix this shape because main and worker are a
+     * fixed pair. */
+    if (mallopt(M_TRIM_THRESHOLD, 512 * 1024 * 1024) != 1 ||
+        mallopt(M_MMAP_THRESHOLD, 512 * 1024 * 1024) != 1) {
+        LOG("mallopt no-trim setup failed errno=%d", errno);
+    }
 }
