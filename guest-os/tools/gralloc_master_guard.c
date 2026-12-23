@@ -18,6 +18,7 @@
 #include <sys/uio.h>
 #include <sys/syscall.h>
 #include <malloc.h>
+#include <signal.h>
 #include <inttypes.h>
 #include <limits.h>
 #ifdef __ANDROID__
@@ -431,6 +432,11 @@ int drmIsMaster(int fd) {
 }
 __attribute__((constructor)) static void loaded(void) {
     LOG("diagnostic interposer loaded trace_only=%d", trace_only());
+    /* hwservicemanager died with signal 13 (SIGPIPE) writing to the init
+     * ctl socket under load (boot CP), and its onrestart class restarts
+     * sweep every service. Ignoring SIGPIPE in every preloaded process
+     * removes that write race; writers see EPIPE instead and recover. */
+    signal(SIGPIPE, SIG_IGN);
     /* SwiftShader 4.1 executes JIT'd shader routines on a rasterizer worker
      * while the issuing thread frees the routine's constants block; glibc
      * then munmaps the freed page under the running worker and the process

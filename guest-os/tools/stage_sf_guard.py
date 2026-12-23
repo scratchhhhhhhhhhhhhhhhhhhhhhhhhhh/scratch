@@ -204,10 +204,52 @@ def stage(image, guard, expected, manifest):
             zygote_preload = True
         else:
             zygote_preload = False
+        # hwservicemanager's onrestart class-restarts main, hal and
+        # early_hal; when the manager itself dies — boot CP caught it with
+        # signal 13 (SIGPIPE) writing to the init ctl socket under load —
+        # init SIGKILLs every service in those classes. That cascade is the
+        # real source of the framework resets chased since boot BM: zygote,
+        # netd, audioserver and every HAL swept with signal 9 in one go.
+        # Strip the class restarts (the manager auto-restarts anyway) and
+        # preload the guard so SIGPIPE is ignored, which removes the write
+        # race that kills it. The 32-bit zygote never sees this library.
+        hw_rc_path = '/system/etc/init/hwservicemanager.rc'
+        if exists(hw_rc_path):
+            hw_probe = tmp / 'hwservicemanager-rc'
+            run(f'dump {hw_rc_path} {hw_probe}')
+            hw_original = hw_probe.read_bytes()
+            stripped, hits = re.subn(rb'(?m)^[ \t]*onrestart[ \t]+class_restart[ \t]+(?:main|hal|early_hal)[ \t]*\n',
+                                     b'', hw_original)
+            if hits != 3:
+                raise ValueError('expected exactly three hwservicemanager class_restart lines, got %d' % hits)
+            hw_service = re.search(rb'(?ms)^service[ \t]+hwservicemanager\b[^\n]*$',
+                                   stripped)
+            if not hw_service:
+                raise ValueError('no hwservicemanager service line')
+            if b'libnexus_sf_guard.so' in stripped:
+                raise ValueError('hwservicemanager already preloads the guard')
+            stripped = stripped[:hw_service.end()] + \
+                b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so' + \
+                stripped[hw_service.end():]
+            hw_label = tmp / 'hwservicemanager-label'
+            run(f'ea_get -f {hw_label} {hw_rc_path} security.selinux')
+            hw_file = tmp / 'hwservicemanager-modified.rc'; hw_file.write_bytes(stripped)
+            run('rm ' + hw_rc_path, True)
+            run(f'write {hw_file} {hw_rc_path}', True)
+            run(f'set_inode_field {hw_rc_path} mode 0100644', True)
+            run(f'ea_set -f {hw_label} {hw_rc_path} security.selinux', True)
+            hw_check = tmp / 'hwservicemanager-check'
+            run(f'dump {hw_rc_path} {hw_check}')
+            if hw_check.read_bytes() != stripped:
+                raise ValueError('image readback mismatch: ' + hw_rc_path)
+            hwservicemanager_cascade_stripped = True
+        else:
+            hwservicemanager_cascade_stripped = False
         Path(manifest).write_text(json.dumps({'rc': rc, 'library': lib, 'guard_sha256': expected,
                                               'lmkd_neutralized': True,
                                               'swiftshader_ini': ini_paths,
                                               'zygote_preload': zygote_preload,
+                                              'hwservicemanager_cascade_stripped': hwservicemanager_cascade_stripped,
                                               'scope': 'disposable diagnostic, not certification'}, indent=2) + '\n')
 
 
