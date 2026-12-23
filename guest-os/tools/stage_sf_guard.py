@@ -128,8 +128,36 @@ def stage(image, guard, expected, manifest):
             run(f'dump {lmkd_rc} {lmkd_check}')
             if lmkd_check.read_bytes() != lmkd_payload:
                 raise ValueError('image readback mismatch: ' + lmkd_rc)
+        # SwiftShader 4.1's multithreaded rasterizer races its own routine
+        # and constants teardown: every boot that reaches real app rendering
+        # loses a RenderThread to SIGSEGV in JIT'd shader code reading an
+        # unmapped page just past a one-page constants block (boots BT/BU/
+        # BZ/CB: com.android.launcher3 tid RenderThread pc 0x395
+        # [anon:libc_malloc], fault addr = rcx + rax*4, consecutive SIMD
+        # lanes). SwiftShader reads SwiftShader.ini from the process working
+        # directory, which init leaves at /, so serializing the workers and
+        # enlarging the routine caches removes both the cross-thread use
+        # after free and the eviction path. Unknown keys are ignored, so the
+        # cache keys degrade harmlessly on any other build.
+        ini_payload = (b'[Renderer]\nThreadCount=1\n[Caches]\n'
+                       b'VertexRoutineCacheSize=16384\nPixelRoutineCacheSize=16384\n')
+        ini_paths = []
+        for ini_path in ('/SwiftShader.ini', '/system/SwiftShader.ini'):
+            if exists(ini_path):
+                raise ValueError('swiftshader ini already exists: ' + ini_path)
+            ini_source = tmp / 'swiftshader-ini'
+            ini_source.write_bytes(ini_payload)
+            run(f'write {ini_source} {ini_path}', True)
+            run(f'set_inode_field {ini_path} mode 0100644', True)
+            run(f'ea_set -f {label} {ini_path} security.selinux', True)
+            ini_check = tmp / 'swiftshader-check'
+            run(f'dump {ini_path} {ini_check}')
+            if ini_check.read_bytes() != ini_payload:
+                raise ValueError('image readback mismatch: ' + ini_path)
+            ini_paths.append(ini_path)
         Path(manifest).write_text(json.dumps({'rc': rc, 'library': lib, 'guard_sha256': expected,
                                               'lmkd_neutralized': True,
+                                              'swiftshader_ini': ini_paths,
                                               'scope': 'disposable diagnostic, not certification'}, indent=2) + '\n')
 
 
