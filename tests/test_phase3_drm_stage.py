@@ -371,10 +371,10 @@ class StageTests(unittest.TestCase):
         self.assertEqual(m.PROPERTIES['debug.sf.nobootanimation'], '1')
         self.assertEqual(m.PROPERTIES['debug.sf.hw'], '1')
         self.assertEqual(m.PROPERTIES['debug.sf.enable_gl_backpressure'], '1')
-        self.assertEqual(m.PROPERTIES['debug.sf.disable_backpressure'], '1')
+        self.assertEqual(m.PROPERTIES['debug.sf.disable_backpressure'], '0')
         for prop in ('dalvik.vm.dex2oat-threads', 'dalvik.vm.boot-dex2oat-threads', 'dalvik.vm.image-dex2oat-threads'):
             self.assertEqual(m.PROPERTIES[prop], '2')
-        self.assertEqual(m.PROPERTIES['debug.sf.latch_unsignaled'], '1')
+        self.assertEqual(m.PROPERTIES['debug.sf.latch_unsignaled'], '0')
         self.assertEqual(m.PROPERTIES['ro.hardware.egl'], 'swiftshader')
         self.assertEqual(m.PROPERTIES['ro.hardware.gralloc'], 'gbm')
         self.assertIn(b'NEXUS_HOTPLUG_MODESET_PARAMETER_BEGIN',m.HOME_DIAG_SH)

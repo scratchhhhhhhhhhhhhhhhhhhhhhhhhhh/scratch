@@ -31,11 +31,16 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'drm.hwc.display_primary': 'Virtual-1',
               'debug.sf.hw': '1',
               'debug.sf.enable_hwc_vds': '0',
+              # GL backpressure stays on: SurfaceFlinger must wait for GL
+              # fences so SwiftShader's worker threads never render into a
+              # buffer whose mapping is being torn down (boots BT/BU: SIGSEGV
+              # in JIT'd shader code reading an unmapped page).
               'debug.sf.enable_gl_backpressure': '1',
-              # User-requested diagnostic; support and interaction unverified.
-              'debug.sf.disable_backpressure': '1',
-              # Disposable fence diagnostic: may latch an unfinished buffer.
-              'debug.sf.latch_unsignaled': '1',
+              # The disable-backpressure and latch_unsignaled fence
+              # diagnostics are retired: latching an unfinished buffer let
+              # the previous frame's mapping be released mid-render.
+              'debug.sf.disable_backpressure': '0',
+              'debug.sf.latch_unsignaled': '0',
               # Baseline diagnostic only; Android may compile dispatch tracing out.
               'log.tag.InputDispatcher': 'VERBOSE',
               'vendor.hwc.drm.device': '/dev/dri/card0',
