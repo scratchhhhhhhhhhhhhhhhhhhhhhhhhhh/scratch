@@ -22,7 +22,10 @@ gcc -std=c11 -Wall -Wextra -Werror -DFAKE_NO_DRM -fPIC -shared tests/gralloc_gua
 NEXUS_DRM_TRACE_ONLY=1 LD_PRELOAD="$PWD/candidate/guard-host.so:$PWD/candidate/guard-fake-no-drm.so" candidate/composer-trace-test
 gcc -std=c11 -Wall -Wextra -Werror tests/composer_fallback_test.c -ldl -o candidate/composer-fallback-test
 NEXUS_DRM_TRACE_ONLY=1 LD_PRELOAD="$PWD/candidate/guard-host.so:$PWD/candidate/guard-fake-no-drm.so" candidate/composer-fallback-test
-ndk_clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
-test -x "$ndk_clang" || { echo '::error::Android NDK x86_64 clang not found'; exit 1; }
+ndk_clang=$(find "${ANDROID_HOME:?}/ndk" \( -type f -o -type l \) \
+  -name 'x86_64-linux-android*-clang' \
+  -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/*' | sort -V | tail -n 1)
+test -x "$ndk_clang" || { ls -la "${ANDROID_HOME:?}/ndk" >&2 || true; echo '::error::Android NDK x86_64 clang not found'; exit 1; }
+echo "::notice::NDK_CLANG=$ndk_clang"
 "$ndk_clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/gralloc_master_guard.c -ldl -llog -o candidate/guard-android.so
 echo '::notice::GRALLOC_MASTER_GUARD=disposable non-certifying experiment'
