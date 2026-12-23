@@ -34,5 +34,6 @@ for sdk_root in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/andro
 done
 test -x "$ndk_clang" || exit 221
 echo "::notice::NDK_CLANG=$ndk_clang"
-"$ndk_clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/gralloc_master_guard.c -ldl -llog -o candidate/guard-android.so || exit 222 || exit 222
+mkdir -p evidence
+"$ndk_clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/gralloc_master_guard.c -ldl -llog -o candidate/guard-android.so 2> evidence/ndk-clang-error.log || exit 222 || exit 222
 echo '::notice::GRALLOC_MASTER_GUARD=disposable non-certifying experiment'

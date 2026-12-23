@@ -441,8 +441,8 @@ __attribute__((constructor)) static void loaded(void) {
      * degrades to reading stale but valid memory. ThreadCount=1 in
      * SwiftShader.ini cannot fix this shape because main and worker are a
      * fixed pair. */
-    if (mallopt(M_TRIM_THRESHOLD, 512 * 1024 * 1024) != 1 ||
-        mallopt(M_MMAP_THRESHOLD, 512 * 1024 * 1024) != 1) {
-        LOG("mallopt no-trim setup failed errno=%d", errno);
-    }
+#if defined(M_TRIM_THRESHOLD) && defined(M_MMAP_THRESHOLD)
+    (void)mallopt(M_TRIM_THRESHOLD, 512 * 1024 * 1024);
+    (void)mallopt(M_MMAP_THRESHOLD, 512 * 1024 * 1024);
+#endif
 }
