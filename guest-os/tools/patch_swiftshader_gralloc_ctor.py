@@ -95,12 +95,19 @@ def _find_ctor(data):
     matches = sorted({(name, value, size) for name, value, size in _defined_symbols(data)
                       if name.startswith(CTOR_PREFIX) and name.endswith(CTOR_SUFFIX)})
     if not matches:
-        raise ValueError('GrallocModule constructor symbol not found')
+        return None
     complete = [m for m in matches if b'C1' + CTOR_SUFFIX == m[0][len(CTOR_PREFIX):]]
     chosen = complete or matches
     if len(chosen) != 1 or chosen[0][1] == 0 or chosen[0][2] == 0:
         raise ValueError('ambiguous or empty GrallocModule constructor: ' + repr(chosen))
     return chosen[0]
+
+
+def _gralloc_symbol_names(data, limit=24):
+    names = sorted({name.decode('utf-8', 'replace')
+                    for name, _value, _size in _defined_symbols(data)
+                    if b'ralloc' in name})
+    return names[:limit]
 
 
 def _disassemble(lib, vaddr, size):
@@ -131,7 +138,15 @@ def find_callsite(data, vaddr, size, want_marker_only=True):
 
 def patch_gralloc_ctor(data, lib_for_disasm=None):
     """Return (new bytes or None, report). Patches only the pinned pattern."""
-    name, vaddr, size = _find_ctor(data)
+    ctor = _find_ctor(data)
+    if ctor is None:
+        # The constructor symbol is absent (stripped library or unexpected
+        # naming). Report every gralloc-related defined symbol so the
+        # follow-up run can pin the real name; never guess a patch site.
+        return None, {'operation': 'gralloc_ctor_symbol_absent',
+                      'gralloc_symbols': _gralloc_symbol_names(data),
+                      'input_sha256': hashlib.sha256(data).hexdigest()}
+    name, vaddr, size = ctor
     off = _file_offset(data, vaddr)
     report = {'symbol': name.decode(), 'vaddr': vaddr, 'size': size,
               'file_offset': off,

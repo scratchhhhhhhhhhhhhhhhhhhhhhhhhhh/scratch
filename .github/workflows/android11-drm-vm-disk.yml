@@ -535,6 +535,8 @@ jobs:
               print('::notice::GFXCTOR_MANIFEST=missing')
               raise SystemExit(0)
           report = json.loads(manifest.read_text()).get('swiftshader_getservice') or {}
+          for i, sym in enumerate(report.get('gralloc_symbols', [])[:12]):
+              print(f'::notice::GFXCTOR_SYM{i}={sym[:180]}')
           hexdump = report.get('ctor_hex', '')
           for i in range(0, min(len(hexdump), 800), 160):
               print(f'::notice::GFXCTOR_HEX{i//160}={hexdump[i:i+160]}')
