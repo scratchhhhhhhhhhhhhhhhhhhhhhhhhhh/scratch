@@ -18,6 +18,8 @@
 #include <sys/uio.h>
 #include <sys/syscall.h>
 #include <malloc.h>
+#include <pthread.h>
+#include <time.h>
 #include <signal.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -430,6 +432,125 @@ int drmIsMaster(int fd) {
     errno = saved;
     return rc;
 }
+
+/* Scudo, the hardened allocator for system services on this release,
+ * unmaps a large allocation the moment free() returns; SwiftShader's JIT'd
+ * routine keeps reading its code and constants for milliseconds after the
+ * issuing thread drops the last reference, so the unmap lands under the
+ * executing worker (boots CZ/CT/CV: pc 0x36d, fault = the freed buffer's
+ * page-aligned base). No allocator knob keeps scudo's secondary blocks
+ * mapped, so defer large frees instead: execution windows are far shorter
+ * than the hold time, and the delayed release cannot change semantics. */
+#define NEXUS_DEFERRED_FREE_MIN (64u * 1024u)
+#define NEXUS_DEFERRED_FREE_LIMIT (256u * 1024u * 1024u)
+#define NEXUS_DEFERRED_FREE_HOLD_NS (30LL * 1000000000LL)
+
+struct nexus_deferred_entry { void *ptr; struct timespec when; };
+
+static pthread_mutex_t nexus_defer_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct nexus_deferred_entry nexus_deferred[256];
+static size_t nexus_deferred_count;
+static size_t nexus_deferred_bytes;
+static pthread_t nexus_defer_thread;
+static int nexus_defer_thread_started;
+static int (*nexus_next_free)(void *) = NULL;
+static size_t (*nexus_next_usable)(void *) = NULL;
+
+static void nexus_really_free(void *ptr) {
+    if (nexus_next_free) nexus_next_free(ptr); else free(ptr);
+}
+
+static void *nexus_defer_drainer(void *arg) {
+    (void)arg;
+    for (;;) {
+        struct timespec now;
+        void *victims[sizeof(nexus_deferred) / sizeof(nexus_deferred[0])];
+        size_t count = 0;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        pthread_mutex_lock(&nexus_defer_lock);
+        size_t out = 0;
+        for (size_t i = 0; i < nexus_deferred_count; i++) {
+            int64_t elapsed = (int64_t)(now.tv_sec - nexus_deferred[i].when.tv_sec) * 1000000000LL +
+                              (now.tv_nsec - nexus_deferred[i].when.tv_nsec);
+            if (elapsed >= NEXUS_DEFERRED_FREE_HOLD_NS) {
+                victims[count++] = nexus_deferred[i].ptr;
+            } else {
+                nexus_deferred[out++] = nexus_deferred[i];
+            }
+        }
+        nexus_deferred_count = out;
+        nexus_deferred_bytes = 0;
+        for (size_t i = 0; i < out; i++) {
+            if (nexus_next_usable) nexus_deferred_bytes += nexus_next_usable(nexus_deferred[i].ptr);
+        }
+        pthread_mutex_unlock(&nexus_defer_lock);
+        for (size_t i = 0; i < count; i++) nexus_really_free(victims[i]);
+        struct timespec delay = {2, 0};
+        nanosleep(&delay, NULL);
+    }
+    return NULL;
+}
+
+static void nexus_defer_free(void *ptr) {
+    size_t usable = nexus_next_usable ? nexus_next_usable(ptr) : 0;
+    if (usable < NEXUS_DEFERRED_FREE_MIN) {
+        nexus_really_free(ptr);
+        return;
+    }
+    pthread_mutex_lock(&nexus_defer_lock);
+    if (nexus_deferred_count == sizeof(nexus_deferred) / sizeof(nexus_deferred[0]) ||
+        nexus_deferred_bytes + usable > NEXUS_DEFERRED_FREE_LIMIT) {
+        /* Queue or budget full: release the oldest half immediately. */
+        size_t give_up = nexus_deferred_count / 2;
+        void *stale[sizeof(nexus_deferred) / sizeof(nexus_deferred[0])];
+        size_t stale_count = give_up;
+        for (size_t i = 0; i < give_up; i++) stale[i] = nexus_deferred[i].ptr;
+        for (size_t i = give_up; i < nexus_deferred_count; i++)
+            nexus_deferred[i - give_up] = nexus_deferred[i];
+        nexus_deferred_count -= give_up;
+        nexus_deferred_bytes = 0;
+        for (size_t i = 0; i < nexus_deferred_count; i++) {
+            if (nexus_next_usable) nexus_deferred_bytes += nexus_next_usable(nexus_deferred[i].ptr);
+        }
+        pthread_mutex_unlock(&nexus_defer_lock);
+        for (size_t i = 0; i < stale_count; i++) nexus_really_free(stale[i]);
+        nexus_really_free(ptr);
+        return;
+    }
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    nexus_deferred[nexus_deferred_count].ptr = ptr;
+    nexus_deferred[nexus_deferred_count].when = now;
+    nexus_deferred_count++;
+    nexus_deferred_bytes += usable;
+    int need_thread = !nexus_defer_thread_started;
+    if (need_thread) nexus_defer_thread_started = 1;
+    pthread_mutex_unlock(&nexus_defer_lock);
+    if (need_thread) {
+        if (pthread_create(&nexus_defer_thread, NULL, nexus_defer_drainer, NULL) != 0) {
+            nexus_defer_thread_started = 0;
+        } else {
+            pthread_detach(nexus_defer_thread);
+        }
+    }
+}
+
+static __thread int nexus_in_lookup;
+
+void free(void *ptr) {
+    if (!ptr) return;
+    if (!nexus_next_free) {
+        if (nexus_in_lookup) return; /* leak rather than recurse during lookup */
+        nexus_in_lookup = 1;
+        nexus_next_free = (int (*)(void *))dlsym(RTLD_NEXT, "free");
+        nexus_next_usable = (size_t (*)(void *))dlsym(RTLD_NEXT, "malloc_usable_size");
+        nexus_in_lookup = 0;
+        if (!nexus_next_free) return;
+    }
+    if (trace_only()) { nexus_next_free(ptr); return; }
+    nexus_defer_free(ptr);
+}
+
 __attribute__((constructor)) static void loaded(void) {
     LOG("diagnostic interposer loaded trace_only=%d", trace_only());
     /* hwservicemanager died with signal 13 (SIGPIPE) writing to the init
