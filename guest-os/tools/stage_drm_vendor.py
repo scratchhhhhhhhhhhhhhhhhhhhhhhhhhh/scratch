@@ -347,7 +347,7 @@ def inject_allocator_guard(data):
     # (dropped at open, claims released instantly) and each primary-node
     # dumb-buffer create is bracketed with a transient acquire/drop so the
     # composer's bounded retry always finds a free device.
-    return data[:start] + b'\n    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so\n    setenv NEXUS_GUARD_MODE windowed' + data[start:]
+    return data[:start] + b'\n    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so\n    setenv NEXUS_GUARD_MODE windowed\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + data[start:]
 
 
 def requested_rendering_experiment(properties_map, ueventd):
@@ -2284,7 +2284,8 @@ def inject_composer_trace(data):
     if data.count(marker) != 1:
         raise ValueError('unexpected composer service block')
     return data.replace(marker, marker + b'    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so\n'
-                        b'    setenv NEXUS_DRM_TRACE_ONLY 1\n', 1)
+                        b'    setenv NEXUS_DRM_TRACE_ONLY 1\n'
+                        b'    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1\n', 1)
 
 
 def rewrite_composer_service(data):

@@ -22,7 +22,7 @@ def inject(data):
     # (SIGSEGV with pc inside heap memory in an SF worker thread, boots
     # BB/BD) points at corruption in exactly that path. Drop-at-open alone
     # is what the composer's win requires.
-    data = data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so' + data[i:]
+    data = data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + data[i:]
     # The tombstone of the surviving SIGSEGV (boot 50996940584,
     # tombstone_01) is SwiftShader's Reactor JIT crashing on an unmapped
     # page at SurfaceFlinger's first real composition. One crash must not
@@ -155,6 +155,12 @@ def stage(image, guard, expected, manifest):
             if ini_check.read_bytes() != ini_payload:
                 raise ValueError('image readback mismatch: ' + ini_path)
             ini_paths.append(ini_path)
+        # jemalloc (apps and most services on this release) munmaps freed
+        # large chunks by default; SwiftShader's JIT'd routine keeps reading
+        # its constants across the free, so the unmap is the SIGSEGV
+        # (page-aligned faults = freed mmap'd buffers). bionic's mallopt
+        # cannot stop jemalloc from returning pages, but MALLOC_CONF can:
+        # retain the address space and never decay dirty pages.
         # The same race crashes app processes: the launcher's RenderThread
         # died in the identical JIT'd shader read (boot CB, dropbox
         # system_app_native_crash) and the desktop can only freeze scanout if
@@ -180,12 +186,14 @@ def stage(image, guard, expected, manifest):
                     raise ValueError('zygote already preloads the guard')
                 zy_payload = zy_text[:preload_line.start()] + preload_line.group(1) + \
                     preload_line.group(2) + b':' + preload_value + \
-                    zy_text[preload_line.end():]
+                    zy_text[preload_line.end():] + \
+                    b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1'
             else:
                 header = re.search(rb'(?m)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b[^\n]*$',
                                    zy_text)
                 zy_payload = zy_text[:header.end()] + \
                     b'\n    setenv LD_PRELOAD ' + preload_value + \
+                    b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + \
                     zy_text[header.end():]
             zy_modified = z_original[:block.start()] + zy_payload + z_original[block.end():]
             if zy_modified.count(b'libnexus_sf_guard.so') != 1:
@@ -230,6 +238,7 @@ def stage(image, guard, expected, manifest):
                 raise ValueError('hwservicemanager already preloads the guard')
             stripped = stripped[:hw_service.end()] + \
                 b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so' + \
+                b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + \
                 stripped[hw_service.end():]
             hw_label = tmp / 'hwservicemanager-label'
             run(f'ea_get -f {hw_label} {hw_rc_path} security.selinux')
