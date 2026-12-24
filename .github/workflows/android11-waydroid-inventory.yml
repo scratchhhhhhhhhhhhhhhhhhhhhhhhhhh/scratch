@@ -63,6 +63,39 @@ jobs:
           for path in "$system" "$vendor"; do
             e2fsck -fn "$path" > "phase3-evidence/$(basename "$path").fsck.txt" 2>&1 || { cat "phase3-evidence/$(basename "$path").fsck.txt"; exit 1; }
           done
+      - name: Inventory graphics mapper passthrough candidates
+        run: |
+          set -o pipefail
+          system=phase3-images/system.img; [ ! -f phase3-images/system.raw ] || system=phase3-images/system.raw
+          vendor=phase3-images/vendor.img; [ ! -f phase3-images/vendor.raw ] || vendor=phase3-images/vendor.raw
+          {
+            for img in "$system" "$vendor"; do
+              echo "=== image $(basename "$img")"
+              for d in /lib64/hw /lib64/egl /odm/lib64/hw /odm/lib64/egl; do
+                echo "--- $d"; debugfs -R "ls -p $d" "$img" 2>/dev/null
+              done | grep -iE "mapper|gralloc|egl|===|---"
+              for f in /lib64/egl/libGLESv2_swiftshader.so /lib64/hw/gralloc.gbm.so /lib64/hw/android.hardware.graphics.mapper@4.0-impl.so; do
+                debugfs -R "stat $f" "$img" 2>/dev/null | sed -n '1,3p'
+              done
+            done
+            echo "=== swiftshader strings"
+            if debugfs -R 'dump /lib64/egl/libGLESv2_swiftshader.so /tmp/ss_vendor.so' "$vendor" 2>/dev/null; then
+              strings /tmp/ss_vendor.so | grep -iE "mapper|gralloc|getStub|4\.0-impl|3\.0-impl" | sort -u | head -50
+            fi
+            if debugfs -R 'dump /lib64/egl/libGLESv2_swiftshader.so /tmp/ss_system.so' "$system" 2>/dev/null; then
+              echo "--- system copy"
+              strings /tmp/ss_system.so | grep -iE "mapper|gralloc|getStub|4\.0-impl|3\.0-impl" | sort -u | head -50
+            fi
+            echo "=== vendor manifest graphics"
+            debugfs -R 'cat /etc/vintf/manifest.xml' "$vendor" 2>/dev/null | grep -A2 -B1 -iE "graphics" | head -60 || true
+          } > phase3-evidence/graphics-mapper-inventory.txt 2>&1
+          grep -icE "mapper@4" phase3-evidence/graphics-mapper-inventory.txt > /dev/null \
+            && echo "::notice::VENDOR_GFX_MAPPER_MENTIONS=$(grep -icE 'mapper@4' phase3-evidence/graphics-mapper-inventory.txt)" || true
+          if grep -qE 'mapper@4\.0-impl\.so$|mapper@4\.0-impl\.so\b' phase3-evidence/graphics-mapper-inventory.txt; then
+            echo '::notice::VENDOR_GFX_MAPPER_IMPL_CANDIDATE_SEEN=true'
+          else
+            echo '::notice::VENDOR_GFX_MAPPER_IMPL_CANDIDATE_SEEN=false'
+          fi
       - name: Assemble isolated MBR data scaffold and verify sparse format
         run: |
           set -o pipefail

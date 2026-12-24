@@ -58,6 +58,7 @@ def main():
         audit={'image':str(image), 'bytes':image.stat().st_size,'sha256':sha(image),'commands':{}}
         cmds=['stats','ls -p /','ls -p /system','ls -p /bin','ls -p /system/bin',
               'ls -p /lib64/hw','ls -p /vendor/lib64/hw','ls -p /etc/init','ls -p /system/etc/init',
+              'ls -p /lib64/egl','ls -p /vendor/lib64/egl','ls -p /odm/lib64/hw','ls -p /odm/lib64/egl',
               'stat /init','stat /system/bin/init','stat /bin/init',
               'stat /system/bin/ueventd','stat /bin/ueventd',
               'stat /system/bin/servicemanager','stat /bin/servicemanager',
