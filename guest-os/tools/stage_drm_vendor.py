@@ -2094,13 +2094,12 @@ list_dir = _debloat.list_dir
 find_removals = _debloat.find_removals
 remove_tree = _debloat.remove_tree
 
-# SwiftShader's blocking IMapper 4.0 getService is patched in the vendor
-# image; the shared implementation lives in its own tool for direct testing.
-_SWIFTSHADER = Path(__file__).resolve().parent / 'patch_swiftshader_getservice.py'
-_swiftshader_spec = importlib.util.spec_from_file_location('patch_swiftshader_getservice', _SWIFTSHADER)
-_swiftshader_mod = importlib.util.module_from_spec(_swiftshader_spec)
-_swiftshader_spec.loader.exec_module(_swiftshader_mod)
-patch_swiftshader_getservice = _swiftshader_mod.patch_swiftshader_getservice
+# SwiftShader's blocking IMapper 4.0 getService call site is patched in the
+# vendor image; the shared implementation lives in its own tool for testing.
+_SWIFTSHADER = Path(__file__).resolve().parent / 'patch_swiftshader_gralloc_ctor.py'
+_swiftshader_spec = importlib.util.spec_from_file_location('patch_swiftshader_gralloc_ctor', _SWIFTSHADER)
+_gralloc_ctor_mod = importlib.util.module_from_spec(_swiftshader_spec)
+_swiftshader_spec.loader.exec_module(_gralloc_ctor_mod)
 unwanted_feature_file = _debloat.unwanted_feature_file
 unwanted_app_dir = _debloat.unwanted_app_dir
 # Re-exported so the staging tool's own surface still names the lists it applies.
@@ -2774,12 +2773,13 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             if primary_order_diagnostic or guard is not None: raise ValueError('allocator diagnostic needs allocator rc')
             skipped.append({'path':allocator_rc,'reason':'allocator rc absent or not a regular file'})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
-        # SwiftShader's GrallocModule ctor calls IMapper 4.0 getService, which
-        # waits forever for a passthrough impl this image does not ship; the
-        # hang pins eglSwapBuffers and keeps the launcher from ever drawing
-        # (boot DF ANR trace). Rewrite the exported getService definition to
-        # return a null sp<IMapper> so the ctor falls back to the legacy
-        # gralloc.gbm module the composer already proves works here.
+        # SwiftShader's GrallocModule ctor calls the imported IMapper 4.0
+        # getService, which waits forever for a passthrough impl this image
+        # does not ship; the hang pins eglSwapBuffers and keeps the launcher
+        # from ever drawing (boot DF ANR trace, boot DI dlopen failure for the
+        # naive symbol rewrite). Patch the call site inside the constructor
+        # definition instead, so it falls back to the legacy gralloc.gbm
+        # module the composer already proves works here.
         swiftshader_candidates=('/lib64/egl/libGLESv2_swiftshader.so',
                                 '/odm/lib64/egl/libGLESv2_swiftshader.so')
         swiftshader_path=None
@@ -2794,19 +2794,18 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             # so synthetic fixtures without EGL stay stageable.
             skipped.append({'path':'/lib64/egl/libGLESv2_swiftshader.so',
                             'reason':'libGLESv2_swiftshader.so absent or not a regular file'})
-            swiftshader_report={'image_path':None,'operation':'swiftshader_getservice_absent'}
-            manifest_extra['swiftshader_getservice']=swiftshader_report
-            swiftshader_patched=None
+            manifest_extra['swiftshader_getservice']={'image_path':None,'operation':'gralloc_ctor_absent'}
         else:
             swiftshader_orig=tmp/'swiftshader-original.so'
             debug(f'dump {swiftshader_path} {swiftshader_orig}')
-            swiftshader_patched,swiftshader_report=patch_swiftshader_getservice(swiftshader_orig.read_bytes())
+            swiftshader_patched,swiftshader_report=_gralloc_ctor_mod.patch_gralloc_ctor(
+                swiftshader_orig.read_bytes(), lib_for_disasm=swiftshader_orig)
             swiftshader_report['image_path']=swiftshader_path
-            label_swiftshader=get_label(swiftshader_path,'swiftshader-label')
             if swiftshader_patched is None:
-                # Idempotent rebuild: the image already carries the stub.
-                skipped.append({'path':swiftshader_path,'reason':'getService already patched'})
+                skipped.append({'path':swiftshader_path,
+                                'reason':'gralloc ctor '+swiftshader_report.get('operation','discovery')})
             else:
+                label_swiftshader=get_label(swiftshader_path,'swiftshader-label')
                 install(swiftshader_patched,swiftshader_path,0o644,label_swiftshader,replace=True)
             manifest_extra['swiftshader_getservice']=swiftshader_report
         # The foreign composer imports client handles through the gralloc module

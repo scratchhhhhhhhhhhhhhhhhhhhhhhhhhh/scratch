@@ -58,7 +58,13 @@ def _symbols(data):
         st_off, st_size = sections[sh_link][1], sections[sh_link][2]
         for off in range(sh_offset, sh_offset + sh_size, 24):
             st_name, = struct.unpack_from('<I', data, off)
+            st_shndx, = struct.unpack_from('<H', data, off + 6)
             st_value, = struct.unpack_from('<Q', data, off + 8)
+            if st_shndx == 0:
+                # SHN_UNDEF: an import reference. Its st_value is 0 and its
+                # name collides with the definition in the providing library;
+                # patching "at" it would corrupt the file header.
+                continue
             end = data.find(b'\x00', st_off + st_name)
             if end < 0:
                 continue
