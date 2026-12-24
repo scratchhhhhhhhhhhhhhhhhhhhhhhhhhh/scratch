@@ -100,6 +100,13 @@ jobs:
           else
             echo '::notice::VENDOR_GFX_MAPPER_IMPL_CANDIDATE_SEEN=false'
           fi
+          n=0
+          while IFS= read -r line; do n=$((n+1)); echo "::notice::GFXA$n=$(printf '%.100s' "$line")"; done < <(grep -E '^(=== image|--- (/lib64/hw|/lib64/egl|/odm)|/|d|\-)' phase3-evidence/graphics-mapper-inventory.txt | grep -iE 'mapper|===|---|swiftshader|gralloc' | head -10)
+      - name: Graphics mapper strings notices
+        run: |
+          set -o pipefail
+          n=0
+          while IFS= read -r line; do n=$((n+1)); echo "::notice::GFXB$n=$(printf '%.100s' "$line")"; done < <(sed -n '/=== swiftshader strings/,/=== vendor manifest/p' phase3-evidence/graphics-mapper-inventory.txt | grep -E 'mapper@|impl|getService|hw_get_module|GRALLOC|gralloc' | head -10)
       - name: Assemble isolated MBR data scaffold and verify sparse format
         run: |
           set -o pipefail
