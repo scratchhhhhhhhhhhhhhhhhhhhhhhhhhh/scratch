@@ -80,15 +80,19 @@ jobs:
             done
             echo "=== swiftshader strings"
             if debugfs -R 'dump /lib64/egl/libGLESv2_swiftshader.so /tmp/ss_vendor.so' "$vendor" 2>/dev/null; then
-              strings /tmp/ss_vendor.so | grep -iE "mapper|gralloc|getStub|4\.0-impl|3\.0-impl" | sort -u | head -50
+              strings /tmp/ss_vendor.so | grep -iE "mapper|gralloc|getStub|4\.0-impl|3\.0-impl" | sort -u > /tmp/ss_strings.txt
+              head -50 /tmp/ss_strings.txt
+              echo "(total $(wc -l < /tmp/ss_strings.txt))"
             fi
             if debugfs -R 'dump /lib64/egl/libGLESv2_swiftshader.so /tmp/ss_system.so' "$system" 2>/dev/null; then
               echo "--- system copy"
-              strings /tmp/ss_system.so | grep -iE "mapper|gralloc|getStub|4\.0-impl|3\.0-impl" | sort -u | head -50
+              strings /tmp/ss_system.so | grep -iE "mapper|gralloc|getStub|4\.0-impl|3\.0-impl" | sort -u > /tmp/ss_strings2.txt
+              head -50 /tmp/ss_strings2.txt
+              echo "(total $(wc -l < /tmp/ss_strings2.txt))"
             fi
             echo "=== vendor manifest graphics"
             debugfs -R 'cat /etc/vintf/manifest.xml' "$vendor" 2>/dev/null | grep -A2 -B1 -iE "graphics" | head -60 || true
-          } > phase3-evidence/graphics-mapper-inventory.txt 2>&1
+          } > phase3-evidence/graphics-mapper-inventory.txt 2>&1 || true
           grep -icE "mapper@4" phase3-evidence/graphics-mapper-inventory.txt > /dev/null \
             && echo "::notice::VENDOR_GFX_MAPPER_MENTIONS=$(grep -icE 'mapper@4' phase3-evidence/graphics-mapper-inventory.txt)" || true
           if grep -qE 'mapper@4\.0-impl\.so$|mapper@4\.0-impl\.so\b' phase3-evidence/graphics-mapper-inventory.txt; then
