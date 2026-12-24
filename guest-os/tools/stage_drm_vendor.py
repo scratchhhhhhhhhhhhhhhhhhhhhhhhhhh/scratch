@@ -2100,6 +2100,7 @@ _SWIFTSHADER = Path(__file__).resolve().parent / 'patch_swiftshader_gralloc_ctor
 _swiftshader_spec = importlib.util.spec_from_file_location('patch_swiftshader_gralloc_ctor', _SWIFTSHADER)
 _gralloc_ctor_mod = importlib.util.module_from_spec(_swiftshader_spec)
 _swiftshader_spec.loader.exec_module(_gralloc_ctor_mod)
+patch_swiftshader_getservice_stub = _gralloc_ctor_mod.patch_swiftshader_getservice_stub
 unwanted_feature_file = _debloat.unwanted_feature_file
 unwanted_app_dir = _debloat.unwanted_app_dir
 # Re-exported so the staging tool's own surface still names the lists it applies.
@@ -2798,8 +2799,8 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         else:
             swiftshader_orig=tmp/'swiftshader-original.so'
             debug(f'dump {swiftshader_path} {swiftshader_orig}')
-            swiftshader_patched,swiftshader_report=_gralloc_ctor_mod.patch_gralloc_ctor(
-                swiftshader_orig.read_bytes(), lib_for_disasm=swiftshader_orig)
+            swiftshader_patched,swiftshader_report=patch_swiftshader_getservice_stub(
+                swiftshader_orig.read_bytes())
             swiftshader_report['image_path']=swiftshader_path
             if swiftshader_patched is None:
                 skipped.append({'path':swiftshader_path,

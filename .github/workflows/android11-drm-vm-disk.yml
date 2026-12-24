@@ -535,14 +535,17 @@ jobs:
               print('::notice::GFXCTOR_MANIFEST=missing')
               raise SystemExit(0)
           report = json.loads(manifest.read_text()).get('swiftshader_getservice') or {}
-          for i, sym in enumerate(report.get('gralloc_symbols', [])[:12]):
-              print(f'::notice::GFXCTOR_SYM{i}={sym[:180]}')
-          hexdump = report.get('ctor_hex', '')
-          for i in range(0, min(len(hexdump), 800), 160):
-              print(f'::notice::GFXCTOR_HEX{i//160}={hexdump[i:i+160]}')
-          for i, line in enumerate(report.get('getservice_lines', [])[:5]):
-              print(f'::notice::GFXCTOR_CALL{i}=' + line.strip()[:200])
-          print('::notice::GFXCTOR_OP=' + str(report.get('operation', report.get('symbol', 'unknown'))))
+          for key in ('operation', 'got_slot_vaddr', 'plt_stub_count',
+                      'direct_call_count', 'entry_vaddr', 'patch_vaddr',
+                      'original_entry_hex'):
+              if key in report:
+                  print(f'::notice::GFXSTUB_{key.upper()}={report[key]}')
+          for i, sym in enumerate(report.get('gralloc_symbols', [])[:10]):
+              print(f'::notice::GFXSTUB_SYM{i}={sym[:180]}')
+          for i, call in enumerate(report.get('direct_calls', [])[:4]):
+              print(f'::notice::GFXSTUB_DIRECT{i}={call}')
+          for i, line in enumerate(report.get('getservice_lines', [])[:3]):
+              print(f'::notice::GFXSTUB_CALL{i}=' + line.strip()[:200])
           PYEOF
       - name: Assemble guest disk and optional captured permission policy
         run: |
