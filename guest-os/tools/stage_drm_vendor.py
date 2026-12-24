@@ -13,7 +13,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-
 PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               'ro.hardware.egl': 'swiftshader', 'ro.sf.lcd_density': '160',
               # The allocator stays on the primary node (minigbm default
@@ -2094,6 +2093,14 @@ parse_ls_p = _debloat.parse_ls_p
 list_dir = _debloat.list_dir
 find_removals = _debloat.find_removals
 remove_tree = _debloat.remove_tree
+
+# SwiftShader's blocking IMapper 4.0 getService is patched in the vendor
+# image; the shared implementation lives in its own tool for direct testing.
+_SWIFTSHADER = Path(__file__).resolve().parent / 'patch_swiftshader_getservice.py'
+_swiftshader_spec = importlib.util.spec_from_file_location('patch_swiftshader_getservice', _SWIFTSHADER)
+_swiftshader_mod = importlib.util.module_from_spec(_swiftshader_spec)
+_swiftshader_spec.loader.exec_module(_swiftshader_mod)
+patch_swiftshader_getservice = _swiftshader_mod.patch_swiftshader_getservice
 unwanted_feature_file = _debloat.unwanted_feature_file
 unwanted_app_dir = _debloat.unwanted_app_dir
 # Re-exported so the staging tool's own surface still names the lists it applies.
@@ -2551,6 +2558,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             if not re.search(r'Mode:\s*0?'+format(mode,'o')+r'\b',info): raise ValueError('mode mismatch: '+target)
             files.append({'target':target,'sha256':hashlib.sha256(payload).hexdigest(),'mode':oct(mode)})
         files=[];skipped=[];removed_hals=[];disabled_services=[]
+        manifest_extra={}
         label_hal=get_label('/lib64/hw/hwcomposer.waydroid.so','hal-label')
         label_rc=get_label('/etc/init/android.hardware.graphics.composer@2.1-service.rc','rc-label')
         label_script=get_label('/bin/sh','script-label')
@@ -2766,6 +2774,41 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             if primary_order_diagnostic or guard is not None: raise ValueError('allocator diagnostic needs allocator rc')
             skipped.append({'path':allocator_rc,'reason':'allocator rc absent or not a regular file'})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
+        # SwiftShader's GrallocModule ctor calls IMapper 4.0 getService, which
+        # waits forever for a passthrough impl this image does not ship; the
+        # hang pins eglSwapBuffers and keeps the launcher from ever drawing
+        # (boot DF ANR trace). Rewrite the exported getService definition to
+        # return a null sp<IMapper> so the ctor falls back to the legacy
+        # gralloc.gbm module the composer already proves works here.
+        swiftshader_candidates=('/lib64/egl/libGLESv2_swiftshader.so',
+                                '/odm/lib64/egl/libGLESv2_swiftshader.so')
+        swiftshader_path=None
+        for candidate in swiftshader_candidates:
+            located=resolve(output,candidate,(candidate,))
+            if located and located[0] and kind(output,located[0])=='regular':
+                swiftshader_path=located[0]
+                break
+        if swiftshader_path is None:
+            # Same convention as the camera provider rc: an image without the
+            # library gets an explicit skipped record instead of a failure,
+            # so synthetic fixtures without EGL stay stageable.
+            skipped.append({'path':'/lib64/egl/libGLESv2_swiftshader.so',
+                            'reason':'libGLESv2_swiftshader.so absent or not a regular file'})
+            swiftshader_report={'image_path':None,'operation':'swiftshader_getservice_absent'}
+            manifest_extra['swiftshader_getservice']=swiftshader_report
+            swiftshader_patched=None
+        else:
+            swiftshader_orig=tmp/'swiftshader-original.so'
+            debug(f'dump {swiftshader_path} {swiftshader_orig}')
+            swiftshader_patched,swiftshader_report=patch_swiftshader_getservice(swiftshader_orig.read_bytes())
+            swiftshader_report['image_path']=swiftshader_path
+            label_swiftshader=get_label(swiftshader_path,'swiftshader-label')
+            if swiftshader_patched is None:
+                # Idempotent rebuild: the image already carries the stub.
+                skipped.append({'path':swiftshader_path,'reason':'getService already patched'})
+            else:
+                install(swiftshader_patched,swiftshader_path,0o644,label_swiftshader,replace=True)
+            manifest_extra['swiftshader_getservice']=swiftshader_report
         # The foreign composer imports client handles through the gralloc module
         # the *same* build ships: pairing it with Waydroid's gralloc.gbm segfaults
         # at 0x0 inside the HAL, so the collaborator is staged with it.
@@ -2820,6 +2863,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             'foreign_gralloc_sha256':gralloc_hash if gralloc is not None else None,
             'primary_order_diagnostic':primary_order_diagnostic, 'wake_diagnostic':wake_diagnostic, 'sf_map_diagnostic':sf_map_diagnostic,
             'gralloc_master_guard_sha256':guard_hash if guard is not None else None,
+            'swiftshader_getservice':manifest_extra.get('swiftshader_getservice'),
             'derived_vendor_sha256':sha(output),'files':files,'skipped':skipped,'removed_vintf_hals':removed_hals,'disabled_services':disabled_services,'scanned_init_scripts':scanned_scripts,'properties':PROPERTIES,
             'scope':'isolated CI experiment; HAL ABI and gralloc/EGL/DRM compatibility unverified; not redistributable or boot certified'}
     with manifest.open('x') as f: json.dump(result,f,indent=2); f.write('\n')

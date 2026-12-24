@@ -214,6 +214,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_launcher_theme_audit.py
           python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
           python3 -m unittest discover -s tests -p test_services_jar_patch.py
+          python3 -m unittest discover -s tests -p test_swiftshader_getservice_patch.py
           python3 -m unittest discover -s tests -p test_audit_home_intents.py
           python3 -m unittest discover -s tests -p test_seed_user_state.py
           python3 -m unittest discover -s tests -p test_phase3_branding.py
