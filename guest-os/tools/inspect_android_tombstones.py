@@ -613,6 +613,20 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
     else:
         emit_notice('STACK_SAMPLER_LOG',
                     'not captured or empty on the exported data partition')
+    # Who held DRM master: the master-matrix monitor samples the debugfs
+    # clients table (or /proc holder lists) and the primary-order monitor
+    # tracks composer/allocator card0 opens. Their logs name the holder the
+    # composer's 300 EBUSY retries saw.
+    for extra in ('nexus-master-matrix-root.tmp', 'nexus-master-matrix.log',
+                  'local/tmp/nexus-primary-order.log'):
+        dest = output / ('master-' + extra.replace('/', '_'))
+        try:
+            command(image, f'dump /{extra} {dest}')
+        except Exception:
+            continue
+        if dest.is_file() and dest.stat().st_size > 0:
+            emit_notice('MASTER_EVIDENCE_' + extra.replace('/', '_').replace('.', '_'),
+                        dest.read_text(encoding='utf-8', errors='replace')[-2600:])
     input_log = output / 'input-diagnostic.log'
     command(image, f'dump /nexus-input-diag.log {input_log}')
     if input_log.is_file() and input_log.stat().st_size <= MAX_FILE:
