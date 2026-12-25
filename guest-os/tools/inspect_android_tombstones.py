@@ -580,7 +580,11 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
                 break
             name = 'nexus-stack-%s-%s.log' % (tag, count)
             dest = output / ('stack-' + name)
-            command(image, f'dump /{name} {dest}')
+            try:
+                command(image, f'dump /{name} {dest}')
+            except Exception:
+                emit_notice('STACK_DUMP_%s_%s' % (tag, count), 'dump failed')
+                continue
             if not dest.is_file() or dest.stat().st_size > MAX_FILE:
                 emit_notice('STACK_DUMP_%s_%s' % (tag, count), 'not captured')
                 continue
