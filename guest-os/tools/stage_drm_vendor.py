@@ -2991,8 +2991,17 @@ def main():
     a=p.parse_args()
     if a.insecure_rendering_experiment:
         PROPERTIES, UEVENTD = requested_rendering_experiment(PROPERTIES, UEVENTD)
-    if sum(bool(x) for x in (a.gralloc_render_node_diagnostic, a.gralloc_primary_order_diagnostic, a.gralloc_master_guard)) > 1:
-        p.error('allocator diagnostics are mutually exclusive')
+    # The render-node request and the master guard are complementary, not
+    # competing: the guard arbitrates composer SET_MASTER retries while the
+    # render node keeps the allocator's gralloc off the primary node entirely
+    # (the unguarded card0 holder the composer starved against). Boot DV
+    # showed the allocator never preloads the guard (no allocator-side guard
+    # logs), so the primary-node open by its gralloc was the surviving
+    # holder; only primary-order and the guard remain mutually exclusive.
+    if a.gralloc_render_node_diagnostic and a.gralloc_primary_order_diagnostic:
+        p.error('render-node and primary-order allocator diagnostics are mutually exclusive')
+    if a.gralloc_primary_order_diagnostic and a.gralloc_master_guard:
+        p.error('primary-order diagnostic already arbitrates the master race')
     if bool(a.gralloc_master_guard) != bool(a.gralloc_master_guard_sha256):
         p.error('guard and its fingerprint must be given together')
     if a.lightweight_hwui_diagnostic:
