@@ -551,6 +551,42 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
         selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
         if selected:
             emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
+    # Stack sampler (nexus.watchdog_stack_diagnostic=1): the sampler log names
+    # each captured backtrace via NEXUS_STACK_SAMPLE lines; dump each file and
+    # emit bounded thread/frame selections so a stalled first draw's native
+    # stack reaches the check-run annotations without artifact downloads.
+    stack_sampler = output / 'nexus-stack-sampler.log'
+    try:
+        data_root = command(image, 'ls -p /').stdout
+    except Exception:
+        data_root = ''
+    emit_notice('DATA_ROOT_LISTING', (data_root or '(empty listing)')[-2500:])
+    command(image, f'dump /nexus-stack-sampler.log {stack_sampler}')
+    if stack_sampler.is_file() and stack_sampler.stat().st_size > 0:
+        sampler_text = stack_sampler.read_text(encoding='utf-8', errors='replace')
+        emit_notice('STACK_SAMPLER_LOG', sampler_text[:3000])
+        samples = re.findall(
+            r'NEXUS_STACK_SAMPLE count=(\d+) tag=(\S+) pid=(\d+) rc=(\d+)', sampler_text)
+        for count, tag, pid, rc in samples:
+            name = 'nexus-stack-%s-%s.log' % (tag, count)
+            dest = output / ('stack-' + name)
+            command(image, f'dump /{name} {dest}')
+            if not dest.is_file() or dest.stat().st_size > MAX_FILE:
+                emit_notice('STACK_DUMP_%s_%s' % (tag, count), 'not captured')
+                continue
+            body = dest.read_text(encoding='utf-8', errors='replace')
+            selected = [line for line in body.splitlines()
+                        if re.match(r'-----', line) or re.search(r'#\d+ pc ', line)]
+            if not selected:
+                emit_notice('STACK_DUMP_%s_%s' % (tag, count), 'no frames in %d bytes' % len(body))
+                continue
+            chunk = '\n'.join(selected)
+            for index in range(0, len(chunk), 2800):
+                emit_notice('STACK_DUMP_%s_%s_%d' % (tag, count, index // 2800),
+                            chunk[index:index + 2800])
+    else:
+        emit_notice('STACK_SAMPLER_LOG',
+                    'not captured or empty on the exported data partition')
     input_log = output / 'input-diagnostic.log'
     command(image, f'dump /nexus-input-diag.log {input_log}')
     if input_log.is_file() and input_log.stat().st_size <= MAX_FILE:
@@ -631,42 +667,6 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
                 emit_notice('SYSTEMUI_ANR_MAIN_' + name, selected[:2800])
         if checked >= 8:
             break
-    # Stack sampler (nexus.watchdog_stack_diagnostic=1): the sampler log names
-    # each captured backtrace via NEXUS_STACK_SAMPLE lines; dump each file and
-    # emit bounded thread/frame selections so a stalled first draw's native
-    # stack reaches the check-run annotations without artifact downloads.
-    stack_sampler = output / 'nexus-stack-sampler.log'
-    try:
-        data_root = command(image, 'ls -p /').stdout
-    except Exception:
-        data_root = ''
-    emit_notice('DATA_ROOT_LISTING', (data_root or '(empty listing)')[-2500:])
-    command(image, f'dump /nexus-stack-sampler.log {stack_sampler}')
-    if stack_sampler.is_file() and stack_sampler.stat().st_size > 0:
-        sampler_text = stack_sampler.read_text(encoding='utf-8', errors='replace')
-        emit_notice('STACK_SAMPLER_LOG', sampler_text[:3000])
-        samples = re.findall(
-            r'NEXUS_STACK_SAMPLE count=(\d+) tag=(\S+) pid=(\d+) rc=(\d+)', sampler_text)
-        for count, tag, pid, rc in samples:
-            name = 'nexus-stack-%s-%s.log' % (tag, count)
-            dest = output / ('stack-' + name)
-            command(image, f'dump /{name} {dest}')
-            if not dest.is_file() or dest.stat().st_size > MAX_FILE:
-                emit_notice('STACK_DUMP_%s_%s' % (tag, count), 'not captured')
-                continue
-            body = dest.read_text(encoding='utf-8', errors='replace')
-            selected = [line for line in body.splitlines()
-                        if re.match(r'-----', line) or re.search(r'#\d+ pc ', line)]
-            if not selected:
-                emit_notice('STACK_DUMP_%s_%s' % (tag, count), 'no frames in %d bytes' % len(body))
-                continue
-            chunk = '\n'.join(selected)
-            for index in range(0, len(chunk), 2800):
-                emit_notice('STACK_DUMP_%s_%s_%d' % (tag, count, index // 2800),
-                            chunk[index:index + 2800])
-    else:
-        emit_notice('STACK_SAMPLER_LOG',
-                    'not captured or empty on the exported data partition')
     # Window/layer samples can be missing or incomplete if dumpsys timed out.
     for name in ('nexus-home-trigger.log', 'nexus-user-home-0.log', 'nexus-user-home-30.log',
                  'nexus-hotplug.log', 'nexus-composition.log'):
