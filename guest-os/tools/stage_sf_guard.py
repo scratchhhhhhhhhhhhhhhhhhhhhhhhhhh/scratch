@@ -60,12 +60,19 @@ def stage(image, guard, expected, manifest):
         # Waydroid rc — boot 50624972250's snapshot showed zero guard lines
         # from SF because the preload landed on the ignored duplicate. Each
         # candidate is inspected and the first one that actually contains
-        # the service line wins.
+        # the service line wins. Boot DY's serial then showed the guest
+        # parsing /init.waydroid.rc, /vendor/etc/init/hw/init.waydroid.rc,
+        # /system/etc/init/init.waydroid.rc and finally
+        # /system/etc/init/surfaceflinger.rc, whose definition wins because
+        # init keeps the LAST parsed one (the DU allocator lesson again); in
+        # the system image the guest /system/etc/init/X spellings are
+        # /etc/init/X, so the active file comes first here and the earlier,
+        # superseded definitions only serve as fallbacks.
         pattern = re.compile(rb'(?m)^service[ \t]+surfaceflinger[ \t]+/system/bin/surfaceflinger\b')
         rc = None
         original = None
-        for candidate in ('/vendor/etc/init/hw/init.waydroid.rc', '/etc/init/init.waydroid.rc',
-                          '/system/etc/init/surfaceflinger.rc', '/etc/init/surfaceflinger.rc'):
+        for candidate in ('/etc/init/surfaceflinger.rc', '/etc/init/init.waydroid.rc',
+                          '/init.waydroid.rc'):
             if not exists(candidate):
                 continue
             probe = tmp / ('probe-' + candidate.strip('/').replace('/', '_'))
