@@ -2866,6 +2866,57 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             if primary_order_diagnostic or guard is not None: raise ValueError('allocator diagnostic needs allocator rc')
             skipped.append({'path':'/'.join(allocator_candidates),'reason':'allocator rc absent or not a regular file'})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
+        # Boots DZ/51789022645 proved the composer finally holds DRM master
+        # (clients table y/y, "Attaching pipeline", no EBUSY) once the
+        # allocator's gralloc stayed off the primary node — and then lost
+        # surfaceflinger to the resurfaced SwiftShader JIT race: SIGSEGV
+        # pc 0x36d [anon:libc_malloc] in the main "surfaceflinger" thread,
+        # the exact signature boots CT/CV recorded before the display ever
+        # attached. The stage_sf_guard.py ini fix never ran on these disks
+        # (flag-gated), and no prior boot rendered GL, so the race stayed
+        # latent until the first boot with a real pipeline. SwiftShader
+        # reads SwiftShader.ini from the process working directory, which
+        # init leaves at / for surfaceflinger, zygote and every app, so one
+        # ini at / plus the /system alias serializes the rasterizer and
+        # enlarges the routine caches for every renderer at once (the
+        # payload that fixed boots BT/BU/BZ/CB).
+        ini_payload=(b'[Renderer]\nThreadCount=1\n[Caches]\n'
+                     b'VertexRoutineCacheSize=16384\nPixelRoutineCacheSize=16384\n')
+        # surfaceflinger's ACTIVE service block lives in the waydroid rc on
+        # this image (boot 50624972250: the preload that landed on the
+        # /system/etc/init duplicate produced zero SF-side guard lines), so
+        # resolve the rc that actually contains the single service line the
+        # same way stage_sf_guard.py does before touching anything.
+        sf_pattern=re.compile(rb'(?m)^service[ \t]+surfaceflinger[ \t]+/system/bin/surfaceflinger\b')
+        sf_rc_path=None; sf_data=None
+        for sf_candidate in ('/vendor/etc/init/hw/init.waydroid.rc','/etc/init/init.waydroid.rc',
+                             '/system/etc/init/surfaceflinger.rc','/etc/init/surfaceflinger.rc'):
+            if not exists(sf_candidate):
+                continue
+            sf_probe=tmp/('sf-probe-'+sf_candidate.strip('/').replace('/','_'))
+            debug(f'dump {sf_candidate} {sf_probe}')
+            sf_content=sf_probe.read_bytes() if sf_probe.is_file() else b''
+            if len(sf_pattern.findall(sf_content))==1:
+                sf_rc_path=sf_candidate; sf_data=sf_content
+                break
+        if sf_rc_path is None:
+            skipped.append({'path':'surfaceflinger rc','reason':'no candidate contains exactly one active service line'})
+        ini_label_src=sf_rc_path or '/etc/init/android.hardware.graphics.composer@2.1-service.rc'
+        label_ini=get_label(ini_label_src,'ini-label-'+str(len(files)))
+        for ini_target in ('/SwiftShader.ini','/system/SwiftShader.ini'):
+            if exists(ini_target):
+                raise ValueError('swiftshader ini already exists: '+ini_target)
+            if not exists(ini_target[:ini_target.rfind('/')] or '/'):
+                skipped.append({'path':ini_target,'reason':'parent directory absent'})
+                continue
+            install(ini_payload,ini_target,0o644,label_ini)
+        if sf_data is not None and b'MALLOC_CONF' not in sf_data:
+            sf_marker=sf_pattern.search(sf_data)
+            sf_cleaned=(sf_data[:sf_marker.end()]+
+                b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1'+
+                sf_data[sf_marker.end():])
+            label_sf=get_label(sf_rc_path,'sf-rc-label')
+            install(sf_cleaned,sf_rc_path,0o644,label_sf,replace=True)
         # SwiftShader's GrallocModule ctor calls the imported IMapper 4.0
         # getService, which waits forever for a passthrough impl this image
         # does not ship; the hang pins eglSwapBuffers and keeps the launcher

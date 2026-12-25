@@ -603,7 +603,9 @@ getevent() { /bin/sleep 0.3; }
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
             try:
                 result=m.stage(source,binary,root/'derived.img',root/'manifest.json',original,m.sha(binary))
-                self.assertEqual(len(result['files']),11)
+                # 11 prior stages plus the SwiftShader ini at / (the /system
+                # alias is skipped: this minimal tree has no /system dir).
+                self.assertEqual(len(result['files']),12)
                 self.assertEqual(m.sha(source),original)
                 with self.assertRaises(FileExistsError): m.stage(source,binary,root/'derived.img',root/'manifest2.json',original,m.sha(binary))
             finally: os.environ['PATH']=old
@@ -782,7 +784,7 @@ getevent() { /bin/sleep 0.3; }
         if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);tree=root/'tree'
-            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init/hw'): (tree/path).mkdir(parents=True)
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','system/etc/init','vendor/etc/init/hw'): (tree/path).mkdir(parents=True)
             (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
