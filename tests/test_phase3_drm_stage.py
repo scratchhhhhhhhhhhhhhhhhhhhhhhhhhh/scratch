@@ -99,6 +99,17 @@ class StageTests(unittest.TestCase):
         self.assertIn('scope=last_completed_not_host_deadline', script)
         self.assertIn('"$count" -lt 60', script)
 
+    def test_stack_sampler_is_bounded_and_flag_gated(self):
+        script = m.DIAG_SH.decode()
+        self.assertIn('NEXUS_STACK_SAMPLER_BEGIN boot_id=$boot_id', script)
+        self.assertIn('NEXUS_STACK_SAMPLER_SKIPPED diagnostic_not_enabled', script)
+        self.assertIn('nexus.watchdog_stack_diagnostic=1 /proc/cmdline', script)
+        self.assertIn('timeout 30 "$dbg" -b "$target_pid"', script)
+        self.assertIn('for tag in com.android.launcher3 com.android.settings system_server; do', script)
+        self.assertIn('NEXUS_STACK_F', script)
+        self.assertIn('"$count" -lt 6', script)
+        self.assertNotIn('logcat -c', script)
+
     def test_watchdog_sample_trigger_is_bounded_and_boot_scoped(self):
         script = m.DIAG_SH.decode()
         self.assertIn('NEXUS_WATCHDOG_TRIGGER_BEGIN boot_id=$boot_id', script)

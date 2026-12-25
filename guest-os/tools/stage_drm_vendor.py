@@ -1048,6 +1048,56 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
   done
   echo "NEXUS_WATCHDOG_TRIGGER_END boot_id=$boot_id epoch=$(date +%s)"
 ) > /data/nexus-watchdog-trigger.log 2>&1 &
+# Disposable stack sampler: since CB the first hwui window draw of a freshly
+# started process stalls and nothing on the serial ever reaches
+# "Displayed com.android.launcher3/". Boot DF pinned one stall in SwiftShader's
+# GrallocModule getService (patched) and boot DN showed the desktop still on
+# Settings' FallbackHome with the launcher absent. A Watchdog SIGQUIT only
+# samples system_server, so the stalled draw's SwiftShader/Skia frames were
+# never captured. When the diagnostic flag is armed, take bounded *native*
+# backtraces (debuggerd -b, non-fatal ptrace) of the front-window process:
+# the launcher once it exists, else FallbackHome's settings process, else
+# system_server. Mirror only the decisive frames to kmsg so the serial carries
+# them without blowing the annotation budget; the full file stays on /data.
+(
+  if ! grep -qw nexus.watchdog_stack_diagnostic=1 /proc/cmdline; then
+    echo "NEXUS_STACK_SAMPLER_SKIPPED diagnostic_not_enabled"
+    exit 0
+  fi
+  dbg=/system/bin/debuggerd
+  [ -x "$dbg" ] || dbg=/system/bin/debuggerd64
+  if [ ! -x "$dbg" ]; then
+    echo "NEXUS_STACK_SAMPLER_UNAVAILABLE reason=no_debuggerd"
+    exit 0
+  fi
+  echo "NEXUS_STACK_SAMPLER_BEGIN boot_id=$boot_id epoch=$(date +%s)"
+  count=0
+  while [ "$count" -lt 6 ]; do
+    sleep 300
+    target_tag=none
+    target_pid=
+    for tag in com.android.launcher3 com.android.settings system_server; do
+      pid=$(pidof "$tag" 2>/dev/null)
+      if [ -n "$pid" ]; then
+        target_tag=$tag
+        target_pid=$(printf '%s' "$pid" | awk '{print $NF}')
+        break
+      fi
+    done
+    if [ -z "$target_pid" ]; then
+      echo "NEXUS_STACK_SAMPLE_SKIP count=$count reason=no_target"
+      count=$((count + 1))
+      continue
+    fi
+    out=/data/nexus-stack-$target_tag-$count.log
+    timeout 30 "$dbg" -b "$target_pid" > "$out" 2>&1
+    echo "NEXUS_STACK_SAMPLE count=$count tag=$target_tag pid=$target_pid rc=$? uptime=$(cut -d' ' -f1 /proc/uptime) bytes=$(wc -c < "$out" 2>/dev/null)"
+    grep -E 'RenderThread|android\.ui|main\" prio|SwiftShader|swiftshader|libhwui|libEGL|libGLESv2|Skia|skia|Gralloc|gralloc|egl[A-Z]|FrameBuffer|vendor/lib64/egl' "$out" 2>/dev/null \
+      | cut -c1-110 | sed "s/^/NEXUS_STACK_F $target_tag $count /" | head -160 > /dev/kmsg
+    count=$((count + 1))
+  done
+  echo "NEXUS_STACK_SAMPLER_END boot_id=$boot_id epoch=$(date +%s)"
+) > /data/nexus-stack-sampler.log 2>&1 &
 # The VM may be forcibly stopped; maintain the latest completed, bounded
 # logcat sample. It is not necessarily the final 500 lines at host timeout.
 (
