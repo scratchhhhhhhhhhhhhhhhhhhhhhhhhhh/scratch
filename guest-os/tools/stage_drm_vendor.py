@@ -941,16 +941,25 @@ case "$boot_id" in
   ????????-????-????-????-????????????) ;;
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
+echo "<6>NEXUS_DIAG_STAGE boot_id_ok uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
 rm -f /data/nexus-current-boot.id || exit 1
-rm -f /data/nexus-postboot-settings.log /data/nexus-logcat-tail.log /data/nexus-logcat-tail.meta /data/nexus-logcat-tail.tmp /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log || exit 1
+echo "<6>NEXUS_DIAG_STAGE cleanup_1_rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
+rm -f /data/nexus-postboot-settings.log /data/nexus-logcat-tail.log /data/nexus-logcat-tail.meta /data/nexus-logcat-tail.tmp /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log
 rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
   /data/nexus-home-trigger.log /data/nexus-early-home.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
   /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
   /data/nexus-crash.done /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log || exit 1
+echo "<6>NEXUS_DIAG_STAGE cleanup_done uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
 echo "$boot_id" > /data/nexus-current-boot.id || exit 1
+echo "<6>NEXUS_DIAG_STAGE boot_id_write_rc=$?" > /dev/kmsg 2>&1
 echo "<6>NEXUS_DIAG_BOOT_ID=$boot_id" > /dev/kmsg
 LOG=/data/nexus-graphics-diag.log
-exec >$LOG 2>&1
+if : >>$LOG 2>/dev/null; then
+  exec >$LOG 2>&1
+  echo "<6>NEXUS_DIAG_STAGE redirect_ok" > /dev/kmsg 2>&1
+else
+  echo "<3>NEXUS_DIAG_STAGE exec_redirect_failed log=$LOG" > /dev/kmsg 2>&1
+fi
 echo NEXUS_GRAPHICS_DIAG_BEGIN
 # The kernel's unhandled-signal reporter is the only crash channel that
 # survives when debuggerd's handler is absent: fault IP, address and error
@@ -1059,6 +1068,7 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
 # the launcher once it exists, else FallbackHome's settings process, else
 # system_server. Mirror only the decisive frames to kmsg so the serial carries
 # them without blowing the annotation budget; the full file stays on /data.
+echo "<6>NEXUS_DIAG_STAGE stack_sampler_spawn" > /dev/kmsg 2>&1
 (
   if ! grep -qw nexus.watchdog_stack_diagnostic=1 /proc/cmdline; then
     echo "NEXUS_STACK_SAMPLER_SKIPPED diagnostic_not_enabled"
@@ -1071,6 +1081,7 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
     exit 0
   fi
   echo "NEXUS_STACK_SAMPLER_BEGIN boot_id=$boot_id epoch=$(date +%s)"
+  echo "<6>NEXUS_STACK_SAMPLER_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
   count=0
   while [ "$count" -lt 6 ]; do
     sleep 300
@@ -1092,6 +1103,7 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
     out=/data/nexus-stack-$target_tag-$count.log
     timeout 30 "$dbg" -b "$target_pid" > "$out" 2>&1
     echo "NEXUS_STACK_SAMPLE count=$count tag=$target_tag pid=$target_pid rc=$? uptime=$(cut -d' ' -f1 /proc/uptime) bytes=$(wc -c < "$out" 2>/dev/null)"
+    echo "<6>NEXUS_STACK_SAMPLE count=$count tag=$target_tag pid=$target_pid uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
     grep -E 'RenderThread|android\.ui|main\" prio|SwiftShader|swiftshader|libhwui|libEGL|libGLESv2|Skia|skia|Gralloc|gralloc|egl[A-Z]|FrameBuffer|vendor/lib64/egl' "$out" 2>/dev/null \
       | cut -c1-110 | sed "s/^/NEXUS_STACK_F $target_tag $count /" | head -160 > /dev/kmsg
     count=$((count + 1))
