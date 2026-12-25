@@ -2882,15 +2882,17 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         # payload that fixed boots BT/BU/BZ/CB).
         ini_payload=(b'[Renderer]\nThreadCount=1\n[Caches]\n'
                      b'VertexRoutineCacheSize=16384\nPixelRoutineCacheSize=16384\n')
-        # surfaceflinger's ACTIVE service block lives in the waydroid rc on
-        # this image (boot 50624972250: the preload that landed on the
-        # /system/etc/init duplicate produced zero SF-side guard lines), so
-        # resolve the rc that actually contains the single service line the
-        # same way stage_sf_guard.py does before touching anything.
+        # surfaceflinger's ACTIVE service block is the LAST parsed definition:
+        # boot DY's serial shows init parsing /init.waydroid.rc (496),
+        # /vendor/etc/init/hw/init.waydroid.rc (498), /system/etc/init/
+        # init.waydroid.rc (535) and finally /system/etc/init/surfaceflinger.rc
+        # (575) — so that file's block wins, and the vendor-spelled candidates
+        # stage_sf_guard.py used first only matched an unparsed duplicate (boot
+        # 50624972250: zero SF-side guard lines from the ignored copy).
         sf_pattern=re.compile(rb'(?m)^service[ \t]+surfaceflinger[ \t]+/system/bin/surfaceflinger\b')
         sf_rc_path=None; sf_data=None
-        for sf_candidate in ('/vendor/etc/init/hw/init.waydroid.rc','/etc/init/init.waydroid.rc',
-                             '/system/etc/init/surfaceflinger.rc','/etc/init/surfaceflinger.rc'):
+        for sf_candidate in ('/system/etc/init/surfaceflinger.rc',
+                             '/etc/init/hw/init.waydroid.rc'):
             if not exists(sf_candidate):
                 continue
             sf_probe=tmp/('sf-probe-'+sf_candidate.strip('/').replace('/','_'))
