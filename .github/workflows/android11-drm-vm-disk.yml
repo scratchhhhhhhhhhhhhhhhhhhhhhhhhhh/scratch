@@ -529,7 +529,6 @@ jobs:
       - name: SF staging map
         run: |
           set -euo pipefail
-          cd scratch
           python3 - <<'PY'
           import subprocess
           from pathlib import Path
