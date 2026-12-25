@@ -2084,7 +2084,7 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
              ro.build.display.id ro.product.brand ro.custom.version ro.product.cpu.abilist; do
         echo "NEXUS_PROPERTY $p=$(getprop $p)" >/dev/kmsg
     done
-    for nexus_rc in /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc /vendor/etc/init/android.hardware.graphics.composer@2.1-service.rc; do
+    for nexus_rc in /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc /vendor/etc/init/android.hardware.graphics.composer@2.1-service.rc /system/etc/init/surfaceflinger.rc; do
       if [ -f "$nexus_rc" ]; then
         echo "<6>NEXUS_RC_PRELOAD rc=$nexus_rc preload=$(grep -c LD_PRELOAD "$nexus_rc" 2>/dev/null) windowed=$(grep -c NEXUS_GUARD_MODE "$nexus_rc" 2>/dev/null)" >/dev/kmsg
       else
@@ -2928,8 +2928,12 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             # /vendor/lib64 preload (boot DY2 showed zero drop-at-open lines
             # with the vendor copy), which is why stage_sf_guard.py installs
             # its guard under /system/lib64. Stage the same guard binary there
-            # and point SF's preload at the system copy.
-            install(guard.read_bytes(),'/system/lib64/libnexus_gralloc_guard.so',0o644,label_hal)
+            # and point SF's preload at the system copy. The label must come
+            # from a real /system/lib64 file: the vendor_file label from the
+            # composer .so would leave SF's own domain unable to map the lib
+            # (stage_sf_guard.py copies libc.so's label for the same reason).
+            install(guard.read_bytes(),'/system/lib64/libnexus_gralloc_guard.so',0o644,
+                    get_label('/system/lib64/libc.so','sf-guard-label'))
             sf_cleaned=(sf_data[:sf_marker.end()]+
                 b'\n    setenv LD_PRELOAD /system/lib64/libnexus_gralloc_guard.so'+
                 b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1'+
