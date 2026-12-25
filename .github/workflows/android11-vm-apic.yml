@@ -32,6 +32,10 @@ on:
         description: 'Disposable only: set global animation scales to zero; requires focus diagnostic; not certification'
         type: boolean
         default: false
+      watchdog_stack_diagnostic:
+        description: 'Disposable only: SIGQUIT system_server at Watchdog WAITED_HALF for a full native stack of the stall; not certification'
+        type: boolean
+        default: false
       drm_owner_diagnostic:
         description: 'Disposable only: inspect open DRM file descriptors after an HWC master error'
         type: boolean
@@ -220,6 +224,7 @@ jobs:
           NEXUS_DRM_OWNER_DIAGNOSTIC: ${{ inputs.drm_owner_diagnostic && '1' || '0' }}
           NEXUS_FOCUS_DRAW_DIAGNOSTIC: ${{ inputs.focus_draw_diagnostic && '1' || '0' }}
           NEXUS_NO_ANIMATION_DIAGNOSTIC: ${{ inputs.no_animation_diagnostic && '1' || '0' }}
+          NEXUS_WATCHDOG_STACK_DIAGNOSTIC: ${{ inputs.watchdog_stack_diagnostic && '1' || '0' }}
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
           NEXUS_RETAIN_SCANOUT_DIAGNOSTIC: ${{ inputs.retain_scanout_diagnostic && '1' || '0' }}
