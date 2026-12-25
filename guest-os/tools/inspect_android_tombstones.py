@@ -573,7 +573,7 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
         # render stack, sample newest-first, pack chunks tightly.
         interesting = re.compile(
             r'swiftshader|libhwui|libEGL|libGLESv2|[Gg]ralloc|Skia|skiagl|'
-            r'RenderThread|android\.ui|HardwareRenderer', re.I)
+            r'RenderThread|android\.ui|HardwareRenderer|"main"', re.I)
         texts = []
         for count, tag, pid, rc in reversed(samples):
             if len(texts) >= 5:
