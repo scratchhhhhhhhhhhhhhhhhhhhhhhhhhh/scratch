@@ -636,8 +636,13 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
     # emit bounded thread/frame selections so a stalled first draw's native
     # stack reaches the check-run annotations without artifact downloads.
     stack_sampler = output / 'nexus-stack-sampler.log'
+    try:
+        data_root = command(image, 'ls -p /').stdout
+    except Exception:
+        data_root = ''
+    emit_notice('DATA_ROOT_LISTING', (data_root or '(empty listing)')[-2500:])
     command(image, f'dump /nexus-stack-sampler.log {stack_sampler}')
-    if stack_sampler.is_file() and stack_sampler.stat().st_size <= MAX_FILE:
+    if stack_sampler.is_file() and stack_sampler.stat().st_size > 0:
         sampler_text = stack_sampler.read_text(encoding='utf-8', errors='replace')
         emit_notice('STACK_SAMPLER_LOG', sampler_text[:3000])
         samples = re.findall(
@@ -660,7 +665,8 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
                 emit_notice('STACK_DUMP_%s_%s_%d' % (tag, count, index // 2800),
                             chunk[index:index + 2800])
     else:
-        emit_notice('STACK_SAMPLER_LOG', 'not captured')
+        emit_notice('STACK_SAMPLER_LOG',
+                    'not captured or empty on the exported data partition')
     # Window/layer samples can be missing or incomplete if dumpsys timed out.
     for name in ('nexus-home-trigger.log', 'nexus-user-home-0.log', 'nexus-user-home-30.log',
                  'nexus-hotplug.log', 'nexus-composition.log'):
