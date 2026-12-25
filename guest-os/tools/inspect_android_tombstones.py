@@ -567,26 +567,24 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
         emit_notice('STACK_SAMPLER_LOG', sampler_text[:3000])
         samples = re.findall(
             r'NEXUS_STACK_SAMPLE count=(\d+) tag=(\S+) pid=(\d+) rc=(\d+)', sampler_text)
-        # The check-run annotation budget is ~21 messages; the first sample of a
-        # healthy boot is PackageManager grind (thousands of frames), so keep
-        # only thread blocks whose frames touch the graphics/render stack,
-        # sample newest-first, and spend at most two chunks per sample.
+        # The emitting step keeps only its first ~10 ::notice:: lines, and the
+        # deadline section already spends three. Fit the whole stack story into
+        # five notices: keep thread blocks whose frames touch the graphics or
+        # render stack, sample newest-first, pack chunks tightly.
         interesting = re.compile(
             r'swiftshader|libhwui|libEGL|libGLESv2|[Gg]ralloc|Skia|skiagl|'
-            r'RenderThread|android\.ui|hardware_renderer|HardwareRenderer', re.I)
-        spent = 0
+            r'RenderThread|android\.ui|HardwareRenderer', re.I)
+        texts = []
         for count, tag, pid, rc in reversed(samples):
-            if spent >= 8:
+            if len(texts) >= 5:
                 break
             name = 'nexus-stack-%s-%s.log' % (tag, count)
             dest = output / ('stack-' + name)
             try:
                 command(image, f'dump /{name} {dest}')
             except Exception:
-                emit_notice('STACK_DUMP_%s_%s' % (tag, count), 'dump failed')
                 continue
             if not dest.is_file() or dest.stat().st_size > MAX_FILE:
-                emit_notice('STACK_DUMP_%s_%s' % (tag, count), 'not captured')
                 continue
             body = dest.read_text(encoding='utf-8', errors='replace')
             blocks, current = [], []
@@ -595,23 +593,23 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
                     if current:
                         blocks.append(current)
                     current = [line]
-                elif current is not None:
+                elif current:
                     current.append(line)
             if current:
                 blocks.append(current)
             kept = [b for b in blocks if interesting.search('\n'.join(b))]
-            text = '\n'.join(
-                line[:130] for b in kept for line in b)[:5600]
-            if not text:
-                emit_notice('STACK_DUMP_%s_%s' % (tag, count),
-                            'no graphics/render thread frames kept from %d blocks' % len(blocks))
-            else:
-                for index in range(0, len(text), 2800):
-                    if spent >= 8:
-                        break
-                    emit_notice('STACK_DUMP_%s_%s_%d' % (tag, count, index // 2800),
-                                text[index:index + 2800])
-                    spent += 1
+            if not kept:
+                continue
+            texts.append('STACK_DUMP %s sample=%s rc=%s\n' % (tag, count, rc) +
+                         '\n'.join(line[:130] for b in kept for line in b))
+        packed = '\n\n'.join(texts)
+        for index in range(0, len(packed), 2800):
+            if index // 2800 >= 5:
+                break
+            emit_notice('STACK_DUMP_%d' % (index // 2800), packed[index:index + 2800])
+        if not packed:
+            emit_notice('STACK_DUMP_none',
+                        'no graphics/render thread frames kept in %d samples' % len(samples))
     else:
         emit_notice('STACK_SAMPLER_LOG',
                     'not captured or empty on the exported data partition')
