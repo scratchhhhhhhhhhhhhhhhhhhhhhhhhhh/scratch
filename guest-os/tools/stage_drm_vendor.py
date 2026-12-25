@@ -2084,6 +2084,13 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
              ro.build.display.id ro.product.brand ro.custom.version ro.product.cpu.abilist; do
         echo "NEXUS_PROPERTY $p=$(getprop $p)" >/dev/kmsg
     done
+    for nexus_rc in /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc /vendor/etc/init/android.hardware.graphics.composer@2.1-service.rc; do
+      if [ -f "$nexus_rc" ]; then
+        echo "<6>NEXUS_RC_PRELOAD rc=$nexus_rc preload=$(grep -c LD_PRELOAD "$nexus_rc" 2>/dev/null) windowed=$(grep -c NEXUS_GUARD_MODE "$nexus_rc" 2>/dev/null)" >/dev/kmsg
+      else
+        echo "<6>NEXUS_RC_PRELOAD rc=$nexus_rc absent" >/dev/kmsg
+      fi
+    done
     ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
     echo "NEXUS_SAMPLE $i" >/dev/kmsg
     timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' \
@@ -2805,17 +2812,15 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         if guard is not None:
             composer_data=inject_composer_trace(composer_data)
         install(composer_data,composer_rc,0o644,label_rc,replace=True)
-        # The image ships the allocator rc only under /vendor/etc/init — boot
-        # serials show init parsing /system/etc/init, /init.waydroid.rc and
-        # /vendor/etc/init but never /etc/init, so the guarded copy this tool
-        # historically installed at /etc/init was dead weight (kind() saw the
-        # regular file, init never parsed it). The stock /vendor allocator
-        # therefore ran unguarded, held DRM master forever, and the composer
-        # fell back to a null display, which starves every app of VSYNC (boot
-        # DU: composer EBUSY then "No pipelines available. Creating
-        # null-display", launcher RenderThread idle in waitForWork forever,
-        # main thread parked in Looper.loop). Guard only the live paths.
-        allocator_candidates=('/vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
+        # The staging paths are partition-relative: /etc/init here is the
+        # guest's /vendor/etc/init, which boot serials show being parsed.
+        # Boot DU proved the guest allocator ran WITHOUT the guard preload
+        # while the composer's engaged: the composer retried SET_MASTER for
+        # ~3 s, saw continuous EBUSY, created a null display, and no app ever
+        # received VSYNC again (launcher main idle in Looper.loop,
+        # RenderThread idle in waitForWork). The DIAG script now verifies at
+        # boot that the rc the guest actually parses carries the preload.
+        allocator_candidates=('/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
                               '/odm/etc/init/android.hardware.graphics.allocator@2.0-service.rc')
         allocator_rc=None
         allocator_rcs=[]
