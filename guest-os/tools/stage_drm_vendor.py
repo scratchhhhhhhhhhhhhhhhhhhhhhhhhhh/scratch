@@ -2912,7 +2912,7 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
                 skipped.append({'path':ini_target,'reason':'parent directory absent'})
                 continue
             install(ini_payload,ini_target,0o644,label_ini)
-        if sf_data is not None and b'MALLOC_CONF' not in sf_data:
+        if sf_data is not None and b'MALLOC_CONF' not in sf_data and guard is not None:
             # Boot DX6/51803549113 finally named the master holder: the debugfs
             # clients table showed "surfaceflinger ... master y" while the
             # allocator sat masterless (its windowed guard working). SF's
@@ -2924,8 +2924,14 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             # once, imports/maps stay masterless-legal, and the composer's
             # windowed arbitration becomes deterministic.
             sf_marker=sf_pattern.search(sf_data)
+            # SF is a SYSTEM binary: its linker namespace cannot resolve a
+            # /vendor/lib64 preload (boot DY2 showed zero drop-at-open lines
+            # with the vendor copy), which is why stage_sf_guard.py installs
+            # its guard under /system/lib64. Stage the same guard binary there
+            # and point SF's preload at the system copy.
+            install(guard.read_bytes(),'/system/lib64/libnexus_gralloc_guard.so',0o644,label_hal)
             sf_cleaned=(sf_data[:sf_marker.end()]+
-                b'\n    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so'+
+                b'\n    setenv LD_PRELOAD /system/lib64/libnexus_gralloc_guard.so'+
                 b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1'+
                 sf_data[sf_marker.end():])
             label_sf=get_label(sf_rc_path,'sf-rc-label')
