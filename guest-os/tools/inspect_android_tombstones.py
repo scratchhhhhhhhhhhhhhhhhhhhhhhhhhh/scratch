@@ -93,6 +93,20 @@ def capture_crash_files(image, output):
                               'scope': 'last completed guest capture, not exact shutdown'}
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     emit_notice('CRASH_CAPTURE', f"files={len(manifest['files'])} skipped={len(manifest['skipped'])} bytes={used}; not necessarily current boot")
+    # The check-run keeps only its first ~10 ::notice:: lines and the sampler
+    # and deadline sections spend that budget before the tombstone details at
+    # the end of the run ever print. The newest tombstones are the whole point
+    # of the crash-class chase, so emit their headlines here, inside the
+    # capture step, before any budget-hungry section runs.
+    tomb_dir = output / 'tombstones'
+    if tomb_dir.is_dir():
+        for index, name in enumerate(sorted(tomb_dir.iterdir())[:2]):
+            try:
+                text = name.read_text(encoding='utf-8', errors='replace')
+            except Exception:
+                continue
+            headline = '\n'.join(text.splitlines()[:95])[-8000:]
+            emit_notice(f'TOMBSTONE_DETAIL_{name.name}', headline)
     return manifest
 
 
