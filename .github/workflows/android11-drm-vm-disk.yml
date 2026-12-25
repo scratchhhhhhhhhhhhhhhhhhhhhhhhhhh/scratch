@@ -482,43 +482,6 @@ jobs:
           fi
           python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}" "${render_hwui[@]}" "${render_light[@]}"
           python3 -m unittest discover -s tests -p test_extract_properties_audit.py
-          python3 - <<'PY'
-          import subprocess
-          from pathlib import Path
-          # Ground truth for the SF preload experiment: which image carries the
-          # surfaceflinger rc that the guest parses LAST (the winning
-          # definition) and where the SwiftShader ini landed. Boot DY2/DZ3
-          # showed zero drop-at-open lines while the clients table kept
-          # surfaceflinger as master, and the diary rc-verify only runs on
-          # completed boots, so the disk build itself must report the staged
-          # state.
-          def run(image, command):
-              p=subprocess.run(['/usr/sbin/debugfs','-R',command,image],
-                               capture_output=True,text=True,timeout=60)
-              return (p.stdout or '')+(p.stderr or '')
-          out=[]
-          for image in ('candidate/vendor-runtime.img','candidate/system-runtime.img'):
-              out.append('== '+image)
-              stat=run(image,'stat /system/etc/init/surfaceflinger.rc')
-              out.append('vendor-spelled sf rc: '+('exists' if 'Inode:' in stat else 'absent'))
-              stat=run(image,'stat /etc/init/surfaceflinger.rc')
-              if 'Inode:' in stat:
-                  dump=run(image,'dump /etc/init/surfaceflinger.rc /tmp/sfrc.dump')
-                  head=Path('/tmp/sfrc.dump')
-                  text=head.read_bytes()[:400].decode('utf-8','replace') if head.exists() else ''
-                  out.append('system-spelled sf rc: exists; preload='+
-                             str(text.count('LD_PRELOAD'))+' malloc_conf='+
-                             str(text.count('MALLOC_CONF')))
-                  out.append('  first lines: '+text[:180].replace('\n',' | '))
-              else:
-                  out.append('system-spelled sf rc: absent')
-              stat=run(image,'stat /SwiftShader.ini')
-              out.append('/SwiftShader.ini: '+('exists' if 'Inode:' in stat else 'absent'))
-              stat=run(image,'stat /system/lib64/libnexus_gralloc_guard.so')
-              out.append('/system/lib64/libnexus_gralloc_guard.so: '+('exists' if 'Inode:' in stat else 'absent'))
-          value='\n'.join(out)[:4000]
-          print('::notice::SF_STAGING_MAP='+value.replace('%','%25').replace('\r','%0D').replace('\n','%0A'), flush=True)
-          PY
           python3 guest-os/tools/audit_extract_properties.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --output evidence/extract-properties-audit.json
           e2fsck -fn candidate/vendor-runtime.img
           python3 - <<'PY'
@@ -563,6 +526,47 @@ jobs:
                   found[guest] += ' -> ' + proc.stdout.split('"')[1]
           print('::notice::DISK_ZYGOTE_PROBE=' + str(found), flush=True)
           PY
+      - name: SF staging map
+        run: |
+          set -euo pipefail
+          cd scratch
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          # Ground truth for the SF preload experiment: which image carries the
+          # surfaceflinger rc that the guest parses LAST (the winning definition)
+          # and where the SwiftShader ini landed. Boot DY2/DZ3 showed zero
+          # drop-at-open lines while the clients table kept surfaceflinger as
+          # master, and the diary rc-verify only runs on completed boots, so the
+          # disk build itself must report the staged state.
+          def run(image, command):
+              p=subprocess.run(['/usr/sbin/debugfs','-R',command,image],
+                               capture_output=True,text=True,timeout=60)
+              return (p.stdout or '')+(p.stderr or '')
+          out=[]
+          for image in ('candidate/vendor-runtime.img','candidate/system-runtime.img'):
+              out.append('== '+image)
+              stat=run(image,'stat /system/etc/init/surfaceflinger.rc')
+              out.append('vendor-spelled sf rc: '+('exists' if 'Inode:' in stat else 'absent'))
+              stat=run(image,'stat /etc/init/surfaceflinger.rc')
+              if 'Inode:' in stat:
+                  run(image,'dump /etc/init/surfaceflinger.rc /tmp/sfrc-'+image.split('/')[-1]+'.dump')
+                  head=Path('/tmp/sfrc-'+image.split('/')[-1]+'.dump')
+                  text=head.read_bytes()[:400].decode('utf-8','replace') if head.exists() else ''
+                  out.append('system-spelled sf rc: exists; preload='+
+                             str(text.count('LD_PRELOAD'))+' malloc_conf='+
+                             str(text.count('MALLOC_CONF')))
+                  out.append('  first lines: '+text[:180].replace('\n',' | '))
+              else:
+                  out.append('system-spelled sf rc: absent')
+              stat=run(image,'stat /SwiftShader.ini')
+              out.append('/SwiftShader.ini: '+('exists' if 'Inode:' in stat else 'absent'))
+              stat=run(image,'stat /system/lib64/libnexus_gralloc_guard.so')
+              out.append('/system/lib64/libnexus_gralloc_guard.so: '+('exists' if 'Inode:' in stat else 'absent'))
+          value='\n'.join(out)[:4000]
+          print('::notice::SF_STAGING_MAP='+value.replace('%','%25').replace('\r','%0D').replace('\n','%0A'), flush=True)
+          PY
+
       - name: Report SwiftShader gralloc ctor discovery
         run: |
           python3 - <<'PYEOF'
