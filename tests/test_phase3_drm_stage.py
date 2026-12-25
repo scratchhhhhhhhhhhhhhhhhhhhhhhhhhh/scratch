@@ -486,14 +486,14 @@ getevent() { /bin/sleep 0.3; }
         if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);tree=root/'tree'
-            for path in ('lib64/hw','etc/init','bin','etc/vintf'): (tree/path).mkdir(parents=True)
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init'): (tree/path).mkdir(parents=True)
             (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'lib64/hw/gralloc.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'lib64/hw/gralloc.gbm.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
-            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+            (tree/'vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
                 'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
@@ -510,7 +510,7 @@ getevent() { /bin/sleep 0.3; }
                           '/lib64/hw/gralloc.gbm.so','/bin/sh',
                           '/system/etc/init/vendor.waydroid.task@1.0-service.rc',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
-                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
+                          '/vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
                           '/etc/vintf/manifest.xml'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             composer=root/'hwcomposer.drm.so'; composer.write_bytes(binary.read_bytes())
@@ -525,7 +525,7 @@ getevent() { /bin/sleep 0.3; }
                 self.assertIn('/lib64/hw/gralloc.gbm.so',targets)
                 self.assertIn('/bin/nexus-drm-probe',targets)
                 allocator=root/'allocator.rc'
-                subprocess.run([debugfs,'-R',f'dump /etc/init/android.hardware.graphics.allocator@2.0-service.rc {allocator}',str(root/'derived.img')],check=True,capture_output=True)
+                subprocess.run([debugfs,'-R',f'dump /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc {allocator}',str(root/'derived.img')],check=True,capture_output=True)
                 self.assertEqual(allocator.read_bytes().count(b'interface android.hardware.graphics.allocator@2.0::IAllocator default'),1)
                 self.assertEqual(result['foreign_gralloc_sha256'],m.sha(gralloc))
                 self.assertIn('task-hal-1-0',result['disabled_services'])
@@ -734,12 +734,12 @@ getevent() { /bin/sleep 0.3; }
         if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);tree=root/'tree'
-            for path in ('lib64/hw','etc/init','bin','etc/vintf'): (tree/path).mkdir(parents=True)
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init'): (tree/path).mkdir(parents=True)
             (tree/'system-build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
-            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+            (tree/'vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
                 'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
@@ -754,7 +754,7 @@ getevent() { /bin/sleep 0.3; }
             subprocess.run([debugfs,'-w','-R','symlink /build.prop /system-build.prop',str(source)],check=True,capture_output=True)
             for guest in ('/system-build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
-                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
+                          '/vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
                           '/etc/vintf/manifest.xml','/etc/init/init.waydroid.rc'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             subprocess.run([debugfs,'-w','-R','ea_set /build.prop security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
@@ -782,12 +782,12 @@ getevent() { /bin/sleep 0.3; }
         if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);tree=root/'tree'
-            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init/hw'): (tree/path).mkdir(parents=True)
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init','vendor/etc/init/hw'): (tree/path).mkdir(parents=True)
             (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
-            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+            (tree/'vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
                 'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
@@ -803,7 +803,7 @@ getevent() { /bin/sleep 0.3; }
                             str(source)],check=True,capture_output=True)
             for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
-                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc','/etc/vintf/manifest.xml',
+                          '/vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc','/etc/vintf/manifest.xml',
                           '/vendor/etc/init/hw/init.waydroid.rc','/etc/init/init.waydroid.rc'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             old=os.environ.get('PATH','')
@@ -828,12 +828,12 @@ getevent() { /bin/sleep 0.3; }
         if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);tree=root/'tree'
-            for path in ('lib64/hw','etc/init','bin','etc/vintf'): (tree/path).mkdir(parents=True)
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init'): (tree/path).mkdir(parents=True)
             (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
-            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+            (tree/'vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
                 'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
@@ -843,7 +843,7 @@ getevent() { /bin/sleep 0.3; }
             subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
             for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
-                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc','/etc/vintf/manifest.xml'):
+                          '/vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc','/etc/vintf/manifest.xml'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)
             old=os.environ.get('PATH','')
             os.environ['PATH']=str(Path(debugfs).parent)+os.pathsep+old
@@ -1227,14 +1227,14 @@ getevent() { /bin/sleep 0.3; }
         if not debugfs or not mkfs or not binary.exists(): self.skipTest('ext4 tooling unavailable')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);tree=root/'tree'
-            for path in ('lib64/hw','etc/init','bin','etc/vintf','etc/permissions','app/Camera2',
+            for path in ('lib64/hw','etc/init','bin','etc/vintf','vendor/etc/init','etc/permissions','app/Camera2',
                          'system/priv-app/ContactsProvider'):
                 (tree/path).mkdir(parents=True)
             (tree/'build.prop').write_text('ro.hardware.hwcomposer=waydroid\n')
             (tree/'lib64/hw/hwcomposer.waydroid.so').write_bytes(binary.read_bytes())
             (tree/'bin/sh').write_bytes(binary.read_bytes())
             (tree/'etc/init/android.hardware.graphics.composer@2.1-service.rc').write_text('service dummy\n')
-            (tree/'etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
+            (tree/'vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc').write_text(
                 'service vendor.gralloc-2-0 /vendor/bin/hw/allocator\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n'
                 '    interface android.hardware.graphics.allocator@2.0::IAllocator default\n')
@@ -1248,7 +1248,7 @@ getevent() { /bin/sleep 0.3; }
             subprocess.run([mkfs,'-q','-F','-d',str(tree),str(source)],check=True,capture_output=True)
             for guest in ('/build.prop','/lib64/hw/hwcomposer.waydroid.so','/bin/sh',
                           '/etc/init/android.hardware.graphics.composer@2.1-service.rc',
-                          '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
+                          '/vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
                           '/etc/vintf/manifest.xml','/etc/permissions/android.hardware.camera.xml',
                           '/etc/permissions/android.hardware.wifi.xml'):
                 subprocess.run([debugfs,'-w','-R',f'ea_set {guest} security.selinux u:object_r:vendor_file:s0',str(source)],check=True,capture_output=True)

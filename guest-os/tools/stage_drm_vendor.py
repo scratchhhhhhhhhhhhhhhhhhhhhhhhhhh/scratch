@@ -2805,36 +2805,61 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         if guard is not None:
             composer_data=inject_composer_trace(composer_data)
         install(composer_data,composer_rc,0o644,label_rc,replace=True)
-        allocator_rc='/etc/init/android.hardware.graphics.allocator@2.0-service.rc'
-        if kind(output,allocator_rc)=='regular':
+        # The image ships the allocator rc only under /vendor/etc/init — boot
+        # serials show init parsing /system/etc/init, /init.waydroid.rc and
+        # /vendor/etc/init but never /etc/init, so the guarded copy this tool
+        # historically installed at /etc/init was dead weight (kind() saw the
+        # regular file, init never parsed it). The stock /vendor allocator
+        # therefore ran unguarded, held DRM master forever, and the composer
+        # fell back to a null display, which starves every app of VSYNC (boot
+        # DU: composer EBUSY then "No pipelines available. Creating
+        # null-display", launcher RenderThread idle in waitForWork forever,
+        # main thread parked in Looper.loop). Guard only the live paths.
+        allocator_candidates=('/vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
+                              '/odm/etc/init/android.hardware.graphics.allocator@2.0-service.rc')
+        allocator_rc=None
+        allocator_rcs=[]
+        for candidate in allocator_candidates:
+            located=resolve(output,candidate,(candidate,))
+            if located and located[0] and kind(output,located[0])=='regular':
+                allocator_rcs.append(located[0])
+        if allocator_rcs:
+            allocator_rc=allocator_rcs[0]
+        if allocator_rc is not None:
             original_allocator=tmp/'allocator-service-original'
-            debug(f'dump {allocator_rc} {original_allocator}')
-            allocator_data=original_allocator.read_bytes()
-            cleaned=deduplicate_allocator_interface(allocator_data)
-            if primary_order_diagnostic:
-                cleaned=wrap_allocator_for_primary(cleaned)
-                install(GRALLOC_WAIT_SH,'/bin/nexus-gralloc-wait.sh',0o755,label_script)
+            cleaned_by_path={}
+            for guarded_path in allocator_rcs:
+                debug(f'dump {guarded_path} {original_allocator}')
+                allocator_data=original_allocator.read_bytes()
+                cleaned=deduplicate_allocator_interface(allocator_data)
+                if primary_order_diagnostic:
+                    cleaned=wrap_allocator_for_primary(cleaned)
+                    install(GRALLOC_WAIT_SH,'/bin/nexus-gralloc-wait.sh',0o755,label_script)
+                if guard is not None:
+                    # Windowed arbitration needs BOTH processes. The composer's
+                    # preload (inject_composer_trace above) retries SET_MASTER
+                    # for 60 s; the allocator's preload (inject_allocator_guard
+                    # below) runs in windowed mode: its claims are forwarded, and
+                    # master is dropped immediately after each successful
+                    # dumb-buffer create, so the composer's retry always finds
+                    # the device free. The old denial design (boot 50498478967)
+                    # crashed the HAL; the windowed design keeps every allocator
+                    # ioctl valid while shrinking master holds to microseconds.
+                    # Boot 50603474513 proved the retry alone is useless against
+                    # the stock allocator's continuous hold: attempts=300 all
+                    # EBUSY.
+                    cleaned=inject_allocator_guard(cleaned)
+                cleaned_by_path[guarded_path]=cleaned
             if guard is not None:
-                # Windowed arbitration needs BOTH processes. The composer's
-                # preload (inject_composer_trace above) retries SET_MASTER
-                # for 60 s; the allocator's preload (inject_allocator_guard
-                # below) runs in windowed mode: its claims are forwarded, and
-                # master is dropped immediately after each successful
-                # dumb-buffer create, so the composer's retry always finds
-                # the device free. The old denial design (boot 50498478967)
-                # crashed the HAL; the windowed design keeps every allocator
-                # ioctl valid while shrinking master holds to microseconds.
-                # Boot 50603474513 proved the retry alone is useless against
-                # the stock allocator's continuous hold: attempts=300 all
-                # EBUSY.
-                cleaned=inject_allocator_guard(cleaned)
                 install(guard.read_bytes(),'/lib64/libnexus_gralloc_guard.so',0o644,label_hal)
-            if cleaned!=allocator_data:
-                label_allocator=get_label(allocator_rc,'allocator-rc-label')
-                install(cleaned,allocator_rc,0o644,label_allocator,replace=True)
+            for guarded_path, cleaned in cleaned_by_path.items():
+                if cleaned!=allocator_data:
+                    label_allocator=get_label(guarded_path,'allocator-rc-label')
+                    install(cleaned,guarded_path,0o644,label_allocator,replace=True)
+            manifest_extra['allocator_guard_paths']=allocator_rcs
         else:
             if primary_order_diagnostic or guard is not None: raise ValueError('allocator diagnostic needs allocator rc')
-            skipped.append({'path':allocator_rc,'reason':'allocator rc absent or not a regular file'})
+            skipped.append({'path':'/'.join(allocator_candidates),'reason':'allocator rc absent or not a regular file'})
         install(composer.read_bytes(),'/lib64/hw/hwcomposer.drm.so',0o644,label_hal)
         # SwiftShader's GrallocModule ctor calls the imported IMapper 4.0
         # getService, which waits forever for a passthrough impl this image
