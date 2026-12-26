@@ -133,7 +133,7 @@ jobs:
           # in init's first stage, and the failure looks like an image problem.
           name: android-vm-linux-kernel
           path: apic-kernel
-          run-id: ${{ inputs.android_kernel_run || '47300729095' }}
+          run-id: ${{ inputs.android_kernel_run || '50460831132' }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         if: ${{ inputs.disk_run == '' }}
@@ -161,7 +161,7 @@ jobs:
         shell: pwsh
         run: |
           $env:GH_TOKEN = '${{ github.token }}'
-          $kernelRun = '${{ inputs.android_kernel_run || '47300729095' }}'
+          $kernelRun = '${{ inputs.android_kernel_run || '50460831132' }}'
           $diskRun = '${{ inputs.disk_run }}'
           if (-not (Test-Path 'apic-kernel/bzImage')) {
             gh run download $kernelRun -R $env:GITHUB_REPOSITORY -n android-vm-linux-kernel -D apic-kernel
