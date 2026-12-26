@@ -159,6 +159,12 @@ class ClientCompositionDiagnosticTests(unittest.TestCase):
         with self.assertRaises(ValueError): module.drm_owner_mode('true')
         self.assertIn('command[4] += drm_owner', source)
         self.assertIn('DRM ownership diagnostic cannot certify a release', source)
+        self.assertEqual(module.display_preactivate_mode('0'), '')
+        self.assertEqual(module.display_preactivate_mode('1'), ' nexus.display_preactivate=1')
+        with self.assertRaises(ValueError): module.display_preactivate_mode('true')
+        self.assertIn('command[4] += display_preactivate', source)
+        self.assertIn('Display pre-activation diagnostic cannot certify a release', source)
+        self.assertIn("'display_preactivate_diagnostic':bool(display_preactivate)", source)
 
 
 

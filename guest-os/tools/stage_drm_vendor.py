@@ -1315,6 +1315,78 @@ case " $(cat /proc/cmdline) " in
     ) > /data/nexus-drm-owner.log 2>&1 &
     ;;
 esac
+# Display pre-activation experiment (nexus.display_preactivate=1, disposable
+# diagnostic, never certification). One atomic DPMS-on commit with no
+# framebuffer, driven by the probe before the composer claims master: the crtc
+# becomes active, the kernel's vblank timer starts, and the composer's vsync
+# thread and the framework's Choreographer unblock while the composer keeps
+# ownership of every later commit. Boot DY7/DY9 ruled out the software-vsync
+# escape hatch: debug.sf.no_hw_vsync=1 stops SurfaceFlinger's frame scheduling
+# entirely (RenderEngine never initialized), so the deadlock must be broken at
+# the crtc instead. Staged bytes are inert unless the cmdline property passes.
+case " $(cat /proc/cmdline) " in
+  *" nexus.display_preactivate=1 "*)
+    (
+      count=0
+      while [ ! -e /dev/dri/card0 ] && [ "$count" -lt 120 ]; do
+        sleep 1
+        count=$((count + 1))
+      done
+      echo "NEXUS_PREACTIVATE_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      if ! grep -q ' /sys/kernel/debug debugfs ' /proc/mounts; then
+        mkdir -p /sys/kernel/debug
+        mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+      fi
+      # Detached: the probe commits and drops master within seconds, then
+      # holds its fd open so crtc state survives; the shell must not wait on
+      # it. The early resource probe also touches master around this phase,
+      # so an EBUSY claim retries instead of silently skipping the commit.
+      attempt=0
+      while [ "$attempt" -lt 12 ]; do
+        ( /vendor/bin/nexus-drm-probe --modeset-once >> /data/nexus-preactivate.log 2>&1 & )
+        sleep 4
+        if grep -q "NEXUS_PREACTIVATE_SET_MASTER rc=0" /data/nexus-preactivate.log 2>/dev/null; then
+          echo "NEXUS_PREACTIVATE_MASTER_OK attempt=$attempt"
+          break
+        fi
+        echo "NEXUS_PREACTIVATE_RETRY attempt=$attempt"
+        attempt=$((attempt + 1))
+        sleep 5
+      done
+      sleep 8
+      echo "NEXUS_PREACTIVATE_STATE_AFTER uptime=$(cut -d' ' -f1 /proc/uptime)"
+      if [ -r /sys/kernel/debug/dri/0/state ]; then
+        grep -E "^(crtc-|active=|Virtual)" /sys/kernel/debug/dri/0/state 2>/dev/null | head -12
+      else
+        echo NEXUS_PREACTIVATE_STATE_UNAVAILABLE
+      fi
+      echo "NEXUS_PREACTIVATE_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+      grep "NEXUS_PREACTIVATE_" /data/nexus-preactivate.log 2>/dev/null | while IFS= read -r line; do
+        echo "<6>$line" > /dev/kmsg 2>/dev/null
+      done
+    ) > /data/nexus-preactivate.log 2>&1 &
+    # Persistence samples: the composer claims master ~60 s into a cold boot;
+    # the crtc must still be active after that takeover for the pre-activation
+    # to have held.
+    (
+      sleep 75
+      echo "NEXUS_PREACTIVATE_LATE uptime=$(cut -d' ' -f1 /proc/uptime)"
+      if [ -r /sys/kernel/debug/dri/0/state ]; then
+        grep -E "^(crtc-|active=)" /sys/kernel/debug/dri/0/state 2>/dev/null | head -8
+      else
+        echo NEXUS_PREACTIVATE_STATE_UNAVAILABLE
+      fi
+      sleep 120
+      echo "NEXUS_PREACTIVATE_LATE2 uptime=$(cut -d' ' -f1 /proc/uptime)"
+      if [ -r /sys/kernel/debug/dri/0/state ]; then
+        grep -E "^(crtc-|active=)" /sys/kernel/debug/dri/0/state 2>/dev/null | head -8
+      fi
+      grep "NEXUS_PREACTIVATE_" /data/nexus-preactivate.log 2>/dev/null | while IFS= read -r line; do
+        echo "<6>$line" > /dev/kmsg 2>/dev/null
+      done
+    ) >> /data/nexus-preactivate.log 2>&1 &
+    ;;
+esac
 # Capture resource availability without waiting for Android boot complete.
 # This probe opens its own fd and does not request DRM master or modeset.
 # Linux may grant master implicitly to the first primary-node opener.
@@ -3077,7 +3149,9 @@ def main():
     p.add_argument('--hwui-gl-diagnostic', action='store_true',
                    help='Disposable only: request HWUI OpenGL and GLES 3.0; runtime support unverified')
     p.add_argument('--software-vsync-diagnostic', action='store_true',
-                   help='Disposable only: request debug.sf.no_hw_vsync=1; effect is unverified')
+                   help='Disposable only: DISABLED experiment — debug.sf.no_hw_vsync=1 stops ALL SurfaceFlinger frame '
+                        'scheduling in this build (boots DY7 51898190067/DY9 51914354168: SF ran but RenderEngine never '
+                        'initialized, no frame was ever composed); do not use, keep for the record')
     p.add_argument('--gralloc-render-node-diagnostic', action='store_true',
                    help='Disposable only: request allocator render node; not a certified fix')
     p.add_argument('--gralloc-primary-order-diagnostic', action='store_true',

@@ -40,6 +40,10 @@ on:
         description: 'Disposable only: inspect open DRM file descriptors after an HWC master error'
         type: boolean
         default: false
+      display_preactivate:
+        description: 'Disposable only: one atomic DPMS-on crtc commit before the composer takes master, to start vblank'
+        type: boolean
+        default: false
       disk_run:
         description: 'Optional run containing android11-drm-experimental-disk and evidence'
         type: string
@@ -222,6 +226,7 @@ jobs:
           NEXUS_UNSAFE_DATA_MOUNT: ${{ inputs.unsafe_data_mount && '1' || '0' }}
           NEXUS_FORCE_CLIENT_DIAGNOSTIC: ${{ inputs.force_client_diagnostic && '1' || '0' }}
           NEXUS_DRM_OWNER_DIAGNOSTIC: ${{ inputs.drm_owner_diagnostic && '1' || '0' }}
+          NEXUS_DISPLAY_PREACTIVATE: ${{ inputs.display_preactivate && '1' || '0' }}
           NEXUS_FOCUS_DRAW_DIAGNOSTIC: ${{ inputs.focus_draw_diagnostic && '1' || '0' }}
           NEXUS_NO_ANIMATION_DIAGNOSTIC: ${{ inputs.no_animation_diagnostic && '1' || '0' }}
           NEXUS_WATCHDOG_STACK_DIAGNOSTIC: ${{ inputs.watchdog_stack_diagnostic && '1' || '0' }}

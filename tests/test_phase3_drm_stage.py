@@ -329,6 +329,27 @@ class StageTests(unittest.TestCase):
         self.assertEqual({k: v for k, v in requested.items() if k != 'debug.sf.no_hw_vsync'}, m.PROPERTIES)
         self.assertIn(b'debug.sf.no_hw_vsync', m.DIAG_SH)
 
+    def test_display_preactivate_is_opt_in_kernel_side_and_experimental(self):
+        """The pre-activation experiment must be staged inert, gated on the
+        cmdline property, drop master before the composer claims it, and never
+        touch the SF vsync properties that broke DY7/DY9."""
+        script = m.DIAG_SH
+        self.assertIn(b'nexus.display_preactivate=1', script)
+        self.assertIn(b'nexus-drm-probe --modeset-once', script)
+        self.assertIn(b'NEXUS_PREACTIVATE_STATE_AFTER', script)
+        self.assertIn(b'NEXUS_PREACTIVATE_LATE', script)
+        self.assertIn(b'/data/nexus-preactivate.log', script)
+        # The stale marker risk is why the probe, not a logcat watcher, gates
+        # the experiment; no software-vsync property may sneak back in.
+        self.assertNotIn(b'setprop debug.sf.no_hw_vsync', script)
+        probe_source = (Path(__file__).resolve().parents[1] /
+                        'guest-os/tools/drm_resource_probe.c').read_bytes()
+        self.assertIn(b'--modeset-once', probe_source)
+        self.assertIn(b'DRM_IOCTL_MODE_ATOMIC', probe_source)
+        self.assertIn(b'DRM_IOCTL_DROP_MASTER', probe_source)
+        # A black dumb fallback keeps the scanout gate honest: no test pattern.
+        self.assertIn(b'memset(mem,0', probe_source)
+
     def test_dex2oat_cpu_set_requires_at_least_two_online_cpus(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
         for key in ('dalvik.vm.dex2oat-cpu-set', 'dalvik.vm.boot-dex2oat-cpu-set',

@@ -569,7 +569,7 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
     # stayed black: the composition story lives in the SF/composer logs the
     # DIAG dumps, and the launcher gate wrote its dumpsys snapshots next to
     # them. Emit them before the /anr listing can abort the flow.
-    for extra in ('nexus-composition.log', 'nexus-hotplug.log',
+    for extra in ('nexus-preactivate.log', 'nexus-composition.log', 'nexus-hotplug.log',
                   'nexus-launcher-window.tmp', 'nexus-launcher-input.tmp',
                   'nexus-launcher-displayed.tmp'):
         dest = output / ('gfx-' + extra.replace('/', '_'))

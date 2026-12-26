@@ -529,6 +529,15 @@ def drm_owner_mode(value):
     raise ValueError('invalid DRM ownership diagnostic mode')
 
 
+def display_preactivate_mode(value):
+    """Select the disposable crtc pre-activation diagnostic, never certification."""
+    if value == '0':
+        return ''
+    if value == '1':
+        return ' nexus.display_preactivate=1'
+    raise ValueError('invalid display pre-activation diagnostic mode')
+
+
 def subprocess_timeout(stage, run_seconds):
     """Allow the engine deadline plus bounded process startup and shutdown time."""
     if stage == 'mount':
@@ -616,6 +625,7 @@ def main():
     unsafe_mount = data_mount_mode(os.environ.get('NEXUS_UNSAFE_DATA_MOUNT', '0'))
     force_client = client_composition_mode(os.environ.get('NEXUS_FORCE_CLIENT_DIAGNOSTIC', '0'))
     drm_owner = drm_owner_mode(os.environ.get('NEXUS_DRM_OWNER_DIAGNOSTIC', '0'))
+    display_preactivate = display_preactivate_mode(os.environ.get('NEXUS_DISPLAY_PREACTIVATE', '0'))
     focus_draw = os.environ.get('NEXUS_FOCUS_DRAW_DIAGNOSTIC', '0')
     if focus_draw not in ('0', '1'):
         raise ValueError('Invalid focus draw diagnostic')
@@ -644,6 +654,7 @@ def main():
             command[4] += unsafe_mount
             command[4] += force_client
             command[4] += drm_owner
+            command[4] += display_preactivate
             if focus_draw == '1': command[4] += ' nexus.focus_draw_diagnostic=1'
             if no_animation == '1': command[4] += ' nexus.no_animation_diagnostic=1'
             if watchdog_stack == '1': command[4] += ' nexus.watchdog_stack_diagnostic=1'
@@ -777,7 +788,8 @@ def main():
              'target_met':target_met,
              'live_window':handoff['live_window'],
              'branding_verified':False, 'unsafe_data_mount':bool(unsafe_mount),
-             'force_client_diagnostic':bool(force_client), 'drm_owner_diagnostic':bool(drm_owner)}
+             'force_client_diagnostic':bool(force_client), 'drm_owner_diagnostic':bool(drm_owner),
+             'display_preactivate_diagnostic':bool(display_preactivate)}
     emit('WAYDROID_HANDOFF_SUMMARY',json.dumps(summary))
     if not handoff['checks']['fresh_boot_completed']:
         raise RuntimeError('Fresh boot-completed marker not observed; desktop is unverified')
@@ -795,6 +807,8 @@ def main():
         raise RuntimeError('Forced client composition diagnostic cannot certify a release')
     if drm_owner:
         raise RuntimeError('DRM ownership diagnostic cannot certify a release')
+    if display_preactivate:
+        raise RuntimeError('Display pre-activation diagnostic cannot certify a release')
     raise RuntimeError('Experimental observe reached a non-black scanout only; Home, launcher input and '
                        'branding remain unverified and this is not a release certification')
 
