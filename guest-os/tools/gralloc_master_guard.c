@@ -441,14 +441,20 @@ int drmIsMaster(int fd) {
  * page-aligned base). No allocator knob keeps scudo's secondary blocks
  * mapped, so defer large frees instead: execution windows are far shorter
  * than the hold time, and the delayed release cannot change semantics. */
-#define NEXUS_DEFERRED_FREE_MIN (64u * 1024u)
+/* Boot DY4 (51872598710): surfaceflinger died with the page-aligned fault
+ * even though the guard was preloaded, because the freed block sat BELOW the
+ * 64 KiB defer threshold — SwiftShader's routine constants live in
+ * page-sized scudo secondary blocks. Defer from one page up; the queue grows
+ * so a compositing process's free churn cannot evict fresh holds. */
+#define NEXUS_DEFERRED_FREE_MIN (4096u)
 #define NEXUS_DEFERRED_FREE_LIMIT (256u * 1024u * 1024u)
 #define NEXUS_DEFERRED_FREE_HOLD_NS (30LL * 1000000000LL)
+#define NEXUS_DEFERRED_QUEUE (2048u)
 
 struct nexus_deferred_entry { void *ptr; struct timespec when; };
 
 static pthread_mutex_t nexus_defer_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct nexus_deferred_entry nexus_deferred[256];
+static struct nexus_deferred_entry nexus_deferred[NEXUS_DEFERRED_QUEUE];
 static size_t nexus_deferred_count;
 static size_t nexus_deferred_bytes;
 static pthread_t nexus_defer_thread;
@@ -464,7 +470,7 @@ static void *nexus_defer_drainer(void *arg) {
     (void)arg;
     for (;;) {
         struct timespec now;
-        void *victims[sizeof(nexus_deferred) / sizeof(nexus_deferred[0])];
+        void *victims[NEXUS_DEFERRED_QUEUE];
         size_t count = 0;
         clock_gettime(CLOCK_MONOTONIC, &now);
         pthread_mutex_lock(&nexus_defer_lock);
@@ -498,11 +504,11 @@ static void nexus_defer_free(void *ptr) {
         return;
     }
     pthread_mutex_lock(&nexus_defer_lock);
-    if (nexus_deferred_count == sizeof(nexus_deferred) / sizeof(nexus_deferred[0]) ||
+    if (nexus_deferred_count == NEXUS_DEFERRED_QUEUE ||
         nexus_deferred_bytes + usable > NEXUS_DEFERRED_FREE_LIMIT) {
         /* Queue or budget full: release the oldest half immediately. */
         size_t give_up = nexus_deferred_count / 2;
-        void *stale[sizeof(nexus_deferred) / sizeof(nexus_deferred[0])];
+        void *stale[NEXUS_DEFERRED_QUEUE];
         size_t stale_count = give_up;
         for (size_t i = 0; i < give_up; i++) stale[i] = nexus_deferred[i].ptr;
         for (size_t i = give_up; i < nexus_deferred_count; i++)
