@@ -1184,6 +1184,27 @@ case " $(cat /proc/cmdline) " in
       done
       echo NEXUS_DRM_CLIENTS_END
     ) > /data/nexus-drm-clients.log 2>&1 &
+    # The composer attaches the display pipeline late (~60 s into a cold
+    # boot); surfaceflinger registering before that loses the initial hotplug
+    # (boot DY3: "Ignoring VSYNC request while display is disconnected" 100 ms
+    # after "Attaching pipeline", then every framework boot wedged in
+    # DisplayManagerService.onBootPhase until the Watchdog killed it). Touch
+    # the marker the SF wait-wrapper gates on the moment hwc-drm-two logs the
+    # attach; the streaming grep exits on the first match so the logcat reader
+    # stops as soon as the marker exists.
+    (
+      n=0
+      while [ ! -e /dev/dri/card0 ] && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done
+      timeout 900 logcat -v brief hwc-drm-two:V SurfaceFlinger:V *:S 2>/dev/null \
+        | grep -m1 "Attaching pipeline" >/dev/null
+      rc=$?
+      if [ "$rc" = 0 ]; then
+        touch /data/local/tmp/nexus-pipeline-ready
+        echo "<6>NEXUS_PIPELINE_READY_MARKER uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+      else
+        echo "<6>NEXUS_PIPELINE_WATCH_ENDED rc=$rc uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+      fi
+    ) > /data/nexus-pipeline-watch.log 2>&1 &
     # This isolated render-node ioctl is not a GBM call and does not establish
     # what ioctl the allocator used. It creates at most one tiny temporary BO.
     (

@@ -10,6 +10,30 @@ import tempfile
 
 DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
 
+SF_WAIT_SH = b'''#!/system/bin/sh
+# The composer attaches the display pipeline late (its DRM probe and master
+# claim take ~60 s on a cold boot); surfaceflinger starting before that
+# misses the initial hotplug (boot DY3: "Ignoring VSYNC request while display
+# is disconnected" 100 ms after "Attaching pipeline", then every framework
+# boot wedged in DisplayManagerService.onBootPhase waiting on
+# setDisplayPowerMode until the Watchdog killed system_server and init swept
+# the zygote group). The DIAG pipeline watcher touches the marker the moment
+# hwc-drm-two logs "Attaching pipeline"; start SF after it. The 600 s budget
+# starts SF anyway when the composer never attaches, so a dead composer
+# degrades to the old race instead of a boot that never opens a display.
+count=0
+while [ "$count" -lt 600 ]; do
+    if [ -f /data/local/tmp/nexus-pipeline-ready ]; then
+        echo "<6>NEXUS_SF_WAIT_PIPELINE_READY wait=$count" > /dev/kmsg 2>/dev/null
+        exec /system/bin/surfaceflinger
+    fi
+    sleep 1
+    count=$((count + 1))
+done
+echo "<6>NEXUS_SF_WAIT_TIMEOUT starting-anyway" > /dev/kmsg 2>/dev/null
+exec /system/bin/surfaceflinger
+'''
+
 
 def inject(data):
     pattern = rb'(?m)^service[ \t]+surfaceflinger[ \t]+/system/bin/surfaceflinger[ \t]*$'
@@ -23,6 +47,15 @@ def inject(data):
     # BB/BD) points at corruption in exactly that path. Drop-at-open alone
     # is what the composer's win requires.
     data = data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + data[i:]
+    # Boot DY3's traces showed the terminal wedge: the composer attaches the
+    # display pipeline ~60 s into a cold boot, after surfaceflinger already
+    # registered ("Ignoring VSYNC request while display is disconnected" 100
+    # ms after "Attaching pipeline"), so the initial hotplug is lost and every
+    # framework boot wedges in DisplayManagerService.onBootPhase waiting on
+    # setDisplayPowerMode until the Watchdog kills system_server and init
+    # sweeps the zygote group. Gate the SF start on the pipeline-ready marker
+    # the DIAG watcher touches, so the hotplug lands on a listening client.
+    data = re.compile(pattern).sub(b'service surfaceflinger /system/bin/nexus-sf-wait.sh', data, count=1)
     # The tombstone of the surviving SIGSEGV (boot 50996940584,
     # tombstone_01) is SwiftShader's Reactor JIT crashing on an unmapped
     # page at SurfaceFlinger's first real composition. One crash must not
@@ -101,6 +134,16 @@ def stage(image, guard, expected, manifest):
         run(f'write {modified} {rc}', True)
         run(f'set_inode_field {rc} mode 0100644', True)
         run(f'ea_set -f {label} {rc} security.selinux', True)
+        # The wrapper that gates the SF start on the pipeline-ready marker
+        # (boot DY3's lost initial hotplug). Its label comes from the binary
+        # it replaces, so the system domain can run it unchanged.
+        sf_label = tmp / 'sfbin-label'
+        run('ea_get -f ' + sf_label + ' /system/bin/surfaceflinger security.selinux')
+        wait = tmp / 'nexus-sf-wait.sh'; wait.write_bytes(SF_WAIT_SH)
+        run('rm /system/bin/nexus-sf-wait.sh', True)
+        run(f'write {wait} /system/bin/nexus-sf-wait.sh', True)
+        run('set_inode_field /system/bin/nexus-sf-wait.sh mode 0100755', True)
+        run(f'ea_set -f {sf_label} /system/bin/nexus-sf-wait.sh security.selinux', True)
         run(f'write {guard.resolve()} {lib}', True)
         run(f'set_inode_field {lib} mode 0100644', True)
         run(f'ea_set -f {lib_label} {lib} security.selinux', True)

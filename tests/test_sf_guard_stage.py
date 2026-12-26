@@ -15,6 +15,18 @@ class TestSurfaceFlingerGuard(unittest.TestCase):
         out = m.inject(rc)
         self.assertIn(b'    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n', out)
         self.assertIn(b'    class core animation\n', out)
+        # Boot DY3: SF registering before the composer's pipeline attach lost
+        # the initial hotplug and every framework boot wedged in
+        # DisplayManagerService.onBootPhase until the Watchdog killed it; the
+        # start must be gated by the wait wrapper instead of the direct binary.
+        self.assertIn(b'service surfaceflinger /system/bin/nexus-sf-wait.sh\n', out)
+        self.assertNotIn(b'service surfaceflinger /system/bin/surfaceflinger\n', out)
+        # The wrapper the rc now points at carries the marker log line and
+        # execs the real binary after the gate (600 s budget, then start
+        # anyway so a dead composer degrades instead of hanging).
+        self.assertIn(b'NEXUS_SF_WAIT_PIPELINE_READY', m.SF_WAIT_SH)
+        self.assertIn(b'exec /system/bin/surfaceflinger', m.SF_WAIT_SH)
+        self.assertIn(b'-lt 600', m.SF_WAIT_SH)
         # The zygote restart cascade must be gone: one SF composition crash
         # (SwiftShader Reactor JIT, boot 50996940584 tombstone_01) must be a
         # bounded SF retry, not a framework reset.
