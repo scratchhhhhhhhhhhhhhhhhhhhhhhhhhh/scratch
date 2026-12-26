@@ -155,7 +155,10 @@ static int modeset_once_probe(void) {
         if (ioctl(fd,DRM_IOCTL_MODE_GETCONNECTOR,&c)<0) continue;
         printf("NEXUS_PREACTIVATE_CONNECTOR id=%u type=%u type_id=%u connection=%u encoder=%u modes=%u\n",
             connectors[i],c.connector_type,c.connector_type_id,c.connection,c.encoder_id,c.count_modes);
-        if (c.connection!=DRM_MODE_CONNECTED || c.count_modes==0) continue;
+        /* connection 1 is Connected (xf86drmMode.h's drmModeConnection; the
+         * UAPI header does not name it and the build compiles without
+         * libdrm's convenience header). */
+        if (c.connection!=1 || c.count_modes==0) continue;
         for (uint32_t j=0;j<c.count_modes && j<MAX_OBJECTS;j++) {
             if (modes[j].type & DRM_MODE_TYPE_USERDEF) {mode=modes[j];have_mode=1;break;}
         }
@@ -215,7 +218,10 @@ static int modeset_once_probe(void) {
                     struct drm_mode_get_plane p={.plane_id=planes[i],.format_type_ptr=PTR((uint32_t[MAX_OBJECTS]){0}),.count_format_types=MAX_OBJECTS};
                     if (ioctl(fd,DRM_IOCTL_MODE_GETPLANE,&p)==0) {
                         uint64_t t=prop_value_of(fd,planes[i],DRM_MODE_OBJECT_PLANE,"type");
-                        if (t==DRM_PLANE_TYPE_PRIMARY) {plane_id=planes[i];break;}
+                        /* 1 is Primary in xf86drmMode.h's drmModePlaneType
+                         * (Overlay 0, Primary 1, Cursor 2); the UAPI header
+                         * does not name the enum. */
+                        if (t==1) {plane_id=planes[i];break;}
                     }
                 }
             }
