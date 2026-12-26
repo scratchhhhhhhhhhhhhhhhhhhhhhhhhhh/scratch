@@ -1,0 +1,196 @@
+{
+  "MetaData": {
+    "ParserVersion": "17"
+  },
+  "ControlSchemes": [
+    {
+      "Name": "Free Fire Custom",
+      "BuiltIn": false,
+      "Selected": true,
+      "IsBookMarked": false,
+      "IsCategoryVisible": true,
+      "KeyboardLayout": "00000409",
+      "GameControls": [
+        {
+          "$type": "Pan, Bluestacks",
+          "X": 50.0,
+          "Y": 50.0,
+          "KeyStartStop": "F1",
+          "KeyStartStop_alt1": "",
+          "KeySuspend": "V",
+          "KeySuspend_alt1": "",
+          "LookAroundX": 50.0,
+          "LookAroundY": 50.0,
+          "KeyLookAround": "",
+          "LButtonX": 34.0,
+          "LButtonY": 62.0,
+          "Sensitivity": 1.35,
+          "Tweaks": "{\"CurveY\":0.85}",
+          "SensitivityRatioY": 0.92,
+          "ShowOnOverlay": true,
+          "MouseAcceleration": false,
+          "GamepadStick": "RightStick",
+          "GamepadSensitivity": 2.0,
+          "LButtonXExpr": "",
+          "LButtonYExpr": "",
+          "LButtonXOverlayOffset": 0.0,
+          "LButtonYOverlayOffset": 0.0,
+          "LookAroundXExpr": "",
+          "LookAroundYExpr": "",
+          "LButtonShowOnOverlayExpr": "",
+          "LookAroundShowOnOverlayExpr": "",
+          "Guidance": {
+            "KeyAction": "F1",
+            "Sensitivity": 1.35,
+            "SensitivityRatioY": 0.92
+          },
+          "GuidanceCategory": "Basic controls",
+          "Exclusive": false,
+          "ExclusiveDelay": 0.0,
+          "XExpr": "",
+          "YExpr": "",
+          "XOverlayOffset": 0.0,
+          "YOverlayOffset": 0.0,
+          "EnableCondition": "",
+          "StartCondition": "",
+          "IsVisibleInOverlay": true
+        },
+        {
+          "$type": "Tap, Nexus",
+          "X": 78.5,
+          "Y": 71.25,
+          "Key": "1",
+          "Key_alt1": "",
+          "ShowOnOverlay": true,
+          "Guidance": { "Key": "1" },
+          "GuidanceCategory": "Combat",
+          "Exclusive": false,
+          "ExclusiveDelay": 0.0,
+          "Type": 0,
+          "XExpr": "",
+          "YExpr": "",
+          "XOverlayOffset": 0.0,
+          "YOverlayOffset": 0.0,
+          "EnableCondition": "RShoot",
+          "StartCondition": "",
+          "IsVisibleInOverlay": true
+        },
+        {
+          "$type": "Tap, Bluestacks",
+          "X": 22.0,
+          "Y": 30.0,
+          "Key": "Space",
+          "ShowOnOverlay": true,
+          "Guidance": { "Key": "Space" },
+          "GuidanceCategory": "Basic controls",
+          "EnableCondition": "",
+          "IsVisibleInOverlay": true
+        },
+        {
+          "$type": "Tap, Bluestacks",
+          "X": 30.0,
+          "Y": 88.0,
+          "Key": "E",
+          "ShowOnOverlay": true,
+          "Guidance": { "Key": "E" },
+          "GuidanceCategory": "MISC",
+          "EnableCondition": "(WiFi1 || WiFi2 || WiFi3) && !(ThumbsUp1 || (ThumbsUp2 && !Bag1))",
+          "IsVisibleInOverlay": true
+        },
+        {
+          "$type": "TapRepeat, Bluestacks",
+          "X": 88.0,
+          "Y": 40.0,
+          "Key": "F2",
+          "ShowOnOverlay": true,
+          "Count": 99999,
+          "Delay": 0,
+          "RepeatUntilKeyUp": true,
+          "Guidance": { "Key": "F2" },
+          "GuidanceCategory": "Combat",
+          "EnableCondition": "",
+          "IsVisibleInOverlay": true
+        },
+        {
+          "$type": "Dpad, Bluestacks",
+          "X": 12.0,
+          "Y": 72.0,
+          "XRadius": 8.0,
+          "KeyUp": "W",
+          "KeyDown": "S",
+          "KeyLeft": "A",
+          "KeyRight": "D",
+          "KeyUp_alt1": "",
+          "KeyDown_alt1": "",
+          "KeyLeft_alt1": "",
+          "KeyRight_alt1": "",
+          "GamepadStick": "LeftStick",
+          "KeySpeedModifier1": "Shift",
+          "KeySpeedModifier2": "",
+          "XRadius1": 12.0,
+          "XRadius2": 8.0,
+          "Speed": 1.0,
+          "ActivationTime": 120.0,
+          "ActivationSpeed": 1.0,
+          "DeadzoneRadius": 0.5,
+          "Tweaks": "{\"Analog\":true}",
+          "ShowOnOverlay": true,
+          "Guidance": { "KeyAction": "WASD" },
+          "GuidanceCategory": "Basic controls",
+          "IsVisibleInOverlay": true
+        },
+        {
+          "$type": "Script, Bluestacks",
+          "X": 60.0,
+          "Y": 20.0,
+          "Key": "GamepadLeftShoulder + GamepadDpadUp",
+          "ShowOnOverlay": true,
+          "Commands": [
+            "Tap 50 50",
+            "wait 120",
+            "Swipe 40 70 60 70 250",
+            "Tap 50 55"
+          ],
+          "Guidance": { "Key": "L1+DpadUp" },
+          "GuidanceCategory": "MISC",
+          "Exclusive": true,
+          "ExclusiveDelay": 250.0,
+          "EnableCondition": "",
+          "IsVisibleInOverlay": true
+        }
+      ],
+      "Images": [
+        {
+          "ImageId": "RShoot",
+          "ImageType": 1,
+          "DetectColor": 0,
+          "MatchColor": 16777215,
+          "TextureCRC": 2736489210,
+          "TextureIndex": 4,
+          "VertexIndex": 1,
+          "TextureCoord": [0.125, 0.5],
+          "VertexRect": [0.0, 0.0, 32.0, 32.0]
+        },
+        {
+          "ImageId": "WiFi1",
+          "ImageType": 1,
+          "DetectColor": 0,
+          "MatchColor": 16711680,
+          "TextureCRC": 11223344,
+          "TextureIndex": 5,
+          "VertexIndex": 2,
+          "TextureCoord": [0.25, 0.75],
+          "VertexRect": [1.0, 2.0, 8.0, 8.0]
+        }
+      ]
+    }
+  ],
+  "Strings": {
+    "en-US": {
+      "scheme.name": "Free Fire Custom",
+      "guidance.basic": "Basic controls",
+      "guidance.combat": "Combat",
+      "guidance.misc": "MISC"
+    }
+  }
+}

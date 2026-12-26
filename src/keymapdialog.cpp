@@ -1,5 +1,6 @@
 #include "keymapdialog.h"
 #include "aimsettings.h"
+#include "keymapcfg.h"
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -684,6 +685,18 @@ KeymapDialog::KeymapDialog(const QPixmap &screenshot, const KeymapProfile &profi
                            const QString &schemeDir, const QString &activeScheme, QWidget *parent)
     : QDialog(parent), schemesDirectory(schemeDir), currentSchemeName(sanitizeSchemeName(activeScheme)) {
     setWindowTitle("Nexus Keymap Studio");
+    setObjectName("keymapStudio");
+    setStyleSheet(R"(
+        QDialog#keymapStudio { background: #100f18; color: #f3f0f9; }
+        QDialog#keymapStudio QLabel { color: #b4adbf; }
+        QDialog#keymapStudio QLabel#sectionTitle { color: #faf8ff; font-size: 20px; font-weight: 700; }
+        QDialog#keymapStudio QPushButton { background: #1a1724; border: 1px solid #332c41; border-radius: 7px; color: #d2cbdc; padding: 7px 10px; }
+        QDialog#keymapStudio QPushButton:hover { background: #2b233a; border-color: #705a9b; color: white; }
+        QDialog#keymapStudio QPushButton:checked { background: #45326b; border-color: #a68af5; color: white; }
+        QDialog#keymapStudio QPushButton:disabled { color: #6e6877; }
+        QDialog#keymapStudio QComboBox, QDialog#keymapStudio QSpinBox, QDialog#keymapStudio QDoubleSpinBox, QDialog#keymapStudio QPlainTextEdit, QDialog#keymapStudio QListWidget { background: #1b1825; border: 1px solid #383044; border-radius: 7px; color: #f3f0f9; padding: 5px; }
+        QDialog#keymapStudio QListWidget::item:selected { background: #463361; }
+    )");
     resize(1220, 760);
     setMinimumSize(980, 620);
 
@@ -726,6 +739,15 @@ KeymapDialog::KeymapDialog(const QPixmap &screenshot, const KeymapProfile &profi
     topBar->addWidget(importBtn);
     topBar->addWidget(exportBtn);
 
+    // `.cfg` profiles are the interchange format; the native JSON above stays
+    // the studio's own, so neither replaces the other.
+    auto *cfgMenuBtn = new QPushButton("Keymap file ▾", this);
+    auto *cfgMenu = new QMenu(cfgMenuBtn);
+    cfgMenu->addAction("Import .cfg profile…", this, [this] { importCfgFile(); });
+    cfgMenu->addAction("Export .cfg profile…", this, [this] { exportCfgFile(); });
+    cfgMenuBtn->setMenu(cfgMenu);
+    topBar->addWidget(cfgMenuBtn);
+
     topBar->addStretch();
 
     undoBtn = new QPushButton("↶ Undo", this);
@@ -762,9 +784,9 @@ KeymapDialog::KeymapDialog(const QPixmap &screenshot, const KeymapProfile &profi
         paletteRow->addWidget(b);
         return b;
     };
-    makeTool("↖ Select / Drag", ToolKind::Select);
-    makeTool("● Tap / Burst / Repeat", ToolKind::Tap, true);
-    makeTool("✥ WASD D-Pad", ToolKind::Dpad);
+    makeTool("↖ Select / Drag", ToolKind::Select)->setToolTip("Select and reposition existing controls");
+    makeTool("● Tap / Burst / Repeat", ToolKind::Tap, true)->setToolTip("Place a tap, a repeated tap, or a burst");
+    makeTool("✥ WASD D-Pad", ToolKind::Dpad)->setToolTip("Place a directional movement control");
     makeTool("↝ Swipe", ToolKind::Swipe);
     makeTool("⤢ Pinch Zoom", ToolKind::Zoom);
     makeTool("⚡ MOBA Skill", ToolKind::Moba);
@@ -997,6 +1019,14 @@ KeymapDialog::KeymapDialog(const QPixmap &screenshot, const KeymapProfile &profi
         AimConfig init = canvas->profile.aim;
         init.enabled = true;
         AimSettingsDialog dlg(init, this);
+        if (hasImportedCfg) {
+            for (const auto &control : importedCfg.controls) {
+                if (control.kind == QStringLiteral("Pan")) {
+                    dlg.setImportedTweaks(control.extra.value(QStringLiteral("Tweaks")).toString());
+                    break;
+                }
+            }
+        }
         if (dlg.exec() == QDialog::Accepted) {
             pushUndoSnapshot();
             canvas->profile.aim = dlg.resultConfig();
@@ -1377,6 +1407,75 @@ void KeymapDialog::exportSchemeFile() {
     if (!saveKeymapProfile(path, canvas->profile, &err)) {
         QMessageBox::warning(this, "Export Failed", err);
     }
+}
+
+void KeymapDialog::importCfgFile() {
+    const QString path = QFileDialog::getOpenFileName(this, "Import Keymap Profile", QString(),
+                                                      "Keymap profile (*.cfg);;All files (*)");
+    if (path.isEmpty()) return;
+    QList<CfgScheme> schemes;
+    QString err;
+    if (!loadCfg(path, &schemes, &err)) {
+        QMessageBox::warning(this, "Import Failed", err);
+        return;
+    }
+    // A document can hold several schemes; the one marked Selected is the one
+    // the game would use, and that is the one the editor opens.
+    CfgScheme chosen = schemes.first();
+    if (schemes.size() > 1) {
+        QStringList names;
+        for (const auto &scheme : schemes) names << scheme.name;
+        bool ok = false;
+        const QString picked = QInputDialog::getItem(this, "Choose a Profile",
+                                                     "Control scheme:", names, 0, false, &ok);
+        if (!ok) return;
+        chosen = schemes.at(names.indexOf(picked));
+    }
+    pushUndoSnapshot();
+    importedCfg = chosen;
+    hasImportedCfg = true;
+    KeymapProfile imported = cfgToKeymapProfile(chosen);
+    // The studio's opacity is its own setting and the format has no field for
+    // it, so the current value is kept rather than reset.
+    imported.overlayOpacity = canvas->profile.overlayOpacity;
+    canvas->profile = imported;
+    canvas->sel = {SelType::None, -1};
+    currentSchemeName = sanitizeSchemeName(chosen.name);
+    QSignalBlocker block(schemeCombo);
+    if (schemeCombo->findText(currentSchemeName, Qt::MatchFixedString) < 0) {
+        schemeCombo->addItem(currentSchemeName);
+    }
+    schemeCombo->setCurrentText(currentSchemeName);
+    canvas->update();
+    refreshControlList();
+    refreshInspector();
+    refreshConflictBanner();
+}
+
+void KeymapDialog::exportCfgFile() {
+    QString err;
+    if (!validateKeymapProfile(canvas->profile, &err)) {
+        QMessageBox::warning(this, "Cannot Export", err);
+        return;
+    }
+    const QString path = QFileDialog::getSaveFileName(
+        this, "Export Keymap Profile", currentSchemeName + ".cfg", "Keymap profile (*.cfg)");
+    if (path.isEmpty()) return;
+    // An imported scheme is merged with the edited profile, so an exported file
+    // still carries the fields the editor never shows -- including the ones
+    // outside the control list: template images, strings, and the layout.
+    const CfgDocument document = CfgDocument::fromScheme(importedCfg);
+    const CfgScheme scheme = keymapProfileToCfg(
+        canvas->profile, hasImportedCfg ? importedCfg.controls : QList<CfgControl>{},
+        hasImportedCfg ? &document : nullptr);
+    if (!saveCfg(path, scheme, &err)) {
+        QMessageBox::warning(this, "Export Failed", err);
+        return;
+    }
+    // Keep the exported scheme as the new baseline, so two consecutive exports
+    // of the same unchanged profile are identical.
+    importedCfg = scheme;
+    hasImportedCfg = true;
 }
 
 void KeymapDialog::refreshControlList() {

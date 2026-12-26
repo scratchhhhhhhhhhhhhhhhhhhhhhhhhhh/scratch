@@ -1,0 +1,917 @@
+name: Build experimental Android DRM test disk
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-drm-vm-disk.yml'
+      - 'guest-os/tools/stage_drm_vendor.py'
+      - 'guest-os/tools/audit_framework_wallpaper.py'
+      - 'guest-os/tools/audit_launcher_theme.py'
+      - 'tests/test_launcher_theme_audit.py'
+      - 'tests/test_framework_wallpaper_audit.py'
+      - 'guest-os/tools/drm_resource_probe.c'
+      - 'guest-os/tools/install_branding.py'
+      - 'guest-os/tools/stage_zygote64.py'
+      - 'guest-os/tools/audit_networkstack_dex.py'
+      - 'guest-os/tools/audit_systemui_bubbles.py'
+      - 'tests/test_systemui_bubble_audit.py'
+      - 'tests/test_networkstack_dex_audit.py'
+      - 'guest-os/tools/audit_home_intents.py'
+      - 'tests/test_audit_home_intents.py'
+      - 'guest-os/tools/patch_services_jar.py'
+      - 'guest-os/tools/seed_user_state.py'
+      - 'guest-os/tools/seed_package_restrictions.py'
+      - 'tests/test_package_restrictions_seed.py'
+      - 'guest-os/branding/stage.py'
+      - 'guest-tools/brand_profile.py'
+      - 'guest-tools/brand-profile.nexus.json'
+      - 'guest-tools/make_boot_animation.py'
+      - 'tests/test_phase3_drm_stage.py'
+      - 'tests/test_phase3_zygote_stage.py'
+      - 'tests/test_services_jar_patch.py'
+      - 'tests/services_jar_fixture.py'
+      - 'tests/test_seed_user_state.py'
+      - 'tests/test_phase3_branding.py'
+      - 'tests/test_phase3_brand_install.py'
+      - 'guest-os/tools/extract_branding_source.py'
+      - 'tests/test_phase3_branding_source.py'
+  workflow_dispatch:
+    inputs:
+      drm_mode:
+        description: 'Disposable DRM mode experiment; 800x600 remains the default'
+        type: choice
+        options: ['800x600', '1024x768']
+        default: '800x600'
+      insecure_rendering_experiment:
+        description: 'Disposable only: broaden DRM/ion access and set debug.sf.hw=0'
+        type: boolean
+        default: false
+      software_vsync_diagnostic:
+        description: 'Disposable only: request debug.sf.no_hw_vsync=1; effect unverified'
+        type: boolean
+        default: false
+      gralloc_render_node_diagnostic:
+        description: 'Disposable only: request gralloc.gbm.device=/dev/dri/renderD128; not certification'
+        type: boolean
+        default: false
+      gralloc_master_guard_diagnostic:
+        description: 'Disposable only: primary allocator with master-drop interposer; not certification'
+        type: boolean
+        default: false
+      sf_master_guard_diagnostic:
+        description: 'Disposable only: release SurfaceFlinger implicit DRM master; requires allocator guard'
+        type: boolean
+        default: false
+      gralloc_primary_order_diagnostic:
+        description: 'Disposable only: start gralloc after observing composer card0 fd; not certification'
+        type: boolean
+        default: false
+      lightweight_hwui_diagnostic:
+        description: 'Disposable only: request reduced blur and HWUI effects; properties may be ignored, not certification'
+        type: boolean
+        default: false
+      bgra_rendersurface_diagnostic:
+        description: 'Disposable only: patch audited RenderSurface initial buffer request to BGRA; color/presentation unverified'
+        type: boolean
+        default: false
+      bgra_composition_diagnostic:
+        description: 'Disposable only: request BGRA_8888 SurfaceFlinger client-target allocation; not certification'
+        type: boolean
+        default: false
+      hwui_gl_diagnostic:
+        description: 'Disposable only: request OpenGL HWUI, GLES 3.0 and non-low-RAM configuration; not certification'
+        type: boolean
+        default: false
+      launcher_software_bitmap_diagnostic:
+        description: 'Disposable only: platform-resign launcher and force its software bitmap path; not certification'
+        type: boolean
+        default: false
+      desktop_seed_diagnostic:
+        description: 'Fresh disposable data only: seed animation and setup settings and disable FallbackHome; not certification'
+        type: boolean
+        default: false
+      provisioning_diagnostic:
+        description: 'Disposable only: seed device and user setup completion; not certification'
+        type: boolean
+        default: false
+      animation_seed_diagnostic:
+        description: 'Fresh replay diagnostic only: request zero animations and seed Android global scales'
+        type: boolean
+        default: false
+      settings_probe_diagnostic:
+        description: 'Disposable post-boot Settings launch and shell tap; not hardware input proof'
+        type: boolean
+        default: false
+      sf_strace_diagnostic:
+        description: 'Intrusive disposable ptrace of graphics mapping syscalls; may perturb timing and crash dumps'
+        type: boolean
+        default: false
+      sf_map_diagnostic:
+        description: 'Disposable only: collect bounded read-only SurfaceFlinger mapping samples'
+        type: boolean
+        default: false
+      sf_drm_map_cache_diagnostic:
+        description: 'Disposable persistent DRM-mapping fix candidate (LD_PRELOAD into SurfaceFlinger), replay or baseline; not certification'
+        type: boolean
+        default: false
+      keyguard_seed_diagnostic:
+        description: 'Fresh animation replay only: request lockscreen and setup settings; runtime keyguard behavior unverified'
+        type: boolean
+        default: false
+      captured_permission_replay:
+        description: 'Fresh disposable diagnostic only: replay complete captured permission policy using exact pinned reference partitions'
+        type: boolean
+        default: false
+      package_restriction_seed_diagnostic:
+        description: 'Fresh disposable replay only: experimental default package states; runtime behavior and write suppression unverified'
+        type: boolean
+        default: false
+      warm_overlay_run:
+        description: 'Optional APIC boot run whose kept overlay should be baked into /data (e.g. 47741655522)'
+        type: string
+        required: false
+      warm_base_run:
+        description: 'Disk build run that produced the base the overlay was written against (e.g. 47741032019)'
+        type: string
+        required: false
+      warm_base_sha256:
+        description: 'SHA-256 of that base phase3-guest.zlag, as printed by the disk build'
+        type: string
+        required: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  disk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the warm /data overlay, only when requested
+        if: ${{ inputs.warm_overlay_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-overlay
+          path: warm-overlay
+          run-id: ${{ inputs.warm_overlay_run }}
+          github-token: ${{ github.token }}
+      - name: Download the base disk the overlay was written against
+        if: ${{ inputs.warm_overlay_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: warm-base
+          run-id: ${{ inputs.warm_base_run }}
+          github-token: ${{ github.token }}
+      - name: Download captured diagnostic permission state
+        if: ${{ inputs.captured_permission_replay }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: permission-reference-snapshot
+          # The original pinned run 49546448053 artifact was removed by
+          # artifact retention. 50014040815 is a surviving replay lineage
+          # boot whose collected snapshot carries the apexdata policy
+          # byte-identical to the pinned capture (verified by the
+          # inspect-captured-policy triage job); seed_captured_permissions.py
+          # fail-closes unless the policy SHA still matches.
+          run-id: '50014040815'
+          github-token: ${{ github.token }}
+      - name: Download exact permission-reference disk
+        if: ${{ inputs.captured_permission_replay }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: permission-reference-disk
+          # The original pinned run 49545320113 artifact was removed by
+          # artifact retention. 49851948170 is the oldest surviving clean
+          # replay-lineage disk (no diagnostic staging notices in its
+          # evidence annotations); the post-extraction audits gate identity.
+          run-id: '49851948170'
+          github-token: ${{ github.token }}
+      - name: Download exact permission-reference disk evidence
+        if: ${{ inputs.captured_permission_replay }}
+        uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: permission-reference-evidence
+          run-id: '49851948170'
+          github-token: ${{ github.token }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: android11.iso
+          key: bliss14-foss-44e4144a3d31f823-v1
+      - uses: actions/cache/restore@v4
+        with:
+          path: phase3-source
+          key: waydroid18-20230902-x86-64-6877cf87-a0e79cc5-v1
+      - name: Prepare and audit DRM image inputs
+        run: |
+          set -euo pipefail
+          trap 'code=$?; echo "::error::disk assembly failed: exit ${code} at: ${BASH_COMMAND}"' ERR
+          sudo apt-get update && sudo apt-get install -y p7zip-full squashfs-tools e2fsprogs android-sdk-libsparse-utils python3-pil fonts-dejavu-core libdrm-dev
+          python3 -m unittest discover -s tests -p test_phase3_drm_stage.py
+          python3 -m unittest discover -s tests -p test_framework_wallpaper_audit.py
+          python3 -m unittest discover -s tests -p test_launcher_theme_audit.py
+          python3 -m unittest discover -s tests -p test_phase3_zygote_stage.py
+          python3 -m unittest discover -s tests -p test_services_jar_patch.py
+          python3 -m unittest discover -s tests -p test_swiftshader_getservice_patch.py
+          python3 -m unittest discover -s tests -p test_audit_home_intents.py
+          python3 -m unittest discover -s tests -p test_seed_user_state.py
+          python3 -m unittest discover -s tests -p test_phase3_branding.py
+          python3 -m unittest discover -s tests -p test_phase3_brand_install.py
+          python3 -m unittest discover -s tests -p test_phase3_branding_source.py
+          python3 -m unittest discover -s tests -p test_brand_profile.py
+          echo '44e4144a3d31f8233a5826b6a5079c4514589286a2f9b59bdf8d303d10e8f577  android11.iso' | sha256sum -c -
+          echo '6877cf870ecd7c1552015c2b88a1efc9fab55e570cb0695dd8f1a5a7f6d2110e  phase3-source/system.zip' | sha256sum -c -
+          echo 'a0e79cc5b347ef14bf333f3c72e0e5a9603140f4bdf2d46836c05dcdb338520c  phase3-source/vendor.zip' | sha256sum -c -
+          7z x android11.iso system.sfs -obliss-source
+          unsquashfs -d bliss-root bliss-source/system.sfs
+          debugfs -R 'dump /system/vendor/lib64/hw/hwcomposer.drm.so hwcomposer.drm.so' bliss-root/system.img
+          echo '515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17  hwcomposer.drm.so' | sha256sum -c -
+          strings hwcomposer.drm.so | grep -Ei 'debug[.](drm|hwc)|vendor[.](drm|hwc)|persist[.](drm|hwc)' | sort -u | head -50 | while IFS= read -r line; do echo "::notice::DRM_HAL_PROPERTY_STRING=$line"; done || true
+          if strings hwcomposer.drm.so | grep -Fqx 'drm.hwc.display_primary'; then
+            echo '::notice::DRM_PRIMARY_HINT_LITERAL=present'
+          else
+            echo '::notice::DRM_PRIMARY_HINT_LITERAL=not found'
+          fi
+          readelf -Ws hwcomposer.drm.so | grep -E 'drmPrimeFDToHandle|drmModeAddFB2|drmModeAtomicCommit' | head -20 | while IFS= read -r line; do echo "::notice::DRM_HAL_IMPORT_SYMBOL=$line"; done || true
+          debugfs -R 'dump /system/vendor/lib64/hw/gralloc.gbm.so gralloc.gbm.so' bliss-root/system.img
+          echo 'ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642  gralloc.gbm.so' | sha256sum -c -
+          mkdir candidate
+          mkdir -p evidence
+          # The composer's master-retry guard is the certified display
+          # arbitration: minigbm imports drmSetMaster AND drmDropMaster, so
+          # the allocator holds master only in windows around its own
+          # ioctls; the composer's single init-time SET_MASTER kept landing
+          # inside such a window and surrendered the display (boots
+          # 50469950939, 50524880525). The guard preloads into the composer
+          # only and retries SET_MASTER through those windows. The allocator
+          # keeps its stock rc: denying it master crash-looped the HAL
+          # (boot 50498478967).
+          bash guest-os/tools/build_gralloc_guard.sh
+          if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ] && [ '${{ inputs.gralloc_master_guard_diagnostic || false }}' != true ]; then echo '::error::SF guard requires allocator guard'; exit 1; fi
+          python3 guest-os/tools/audit_gralloc_calls.py --elf gralloc.gbm.so --output evidence/gralloc-call-audit.txt
+          python3 guest-os/tools/audit_gralloc_calls.py --kind composer --elf hwcomposer.drm.so --output evidence/composer-call-audit.txt
+          python3 - <<'PY'
+          import importlib.util
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('inventory','guest-os/tools/inspect_waydroid.py')
+          m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          for name in ('system','vendor'):
+              path=m.extract(Path('phase3-source')/(name+'.zip'),name+'.img',Path('candidate')/(name+'.img'))
+              Path('candidate/'+name+'-image-path').write_text(str(path))
+          PY
+      - name: Assemble isolated cross-vendor DRM compatibility experiment
+        env:
+          HWUI_GL_DIAGNOSTIC: ${{ inputs.hwui_gl_diagnostic || false }}
+          LIGHTWEIGHT_HWUI_DIAGNOSTIC: ${{ inputs.lightweight_hwui_diagnostic || false }}
+          BGRA_COMPOSITION_DIAGNOSTIC: ${{ inputs.bgra_composition_diagnostic || false }}
+          BGRA_RENDERSURFACE_DIAGNOSTIC: ${{ inputs.bgra_rendersurface_diagnostic || false }}
+        run: |
+          set -euo pipefail
+          drm_mode='${{ inputs.drm_mode || '800x600' }}'
+          render_experiment='${{ inputs.insecure_rendering_experiment || false }}'
+          gralloc_render_node='${{ inputs.gralloc_render_node_diagnostic || false }}'
+          case "$HWUI_GL_DIAGNOSTIC" in
+            true) hwui_props=(--set-property debug.hwui.renderer=opengl --set-property ro.opengles.version=196608 --set-property ro.config.low_ram=false); render_hwui=(--hwui-gl-diagnostic);;
+            false) hwui_props=(); render_hwui=();;
+            *) exit 1;;
+          esac
+          case "$LIGHTWEIGHT_HWUI_DIAGNOSTIC" in
+            true) light_props=(--set-property ro.surface_flinger.supports_background_blur=0 --set-property debug.sf.disable_blurs=1 --set-property persist.sys.sf.disable_blurs=1 --set-property ro.launcher.blur.appLaunch=0 --set-property ro.hwui.drop_shadow_cache_size=0 --set-property ro.sf.blurs_are_expensive=1 --set-property debug.hwui.renderer=opengl --set-property renderthread.skia.reduceopstasksplitting=true --set-property debug.hwui.use_buffer_age=false); render_light=(--lightweight-hwui-diagnostic);;
+            false) light_props=(); render_light=();;
+            *) exit 1;;
+          esac
+          if [ "$LIGHTWEIGHT_HWUI_DIAGNOSTIC" = true ] && [ "$HWUI_GL_DIAGNOSTIC" = true ]; then
+            echo '::error::Choose only one HWUI diagnostic to avoid duplicate system properties'; exit 1
+          fi
+          case "$BGRA_COMPOSITION_DIAGNOSTIC" in
+            true) composition_props=(--set-property ro.surface_flinger.default_composition_pixel_format=5);;
+            false) composition_props=();;
+            *) exit 1;;
+          esac
+          desktop_seed='${{ inputs.desktop_seed_diagnostic || false }}'
+          case "$desktop_seed" in true) desktop_seed_args=(--desktop-seed-diagnostic);; false) desktop_seed_args=();; *) exit 1;; esac
+          if [ "$desktop_seed" = true ] && [ -n '${{ inputs.warm_overlay_run }}' ]; then echo '::error::Desktop seed requires fresh data'; exit 1; fi
+          provisioning='${{ inputs.provisioning_diagnostic || false }}'
+          case "$provisioning" in true) setup_args=(--provisioning-diagnostic); setup_props=(--set-property persist.sys.setupwizard=DISABLED);; false) setup_args=(); setup_props=();; *) exit 1;; esac
+          if [ "$provisioning" = true ] && [ -n '${{ inputs.warm_overlay_run }}' ]; then echo '::error::Provisioning diagnostic requires fresh data'; exit 1; fi
+          case "$render_experiment" in true) sf_hw=0; render_args=(--insecure-rendering-experiment);; false) sf_hw=1; render_args=();; *) exit 1;; esac
+          case "$gralloc_render_node" in true) render_args+=(--gralloc-render-node-diagnostic);; false) ;; *) exit 1;; esac
+          case '${{ inputs.software_vsync_diagnostic || false }}' in true) render_args+=(--software-vsync-diagnostic);; false) ;; *) exit 1;; esac
+          case '${{ inputs.gralloc_primary_order_diagnostic || false }}' in true) render_args+=(--gralloc-primary-order-diagnostic);; false) ;; *) exit 1;; esac
+          echo "::notice::GRALLOC_RENDER_NODE_DIAGNOSTIC=${gralloc_render_node} (not certifying)"
+          echo "::notice::INSECURE_RENDERING_EXPERIMENT=$render_experiment"
+          case "$drm_mode" in 800x600|1024x768) ;; *) echo '::error::invalid DRM mode'; exit 1;; esac
+          echo "::notice::DISK_REQUESTED_DRM_MODE=${drm_mode}@60"
+          system=$(cat candidate/system-image-path)
+          vendor=$(cat candidate/vendor-image-path)
+          echo "de4e6fec225f9ab3a4e346fd55adfb616df2e8ce070bb56f9fc1c6233239c957  $system" | sha256sum -c -
+          echo "8a3c125496d3b6cae42e305cff481671ac2f946d22f153158fb971401f370339  $vendor" | sha256sum -c -
+          debugfs -R 'dump /lib64/libgbm.so libgbm.audit.so' "$vendor" 2>/dev/null || true
+          python3 guest-os/tools/audit_libdrm_binary.py --system "$system" --vendor "$vendor" --output evidence/libdrm-call-audit.txt
+          python3 - <<'PY'
+          import hashlib, pathlib, re, subprocess
+          output = []
+          for name in ('gralloc.gbm.so', 'libgbm.audit.so'):
+              path = pathlib.Path(name)
+              if not path.is_file() or not path.stat().st_size:
+                  output.append(name + ': not captured')
+                  continue
+              output.append(name + ' sha256=' + hashlib.sha256(path.read_bytes()).hexdigest())
+              for command in (['readelf', '-d', name], ['readelf', '-Ws', name], ['strings', name]):
+                  result = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=30)
+                  if result.returncode:
+                      output.append(' '.join(command) + ' rc=' + str(result.returncode))
+                      continue
+                  pattern = re.compile(r'(?i)needed|drm(open|Get|Set|Is|Drop)|gbm_create|renderD|/dev/dri|gralloc.*(?:device|node)|(?:device|node).*gralloc|DRM_DEVICE|GBM_BACKEND')
+                  output.extend(line[:300] for line in result.stdout.splitlines() if pattern.search(line))
+          value = '\n'.join(output)[:12000]
+          pathlib.Path('evidence').mkdir(exist_ok=True)
+          pathlib.Path('evidence/gralloc-node-audit.txt').write_text(value + '\n')
+          print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          PY
+          mkdir -p evidence
+          python3 guest-os/tools/extract_branding_source.py --root branding-source \
+            --system "$system" --vendor "$vendor" | tee evidence/branding-source.json
+          python3 guest-tools/make_boot_animation.py evidence/bootanimation.zip --profile guest-tools/brand-profile.nexus.json --icon assets/nexus-engine.png
+          python3 guest-os/branding/stage.py --source branding-source --output branding-overlay \
+            --profile guest-tools/brand-profile.nexus.json --boot-animation evidence/bootanimation.zip --wallpaper assets/nexus-wallpaper.png
+          python3 guest-os/tools/install_branding.py --source "$system" --output candidate/system-branded.img \
+            --overlay branding-overlay --brand-manifest branding-overlay/branding-manifest.json \
+            --partition system --manifest evidence/branded-system.json --require-property 'Nexus OS 1.0' \
+            --set-property ro.zygote=zygote64 \
+            --set-property ro.product.cpu.abilist=x86_64 \
+            --set-property ro.product.cpu.abilist32= \
+            --set-property ro.product.cpu.abilist64=x86_64
+          python3 guest-os/tools/install_branding.py --source "$vendor" \
+            --output candidate/vendor-branded.img --overlay branding-overlay \
+            --brand-manifest branding-overlay/branding-manifest.json --partition vendor \
+            --manifest evidence/vendor-runtime.json \
+            --set-property ro.zygote=zygote64 \
+            --set-property ro.product.cpu.abilist=x86_64 \
+            --set-property ro.product.cpu.abilist32= \
+            --set-property ro.product.cpu.abilist64=x86_64
+          e2fsck -fn candidate/system-branded.img
+          branded_system=$(sha256sum candidate/system-branded.img | cut -d' ' -f1)
+          dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
+          test -x "$dexdump" || { echo "::error::Android dexdump unavailable"; exit 1; }
+          # Third-party smali tools are used only to reassemble the diagnostic
+          # services DEX; verify the pinned executable hashes before use.
+          git clone --no-checkout https://github.com/poping520/unmmp.git smali-source
+          git -C smali-source checkout --detach 5a41c7f05a97c3b0d105dfa30df830791a3d4d6a
+          printf '%s\n' 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5  smali-source/tools/baksmali-2.5.2.jar' '9544299578b16f771d8aa8eaefe0d3718ca03478c16f3c356f2fcf1366bfb116  smali-source/tools/smali-2.5.2.jar' | sha256sum -c -
+          python3 guest-os/tools/stage_zygote64.py --require-networkstack --diagnostic-extract-filter --diagnostic-watchdog-timeout --diagnostic-smali-dir "$PWD/smali-source/tools" --diagnostic-wallpaper-bypass --diagnostic-network-disconnect --dexdump "$dexdump" --source candidate/system-branded.img \
+            --output candidate/system-runtime.img --manifest evidence/zygote64.json \
+            --source-sha256 "$branded_system" \
+            --set-property debug.stagefright.ccodec=0 \
+            --set-property ro.zygote.disable_gl_preload=true \
+            --set-property debug.sf.nobootanimation=1 \
+            --set-property "debug.sf.hw=${sf_hw}" \
+            --set-property ro.hardware.hwcomposer=drm \
+            --set-property ro.hardware.gralloc=gbm \
+            --set-property debug.sf.enable_hwc_vds=0 \
+            --set-property ro.sf.lcd_density=160 \
+            --set-property debug.sf.enable_gl_backpressure=1 \
+            --set-property debug.sf.disable_backpressure=1 \
+            --set-property debug.sf.latch_unsignaled=1 \
+            --set-property "debug.drm.mode.force=${drm_mode}@60" \
+            --set-property drm.hwc.display_primary=Virtual-1 \
+            --set-property ro.surface_flinger.has_HDR_display=false \
+            --set-property ro.surface_flinger.primary_display_orientation=ORIENTATION_0 \
+            --set-property ro.surface_flinger.use_color_management=false \
+            --set-property ro.radio.noradio=1 \
+            --set-property ro.telephony.default_network=0 \
+            --set-property ro.carrier=wifi-only \
+            --set-property keyguard.no_require_sim=true \
+            --set-property ro.lockscreen.disable.default=true \
+            --set-property lockscreen.disabled=1 \
+            --set-property sys.lockscreen.disabled=1 \
+            --set-property qemu.hw.mainkeys=1 \
+            --set-property pm.dexopt.boot=extract \
+            --set-property pm.dexopt.first-boot=extract \
+            --set-property pm.dexopt.install=extract \
+            --set-property pm.dexopt.bg-dexopt=extract \
+            --set-property pm.dexopt.ab-ota=extract \
+            --set-property pm.dexopt.inactive=extract \
+            --set-property pm.dexopt.shared=extract \
+            --set-property pm.dexopt.cmdline=extract \
+            --set-property pm.dexopt.core-app=extract \
+            --set-property dalvik.vm.systemservercompilerfilter=extract \
+            --set-property dalvik.vm.dex2oat-filter=extract \
+            --set-property dalvik.vm.dex2oat-flags=--compiler-filter=extract \
+            --set-property dalvik.vm.usejit=true \
+            --set-property dalvik.vm.usejitprofiles=false \
+            --set-property dalvik.vm.image-dex2oat-filter=extract \
+            --set-property dalvik.vm.dex2oat-minidebuginfo=false \
+            --set-property dalvik.vm.boot-dex2oat-threads=2 \
+            --set-property dalvik.vm.dex2oat-threads=2 \
+            --set-property dalvik.vm.image-dex2oat-threads=2 \
+            --set-property dalvik.vm.dex2oat-cpu-set=0,1 \
+            --set-property dalvik.vm.boot-dex2oat-cpu-set=0,1 \
+            --set-property dalvik.vm.image-dex2oat-cpu-set=0,1 "${setup_props[@]}" "${hwui_props[@]}" "${light_props[@]}" "${composition_props[@]}"
+          python3 -m unittest discover -s tests -p test_sf_client_format_audit.py
+          python3 guest-os/tools/audit_sf_client_format.py --image candidate/system-runtime.img --output evidence/sf-client-format-audit.txt
+          python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --output evidence/watchdog-dex-audit.json 2>&1 | tee evidence/watchdog-audit.log
+          python3 guest-os/tools/audit_networkstack_dex.py --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --output evidence/networkstack-dex-audit.json
+          python3 -m unittest discover -s tests -p test_ipmemory_stack_audit.py
+          python3 guest-os/tools/audit_ipmemory_stack.py --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --output evidence/ipmemory-stack-audit.json
+          launcher_dir=/system_ext/priv-app/TrebuchetQuickStep
+          launcher_apk=$(debugfs -R "ls -p $launcher_dir" candidate/system-runtime.img 2>/dev/null | awk -F/ '$6 ~ /\.apk$/ {print $6; exit}')
+          aapt=$(find "${ANDROID_HOME:?}/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          test -x "$aapt" || { echo "::error::Android aapt unavailable"; exit 1; }
+          python3 -m unittest discover -s tests -p test_systemui_bubble_audit.py
+          python3 guest-os/tools/audit_systemui_bubbles.py --image candidate/system-runtime.img \
+            --dexdump "$dexdump" --aapt "$aapt" --output evidence/systemui-bubbles-audit.json
+          if [ -n "$launcher_apk" ] && [ -x "$aapt" ]; then
+            debugfs -R "dump $launcher_dir/$launcher_apk candidate/launcher.apk" candidate/system-runtime.img
+            "$aapt" dump xmltree candidate/launcher.apk AndroidManifest.xml > evidence/launcher-manifest.xmltree
+            python3 guest-os/tools/audit_launcher_theme.py --apk candidate/launcher.apk --aapt "$aapt" --output evidence/launcher-theme-audit.json
+            python3 -m unittest discover -s tests -p test_launcher_dots_audit.py
+            python3 guest-os/tools/audit_launcher_dots.py --apk candidate/launcher.apk --dexdump "$dexdump" --output evidence/launcher-dots-audit.json
+            # This is a read-only signature/manifest audit, not a re-signing step.
+            apksigner=$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+            test -x "$apksigner" || { echo "::error::Android apksigner unavailable"; exit 1; }
+            "$apksigner" verify --verbose --print-certs candidate/launcher.apk > evidence/launcher-signing-audit.txt
+            "$aapt" dump badging candidate/launcher.apk > evidence/launcher-badging-audit.txt
+            python3 guest-os/tools/audit_home_intents.py evidence/launcher-manifest.xmltree > evidence/home-intents.json
+            if [ '${{ inputs.launcher_software_bitmap_diagnostic || false }}' = true ]; then
+              GH_TOKEN='${{ github.token }}' bash guest-os/tools/stage_launcher_experiment.sh candidate/system-runtime.img "$launcher_dir" "$launcher_apk" "$dexdump" "$apksigner" > evidence/launcher-experiment.log 2>&1 || {
+                python3 -c "import pathlib; t=pathlib.Path('evidence/launcher-experiment.log').read_text()[-5000:]; print('::error::LAUNCHER_EXPERIMENT '+t.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))"
+                exit 1
+              }
+            fi
+          else
+            printf '%s\n' '{"status":"launcher apk or aapt unavailable"}' > evidence/home-intents.json
+          fi
+          python3 guest-os/tools/audit_framework_wallpaper.py --image candidate/system-runtime.img --output evidence/framework-wallpaper-audit.json
+          if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
+            python3 -m unittest discover -s tests -p test_sf_guard_stage.py
+            python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json
+          fi
+          if [ "$BGRA_RENDERSURFACE_DIAGNOSTIC" = true ]; then
+            if [ "$BGRA_COMPOSITION_DIAGNOSTIC" != true ]; then echo '::error::BGRA RenderSurface diagnostic requires BGRA composition property'; exit 1; fi
+            python3 -m unittest discover -s tests -p test_sf_bgra_client.py
+            python3 guest-os/tools/stage_sf_bgra_client.py --image candidate/system-runtime.img --manifest evidence/sf-bgra-client.json
+          fi
+          python3 -m unittest discover -s tests -p test_default_permissions_audit.py
+          python3 guest-os/tools/audit_default_permissions.py --image candidate/system-runtime.img --output evidence/default-permissions-audit.json
+          python3 -m unittest discover -s tests -p test_clean_apex_audit.py
+          python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged candidate/system-runtime.img --output evidence/clean-apex-audit.json
+          e2fsck -fn candidate/system-runtime.img
+          python3 - <<'PY'
+          import json, pathlib
+          data = json.loads(pathlib.Path('evidence/zygote64.json').read_text())
+          for key in ('removed_feature_xmls', 'removed_apps'):
+              values = data.get(key, [])
+              print(f'::notice::DISK_SYSTEM_{key.upper()}_count={len(values)}', flush=True)
+              print(f'::notice::DISK_SYSTEM_{key.upper()}=' + json.dumps(values)[:4000], flush=True)
+          PY
+          branded=$(sha256sum candidate/vendor-branded.img | cut -d' ' -f1)
+          echo "::notice::DISK_VENDOR_BRANDED_SHA256=$branded"
+          gcc -std=c11 -D_GNU_SOURCE -static -O2 -Wall -Wextra -Werror -I/usr/include/libdrm guest-os/tools/drm_resource_probe.c -o nexus-drm-probe
+          probe_hash=$(sha256sum nexus-drm-probe | cut -d' ' -f1)
+          guard_hash=$(sha256sum candidate/guard-android.so | cut -d' ' -f1)
+          render_args+=(--gralloc-master-guard candidate/guard-android.so --gralloc-master-guard-sha256 "$guard_hash")
+          echo "::notice::GUARD_STAGED=guard-android.so sha256=$guard_hash (composer master-retry arbitration)"
+          if [ '${{ inputs.sf_map_diagnostic || false }}' = true ]; then
+            render_args+=(--sf-map-diagnostic)
+          fi
+          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}" "${render_hwui[@]}" "${render_light[@]}"
+          python3 -m unittest discover -s tests -p test_extract_properties_audit.py
+          python3 guest-os/tools/audit_extract_properties.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --output evidence/extract-properties-audit.json
+          e2fsck -fn candidate/vendor-runtime.img
+          python3 - <<'PY'
+          import json, subprocess, re
+          from pathlib import Path
+          image='candidate/vendor-runtime.img'
+          paths=('/bin/hw/android.hardware.graphics.allocator@2.0-service',
+                 '/lib64/hw/android.hardware.graphics.mapper@2.0-impl.so',
+                 '/lib64/hw/gralloc.gbm.so',
+                 '/etc/init/android.hardware.graphics.allocator@2.0-service.rc',
+                 '/etc/vintf/manifest.xml')
+          audit={}
+          for path in paths:
+              result=subprocess.run(['debugfs','-R','stat '+path,image],capture_output=True,text=True)
+              audit[path]={'stat': (result.stdout+' '+result.stderr).strip()[:1200]}
+          for path in paths[-2:]:
+              result=subprocess.run(['debugfs','-R','cat '+path,image],capture_output=True,text=True)
+              text=result.stdout
+              if path.endswith('manifest.xml'):
+                  text='\n'.join(block for block in re.findall(r'<hal\b[^>]*>.*?</hal>',text,re.S)
+                                 if 'android.hardware.graphics.allocator' in block or 'android.hardware.graphics.mapper' in block)
+              audit[path]['content']=text[:2500]
+          Path('evidence/allocator-offline.json').write_text(json.dumps(audit,indent=2))
+          PY
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          image = Path('candidate/system-branded.img')
+          probes = ['/system/etc/init/hw/init.zygote64.rc', '/system/etc/init/hw/init.zygote64_32.rc',
+                    '/etc/init/hw/init.zygote64.rc', '/system/bin/app_process64', '/system/bin/app_process',
+                    '/system/bin/app_process32']
+          found = {}
+          for guest in probes:
+              proc = subprocess.run(['debugfs', '-R', 'stat ' + guest, str(image)],
+                                    capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+              size = ''
+              for line in proc.stdout.splitlines():
+                  if line.startswith('Size:'):
+                      size = line.split()[-1]
+              found[guest] = ('inode' if 'Inode:' in proc.stdout else 'absent') + (':' + size if size else '')
+              if 'Fast link dest' in proc.stdout:
+                  found[guest] += ' -> ' + proc.stdout.split('"')[1]
+          print('::notice::DISK_ZYGOTE_PROBE=' + str(found), flush=True)
+          PY
+      - name: SF staging map
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          # Ground truth for the SF preload experiment: which image carries the
+          # surfaceflinger rc that the guest parses LAST (the winning definition)
+          # and where the SwiftShader ini landed. Boot DY2/DZ3 showed zero
+          # drop-at-open lines while the clients table kept surfaceflinger as
+          # master, and the diary rc-verify only runs on completed boots, so the
+          # disk build itself must report the staged state.
+          def run(image, command):
+              p=subprocess.run(['/usr/sbin/debugfs','-R',command,image],
+                               capture_output=True,text=True,timeout=60)
+              return (p.stdout or '')+(p.stderr or '')
+          out=[]
+          for image in ('candidate/vendor-runtime.img','candidate/system-runtime.img'):
+              out.append('== '+image)
+              stat=run(image,'stat /system/etc/init/surfaceflinger.rc')
+              out.append('vendor-spelled sf rc: '+('exists' if 'Inode:' in stat else 'absent'))
+              stat=run(image,'stat /etc/init/surfaceflinger.rc')
+              if 'Inode:' in stat:
+                  run(image,'dump /etc/init/surfaceflinger.rc /tmp/sfrc-'+image.split('/')[-1]+'.dump')
+                  head=Path('/tmp/sfrc-'+image.split('/')[-1]+'.dump')
+                  text=head.read_bytes()[:400].decode('utf-8','replace') if head.exists() else ''
+                  out.append('system-spelled sf rc: exists; preload='+
+                             str(text.count('LD_PRELOAD'))+' malloc_conf='+
+                             str(text.count('MALLOC_CONF')))
+                  out.append('  first lines: '+text[:180].replace('\n',' | '))
+              else:
+                  out.append('system-spelled sf rc: absent')
+              stat=run(image,'stat /SwiftShader.ini')
+              out.append('/SwiftShader.ini: '+('exists' if 'Inode:' in stat else 'absent'))
+              stat=run(image,'stat /system/lib64/libnexus_gralloc_guard.so')
+              out.append('/system/lib64/libnexus_gralloc_guard.so: '+('exists' if 'Inode:' in stat else 'absent'))
+          value='\n'.join(out)[:4000]
+          print('::notice::SF_STAGING_MAP='+value.replace('%','%25').replace('\r','%0D').replace('\n','%0A'), flush=True)
+          PY
+
+      - name: Report SwiftShader gralloc ctor discovery
+        run: |
+          python3 - <<'PYEOF'
+          import json, pathlib
+          manifest = pathlib.Path('evidence/derived-vendor.json')
+          if not manifest.is_file():
+              print('::notice::GFXCTOR_MANIFEST=missing')
+              raise SystemExit(0)
+          report = json.loads(manifest.read_text()).get('swiftshader_getservice') or {}
+          for key in ('operation', 'got_slot_vaddr', 'plt_stub_count',
+                      'direct_call_count', 'entry_vaddr', 'patch_vaddr',
+                      'original_entry_hex'):
+              if key in report:
+                  print(f'::notice::GFXSTUB_{key.upper()}={report[key]}')
+          for i, sym in enumerate(report.get('gralloc_symbols', [])[:10]):
+              print(f'::notice::GFXSTUB_SYM{i}={sym[:180]}')
+          for i, call in enumerate(report.get('direct_calls', [])[:4]):
+              print(f'::notice::GFXSTUB_DIRECT{i}={call}')
+          for i, line in enumerate(report.get('getservice_lines', [])[:3]):
+              print(f'::notice::GFXSTUB_CALL{i}=' + line.strip()[:200])
+          PYEOF
+      - name: Assemble guest disk and optional captured permission policy
+        run: |
+          set -euo pipefail
+          trap 'echo "::error::DISK_ASSEMBLY_FAILED line=$LINENO command=$BASH_COMMAND"' ERR
+          drm_mode='${{ inputs.drm_mode || '800x600' }}'
+          if [ '${{ inputs.settings_probe_diagnostic || false }}' = true ]; then
+            test '${{ inputs.sf_map_diagnostic || false }}' = true
+            test '${{ inputs.captured_permission_replay || false }}' = true
+          fi
+          if [ '${{ inputs.sf_strace_diagnostic || false }}' = true ]; then
+            test '${{ inputs.sf_map_diagnostic || false }}' = true
+            test '${{ inputs.captured_permission_replay || false }}' = true
+          fi
+          system=$(cat candidate/system-image-path)
+          dexdump=$(find "${ANDROID_HOME:?Android SDK is required}/build-tools" -type f -name dexdump | sort -V | tail -n 1)
+          test -x "$dexdump"
+          setup_args=()
+          desktop_seed_args=()
+          animation_seed_args=()
+          keyguard_seed_args=()
+          if [ '${{ inputs.keyguard_seed_diagnostic || false }}' = true ]; then
+            test '${{ inputs.animation_seed_diagnostic || false }}' = true
+            test '${{ inputs.package_restriction_seed_diagnostic || false }}' = true
+            keyguard_seed_args=(--keyguard-seed-diagnostic)
+          fi
+          if [ '${{ inputs.animation_seed_diagnostic || false }}' = true ]; then
+            test '${{ inputs.captured_permission_replay || false }}' = true
+            test -z '${{ inputs.warm_overlay_run }}'
+            test '${{ inputs.sf_master_guard_diagnostic || false }}' = true
+            test '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true
+            animation_seed_args=(--animation-seed-diagnostic)
+          fi
+          if [ '${{ inputs.provisioning_diagnostic || false }}' = true ]; then setup_args=(--provisioning-diagnostic); fi
+          if [ '${{ inputs.desktop_seed_diagnostic || false }}' = true ]; then desktop_seed_args=(--desktop-seed-diagnostic); fi
+          if [ -n "${{ inputs.warm_overlay_run }}" ]; then
+            test -n "${{ inputs.warm_base_run }}"
+            test -n "${{ inputs.warm_base_sha256 }}"
+            python3 guest-os/tools/export_cow_partition.py warm-base/phase3-guest.zlag \
+              warm-overlay/waydroid-handoff.cow candidate/data.img.gz \
+              --base-sha256 "${{ inputs.warm_base_sha256 }}" --partition 3
+            gzip -dc candidate/data.img.gz > candidate/data.img
+            rm candidate/data.img.gz
+            debugfs -R 'stats' candidate/data.img > evidence/warm-data-stats.txt
+            python3 - > evidence/warm-data.json <<'PYW'
+          import hashlib, json, pathlib
+          p = pathlib.Path('candidate/data.img')
+          h = hashlib.sha256()
+          with p.open('rb') as f:
+              for block in iter(lambda: f.read(1024*1024), b''):
+                  h.update(block)
+          print(json.dumps({'schema': 1,
+                  'source_overlay_run': '${{ inputs.warm_overlay_run }}',
+                  'base_run': '${{ inputs.warm_base_run }}',
+                  'base_sha256': '${{ inputs.warm_base_sha256 }}',
+                  'partition': 3,
+                  'data_sha256': h.hexdigest(),
+                  'bytes': p.stat().st_size,
+                  'note': ('warm /data baked from a completed first-boot overlay; a sanctioned '
+                           'pre-provisioning exception, not host state and not a release artifact')},
+                 indent=2))
+          PYW
+          else
+            truncate -s 1G candidate/data.img
+            mkfs.ext4 -F -b 4096 -L NEXUS_DATA -O ^64bit,^metadata_csum_seed,^orphan_file candidate/data.img
+          fi
+          # early return instead.
+          if [ -z "${{ inputs.warm_overlay_run }}" ]; then
+            python3 guest-os/tools/seed_user_state.py --image candidate/data.img \
+              --manifest evidence/seeded-user-state.json "${setup_args[@]}" "${desktop_seed_args[@]}" "${animation_seed_args[@]}" "${keyguard_seed_args[@]}"
+          fi
+          system_for_disk=candidate/system-runtime.img
+          vendor_for_disk=candidate/vendor-runtime.img
+          if [ '${{ inputs.package_restriction_seed_diagnostic || false }}' = true ]; then
+            test '${{ inputs.captured_permission_replay || false }}' = true
+            test -z '${{ inputs.warm_overlay_run }}'
+          fi
+          if [ '${{ inputs.captured_permission_replay || false }}' = true ]; then
+            # Bind this sensitive diagnostic to the *exact* offline partitions
+            # used by the captured boot. Never apply it to arbitrary variants.
+            test "$drm_mode" = 1024x768
+            test -z '${{ inputs.warm_overlay_run }}'
+            test '${{ inputs.desktop_seed_diagnostic || false }}' = false
+            test '${{ inputs.provisioning_diagnostic || false }}' = false
+            test '${{ inputs.insecure_rendering_experiment || false }}' = false
+            test '${{ inputs.software_vsync_diagnostic || false }}' = false
+            test '${{ inputs.gralloc_render_node_diagnostic || false }}' = false
+            test '${{ inputs.gralloc_master_guard_diagnostic || false }}' = '${{ inputs.sf_master_guard_diagnostic || false }}'
+            test '${{ inputs.gralloc_primary_order_diagnostic || false }}' = false
+            test '${{ inputs.lightweight_hwui_diagnostic || false }}' = false
+            test '${{ inputs.bgra_rendersurface_diagnostic || false }}' = '${{ inputs.bgra_composition_diagnostic || false }}'
+            if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then test '${{ inputs.sf_master_guard_diagnostic || false }}' = true; fi
+            test '${{ inputs.hwui_gl_diagnostic || false }}' = false
+            test '${{ inputs.launcher_software_bitmap_diagnostic || false }}' = false
+            python3 -m unittest discover -s tests -p test_captured_permission_seed.py
+            python3 -m unittest discover -s tests -p test_reference_home_update.py
+            mapfile -t ref_disks < <(find permission-reference-disk -type f -name phase3-guest.zlag)
+            mapfile -t ref_layouts < <(find permission-reference-evidence -type f -name disk-layout.json)
+            test "${#ref_disks[@]}" -eq 1 && test "${#ref_layouts[@]}" -eq 1
+            python3 guest-os/tools/extract_permission_reference.py --zlag "${ref_disks[0]}" --layout "${ref_layouts[0]}" \
+              --system-out candidate/permission-reference-system.img --vendor-out candidate/permission-reference-vendor.img \
+              --output evidence/permission-reference-partitions.json
+            rm -rf permission-reference-disk
+            system_for_disk=candidate/permission-reference-system.img
+            vendor_for_disk=candidate/permission-reference-vendor.img
+            python3 guest-os/tools/update_reference_home.py --image "$vendor_for_disk" --output evidence/reference-home-trigger.json
+            if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
+              python3 -m unittest discover -s tests -p test_reference_drm_handover.py
+              python3 guest-os/tools/stage_reference_drm_handover.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
+                --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" \
+                --sf-manifest evidence/reference-sf-guard.json --output evidence/reference-drm-handover.json
+              python3 -m unittest discover -s tests -p test_reference_frame_trace.py
+              python3 guest-os/tools/stage_reference_frame_trace.py --vendor "$vendor_for_disk" --output evidence/reference-frame-trace.json
+            fi
+            if [ '${{ inputs.sf_map_diagnostic || false }}' = true ]; then
+              test '${{ inputs.sf_master_guard_diagnostic || false }}' = true
+              python3 -m unittest discover -s tests -p test_reference_sf_maps.py
+              strace_args=()
+              if [ '${{ inputs.sf_strace_diagnostic || false }}' = true ]; then strace_args+=(--strace-diagnostic); fi
+              if [ '${{ inputs.settings_probe_diagnostic || false }}' = true ]; then strace_args+=(--settings-probe); fi
+              python3 guest-os/tools/stage_reference_sf_maps.py --vendor "$vendor_for_disk" --output evidence/reference-sf-maps.json "${strace_args[@]}"
+            fi
+            if [ '${{ inputs.bgra_rendersurface_diagnostic || false }}' = true ]; then
+              python3 guest-os/tools/stage_reference_bgra.py --image "$system_for_disk" --output evidence/reference-bgra.json
+            fi
+            if [ '${{ inputs.animation_seed_diagnostic || false }}' = true ]; then
+              python3 -m unittest discover -s tests -p test_reference_animation.py
+              python3 guest-os/tools/stage_reference_animation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/reference-animation.json
+            fi
+            python3 guest-os/tools/audit_clean_apex.py --source "$system" --staged "$system_for_disk" --output evidence/permission-reference-apex.json
+            python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/permission-reference-properties.json
+            python3 guest-os/tools/audit_watchdog_dex.py --require-patched --image "$system_for_disk" --dexdump "$dexdump" --output evidence/permission-reference-watchdog.json
+            python3 guest-os/tools/seed_captured_permissions.py --snapshot permission-reference-snapshot/waydroid-data.img.gz \
+              --system "$system_for_disk" --image candidate/data.img --output evidence/captured-permissions-seed.json
+            if [ '${{ inputs.package_restriction_seed_diagnostic || false }}' = true ]; then
+              python3 -m unittest discover -s tests -p test_package_restrictions_seed.py
+              python3 guest-os/tools/seed_package_restrictions.py --snapshot permission-reference-snapshot/waydroid-data.img.gz \
+                --image candidate/data.img --output evidence/package-restrictions-seed.json
+            fi
+            e2fsck -fn "$system_for_disk"
+            e2fsck -fn "$vendor_for_disk"
+            e2fsck -fn candidate/data.img
+          fi
+          if [ '${{ inputs.sf_drm_map_cache_diagnostic || false }}' = true ]; then
+            # Disposable persistent DRM-mapping fix candidate for the booted
+            # SurfaceFlinger; stages onto whichever partitions this build uses.
+            python3 -m unittest discover -s tests -p test_drm_map_cache_stage.py
+            bash guest-os/tools/build_drm_map_cache.sh
+            clang=$(find "${ANDROID_HOME:?}/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang' | sort -V | tail -n 1)
+            test -x "$clang"
+            "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache.c -llog -o candidate/drm-map-cache.so
+            "$clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/drm_map_cache_minimal.c -o candidate/drm-map-cache-minimal.so
+            echo "::notice::DRM_MAP_CACHE_SHA256=$(sha256sum candidate/drm-map-cache.so | cut -d' ' -f1)"
+            python3 guest-os/tools/stage_drm_map_cache.py --system "$system_for_disk" --vendor "$vendor_for_disk" \
+              --library candidate/drm-map-cache.so --sha256 "$(sha256sum candidate/drm-map-cache.so | cut -d' ' -f1)" \
+              --minimal-library candidate/drm-map-cache-minimal.so --minimal-sha256 "$(sha256sum candidate/drm-map-cache-minimal.so | cut -d' ' -f1)" \
+              --output evidence/sf-drm-map-cache.json
+          fi
+          { readelf -d candidate/drm-map-cache.so | grep -E 'NEEDED|INIT|SONAME' | head -8
+            echo '--- dynsyms ---'
+            readelf --dyn-syms -W candidate/drm-map-cache.so | grep -E 'GLOBAL.*mmap|GLOBAL.*munmap|GLOBAL.*mremap' | head -8
+          } > evidence/drm-map-cache-elf.txt || true
+          if [ -f evidence/drm-map-cache-elf.txt ]; then echo "::notice::DRM_MAP_CACHE_ELF=$(cat evidence/drm-map-cache-elf.txt | tr '\n' '|' | tr '%' 'p')"; fi
+          python3 -m unittest discover -s tests -p test_no_bootanimation.py
+          noanim_args=()
+          if [ '${{ inputs.captured_permission_replay || false }}' = true ]; then
+            test -z '${{ inputs.warm_overlay_run }}'
+            noanim_args=(--fresh-unencrypted-diagnostic)
+          fi
+          python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json "${noanim_args[@]}"
+          jit_audit_args=()
+          if [ '${{ inputs.captured_permission_replay || false }}' = true ] && [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
+            jit_audit_args=(--require-jit)
+          fi
+          python3 guest-os/tools/audit_extract_properties.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/final-extract-properties.json "${jit_audit_args[@]}"
+          e2fsck -fn "$system_for_disk"
+          e2fsck -fn "$vendor_for_disk"
+          python3 guest-os/tools/assemble_disk.py --system "$system_for_disk" --vendor "$vendor_for_disk" --data candidate/data.img --output candidate/disk.raw --manifest evidence/disk-layout.json
+          cargo build --release --locked --manifest-path rust/nexus-engine/Cargo.toml
+          rust/nexus-engine/target/release/nexus-engine import-raw candidate/disk.raw phase3-guest.zlag
+          rust/nexus-engine/target/release/nexus-engine verify phase3-guest.zlag
+          sha256sum phase3-guest.zlag > evidence/zlag-sha256.txt
+          printf '%s\n' 'Experimental cross-vendor HAL compatibility test only. No ABI, graphics, SELinux, licensing, Android boot or Home certification.' > evidence/NOT-A-RELEASE.txt
+      - name: Publish build evidence as check annotations
+        if: always()
+        shell: python
+        run: |
+          import json, pathlib
+          def escape(text): return text.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          def show(label, path, limit=1500):
+            file = pathlib.Path(path)
+            if not file.is_file():
+              print(f'::notice::{label}=unavailable', flush=True); return
+            try:
+              data = json.loads(file.read_text())
+            except ValueError:
+              print(f'::notice::{label}=' + escape(file.read_text()[:limit]), flush=True); return
+            print(f'::notice::{label}=' + escape(json.dumps(data)[:limit]), flush=True)
+          show('ALLOCATOR_OFFLINE', 'evidence/allocator-offline.json', 9000)
+          show('CAPTURED_PERMISSION_SEED', 'evidence/captured-permissions-seed.json', 5000)
+          show('PACKAGE_RESTRICTIONS_SEED', 'evidence/package-restrictions-seed.json', 5000)
+          show('REFERENCE_ANIMATION', 'evidence/reference-animation.json', 6000)
+          show('NO_BOOTANIMATION', 'evidence/no-bootanimation.json', 6000)
+          show('SEEDED_USER_STATE', 'evidence/seeded-user-state.json', 6000)
+          show('PERMISSION_REFERENCE_PARTITIONS', 'evidence/permission-reference-partitions.json', 3000)
+          show('DEFAULT_PERMISSIONS_AUDIT', 'evidence/default-permissions-audit.json', 18000)
+          show('CLEAN_APEX_AUDIT', 'evidence/clean-apex-audit.json', 3000)
+          show('EXTRACT_PROPERTIES_AUDIT', 'evidence/extract-properties-audit.json', 6000)
+          show('FINAL_EXTRACT_PROPERTIES_AUDIT', 'evidence/final-extract-properties.json', 6000)
+          show('WATCHDOG_DEX_AUDIT', 'evidence/watchdog-dex-audit.json', 5000)
+          try:
+              checker = json.loads(pathlib.Path('evidence/watchdog-dex-audit.json').read_text())['handler_checker']['supplementary']
+              print('::notice::HANDLER_CHECKER_EXTRA=' + escape(json.dumps(checker)[:9000]), flush=True)
+          except Exception as error:
+              print('::notice::HANDLER_CHECKER_EXTRA=unavailable: ' + escape(str(error)), flush=True)
+          show('WATCHDOG_AUDIT_LOG', 'evidence/watchdog-audit.log', 3000)
+          show('SF_CLIENT_FORMAT_AUDIT', 'evidence/sf-client-format-audit.txt', 12000)
+          show('SF_BGRA_CLIENT', 'evidence/sf-bgra-client.json', 1500)
+          show('HOME_INTENT_AUDIT', 'evidence/home-intents.json', 2000)
+          try:
+              network = json.loads(pathlib.Path('evidence/zygote64.json').read_text())['networkstack_audit']
+              print('::notice::NETWORKSTACK_AUDIT=' + escape(json.dumps(network)[:3000]), flush=True)
+          except Exception as error:
+              print('::notice::NETWORKSTACK_AUDIT=unavailable: ' + escape(str(error)), flush=True)
+          zlag = pathlib.Path('evidence/zlag-sha256.txt')
+          if zlag.is_file(): print('::notice::DISK_ZLAG_SHA256=' + escape(zlag.read_text().strip()), flush=True)
+          show('DISK_BRANDING_SOURCE', 'evidence/branding-source.json', 2000)
+          show('DISK_BRANDED_SYSTEM', 'evidence/branded-system.json', 2000)
+          show('DISK_DERIVED_VENDOR', 'evidence/derived-vendor.json', 2000)
+          show('DISK_ZYGOTE64', 'evidence/zygote64.json', 600)
+          try:
+              zygote = json.loads(pathlib.Path('evidence/zygote64.json').read_text())
+              print('::notice::DISK_SERVICES_JAR=' +
+                    escape(json.dumps(zygote.get('services_jar', {}))[:1600]), flush=True)
+          except Exception as error:
+              print('::notice::DISK_SERVICES_JAR=unavailable: ' +
+                    escape(f'{type(error).__name__}: {error}'), flush=True)
+          for name, path in (('SYSTEM_APP_AUDIT', 'evidence/zygote64.json'),
+                             ('VENDOR_APP_AUDIT', 'evidence/derived-vendor.json')):
+              try:
+                  audit = json.loads(pathlib.Path(path).read_text()).get('app_inventory_after_debloat', {})
+                  for directory, entries in audit.items():
+                      print('::notice::' + name + '=' + escape(json.dumps({'directory': directory, 'entries': entries})), flush=True)
+              except Exception as error:
+                  print('::notice::' + name + '=unavailable: ' + escape(str(error)), flush=True)
+          show('DISK_WARM_DATA', 'evidence/warm-data.json', 900)
+          show('DISK_LAYOUT', 'evidence/disk-layout.json', 1200)
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: android11-drm-experimental-disk
+          path: phase3-guest.zlag
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-drm-disk-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Publish disk to the rolling release cache
+        # Cross-run actions/download-artifact@v4 has failed for whole hours
+        # while same-run downloads kept working; the boot job fills missing
+        # cross-run downloads from this release instead. Single-shot uploads
+        # of the ~900 MB disk payload drop mid-transfer, so the payload is
+        # split into 200 MB parts with per-part retries and a checksum
+        # manifest the boot job verifies after reassembly.
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp phase3-guest.zlag "disk-${{ github.run_id }}.zlag"
+          split -b 200m -d "disk-${{ github.run_id }}.zlag" "disk-${{ github.run_id }}.zlag.part-"
+          rm "disk-${{ github.run_id }}.zlag"
+          sha256sum "disk-${{ github.run_id }}.zlag" 2>/dev/null || true
+          cat "disk-${{ github.run_id }}.zlag.part-"* > /tmp/reassembled.zlag
+          sha256sum /tmp/reassembled.zlag "phase3-guest.zlag" > "disk-${{ github.run_id }}.sha256"
+          rm /tmp/reassembled.zlag
+          tar czf "evidence-${{ github.run_id }}.tgz" evidence
+          # The release caps at 1000 assets; a full cache fails every upload
+          # of this step ("release cache missing ...") and then every boot
+          # fetch heal on the flaky cross-run artifact route. Prune stale
+          # non-kernel assets before uploading: keep every kernel pin and the
+          # six most recent disk runs, delete the rest. Run ids are compared
+          # numerically; anything that does not parse stays untouched.
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/android11-disk-cache" --jq '.assets[] | .id.tostring + "\t" + .name' 2>/dev/null || true)
+          disk_runs=$(printf '%s\n' "$assets" | grep -oE '(disk|evidence)-[0-9]+\.' | grep -oE '[0-9]+' | sort -nu | tail -6)
+          if [ -n "$disk_runs" ]; then
+            floor=$(printf '%s\n' "$disk_runs" | head -1)
+            printf '%s\n' "$assets" | while IFS="$(printf '\t')" read -r asset_id asset_name; do
+              case "$asset_name" in
+                android-vm-linux-kernel-*) continue;;
+                disk-*) run=${asset_name#disk-}; run=${run%%.*};;
+                evidence-*) run=${asset_name#evidence-}; run=${run%%.*};;
+                *) continue;;
+              esac
+              case "$run" in ''|*[!0-9]*) continue;; esac
+              if [ "$run" -lt "$floor" ]; then
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" >/dev/null 2>&1 || true
+              fi
+            done
+          fi
+          gh release view android11-disk-cache >/dev/null 2>&1 || \
+            gh release create android11-disk-cache --prerelease --title android11-disk-cache --notes "Rolling storage bypass for cross-run artifact download outages"
+          parts=(disk-"${{ github.run_id }}".zlag.part-*)
+          for attempt in 1 2 3 4; do
+            ok=1
+            for part in "${parts[@]}"; do
+              if ! gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "$part"; then
+                gh release upload android11-disk-cache "$part" --clobber || ok=0
+              fi
+            done
+            if ! gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "evidence-${{ github.run_id }}.tgz"; then
+              gh release upload android11-disk-cache "evidence-${{ github.run_id }}.tgz" --clobber || ok=0
+            fi
+            missing=0
+            for part in "${parts[@]}"; do
+              gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "$part" || missing=1
+            done
+            gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "evidence-${{ github.run_id }}.tgz" || missing=1
+            [ "$missing" = 0 ] && ok=1 && break
+            echo "release upload attempt $attempt incomplete; retrying"
+            sleep 20
+          done
+          gh release upload android11-disk-cache "disk-${{ github.run_id }}.sha256" --clobber || true
+          for part in "${parts[@]}"; do
+            gh release view android11-disk-cache --json assets --jq '.assets[].name' | grep -qx "$part" || { echo "::error::release cache missing $part"; exit 1; }
+          done
+          echo "::notice::DISK_RELEASE_PARTS=${{ github.run_id }} count=${#parts[@]}"

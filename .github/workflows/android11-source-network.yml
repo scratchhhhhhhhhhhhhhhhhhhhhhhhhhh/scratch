@@ -1,0 +1,42 @@
+name: Android 11 upstream source network diagnostic
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-source-network.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Bounded HEAD checks, no guest content executed
+        shell: bash
+        run: |
+          mkdir -p source-network
+          for name in default phoenix vendor; do
+            case "$name" in
+              default) url='https://downloads.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip';;
+              phoenix) url='https://phoenixnap.dl.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip';;
+              vendor) url='https://versaweb.dl.sourceforge.net/project/waydroid/images/vendor/waydroid_x86_64/lineage-18.1-20230902-MAINLINE-waydroid_x86_64-vendor.zip';;
+            esac
+            code=0
+            curl --head --location --connect-timeout 15 --max-time 35 --fail --silent --show-error "$url" > "source-network/$name.headers" 2> "source-network/$name.error" || code=$?
+            echo "$code" > "source-network/$name.exit"
+            echo "::notice::SOURCE_HEAD $name curl_exit=$code error=$(tail -c 300 "source-network/$name.error")"
+          done
+      - name: Bounded ranged GET of system payload
+        shell: bash
+        run: |
+          code=0
+          curl --location --connect-timeout 15 --max-time 45 --speed-limit 4096 --speed-time 20 --fail --silent --show-error --range 0-65535 --max-filesize 1048576 -o source-network/system-prefix.bin 'https://phoenixnap.dl.sourceforge.net/project/waydroid/images/system/lineage/waydroid_x86_64/lineage-18.1-20230902-VANILLA-waydroid_x86_64-system.zip' 2>source-network/get.error || code=$?
+          bytes=$(wc -c < source-network/system-prefix.bin 2>/dev/null || echo 0)
+          echo "::notice::SOURCE_RANGE curl_exit=$code bytes=$bytes error=$(tail -c 300 source-network/get.error)"
+          rm -f source-network/system-prefix.bin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-source-network
+          path: source-network/
+          retention-days: 7

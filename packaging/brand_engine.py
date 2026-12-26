@@ -28,11 +28,11 @@ def block(key, value=b'', children=b'', kind=1, length=None):
 def version_resource():
     strings = {
         'CompanyName': 'Project Nexus',
-        'FileDescription': 'Nexus Engine',
+        'FileDescription': 'Z LAG Engine',
         'FileVersion': '10.2.0.0',
         'InternalName': 'NexusEngine',
         'OriginalFilename': 'NexusEngine.exe',
-        'ProductName': 'Nexus Engine (QEMU-based)',
+        'ProductName': 'Z LAG Engine (legacy QEMU-based)',
         'ProductVersion': '10.2.0 Nexus release-lto-v1',
         'LegalCopyright': 'QEMU: copyright various authors; GNU GPL. Nexus branding: Project Nexus.',
         'LegalTrademarks': 'QEMU is a trademark of Fabrice Bellard.',
@@ -142,7 +142,7 @@ def brand(bundle):
     for asset in assets.glob('nexus-engine.*'):
         if asset.resolve() != (sources / 'assets' / asset.name).resolve():
             shutil.copyfile(asset, sources / 'assets' / asset.name)
-    print('Branded NexusEngine.exe: Nexus Engine description and Nexus multi-resolution icon; QEMU attribution preserved.')
+    print('Branded legacy NexusEngine.exe: Z LAG Engine description and multi-resolution icon; QEMU attribution preserved.')
 
 
 if __name__ == '__main__':

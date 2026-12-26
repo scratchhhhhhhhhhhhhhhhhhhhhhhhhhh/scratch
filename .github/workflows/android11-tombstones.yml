@@ -1,0 +1,833 @@
+name: Inspect disposable Android tombstones
+on:
+  push:
+    paths:
+      - '.github/workflows/android11-tombstones.yml'
+  workflow_dispatch:
+    inputs:
+      boot_run:
+        description: 'Diagnostic run with collect_data enabled'
+        required: false
+        type: string
+      retain_scanout_image:
+        description: 'Inspect the retained active scanout from a disposable diagnostic'
+        required: false
+        type: boolean
+        default: false
+      map_target_pid:
+        description: 'PID for bounded retained map address analysis'
+        required: false
+        type: string
+      map_target_address:
+        description: 'Hexadecimal address for bounded retained map analysis'
+        required: false
+        type: string
+      map_recovery_run:
+        description: 'Optional inspector run containing retained mapping history'
+        required: false
+        type: string
+      snapshot_run:
+        description: 'Boot run whose android11-disposable-data-snapshot policy identity should be triaged'
+        required: false
+        type: string
+      scanout_recovery_run:
+        description: 'Optional inspector run containing a selected-active-scanout PNG'
+        required: false
+        type: string
+      inspect_crash_binary:
+        description: 'Offline symbol inspection for retained boot 49836268349 (large disk download)'
+        required: false
+        type: boolean
+        default: false
+      audit_run:
+        description: 'Optional disk run containing networkstack-dex-audit.json'
+        required: false
+        type: string
+      permission_reference_compare:
+        description: 'Compare captured-policy package artifacts against candidate disk (large downloads)'
+        required: false
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect ext4 tombstones without mounting or journal replay
+        run: |
+          python3 -m unittest discover -s tests -p test_phase3_tombstone_inspection.py
+          python3 -m unittest discover -s tests -p test_guest_input_correlation.py
+          python3 guest-os/tools/inspect_android_tombstones.py snapshot/waydroid-data.img.gz crash-raw
+      - name: Inspect disposable copy after userspace ext4 journal_only replay
+        run: |
+          python3 guest-os/tools/inspect_android_tombstones.py --replay-journal --capture-crashes ci-diag/native-kernel snapshot/waydroid-data.img.gz crash-report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-disposable-tombstones
+          path: |
+            crash-report/tombstones/
+            crash-report/graphics-diag.log
+            ci-diag/native-kernel/
+            ci-diag/logcat_tail.log
+            ci-diag/logcat_tail.meta
+          if-no-files-found: warn
+          retention-days: 7
+
+  compare-permission-reference-disk:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run == '49546448053' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: reference-evidence
+          run-id: '49545320113'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: candidate-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+      - name: Compare source partition hashes
+        shell: python
+        run: |
+          import json, pathlib
+          output = {}
+          for label in ('reference', 'candidate'):
+              found = list(pathlib.Path(label + '-evidence').rglob('disk-layout.json'))
+              if len(found) != 1:
+                  raise ValueError('missing or ambiguous disk layout for ' + label)
+              data = json.loads(found[0].read_text())
+              output[label] = {p['name']: p['source_sha256'] for p in data['partitions']}
+          output['same_system_and_vendor'] = all(output['reference'].get(k) == output['candidate'].get(k) for k in ('system', 'vendor'))
+          output['scope'] = 'Offline ext4 byte hashes; snapshot provenance and runtime semantics need separate verification.'
+          print('::notice::PERMISSION_REFERENCE_DISK=' + json.dumps(output), flush=True)
+
+  inspect-runtime-permissions:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Summarize guest-generated runtime permission state
+        run: |
+          python3 -m unittest discover -s tests -p test_runtime_permissions_inspection.py
+          python3 guest-os/tools/inspect_runtime_permissions.py snapshot/waydroid-data.img.gz
+
+  inspect-captured-policy:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.snapshot_run }}
+          github-token: ${{ github.token }}
+      - name: Identify snapshot permission policy against the pinned capture
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          sys.path.insert(0, 'guest-os/tools')
+          import audit_permission_replay as replay
+          import inspect_runtime_permissions as permissions
+
+          expected = 'c59f86c6e35ba32aa08da2812b16c4be36370d18f5411546d1aa1ee302615b7a'
+          # prepare() fails closed on a hash mismatch, so triage manually.
+          import gzip, shutil, subprocess, tempfile
+          with tempfile.TemporaryDirectory(prefix='policy-triage-') as td:
+              data = Path(td) / 'data.img'
+              with gzip.open(next(Path('snapshot').glob('*.img.gz'), Path('snapshot') / 'waydroid-data.img.gz'), 'rb') as src, data.open('wb') as dst:
+                  shutil.copyfileobj(src, dst)
+              check = subprocess.run(['e2fsck', '-E', 'journal_only', '-y', str(data)], capture_output=True, text=True, timeout=300)
+              xml = Path(td) / 'permissions.xml'
+              replay.dump(data, '/misc_de/0/apexdata/com.android.permission/runtime-permissions.xml', xml)
+              raw = xml.read_bytes()
+              summary = permissions.summarize(raw)
+              legacy = Path(td) / 'legacy.xml'
+              try:
+                  replay.dump(data, '/data/system/users/0/runtime-permissions.xml', legacy)
+                  legacy_summary = permissions.summarize(legacy.read_bytes())
+              except Exception as error:
+                  legacy_summary = {'error': type(error).__name__ + ': ' + str(error)[:200]}
+              report = {'expected_sha256': expected, 'apexdata': summary,
+                        'apexdata_matches_pinned': summary.get('sha256') == expected,
+                        'legacy': legacy_summary}
+              payload = json.dumps(report).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice title=CAPTURED_POLICY_TRIAGE::' + payload[:3500], flush=True)
+          PY
+
+  inspect-system-server-death:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect server death evidence on a disposable snapshot copy
+        run: |
+          python3 -m unittest discover -s tests -p test_system_server_death_inspection.py
+          python3 guest-os/tools/inspect_system_server_death.py snapshot/waydroid-data.img.gz
+      - name: Inspect separate bounded UI trace samples
+        run: python3 guest-os/tools/inspect_system_server_death.py --trace-only snapshot/waydroid-data.img.gz
+
+  inspect-ipmemory-callback:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Report staged IpMemoryStore callback audit
+        shell: python
+        run: |
+          import json, pathlib
+          files = list(pathlib.Path('evidence').rglob('ipmemory-stack-audit.json'))
+          if len(files) != 1:
+              print('::warning::IPMEMORY_AUDIT=missing or ambiguous', flush=True)
+          else:
+              audit = json.loads(files[0].read_text())
+              def emit(label, text):
+                  text = text.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+                  print('::notice::' + label + '=' + text, flush=True)
+              emit('IPMEMORY_AUDIT_SCOPE', audit.get('scope', 'unknown'))
+              emit('IPMEMORY_AUDIT_UNAVAILABLE', json.dumps(audit.get('unavailable', [])))
+              containers = audit.get('containers', [])
+              emit('IPMEMORY_AUDIT_CONTAINERS', json.dumps([{k:v for k,v in c.items() if k != 'classes'} for c in containers]))
+              hits = [(c, item) for c in containers for item in c.get('classes', [])]
+              emit('IPMEMORY_AUDIT_DEFINITIONS', str(len(hits)))
+              for container, item in hits:
+                  for method in item.get('methods', []):
+                      emit('IPMEMORY_AUDIT_METHOD', container['container'] + ':' + item['dex'] + ':' + method.get('disassembly', '')[:16000])
+
+  inspect-launcher-dots:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Report exact launcher dot-rendering methods
+        run: |
+          python3 - <<'PYCODE'
+          import json, pathlib
+          files = list(pathlib.Path('evidence').rglob('launcher-dots-audit.json'))
+          if len(files) != 1:
+              raise SystemExit('Expected exactly one launcher DEX audit')
+          data = json.loads(files[0].read_text())
+          def emit(key, value):
+              print('::notice::' + key + '=' + value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('LAUNCHER_DOTS_SHA256', data['apk_sha256'])
+          emit('LAUNCHER_DOTS_MISSING', ','.join(data['missing_classes']))
+          diagnostic = list(pathlib.Path('evidence').rglob('launcher-software-diagnostic.json'))
+          emit('LAUNCHER_SOFTWARE_DIAGNOSTIC', diagnostic[0].read_text() if len(diagnostic) == 1 else 'not captured or ambiguous')
+          for name in ('launcher-signing-audit.txt', 'launcher-badging-audit.txt'):
+              found = list(pathlib.Path('evidence').rglob(name))
+              emit('LAUNCHER_' + name.replace('-', '_').replace('.', '_').upper(), found[0].read_text()[:10000] if len(found) == 1 else 'not captured')
+          for i, item in enumerate(data['methods']):
+              emit('LAUNCHER_DOTS_METHOD_' + str(i), (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:14000])
+          PYCODE
+
+  inspect-gralloc-node:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Report allocator static audit
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          paths = list(pathlib.Path('evidence').rglob('gralloc-node-audit.txt'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one allocator audit')
+          text = paths[0].read_text()[:12000]
+          print('::notice::GRALLOC_NODE_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          libdrm = list(pathlib.Path('evidence').rglob('libdrm-call-audit.txt'))
+          if len(libdrm) == 1:
+              text = libdrm[0].read_text()[:35000]
+              print('::notice::LIBDRM_CALL_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+              vendor_text = text[text.find('vendor:'):] if 'vendor:' in text else 'vendor audit not captured'
+              print('::notice::LIBDRM_VENDOR_STATIC_AUDIT=' + vendor_text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          composer = list(pathlib.Path('evidence').rglob('composer-call-audit.txt'))
+          if len(composer) == 1:
+              text = composer[0].read_text()[:18000]
+              print('::notice::COMPOSER_CALL_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          calls = list(pathlib.Path('evidence').rglob('gralloc-call-audit.txt'))
+          if len(calls) == 1:
+              text = calls[0].read_text()[:18000]
+              print('::notice::GRALLOC_CALL_STATIC_AUDIT=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          PY
+
+  inspect-launcher-crashes:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect retained launcher crash entries
+        run: |
+          python3 -m unittest discover -s tests -p test_launcher_crash_inspection.py
+          python3 guest-os/tools/inspect_launcher_crashes.py snapshot/waydroid-data.img.gz
+
+  inspect-home-startup:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect Home startup observations
+        run: |
+          python3 -m unittest discover -s tests -p test_home_startup_inspection.py
+          python3 guest-os/tools/inspect_home_startup.py snapshot/waydroid-data.img.gz
+
+  inspect-hwc-composition:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect HWC and DRM samples
+        run: |
+          python3 -m unittest discover -s tests -p test_hwc_composition_inspection.py
+          python3 guest-os/tools/inspect_hwc_composition.py snapshot/waydroid-data.img.gz
+
+  inspect-surfaceflinger-restart:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect SurfaceFlinger lifecycle and crash evidence
+        run: |
+          python3 -m unittest discover -s tests -p test_surfaceflinger_restart_inspection.py
+          python3 -m unittest discover -s tests -p test_sf_map_history.py
+          args=()
+          if [ '${{ inputs.retain_scanout_image || false }}' = true ]; then args+=(--emit-packed); fi
+          python3 guest-os/tools/inspect_surfaceflinger_restart.py "${args[@]}" --map-history-out map-evidence/sf-map-history.log snapshot/waydroid-data.img.gz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-sf-mapping-history
+          path: |
+            map-evidence/sf-map-history.log
+            map-evidence/sf-strace.log
+            map-evidence/sf-fd-history.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  inspect-graphics-snapshot:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Inspect bounded graphics and contention evidence
+        run: |
+          python3 -m unittest discover -s tests -p test_graphics_snapshot_inspection.py
+          python3 guest-os/tools/inspect_graphics_snapshot.py snapshot/waydroid-data.img.gz
+
+  inspect-networkstack-dex:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish bounded class and method evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          paths = list(pathlib.Path('evidence').rglob('networkstack-dex-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one networkstack DEX audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, text):
+              print('::notice::' + tag + '=' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('NETWORKSTACK_DEX_JARS', json.dumps(report['jars'])[:2000])
+          emit('NETWORKSTACK_DEX_MISSING', json.dumps(report['missing_classes'])[:2000])
+          for item in report['classes']:
+              emit('NETWORKSTACK_DEX_CLASS', item['jar'] + ':' + item['dex'] + ':' + item['class'] + ' truncated=' + str(item['truncated']))
+              lines = item['disassembly'].splitlines()
+              for i, line in enumerate(lines):
+                  if re.search(r"name\s*:\s*'(?:onServiceDisconnected|onServiceConnected|maybeCrashWithTerribleFailure|startModuleService|registerNetworkStackService)'", line):
+                      emit('NETWORKSTACK_DEX_METHOD', (item['class'] + '\n' + '\n'.join(lines[i:i+50]))[:2800])
+          PY
+
+  inspect-systemui-dex:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish SystemUI bubble resource and DEX evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('systemui-bubbles-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one SystemUI bubble audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, text):
+              print('::notice::' + tag + '=' + str(text).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('SYSTEMUI_APK', report.get('apk', report['status']))
+          emit('SYSTEMUI_APK_SHA256', report.get('apk_sha256', 'unavailable'))
+          emit('SYSTEMUI_BUBBLE_RESOURCES', report.get('bubble_resources', '')[:2000] or 'not found')
+          emit('FRAMEWORK_BUBBLE_RESOURCES', str(report.get('framework_bubble_resources'))[:2000])
+          emit('SYSTEMUI_STARTUP_RESOURCES', report.get('startup_resources', '')[:3500] or 'not captured')
+          emit('SYSTEMUI_BUBBLE_MISSING_CLASSES', json.dumps(report.get('missing_classes', [])))
+          for item in report['methods']:
+              if ('/keyguard/' in item['class'] or item['class'].endswith(('/SystemUIApplication;', '/SystemUIFactory;', '/ImageWallpaper;', '/BatteryControllerImpl;', '/MagnetizedObject$Companion;'))):
+                  emit('SYSTEMUI_KEYGUARD_METHOD', (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:2800])
+          for item in [entry for entry in report['methods'] if '/bubbles/' in entry['class']][:5]:
+              emit('SYSTEMUI_BUBBLE_METHOD', (item['dex'] + ':' + item['class'] + ':' + item['method'] + '\n' + item['disassembly'])[:2800])
+          PY
+
+  inspect-framework-wallpaper:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish packaged wallpaper audit
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('framework-wallpaper-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one framework wallpaper audit')
+          report = json.loads(paths[0].read_text())
+          text = json.dumps(report)[:4000].replace('%', '%25').replace('\n', '%0A')
+          print('::notice::FRAMEWORK_WALLPAPER_AUDIT=' + text, flush=True)
+          PY
+
+  inspect-host-run:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-evidence
+          path: evidence
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Publish host termination evidence
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          root = pathlib.Path('evidence')
+          def emit(tag, value):
+              text = str(value)[:3500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice::' + tag + '=' + text, flush=True)
+          checkpoints = list(root.rglob('waydroid-checkpoint.json'))
+          if len(checkpoints) != 1:
+              raise SystemExit('Expected exactly one checkpoint')
+          report = json.loads(checkpoints[0].read_text())
+          for sample in report.get('samples', []):
+              if sample.get('stage') == 'handoff':
+                  emit('HOST_HANDOFF', json.dumps({k: sample.get(k) for k in
+                      ('returncode', 'wall_ms', 'host_timeout_s', 'host_timed_out', 'host_timings', 'framebuffer')}))
+          for filename in ('waydroid-handoff.stdout', 'waydroid-handoff.stderr'):
+              paths = list(root.rglob(filename))
+              if len(paths) != 1:
+                  emit('HOST_' + filename.rsplit('.', 1)[-1].upper(), 'not captured')
+                  continue
+              lines = paths[0].read_text(errors='replace').splitlines()
+              relevant = [line for line in lines if re.search(r'panic|fatal|error|deadline|timeout|exit|snapshot|framebuffer', line, re.I)]
+              emit('HOST_' + filename.rsplit('.', 1)[-1].upper(), '\n'.join(relevant[-12:]) or 'no matching records')
+          PY
+
+  inspect-systemui-anr:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Report retained SystemUI ANR traces and events
+        run: python3 guest-os/tools/inspect_systemui_anr.py snapshot/waydroid-data.img.gz
+
+  inspect-launcher-theme:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Publish bounded launcher theme resources
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          paths = list(pathlib.Path('evidence').rglob('launcher-theme-audit.json'))
+          if len(paths) != 1:
+              raise SystemExit('Expected exactly one launcher theme audit')
+          report = json.loads(paths[0].read_text())
+          def emit(tag, value):
+              print('::notice::' + tag + '=' + str(value).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
+          emit('LAUNCHER_APK_SHA256', report['apk_sha256'])
+          emit('LAUNCHER_THEME_RESOURCES', report['theme_resources'][:3500] or 'not captured')
+          emit('LAUNCHER_THEME_NOTE', report['note'])
+          vendors = list(pathlib.Path('evidence').rglob('derived-vendor.json'))
+          if len(vendors) == 1:
+              vendor = json.loads(vendors[0].read_text())
+              emit('MAP_STAGE_MANIFEST', json.dumps({'enabled': vendor.get('sf_map_diagnostic'), 'files': [f for f in vendor.get('files', []) if 'sf-map' in f.get('target', '')]}))
+          PY
+
+  permission-package-comparison:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.permission_reference_compare && inputs.boot_run == '49546448053' && inputs.audit_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test fail-closed comparison
+        run: |
+          python3 -m unittest discover -s tests -p test_permission_replay_audit.py
+          python3 -m unittest discover -s tests -p test_runtime_permissions_inspection.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-disposable-data-snapshot
+          path: snapshot
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: reference-evidence
+          run-id: 49545320113
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: candidate-evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+      - name: Extract captured package identities
+        run: |
+          set -euo pipefail
+          mkdir audit
+          python3 guest-os/tools/audit_permission_replay.py prepare snapshot/waydroid-data.img.gz audit/captured.json
+          rm -rf snapshot
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: reference-disk
+          run-id: 49545320113
+          github-token: ${{ github.token }}
+      - name: Audit captured boot disk package artifacts
+        run: |
+          set -euo pipefail
+          aapt=$(find "${ANDROID_HOME:?}"/build-tools -type f -name aapt | sort -V | tail -n 1)
+          test -x "$aapt"
+          ref=$(find reference-disk -name phase3-guest.zlag -type f)
+          layout=$(find reference-evidence -name disk-layout.json -type f)
+          test -n "$ref" && test -n "$layout"
+          python3 guest-os/tools/audit_permission_replay.py inventory "$ref" "$layout" audit/captured.json "$aapt" audit/reference.json --services-dex-out audit/reference-services.dex
+          rm -rf reference-disk
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: candidate-disk
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+      - name: Audit candidate package artifacts and compare
+        run: |
+          set -euo pipefail
+          aapt=$(find "${ANDROID_HOME:?}"/build-tools -type f -name aapt | sort -V | tail -n 1)
+          candidate=$(find candidate-disk -name phase3-guest.zlag -type f)
+          layout=$(find candidate-evidence -name disk-layout.json -type f)
+          test -n "$candidate" && test -n "$layout"
+          python3 guest-os/tools/audit_permission_replay.py inventory "$candidate" "$layout" audit/captured.json "$aapt" audit/candidate.json --services-dex-out audit/candidate-services.dex
+          git clone --no-checkout https://github.com/poping520/unmmp.git smali-source
+          git -C smali-source checkout --detach 5a41c7f05a97c3b0d105dfa30df830791a3d4d6a
+          echo 'd3116248cce4f82ec5a31eb7f95ee75daff42ddf6eed0ab573973dc53fbad2e5  smali-source/tools/baksmali-2.5.2.jar' | sha256sum -c -
+          python3 guest-os/tools/audit_permission_replay.py smali audit/reference-services.dex audit/candidate-services.dex smali-source/tools audit/smali-comparison.json
+          # Preserve the stricter byte-level comparison independently; symbolic
+          # equality does not establish complete image or runtime equivalence.
+          python3 guest-os/tools/audit_permission_replay.py compare audit/reference.json audit/candidate.json audit/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-permission-replay-comparison
+          path: |
+            audit/*.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  inspect-retained-scanout:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.boot_run != '' && inputs.retain_scanout_image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-vm-apic-evidence
+          path: evidence
+          run-id: ${{ inputs.boot_run }}
+          github-token: ${{ github.token }}
+      - name: Convert selected scanout without changing pixels
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, importlib.util, json, pathlib, struct, zlib
+          files = list(pathlib.Path('evidence').rglob('waydroid-observed-best.ppm'))
+          if len(files) != 1:
+              raise ValueError('Expected exactly one retained active scanout, found ' + str(len(files)))
+          spec = importlib.util.spec_from_file_location('checkpoint', 'tests/native_waydroid_vm_checkpoint.py')
+          module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+          facts = module.ppm_facts(files[0])
+          if not facts.get('valid'):
+              raise ValueError('Invalid active scanout: ' + json.dumps(facts))
+          width, height = map(int, facts['header'][1:3])
+          # The validated exact-length P6 payload is the final width*height*3 bytes.
+          payload = files[0].read_bytes()[-width * height * 3:]
+          rows = b''.join(b'\0' + payload[i * width * 3:(i + 1) * width * 3] for i in range(height))
+          def chunk(kind, data):
+              return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+          png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+                 + chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b''))
+          pathlib.Path('selected-active-scanout.png').write_bytes(png)
+          print('::notice::SCANOUT_IMAGE_FACTS=' + json.dumps(facts), flush=True)
+          encoded = base64.b64encode(png).decode('ascii')
+          # GitHub limits annotations; never truncate or publish a partial image.
+          if len(encoded) <= 120000:
+              print('::notice::SCANOUT_PNG_PARTS=' + str((len(encoded) + 2999) // 3000), flush=True)
+              for index in range(0, len(encoded), 3000):
+                  print('::notice::SCANOUT_PNG_' + str(index // 3000) + '=' + encoded[index:index+3000], flush=True)
+          else:
+              print('::notice::SCANOUT_PNG_TOO_LARGE_FOR_ANNOTATIONS download the artifact', flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selected-active-scanout
+          path: selected-active-scanout.png
+          if-no-files-found: error
+          retention-days: 14
+
+  inspect-crash-binary:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect_crash_binary && inputs.boot_run == '49836268349' && inputs.audit_run == '49817154050' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-disk-evidence
+          path: evidence
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: disk
+          run-id: ${{ inputs.audit_run }}
+          github-token: ${{ github.token }}
+      - name: Audit exact staged graphics binaries offline
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_crash_binary_inspection.py
+          python3 guest-os/tools/inspect_crash_binary.py disk evidence
+
+  recover-scanout-chunks:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.scanout_recovery_run != '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0, 1, 2, 3]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: selected-active-scanout
+          path: selected
+          run-id: ${{ inputs.scanout_recovery_run }}
+          github-token: ${{ github.token }}
+      - name: Emit bounded lossless image chunks
+        env:
+          CHUNK_GROUP: ${{ matrix.group }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, os, pathlib
+          files = list(pathlib.Path('selected').rglob('*.png'))
+          if len(files) != 1:
+              raise ValueError('expected exactly one PNG')
+          payload = files[0].read_bytes()
+          encoded = base64.b64encode(payload).decode('ascii')
+          if len(encoded) > 32 * 3000:
+              raise ValueError('image exceeds recovery bound')
+          group = int(os.environ['CHUNK_GROUP'])
+          print('::notice::RECOVERY_INFO=' + str(len(encoded)) + ':' + hashlib.sha256(payload).hexdigest(), flush=True)
+          for i in range(group * 8, min((group + 1) * 8, (len(encoded) + 2999) // 3000)):
+              print('::notice::RECOVERY_CHUNK_' + str(i) + '=' + encoded[i*3000:(i+1)*3000], flush=True)
+          PY
+
+  recover-map-chunks:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.map_recovery_run != '' && inputs.map_target_pid == '' && inputs.map_target_address == '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-sf-mapping-history
+          path: selected
+          run-id: ${{ inputs.map_recovery_run }}
+          github-token: ${{ github.token }}
+      - name: Emit bounded compressed diagnostic chunks
+        env:
+          CHUNK_GROUP: ${{ matrix.group }}
+        run: |
+          python3 - <<'PY'
+          import base64, gzip, hashlib, os, pathlib
+          files = list(pathlib.Path('selected').rglob('sf-map-history.log'))
+          if len(files) != 1:
+              raise ValueError('expected exactly one mapping history')
+          payload = files[0].read_bytes()
+          if len(payload) > 16 * 1024 * 1024:
+              raise ValueError('mapping history exceeds bound')
+          encoded = base64.b64encode(gzip.compress(payload, mtime=0)).decode('ascii')
+          if len(encoded) > 64 * 3000:
+              raise ValueError('compressed data exceeds recovery bound')
+          group = int(os.environ['CHUNK_GROUP'])
+          print('::notice::MAP_RECOVERY_INFO=' + str(len(encoded)) + ':' + hashlib.sha256(payload).hexdigest(), flush=True)
+          for i in range(group * 8, min((group + 1) * 8, (len(encoded) + 2999) // 3000)):
+              print('::notice::MAP_RECOVERY_CHUNK_' + str(i) + '=' + encoded[i*3000:(i+1)*3000], flush=True)
+          PY
+
+  inspect-map-address:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.map_recovery_run != '' && inputs.map_target_pid != '' && inputs.map_target_address != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-sf-mapping-history
+          path: selected
+          run-id: ${{ inputs.map_recovery_run }}
+          github-token: ${{ github.token }}
+      - name: Analyze sampled mappings without inferring ownership
+        env:
+          TARGET_PID: ${{ inputs.map_target_pid }}
+          TARGET_ADDRESS: ${{ inputs.map_target_address }}
+        run: |
+          python3 -m unittest discover -s tests -p test_sf_map_history.py
+          python3 -m unittest discover -s tests -p test_sf_strace_inspection.py
+          python3 - <<'PY'
+          import importlib.util, os, pathlib, re
+          pid, address = os.environ['TARGET_PID'], os.environ['TARGET_ADDRESS']
+          if not re.fullmatch(r'[0-9]{1,10}', pid) or not re.fullmatch(r'0x[0-9a-fA-F]{1,16}', address):
+              raise ValueError('invalid target')
+          paths = list(pathlib.Path('selected').rglob('sf-map-history.log'))
+          if len(paths) != 1 or paths[0].stat().st_size > 16*1024*1024:
+              raise ValueError('missing or oversized mapping history')
+          spec = importlib.util.spec_from_file_location('maps', 'guest-os/tools/inspect_sf_map_history.py')
+          module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+          report = module.inspect_address(paths[0].read_text(errors='replace'), pid, int(address, 16))
+          print('::notice::MAP_ADDRESS_REPORT=' + report.replace('%','%25').replace('\r','%0D').replace('\n','%0A'), flush=True)
+          traces = list(pathlib.Path('selected').rglob('sf-strace.log'))
+          if len(traces) == 1 and traces[0].stat().st_size <= 4*1024*1024:
+              spec = importlib.util.spec_from_file_location('trace', 'guest-os/tools/inspect_sf_strace.py')
+              trace = importlib.util.module_from_spec(spec); spec.loader.exec_module(trace)
+              text = traces[0].read_text(errors='replace')
+              match = re.search(r'NEXUS_SF_STRACE_ATTACH pid=(\d+)', text)
+              if not match or match.group(1) != pid:
+                  result = 'traced PID differs or absent; not correlating'
+              else:
+                  result = trace.inspect(text, int(address, 16))
+              print('::notice::STRACE_ADDRESS_REPORT=' + result.replace('%','%25').replace('\r','%0D').replace('\n','%0A'), flush=True)
+          PY

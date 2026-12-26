@@ -25,6 +25,14 @@ struct KeyBinding {
     int burstCount = 1;   // 1 = hold / sequential, 2..50 = burst taps on single press
     QString label;
     bool showOverlay = true;
+    // `IsVisibleInOverlay` from an imported `.cfg`: the author's overlay switch
+    // is `showOverlay`, and this is the additional visibility the runtime
+    // computes. Both must hold for a control to be drawn, which is what a
+    // profile means when it carries both fields.
+    bool visibleInOverlay = true;
+    // `EnableCondition`: an expression over matched images. Empty means always
+    // enabled, which is the common case.
+    QString enableCondition;
 };
 
 struct DpadControl {

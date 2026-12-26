@@ -7,6 +7,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSpinBox>
@@ -121,6 +122,15 @@ void AimSettingsDialog::initUi(const AimConfig &initial, bool persistToQSettings
     form->addRow("Mouse sensitivity X", sensX);
     form->addRow("Mouse sensitivity Y", sensY);
 
+    tweaksDisplay = new QLineEdit(container);
+    tweaksDisplay->setObjectName("importedAimTweaks");
+    tweaksDisplay->setReadOnly(true);
+    tweaksDisplay->setPlaceholderText("No imported .cfg Tweaks");
+    form->addRow("Imported .cfg Tweaks", tweaksDisplay);
+    auto *tweaksNote = new QLabel("Preserved on .cfg export; not interpreted or applied by the Nexus aim engine.", container);
+    tweaksNote->setWordWrap(true);
+    form->addRow(tweaksNote);
+
     fireBox = new QCheckBox("Left-Click triggers Fire button", container);
     fireBox->setChecked(initial.fireEnabled);
     form->addRow(fireBox);
@@ -229,4 +239,8 @@ AimConfig AimSettingsDialog::resultConfig() const {
     c.crosshairStyle = static_cast<CrosshairStyle>(crosshairStyleChoice->currentData().toInt());
     c.crosshairSize = crosshairSizeBox->value();
     return c;
+}
+
+void AimSettingsDialog::setImportedTweaks(const QString &value) {
+    if (tweaksDisplay) tweaksDisplay->setText(value);
 }

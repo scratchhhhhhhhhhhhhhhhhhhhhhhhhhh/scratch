@@ -1,0 +1,26 @@
+name: Visual brand profile
+on:
+  push:
+    paths:
+      - 'guest-tools/brand_profile.py'
+      - 'guest-tools/brand-profile.example.json'
+      - 'guest-tools/make_boot_animation.py'
+      - 'tests/test_brand_profile.py'
+      - 'guest-os/branding/**'
+      - 'tests/test_phase3_branding.py'
+      - '.github/workflows/brand-profile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  visual-profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install asset-generation dependencies
+        run: sudo apt-get update && sudo apt-get install -y python3-pil fonts-dejavu-core
+      - name: Validate profile and generated boot asset
+        run: |
+          /usr/bin/python3 -m unittest discover -s tests -p test_brand_profile.py
+          /usr/bin/python3 -m unittest discover -s tests -p test_phase3_branding.py

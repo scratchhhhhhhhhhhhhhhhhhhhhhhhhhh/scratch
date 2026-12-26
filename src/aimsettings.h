@@ -6,12 +6,14 @@ class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QSpinBox;
+class QLineEdit;
 
 class AimSettingsDialog : public QDialog {
 public:
     explicit AimSettingsDialog(const AimConfig &initial, QWidget *parent = nullptr);
     explicit AimSettingsDialog(QWidget *parent = nullptr);
     AimConfig resultConfig() const;
+    void setImportedTweaks(const QString &value);
 private:
     void initUi(const AimConfig &initial, bool persistToQSettings);
     QCheckBox *enabledBox = nullptr;
@@ -21,6 +23,7 @@ private:
     QDoubleSpinBox *anchorY = nullptr;
     QDoubleSpinBox *sensX = nullptr;
     QDoubleSpinBox *sensY = nullptr;
+    QLineEdit *tweaksDisplay = nullptr;
     QCheckBox *fireBox = nullptr;
     QDoubleSpinBox *fireX = nullptr;
     QDoubleSpinBox *fireY = nullptr;

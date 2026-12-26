@@ -12,7 +12,10 @@ pub mod virtio_audio;
 pub mod virtio_audio_mmio;
 pub mod virtio_mmio;
 pub mod virtio_gpu;
+pub mod virtio_gpu_2d;
 pub mod virtio_gpu_mmio;
+pub mod virtio_input;
+pub mod virtio_input_mmio;
 #[cfg(test)]
 mod virtio_mmio_tests;
 pub mod gpio;
@@ -20,6 +23,7 @@ pub mod i2c;
 pub mod spi;
 pub mod kernel;
 pub mod framebuffer;
+pub mod live_scanout_capture;
 pub mod uart;
 pub mod pit;
 pub mod pit0;
@@ -46,6 +50,8 @@ pub mod bridge;
 pub mod sha256;
 
 pub mod tsc;
+pub mod power_msr;
+pub mod smp_halt;
 
 pub mod topology;
 
