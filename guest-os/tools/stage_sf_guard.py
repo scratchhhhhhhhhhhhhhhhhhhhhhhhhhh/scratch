@@ -140,7 +140,8 @@ def stage(image, guard, expected, manifest):
         sf_label = tmp / 'sfbin-label'
         run('ea_get -f ' + sf_label + ' /system/bin/surfaceflinger security.selinux')
         wait = tmp / 'nexus-sf-wait.sh'; wait.write_bytes(SF_WAIT_SH)
-        run('rm /system/bin/nexus-sf-wait.sh', True)
+        if exists('/system/bin/nexus-sf-wait.sh'):
+            run('rm /system/bin/nexus-sf-wait.sh', True)
         run(f'write {wait} /system/bin/nexus-sf-wait.sh', True)
         run('set_inode_field /system/bin/nexus-sf-wait.sh mode 0100755', True)
         run(f'ea_set -f {sf_label} /system/bin/nexus-sf-wait.sh security.selinux', True)
