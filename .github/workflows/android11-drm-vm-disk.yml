@@ -865,6 +865,29 @@ jobs:
           sha256sum /tmp/reassembled.zlag "phase3-guest.zlag" > "disk-${{ github.run_id }}.sha256"
           rm /tmp/reassembled.zlag
           tar czf "evidence-${{ github.run_id }}.tgz" evidence
+          # The release caps at 1000 assets; a full cache fails every upload
+          # of this step ("release cache missing ...") and then every boot
+          # fetch heal on the flaky cross-run artifact route. Prune stale
+          # non-kernel assets before uploading: keep every kernel pin and the
+          # six most recent disk runs, delete the rest. Run ids are compared
+          # numerically; anything that does not parse stays untouched.
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/android11-disk-cache" --jq '.assets[] | .id.tostring + "\t" + .name' 2>/dev/null || true)
+          disk_runs=$(printf '%s\n' "$assets" | grep -oE '(disk|evidence)-[0-9]+\.' | grep -oE '[0-9]+' | sort -nu | tail -6)
+          if [ -n "$disk_runs" ]; then
+            floor=$(printf '%s\n' "$disk_runs" | head -1)
+            printf '%s\n' "$assets" | while IFS="$(printf '\t')" read -r asset_id asset_name; do
+              case "$asset_name" in
+                android-vm-linux-kernel-*) continue;;
+                disk-*) run=${asset_name#disk-}; run=${run%%.*};;
+                evidence-*) run=${asset_name#evidence-}; run=${run%%.*};;
+                *) continue;;
+              esac
+              case "$run" in ''|*[!0-9]*) continue;; esac
+              if [ "$run" -lt "$floor" ]; then
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" >/dev/null 2>&1 || true
+              fi
+            done
+          fi
           gh release view android11-disk-cache >/dev/null 2>&1 || \
             gh release create android11-disk-cache --prerelease --title android11-disk-cache --notes "Rolling storage bypass for cross-run artifact download outages"
           parts=(disk-"${{ github.run_id }}".zlag.part-*)

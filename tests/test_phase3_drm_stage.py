@@ -350,6 +350,21 @@ class StageTests(unittest.TestCase):
         # A black dumb fallback keeps the scanout gate honest: no test pattern.
         self.assertIn(b'memset(mem,0', probe_source)
 
+    def test_disk_release_cache_prunes_before_publish(self):
+        """The rolling release cache caps at 1000 assets; a full cache fails
+        every publish and then every boot fetch heal. The publish step must
+        prune stale non-kernel assets before uploading its own parts."""
+        workflow = (Path(__file__).resolve().parents[1] /
+                    '.github/workflows/android11-drm-vm-disk.yml').read_text()
+        publish = workflow[workflow.index('Publish disk to the rolling release cache'):]
+        publish = publish[:publish.index('- name:', 8) if '- name:' in publish[8:] else len(publish)]
+        self.assertIn('caps at 1000 assets', publish)
+        self.assertIn('android-vm-linux-kernel-', publish)
+        self.assertIn('sort -nu | tail -6', publish)
+        self.assertIn('releases/assets/$asset_id', publish)
+        # Kernel pins and the newest disk runs survive the prune.
+        self.assertIn("case \"$asset_name\" in", publish)
+
     def test_dex2oat_cpu_set_requires_at_least_two_online_cpus(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-drm-vm-disk.yml').read_text()
         for key in ('dalvik.vm.dex2oat-cpu-set', 'dalvik.vm.boot-dex2oat-cpu-set',
