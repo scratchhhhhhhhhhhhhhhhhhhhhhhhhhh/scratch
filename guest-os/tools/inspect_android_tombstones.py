@@ -565,6 +565,24 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
         selected = extract_deadline_evidence(dest.read_text(encoding='utf-8', errors='replace'))
         if selected:
             emit_notice('DEADLINE_' + name.replace('.', '_'), selected[-3000:])
+    # Boot DY4 reached a resumed home with a completed boot, yet scanout
+    # stayed black: the composition story lives in the SF/composer logs the
+    # DIAG dumps, and the launcher gate wrote its dumpsys snapshots next to
+    # them. Emit them before the /anr listing can abort the flow.
+    for extra in ('nexus-composition.log', 'nexus-hotplug.log',
+                  'nexus-launcher-window.tmp', 'nexus-launcher-input.tmp',
+                  'nexus-launcher-displayed.tmp'):
+        dest = output / ('gfx-' + extra.replace('/', '_'))
+        try:
+            command(image, f'dump /{extra} {dest}')
+        except Exception:
+            continue
+        if dest.is_file() and dest.stat().st_size > 0:
+            emit_notice('GFX_EVIDENCE_' + extra.replace('/', '_').replace('.', '_'),
+                        dest.read_text(encoding='utf-8', errors='replace')[-3000:])
+        else:
+            emit_notice('GFX_EVIDENCE_' + extra.replace('/', '_').replace('.', '_'),
+                        'absent on the exported data partition')
     # Stack sampler (nexus.watchdog_stack_diagnostic=1): the sampler log names
     # each captured backtrace via NEXUS_STACK_SAMPLE lines; dump each file and
     # emit bounded thread/frame selections so a stalled first draw's native
@@ -641,24 +659,6 @@ def inspect(source, output, allow_journal_replay=False, capture_crashes=None):
         if dest.is_file() and dest.stat().st_size > 0:
             emit_notice('MASTER_EVIDENCE_' + extra.replace('/', '_').replace('.', '_'),
                         dest.read_text(encoding='utf-8', errors='replace')[-2600:])
-    # Boot DY4 reached a resumed home with a completed boot, yet scanout
-    # stayed black: the composition story lives in the SF/composer logs the
-    # DIAG dumps, and the launcher gate wrote its dumpsys snapshots next to
-    # them. Emit them before the /anr listing can abort the flow.
-    for extra in ('nexus-composition.log', 'nexus-hotplug.log',
-                  'nexus-launcher-window.tmp', 'nexus-launcher-input.tmp',
-                  'nexus-launcher-displayed.tmp'):
-        dest = output / ('gfx-' + extra.replace('/', '_'))
-        try:
-            command(image, f'dump /{extra} {dest}')
-        except Exception:
-            continue
-        if dest.is_file() and dest.stat().st_size > 0:
-            emit_notice('GFX_EVIDENCE_' + extra.replace('/', '_').replace('.', '_'),
-                        dest.read_text(encoding='utf-8', errors='replace')[-3000:])
-        else:
-            emit_notice('GFX_EVIDENCE_' + extra.replace('/', '_').replace('.', '_'),
-                        'absent on the exported data partition')
     input_log = output / 'input-diagnostic.log'
     command(image, f'dump /nexus-input-diag.log {input_log}')
     if input_log.is_file() and input_log.stat().st_size <= MAX_FILE:
