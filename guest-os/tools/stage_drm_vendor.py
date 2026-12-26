@@ -2382,6 +2382,7 @@ def inject_composer_trace(data):
         raise ValueError('unexpected composer service block')
     return data.replace(marker, marker + b'    setenv LD_PRELOAD /vendor/lib64/libnexus_gralloc_guard.so\n'
                         b'    setenv NEXUS_DRM_TRACE_ONLY 1\n'
+                        b'    setenv NEXUS_GRALLOC_DEVICE /dev/dri/card0\n'
                         b'    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1\n', 1)
 
 

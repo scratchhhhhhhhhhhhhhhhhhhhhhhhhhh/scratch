@@ -30,6 +30,36 @@
 #define LOG(...) do { fprintf(stderr, "NexusGrallocGuard: "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #endif
 
+/* The gralloc.gbm.device property is global, but the composer must keep its
+ * GBM device on the primary node: it imports surfaceflinger's render-node
+ * buffers via the buffer handles' dma-buf fds and scans them out from card0
+ * (boot DY6: the display connected, home resumed, yet crtc active=0 forever
+ * because the composer's mapper resolved the same render-node property as SF
+ * and no framebuffer could ever be bound). Processes that need the primary
+ * device set NEXUS_GRALLOC_DEVICE and this interposer returns it for that
+ * property name only; every other process keeps the staged render node. */
+static int nexus_property_get(const char *name, char *value) {
+    static int (*real_get)(const char *, char *) = NULL;
+    const char *override_device = getenv("NEXUS_GRALLOC_DEVICE");
+    if (override_device && name && strcmp(name, "gralloc.gbm.device") == 0) {
+        size_t n = strlen(override_device);
+        if (value) {
+            memcpy(value, override_device, n + 1);
+            return (int)n;
+        }
+        return (int)n;
+    }
+    if (!real_get) {
+        real_get = (int (*)(const char *, char *))dlsym(RTLD_NEXT, "__system_property_get");
+        if (!real_get) return 0;
+    }
+    return real_get(name, value);
+}
+
+int __system_property_get(const char *name, char *value) {
+    return nexus_property_get(name, value);
+}
+
 static bool trace_only(void) {
     const char *value = getenv("NEXUS_DRM_TRACE_ONLY");
     return value && strcmp(value, "1") == 0;
