@@ -138,7 +138,7 @@ def stage(image, guard, expected, manifest):
         # (boot DY3's lost initial hotplug). Its label comes from the binary
         # it replaces, so the system domain can run it unchanged.
         sf_label = tmp / 'sfbin-label'
-        run('ea_get -f ' + sf_label + ' /system/bin/surfaceflinger security.selinux')
+        run(f'ea_get -f {sf_label} /system/bin/surfaceflinger security.selinux')
         wait = tmp / 'nexus-sf-wait.sh'; wait.write_bytes(SF_WAIT_SH)
         if exists('/system/bin/nexus-sf-wait.sh'):
             run('rm /system/bin/nexus-sf-wait.sh', True)
