@@ -466,31 +466,40 @@ static void nexus_really_free(void *ptr) {
     if (nexus_next_free) nexus_next_free(ptr); else free(ptr);
 }
 
+/* Release buffers must live in static storage: free() runs on every thread,
+ * including ones with tiny stacks, so a queue-sized stack array overflows the
+ * thread that called free (boot DY5: the zygote crash-looped under the
+ * page-threshold interposer until the 16 KiB stack arrays were removed). The
+ * wave window bounds each pass and the caller re-checks afterwards. */
+static void *nexus_release_wave[64];
+
 static void *nexus_defer_drainer(void *arg) {
     (void)arg;
     for (;;) {
         struct timespec now;
-        void *victims[NEXUS_DEFERRED_QUEUE];
-        size_t count = 0;
         clock_gettime(CLOCK_MONOTONIC, &now);
-        pthread_mutex_lock(&nexus_defer_lock);
-        size_t out = 0;
-        for (size_t i = 0; i < nexus_deferred_count; i++) {
-            int64_t elapsed = (int64_t)(now.tv_sec - nexus_deferred[i].when.tv_sec) * 1000000000LL +
-                              (now.tv_nsec - nexus_deferred[i].when.tv_nsec);
-            if (elapsed >= NEXUS_DEFERRED_FREE_HOLD_NS) {
-                victims[count++] = nexus_deferred[i].ptr;
-            } else {
-                nexus_deferred[out++] = nexus_deferred[i];
+        for (;;) {
+            size_t count = 0;
+            pthread_mutex_lock(&nexus_defer_lock);
+            size_t out = 0;
+            for (size_t i = 0; i < nexus_deferred_count; i++) {
+                int64_t elapsed = (int64_t)(now.tv_sec - nexus_deferred[i].when.tv_sec) * 1000000000LL +
+                                  (now.tv_nsec - nexus_deferred[i].when.tv_nsec);
+                if (elapsed >= NEXUS_DEFERRED_FREE_HOLD_NS && count < 64) {
+                    nexus_release_wave[count++] = nexus_deferred[i].ptr;
+                } else {
+                    nexus_deferred[out++] = nexus_deferred[i];
+                }
             }
+            nexus_deferred_count = out;
+            nexus_deferred_bytes = 0;
+            for (size_t i = 0; i < out; i++) {
+                if (nexus_next_usable) nexus_deferred_bytes += nexus_next_usable(nexus_deferred[i].ptr);
+            }
+            pthread_mutex_unlock(&nexus_defer_lock);
+            for (size_t i = 0; i < count; i++) nexus_really_free(nexus_release_wave[i]);
+            if (count < 64) break;
         }
-        nexus_deferred_count = out;
-        nexus_deferred_bytes = 0;
-        for (size_t i = 0; i < out; i++) {
-            if (nexus_next_usable) nexus_deferred_bytes += nexus_next_usable(nexus_deferred[i].ptr);
-        }
-        pthread_mutex_unlock(&nexus_defer_lock);
-        for (size_t i = 0; i < count; i++) nexus_really_free(victims[i]);
         struct timespec delay = {2, 0};
         nanosleep(&delay, NULL);
     }
@@ -506,20 +515,46 @@ static void nexus_defer_free(void *ptr) {
     pthread_mutex_lock(&nexus_defer_lock);
     if (nexus_deferred_count == NEXUS_DEFERRED_QUEUE ||
         nexus_deferred_bytes + usable > NEXUS_DEFERRED_FREE_LIMIT) {
-        /* Queue or budget full: release the oldest half immediately. */
+        /* Queue or budget full: release the oldest 64 entries in this wave
+         * and re-queue the request; the drainer and later frees keep making
+         * room, and the caller's own hold cannot starve for long. */
         size_t give_up = nexus_deferred_count / 2;
-        void *stale[NEXUS_DEFERRED_QUEUE];
-        size_t stale_count = give_up;
-        for (size_t i = 0; i < give_up; i++) stale[i] = nexus_deferred[i].ptr;
-        for (size_t i = give_up; i < nexus_deferred_count; i++)
-            nexus_deferred[i - give_up] = nexus_deferred[i];
-        nexus_deferred_count -= give_up;
-        nexus_deferred_bytes = 0;
-        for (size_t i = 0; i < nexus_deferred_count; i++) {
-            if (nexus_next_usable) nexus_deferred_bytes += nexus_next_usable(nexus_deferred[i].ptr);
+        if (give_up > 64) give_up = 64;
+        pthread_mutex_unlock(&nexus_defer_lock);
+        for (size_t i = 0; i < give_up; i++) {
+            pthread_mutex_lock(&nexus_defer_lock);
+            void *stale = nexus_deferred[0].ptr;
+            for (size_t j = 1; j < nexus_deferred_count; j++)
+                nexus_deferred[j - 1] = nexus_deferred[j];
+            nexus_deferred_count--;
+            nexus_deferred_bytes = 0;
+            for (size_t j = 0; j < nexus_deferred_count; j++) {
+                if (nexus_next_usable) nexus_deferred_bytes += nexus_next_usable(nexus_deferred[j].ptr);
+            }
+            pthread_mutex_unlock(&nexus_defer_lock);
+            nexus_really_free(stale);
+        }
+        pthread_mutex_lock(&nexus_defer_lock);
+        /* fall through to the normal queue path with fresh room */
+        if (nexus_deferred_count < NEXUS_DEFERRED_QUEUE &&
+            nexus_deferred_bytes + usable <= NEXUS_DEFERRED_FREE_LIMIT) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            nexus_deferred[nexus_deferred_count].ptr = ptr;
+            nexus_deferred[nexus_deferred_count].when = now;
+            nexus_deferred_count++;
+            nexus_deferred_bytes += usable;
+            int need_thread = !nexus_defer_thread_started;
+            if (need_thread) nexus_defer_thread_started = 1;
+            pthread_mutex_unlock(&nexus_defer_lock);
+            if (need_thread) {
+                if (pthread_create(&nexus_defer_thread, NULL, nexus_defer_drainer, NULL) != 0) {
+                    return;
+                }
+            }
+            return;
         }
         pthread_mutex_unlock(&nexus_defer_lock);
-        for (size_t i = 0; i < stale_count; i++) nexus_really_free(stale[i]);
         nexus_really_free(ptr);
         return;
     }
