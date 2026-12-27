@@ -599,17 +599,24 @@ def main():
          'rcupdate.rcu_expedited=0 rcupdate.rcu_cpu_stall_suppress=1 '
          'rcupdate.rcu_cpu_stall_timeout=120 nohz=off '
          'virtio_mmio.device=4K@0xd0000000:5 '
-         # drm.fbdev_emulation=0 stops the kernel's virtio_gpudrmfb client from
-         # taking DRM master at probe time. On the historical display-success
-         # kernel build (run 47300729095) the composer took master over the
-         # kernel client, but the pinned build (50302560421) refuses the
-         # handoff and every composer since logs "DRM/KMS master access
-         # required" then falls back to a headless null-display (boots
-         # 50359800215, 50421167754). The kernel client renders nothing that
-         # the pipeline needs — the display is the composer's atomic KMS path —
-         # so removing the competing claim is safe. Unknown-parameter boots
-         # proceed with the parameter ignored.
-         'drm.fbdev_emulation=0 '
+         # drm.fbdev_emulation=0 was set to stop the kernel's virtio_gpudrmfb
+         # client from taking DRM master at probe time: on the pinned kernel
+         # (50302560421) the composer logged "DRM/KMS master access required"
+         # and fell back to a headless null-display (boots 50359800215,
+         # 50421167754). That experiment predated every guard now in the
+         # image. Boot DY17 proved the alternative dead end: with fbdev off
+         # the crtc only activates through the composer's own first commit,
+         # which never happens because the composer applies power mode only
+         # inside its next present and that present needs the vsync of an
+         # active crtc (boots DY6/DY8: pipeline bound, crtc active=0, zero
+         # frames). The kernel fbcon client activates the crtc with a real
+         # framebuffer at probe time — the exact state a real device's
+         # composer takes over on every boot — so the composer is given that
+         # state instead: fbdev on, vsync from boot, display pre-activated
+         # with genuine scanout memory. If the handoff still refuses, the
+         # composer-master gate and the master-transition watcher now on the
+         # console name the failing step.
+         'drm.fbdev_emulation=1 '
          'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init '
          # `androidboot.` prefixes become the `ro.boot.*` properties, which are
          # set before init runs and cannot be rewritten by a later build.prop.
