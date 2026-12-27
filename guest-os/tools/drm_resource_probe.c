@@ -192,86 +192,95 @@ static int modeset_once_probe(void) {
         struct drm_mode_destroy_blob db={.blob_id=cb.blob_id};ioctl(fd,DRM_IOCTL_MODE_DESTROYPROPBLOB,&db);
         ioctl(fd,DRM_IOCTL_DROP_MASTER,0);close(fd);return 5;
     }
-    uint32_t objs[2]={crtc_id,connector_id};
-    uint32_t counts[2]={2,1};
-    uint32_t props[3]={a_active,a_mode,c_crtc};
-    uint64_t values[3]={1,(uint64_t)cb.blob_id,(uint64_t)crtc_id};
-    struct drm_mode_atomic commit={.flags=DRM_MODE_ATOMIC_ALLOW_MODESET,.count_objs=2,
-        .objs_ptr=PTR(objs),.count_props_ptr=PTR(counts),.props_ptr=PTR(props),
-        .prop_values_ptr=PTR(values),.reserved=0,.user_data=0};
-    errno=0;int rc=ioctl(fd,DRM_IOCTL_MODE_ATOMIC,&commit);
-    int error=rc<0?errno:0;
-    printf("NEXUS_PREACTIVATE_COMMIT blank connector=%u crtc=%u rc=%d errno=%d message=%s\n",
-        connector_id,crtc_id,rc,error,strerror(error));
-    if (rc!=0) {
-        /* Fallback: zeroed dumb framebuffer on the primary plane. The commit
-         * then owns real scanout memory, still black, still ours to lose. */
-        struct drm_mode_create_dumb dumb={.width=mode.hdisplay,.height=mode.vdisplay,.bpp=32};
-        errno=0;int drc=ioctl(fd,DRM_IOCTL_MODE_CREATE_DUMB,&dumb);
-        printf("NEXUS_PREACTIVATE_DUMB rc=%d errno=%d handle=%u pitch=%u\n",drc,drc<0?errno:0,drc==0?dumb.handle:0,dumb.pitch);
-        if (drc==0) {
-            uint32_t plane_id=0;
-            uint32_t planes[MAX_OBJECTS]={0};
-            struct drm_mode_get_plane_res pr={.plane_id_ptr=PTR(planes),.count_planes=MAX_OBJECTS};
-            if (ioctl(fd,DRM_IOCTL_MODE_GETPLANERESOURCES,&pr)==0) {
-                for (uint32_t i=0;i<pr.count_planes && i<MAX_OBJECTS;i++) {
-                    struct drm_mode_get_plane p={.plane_id=planes[i],.format_type_ptr=PTR((uint32_t[MAX_OBJECTS]){0}),.count_format_types=MAX_OBJECTS};
-                    if (ioctl(fd,DRM_IOCTL_MODE_GETPLANE,&p)==0) {
-                        uint64_t t=prop_value_of(fd,planes[i],DRM_MODE_OBJECT_PLANE,"type");
-                        /* 1 is Primary in xf86drmMode.h's drmModePlaneType
-                         * (Overlay 0, Primary 1, Cursor 2); the UAPI header
-                         * does not name the enum. */
-                        if (t==1) {plane_id=planes[i];break;}
-                    }
-                }
-            }
-            printf("NEXUS_PREACTIVATE_PRIMARY_PLANE id=%u\n",plane_id);
-            if (plane_id) {
-                struct drm_mode_map_dumb map={.handle=dumb.handle};
-                if (ioctl(fd,DRM_IOCTL_MODE_MAP_DUMB,&map)==0) {
-                    void *mem=mmap(NULL,(size_t)dumb.size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,(__off_t)map.offset);
-                    if (mem!=MAP_FAILED) {memset(mem,0,(size_t)dumb.size);munmap(mem,(size_t)dumb.size);
-                        printf("NEXUS_PREACTIVATE_DUMB_FILLED zeroed\n");}
-                    else printf("NEXUS_PREACTIVATE_MMAP errno=%d\n",errno);
-                } else printf("NEXUS_PREACTIVATE_MAP errno=%d\n",errno);
-                struct drm_mode_fb_cmd2 fb={.width=mode.hdisplay,.height=mode.vdisplay,
-                    .pixel_format=DRM_FORMAT_XRGB8888,.handles={dumb.handle,dumb.handle,dumb.handle,dumb.handle},
-                    .pitches={dumb.pitch,dumb.pitch,dumb.pitch,dumb.pitch}};
-                errno=0;int frc=ioctl(fd,DRM_IOCTL_MODE_ADDFB2,&fb);
-                printf("NEXUS_PREACTIVATE_ADDFB2 rc=%d errno=%d fb_id=%u\n",frc,frc<0?errno:0,frc==0?fb.fb_id:0);
-                if (frc==0) {
-                    uint32_t p_fb=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"FB_ID");
-                    uint32_t p_crtc=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_ID");
-                    uint32_t p_srcx=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"SRC_X");
-                    uint32_t p_srcy=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"SRC_Y");
-                    uint32_t p_srcw=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"SRC_W");
-                    uint32_t p_srch=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"SRC_H");
-                    uint32_t p_crx=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_X");
-                    uint32_t p_cry=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_Y");
-                    uint32_t p_crw=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_W");
-                    uint32_t p_crth=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_H");
-                    uint32_t c_crtc2=prop_id_of(fd,connector_id,DRM_MODE_OBJECT_CONNECTOR,"CRTC_ID");
-                    printf("NEXUS_PREACTIVATE_PLANE_PROPS fb=%u crtc=%u src=%u/%u/%u/%u dst=%u/%u/%u/%u conn_crtc=%u\n",
-                        p_fb,p_crtc,p_srcx,p_srcy,p_srcw,p_srch,p_crx,p_cry,p_crw,p_crth,c_crtc2);
-                    if (p_fb&&p_crtc&&p_srcx&&p_srcy&&p_srcw&&p_srch&&p_crx&&p_cry&&p_crw&&p_crth&&c_crtc2&&a_active&&a_mode) {
-                        uint32_t objs2[3]={plane_id,crtc_id,connector_id};
-                        uint32_t counts2[3]={8,2,1};
-                        uint32_t props2[11]={p_fb,p_crtc,p_srcx,p_srcy,p_srcw,p_srch,p_crx,p_cry,
-                            a_active,a_mode,c_crtc2};
-                        uint64_t values2[11]={fb.fb_id,(uint64_t)crtc_id,0,0,
-                            (uint64_t)mode.hdisplay<<16,(uint64_t)mode.vdisplay<<16,0,0,
-                            1,(uint64_t)cb.blob_id,(uint64_t)crtc_id};
-                        struct drm_mode_atomic commit2={.flags=DRM_MODE_ATOMIC_ALLOW_MODESET,.count_objs=3,
-                            .objs_ptr=PTR(objs2),.count_props_ptr=PTR(counts2),.props_ptr=PTR(props2),
-                            .prop_values_ptr=PTR(values2),.reserved=0,.user_data=0};
-                        errno=0;rc=ioctl(fd,DRM_IOCTL_MODE_ATOMIC,&commit2);
-                        error=rc<0?errno:0;
-                        printf("NEXUS_PREACTIVATE_COMMIT dumbfb plane=%u fb=%u rc=%d errno=%d message=%s\n",
-                            plane_id,fb.fb_id,rc,error,strerror(error));
-                    }
+    /* The composer's DRM init refuses an active crtc that carries no
+     * framebuffer (boot DY11: the blank commit succeeded and the crtc read
+     * back active with fb=0, but the composer never attached its pipeline,
+     * the SF gate starved, and every system_server wedged in LightsService
+     * waiting for the SurfaceFlinger service). Attach a zeroed dumb
+     * framebuffer on the primary plane so the pre-activated state is the
+     * exact shape of a normal active display; fall back to the blank-only
+     * commit when the plane attach is rejected. The buffer stays black, so
+     * the scanout evidence gate still reports only real content. */
+    struct drm_mode_create_dumb dumb={.width=mode.hdisplay,.height=mode.vdisplay,.bpp=32};
+    errno=0;int drc=ioctl(fd,DRM_IOCTL_MODE_CREATE_DUMB,&dumb);
+    printf("NEXUS_PREACTIVATE_DUMB rc=%d errno=%d handle=%u pitch=%u\n",drc,drc<0?errno:0,drc==0?dumb.handle:0,dumb.pitch);
+    int fb_attached=0;
+    struct drm_mode_fb_cmd2 fb={.width=mode.hdisplay,.height=mode.vdisplay,
+        .pixel_format=DRM_FORMAT_XRGB8888,.handles={dumb.handle,dumb.handle,dumb.handle,dumb.handle},
+        .pitches={dumb.pitch,dumb.pitch,dumb.pitch,dumb.pitch}};
+    if (drc==0) {
+        uint32_t plane_id=0;
+        uint32_t planes[MAX_OBJECTS]={0};
+        struct drm_mode_get_plane_res pr={.plane_id_ptr=PTR(planes),.count_planes=MAX_OBJECTS};
+        if (ioctl(fd,DRM_IOCTL_MODE_GETPLANERESOURCES,&pr)==0) {
+            for (uint32_t i=0;i<pr.count_planes && i<MAX_OBJECTS;i++) {
+                struct drm_mode_get_plane p={.plane_id=planes[i],.format_type_ptr=PTR((uint32_t[MAX_OBJECTS]){0}),.count_format_types=MAX_OBJECTS};
+                if (ioctl(fd,DRM_IOCTL_MODE_GETPLANE,&p)==0) {
+                    uint64_t t=prop_value_of(fd,planes[i],DRM_MODE_OBJECT_PLANE,"type");
+                    /* 1 is Primary in xf86drmMode.h's drmModePlaneType
+                     * (Overlay 0, Primary 1, Cursor 2); the UAPI header
+                     * does not name the enum. */
+                    if (t==1) {plane_id=planes[i];break;}
                 }
             }
         }
+        printf("NEXUS_PREACTIVATE_PRIMARY_PLANE id=%u\n",plane_id);
+        if (plane_id) {
+            struct drm_mode_map_dumb map={.handle=dumb.handle};
+            if (ioctl(fd,DRM_IOCTL_MODE_MAP_DUMB,&map)==0) {
+                void *mem=mmap(NULL,(size_t)dumb.size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,(__off_t)map.offset);
+                if (mem!=MAP_FAILED) {memset(mem,0,(size_t)dumb.size);munmap(mem,(size_t)dumb.size);
+                    printf("NEXUS_PREACTIVATE_DUMB_FILLED zeroed\n");}
+                else printf("NEXUS_PREACTIVATE_MMAP errno=%d\n",errno);
+            } else printf("NEXUS_PREACTIVATE_MAP errno=%d\n",errno);
+            errno=0;int frc=ioctl(fd,DRM_IOCTL_MODE_ADDFB2,&fb);
+            printf("NEXUS_PREACTIVATE_ADDFB2 rc=%d errno=%d fb_id=%u\n",frc,frc<0?errno:0,frc==0?fb.fb_id:0);
+            if (frc==0) {
+                uint32_t p_fb=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"FB_ID");
+                uint32_t p_crtc=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_ID");
+                uint32_t p_srcx=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"SRC_X");
+                uint32_t p_srcy=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"SRC_Y");
+                uint32_t p_srcw=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"SRC_W");
+                uint32_t p_srch=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"SRC_H");
+                uint32_t p_crx=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_X");
+                uint32_t p_cry=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_Y");
+                uint32_t p_crw=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_W");
+                uint32_t p_crth=prop_id_of(fd,plane_id,DRM_MODE_OBJECT_PLANE,"CRTC_H");
+                uint32_t c_crtc2=prop_id_of(fd,connector_id,DRM_MODE_OBJECT_CONNECTOR,"CRTC_ID");
+                printf("NEXUS_PREACTIVATE_PLANE_PROPS fb=%u crtc=%u src=%u/%u/%u/%u dst=%u/%u/%u/%u conn_crtc=%u\n",
+                    p_fb,p_crtc,p_srcx,p_srcy,p_srcw,p_srch,p_crx,p_cry,p_crw,p_crth,c_crtc2);
+                if (p_fb&&p_crtc&&p_srcx&&p_srcy&&p_srcw&&p_srch&&p_crx&&p_cry&&p_crw&&p_crth&&c_crtc2&&a_active&&a_mode) {
+                    uint32_t objs2[3]={plane_id,crtc_id,connector_id};
+                    uint32_t counts2[3]={8,2,1};
+                    uint32_t props2[11]={p_fb,p_crtc,p_srcx,p_srcy,p_srcw,p_srch,p_crx,p_cry,
+                        a_active,a_mode,c_crtc2};
+                    uint64_t values2[11]={fb.fb_id,(uint64_t)crtc_id,0,0,
+                        (uint64_t)mode.hdisplay<<16,(uint64_t)mode.vdisplay<<16,0,0,
+                        1,(uint64_t)cb.blob_id,(uint64_t)crtc_id};
+                    struct drm_mode_atomic commit2={.flags=DRM_MODE_ATOMIC_ALLOW_MODESET,.count_objs=3,
+                        .objs_ptr=PTR(objs2),.count_props_ptr=PTR(counts2),.props_ptr=PTR(props2),
+                        .prop_values_ptr=PTR(values2),.reserved=0,.user_data=0};
+                    errno=0;int rc2=ioctl(fd,DRM_IOCTL_MODE_ATOMIC,&commit2);
+                    int error2=rc2<0?errno:0;
+                    printf("NEXUS_PREACTIVATE_COMMIT dumbfb plane=%u fb=%u rc=%d errno=%d message=%s\n",
+                        plane_id,fb.fb_id,rc2,error2,strerror(error2));
+                    fb_attached=rc2==0;
+                }
+            }
+        }
+    }
+    if (!fb_attached) {
+        uint32_t objs[2]={crtc_id,connector_id};
+        uint32_t counts[2]={2,1};
+        uint32_t props[3]={a_active,a_mode,c_crtc};
+        uint64_t values[3]={1,(uint64_t)cb.blob_id,(uint64_t)crtc_id};
+        struct drm_mode_atomic commit={.flags=DRM_MODE_ATOMIC_ALLOW_MODESET,.count_objs=2,
+            .objs_ptr=PTR(objs),.count_props_ptr=PTR(counts),.props_ptr=PTR(props),
+            .prop_values_ptr=PTR(values),.reserved=0,.user_data=0};
+        errno=0;int rc=ioctl(fd,DRM_IOCTL_MODE_ATOMIC,&commit);
+        int error=rc<0?errno:0;
+        printf("NEXUS_PREACTIVATE_COMMIT blank connector=%u crtc=%u rc=%d errno=%d message=%s\n",
+            connector_id,crtc_id,rc,error,strerror(error));
     }
     struct drm_mode_crtc after={.crtc_id=crtc_id};
     errno=0;int grc=ioctl(fd,DRM_IOCTL_MODE_GETCRTC,&after);
