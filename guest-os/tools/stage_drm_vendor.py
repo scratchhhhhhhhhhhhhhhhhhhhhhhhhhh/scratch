@@ -1474,35 +1474,43 @@ case " $(cat /proc/cmdline) " in
         count=$((count + 1))
       done
       echo "NEXUS_FIRST_PRESENT_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      # Boot DY20 proved this composer performs its DRM init lazily, on the
+      # first SurfaceFlinger client connection: its card0 fd appeared only
+      # after the gate-timeout SF start (~1028 s). The composer HAL itself
+      # registers early, so start SurfaceFlinger as soon as the composer
+      # process exists; the handshake then runs at the healthy DY8 timing,
+      # and SF's binder service is published in time for LightsService.
       hpid=
       poll=0
-      while [ "$poll" -lt 400 ]; do
+      while [ "$poll" -lt 90 ]; do
         hpid=$(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null)
-        if [ -n "$hpid" ]; then
-          for hfd in /proc/$hpid/fd/*; do
-            if [ "$(readlink "$hfd" 2>/dev/null)" = "/dev/dri/card0" ]; then
-              echo "NEXUS_FIRST_PRESENT_COMPOSER_FD uptime=$(cut -d' ' -f1 /proc/uptime) pid=$hpid fd=${hfd##*/}"
-              break 2
-            fi
-          done
-        fi
+        [ -n "$hpid" ] && break
         sleep 2
         poll=$((poll + 2))
       done
+      echo "NEXUS_FIRST_PRESENT_COMPOSER pid=${hpid:-none} uptime=$(cut -d' ' -f1 /proc/uptime)"
       if [ -z "$hpid" ]; then
-        echo "NEXUS_FIRST_PRESENT_NO_COMPOSER_FD uptime=$(cut -d' ' -f1 /proc/uptime)"
         echo "NEXUS_FIRST_PRESENT_END"
         exit 0
       fi
-      sleep 10
+      sleep 5
       touch /data/local/tmp/nexus-pipeline-ready
       echo "NEXUS_FIRST_PRESENT_MARKER_TOUCHED uptime=$(cut -d' ' -f1 /proc/uptime)"
+      # SurfaceFlinger publishes its binder service after its init, which
+      # includes the composer handshake and RenderEngine; poll until the
+      # service exists before forcing the present.
       spoll=0
-      while [ "$spoll" -lt 240 ] && ! pidof surfaceflinger >/dev/null 2>&1; do
-        sleep 1
-        spoll=$((spoll + 1))
+      while [ "$spoll" -lt 300 ]; do
+        if service check SurfaceFlinger >/dev/null 2>&1; then
+          break
+        fi
+        sleep 2
+        spoll=$((spoll + 2))
       done
-      echo "NEXUS_FIRST_PRESENT_SF pid=$(pidof surfaceflinger) waited=$spoll uptime=$(cut -d' ' -f1 /proc/uptime)"
+      echo "NEXUS_FIRST_PRESENT_SF pid=$(pidof surfaceflinger) checked=$spoll service=$(service check SurfaceFlinger >/dev/null 2>&1 && echo yes || echo no) uptime=$(cut -d' ' -f1 /proc/uptime)"
+      if [ "$spoll" -ge 300 ]; then
+        echo "NEXUS_FIRST_PRESENT_SF_SERVICE_NEVER_PUBLISHED"
+      fi
       sleep 10
       attempt=1
       while [ "$attempt" -le 3 ]; do

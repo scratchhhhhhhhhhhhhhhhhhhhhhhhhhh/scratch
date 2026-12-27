@@ -338,8 +338,10 @@ class StageTests(unittest.TestCase):
         never reaches on its own."""
         script = m.DIAG_SH
         self.assertIn(b'nexus.force_first_present=1', script)
-        self.assertIn(b'NEXUS_FIRST_PRESENT_COMPOSER_FD', script)
-        self.assertIn(b'readlink "$hfd"', script)
+        self.assertIn(b'NEXUS_FIRST_PRESENT_COMPOSER pid=', script)
+        # DY20: the composer initializes DRM lazily on the first SF client
+        # connection, so the marker fires on the HAL process, not an fd.
+        self.assertIn(b'service check SurfaceFlinger', script)
         self.assertIn(b'touch /data/local/tmp/nexus-pipeline-ready', script)
         self.assertIn(b'NEXUS_FIRST_PRESENT_MARKER_TOUCHED', script)
         self.assertIn(b'service call SurfaceFlinger 1008 i32 1', script)
