@@ -115,7 +115,7 @@ static uint64_t prop_value_of(int fd, uint32_t obj_id, uint32_t obj_type, const 
     }
     return UINT64_MAX;
 }
-/* One atomic DPMS-on commit with no framebuffer: crtc ACTIVE=1 plus the mode
+/* One DPMS-on commit with no framebuffer: crtc ACTIVE=1 plus the mode
  * blob and the connector binding, all planes untouched. A crtc that is active
  * but blank is a legal atomic state, and it is exactly the missing first
  * commit of the boot: the composer applies power mode only inside its next
@@ -265,6 +265,19 @@ static int modeset_once_probe(void) {
                     printf("NEXUS_PREACTIVATE_COMMIT dumbfb plane=%u fb=%u rc=%d errno=%d message=%s\n",
                         plane_id,fb.fb_id,rc2,error2,strerror(error2));
                     fb_attached=rc2==0;
+                    if (rc2!=0) {
+                        /* The atomic path was rejected; the legacy SETCRTC
+                         * helpers are the other route to the same active
+                         * state and are worth one bounded attempt. */
+                        struct drm_mode_crtc legacy={.crtc_id=crtc_id,.fb_id=fb.fb_id,
+                            .x=0,.y=0,.mode_valid=1,.mode=mode,
+                            .set_connectors_ptr=PTR(&connector_id),.count_connectors=1};
+                        errno=0;int lrc=ioctl(fd,DRM_IOCTL_MODE_SETCRTC,&legacy);
+                        int lerror=lrc<0?errno:0;
+                        printf("NEXUS_PREACTIVATE_LEGACY_SETCRTC crtc=%u fb=%u rc=%d errno=%d message=%s\n",
+                            crtc_id,fb.fb_id,lrc,lerror,strerror(lerror));
+                        fb_attached=lrc==0;
+                    }
                 }
             }
         }
