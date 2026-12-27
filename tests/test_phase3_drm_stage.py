@@ -329,6 +329,24 @@ class StageTests(unittest.TestCase):
         self.assertEqual({k: v for k, v in requested.items() if k != 'debug.sf.no_hw_vsync'}, m.PROPERTIES)
         self.assertIn(b'debug.sf.no_hw_vsync', m.DIAG_SH)
 
+    def test_force_first_present_is_opt_in_and_drives_the_commit_from_sf(self):
+        """The forced-first-present experiment detects the composer's card0
+        fd, starts SurfaceFlinger immediately (this build's composer logs
+        nothing, so the pipeline marker never appears), and fires the
+        force-client-composition call three times to drive the composer's
+        first atomic commit — the commit the crtc-active-vs-vsync cycle
+        never reaches on its own."""
+        script = m.DIAG_SH
+        self.assertIn(b'nexus.force_first_present=1', script)
+        self.assertIn(b'NEXUS_FIRST_PRESENT_COMPOSER_FD', script)
+        self.assertIn(b'readlink "$hfd"', script)
+        self.assertIn(b'touch /data/local/tmp/nexus-pipeline-ready', script)
+        self.assertIn(b'NEXUS_FIRST_PRESENT_MARKER_TOUCHED', script)
+        self.assertIn(b'service call SurfaceFlinger 1008 i32 1', script)
+        self.assertIn(b'NEXUS_FIRST_PRESENT_CALL$attempt', script)
+        self.assertIn(b'NEXUS_FIRST_PRESENT_END', script)
+        self.assertIn(b'/data/nexus-first-present.log', script)
+
     def test_display_preactivate_is_opt_in_kernel_side_and_experimental(self):
         """The pre-activation experiment must be staged inert, gated on the
         cmdline property, drop master before the composer claims it, and never

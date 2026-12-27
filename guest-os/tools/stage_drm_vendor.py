@@ -1450,6 +1450,75 @@ case " $(cat /proc/cmdline) " in
     ) >> /data/nexus-preactivate.log 2>&1 &
     ;;
 esac
+# Force-first-present experiment (nexus.force_first_present=1, disposable
+# diagnostic, never certification). This build's composer HAL registers and
+# serves but logs nothing, so the "Attaching pipeline" marker never appears
+# and the SF wait gate falls to its 600 s timeout, by which time
+# system_server has already wedged in LightsService waiting for the
+# SurfaceFlinger binder service. Boot DY19 also showed the composer refusing
+# to bind against a pre-activated crtc, and DY8 showed it binding an
+# inactive crtc without ever committing it. The break is the commit itself:
+# a watcher polls for the composer's /dev/dri/card0 fd (logging-independent
+# proof that its DRM init ran), touches the SF start marker, waits for the
+# surfaceflinger process, and then fires the force-client-composition call
+# three times at 30 s intervals. A forced present drives the composer's
+# first atomic commit, which activates the crtc, which starts hardware
+# vsync, which unblocks DispSync, Choreographer, and every later frame;
+# the exact cycle recorded across boots DY6/DY8/DY11/DY17/DY19.
+case " $(cat /proc/cmdline) " in
+  *" nexus.force_first_present=1 "*)
+    (
+      count=0
+      while [ ! -e /dev/dri/card0 ] && [ "$count" -lt 120 ]; do
+        sleep 1
+        count=$((count + 1))
+      done
+      echo "NEXUS_FIRST_PRESENT_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime)"
+      hpid=
+      poll=0
+      while [ "$poll" -lt 400 ]; do
+        hpid=$(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null)
+        if [ -n "$hpid" ]; then
+          for hfd in /proc/$hpid/fd/*; do
+            if [ "$(readlink "$hfd" 2>/dev/null)" = "/dev/dri/card0" ]; then
+              echo "NEXUS_FIRST_PRESENT_COMPOSER_FD uptime=$(cut -d' ' -f1 /proc/uptime) pid=$hpid fd=${hfd##*/}"
+              break 2
+            fi
+          done
+        fi
+        sleep 2
+        poll=$((poll + 2))
+      done
+      if [ -z "$hpid" ]; then
+        echo "NEXUS_FIRST_PRESENT_NO_COMPOSER_FD uptime=$(cut -d' ' -f1 /proc/uptime)"
+        echo "NEXUS_FIRST_PRESENT_END"
+        exit 0
+      fi
+      sleep 10
+      touch /data/local/tmp/nexus-pipeline-ready
+      echo "NEXUS_FIRST_PRESENT_MARKER_TOUCHED uptime=$(cut -d' ' -f1 /proc/uptime)"
+      spoll=0
+      while [ "$spoll" -lt 240 ] && ! pidof surfaceflinger >/dev/null 2>&1; do
+        sleep 1
+        spoll=$((spoll + 1))
+      done
+      echo "NEXUS_FIRST_PRESENT_SF pid=$(pidof surfaceflinger) waited=$spoll uptime=$(cut -d' ' -f1 /proc/uptime)"
+      sleep 10
+      attempt=1
+      while [ "$attempt" -le 3 ]; do
+        call=$(timeout 25 service call SurfaceFlinger 1008 i32 1 2>&1 | head -1)
+        echo "NEXUS_FIRST_PRESENT_CALL$attempt uptime=$(cut -d' ' -f1 /proc/uptime) reply=$call"
+        sleep 30
+        attempt=$((attempt + 1))
+      done
+      if [ -r /sys/kernel/debug/dri/0/state ]; then
+        grep -E "^(crtc-|active=)" /sys/kernel/debug/dri/0/state 2>/dev/null | head -6
+      fi
+      echo "NEXUS_FIRST_PRESENT_END uptime=$(cut -d' ' -f1 /proc/uptime)"
+      sed 's/^/<6>NEXUS_FP /' /data/nexus-first-present.log > /dev/kmsg 2>/dev/null
+    ) > /data/nexus-first-present.log 2>&1 &
+    ;;
+esac
 # Capture resource availability without waiting for Android boot complete.
 # This probe opens its own fd and does not request DRM master or modeset.
 # Linux may grant master implicitly to the first primary-node opener.
