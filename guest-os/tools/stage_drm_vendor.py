@@ -961,6 +961,19 @@ else
   echo "<3>NEXUS_DIAG_STAGE exec_redirect_failed log=$LOG" > /dev/kmsg 2>&1
 fi
 echo NEXUS_GRAPHICS_DIAG_BEGIN
+# Certification-critical serial signal: the harness stops the VM the moment
+# the serial shows the launcher displaying, which freezes the scanout while
+# the launcher is on screen (a full-window run ends with the display
+# idle-blanked and a black capture, boot DY22: fresh boot completed and home
+# ready at 498 s but the final framebuffer captured black). The tick-scoped
+# logcat scan samples too rarely to catch the line; this continuous stream
+# mirrors it to kmsg within a second of the event.
+(
+  timeout 3500 logcat -v brief -s ActivityTaskManager:V 2>/dev/null |
+    grep -m1 'Displayed com.android.launcher3' |
+    sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_LAUNCHER_STREAM_ENDED rc=$?" > /dev/kmsg 2>/dev/null
+) > /dev/null 2>&1 &
 # The kernel's unhandled-signal reporter is the only crash channel that
 # survives when debuggerd's handler is absent: fault IP, address and error
 # code land on the serial console for every fatal signal.
