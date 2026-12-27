@@ -18,14 +18,33 @@ SF_WAIT_SH = b'''#!/system/bin/sh
 # boot wedged in DisplayManagerService.onBootPhase waiting on
 # setDisplayPowerMode until the Watchdog killed system_server and init swept
 # the zygote group). The DIAG pipeline watcher touches the marker the moment
-# hwc-drm-two logs "Attaching pipeline"; start SF after it. The 600 s budget
-# starts SF anyway when the composer never attaches, so a dead composer
-# degrades to the old race instead of a boot that never opens a display.
+# hwc-drm-two logs "Attaching pipeline"; start SF after it. This build's
+# composer HAL logs almost nothing (boot DY16: the unfiltered logcat ring
+# carries only its HidlServiceManagement registration), so the marker line
+# may never appear even while the composer is healthy; the debugfs clients
+# table is the logging-independent proof. Poll it for a composer row with
+# master=y and start SF on that signal too. The 600 s budget starts SF
+# anyway when neither signal arrives, so a dead composer degrades to the
+# old race instead of a boot that never opens a display.
 count=0
+mounted=0
 while [ "$count" -lt 600 ]; do
     if [ -f /data/local/tmp/nexus-pipeline-ready ]; then
         echo "<6>NEXUS_SF_WAIT_PIPELINE_READY wait=$count" > /dev/kmsg 2>/dev/null
         exec /system/bin/surfaceflinger
+    fi
+    if [ "$mounted" = 0 ]; then
+        if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
+            mkdir -p /sys/kernel/debug
+            mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+        fi
+        [ -r /sys/kernel/debug/dri/0/clients ] && mounted=1
+    fi
+    if [ "$mounted" = 1 ]; then
+        if grep -E '^ *composer' /sys/kernel/debug/dri/0/clients 2>/dev/null | grep -qw y; then
+            echo "<6>NEXUS_SF_WAIT_COMPOSER_MASTER wait=$count" > /dev/kmsg 2>/dev/null
+            exec /system/bin/surfaceflinger
+        fi
     fi
     sleep 1
     count=$((count + 1))

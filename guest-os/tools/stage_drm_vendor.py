@@ -1389,7 +1389,38 @@ case " $(cat /proc/cmdline) " in
         done
         echo "<6>NEXUS_HWC_SYSCALL $(cat /proc/$hpid/syscall 2>/dev/null | cut -c1-80)" > /dev/kmsg 2>/dev/null
         echo "<6>NEXUS_HWC_WCHAN $(cat /proc/$hpid/wchan 2>/dev/null)" > /dev/kmsg 2>/dev/null
+        # The main thread serves hwbinder; the DRM init runs on a worker.
+        # A worker blocked in a kernel call names the exact stall point.
+        n=0
+        for htask in /proc/$hpid/task/*; do
+          n=$((n + 1))
+          [ "$n" -gt 12 ] && break
+          htid=${htask##*/}
+          [ "$htid" = "$hpid" ] && continue
+          echo "<6>NEXUS_HWC_TASK tid=$htid syscall=$(cat $htask/syscall 2>/dev/null | cut -c1-60) wchan=$(cat $htask/wchan 2>/dev/null)" > /dev/kmsg 2>/dev/null
+        done
       fi
+      # Master-transition watcher: the composer claims master when its DRM
+      # init finally runs. Sample the clients table at 1 Hz for 300 s and
+      # print only the composer row's master-flag transitions, timestamped.
+      (
+        prev=none
+        w=0
+        while [ "$w" -lt 300 ]; do
+          row=$(grep -E '^ *composer' /sys/kernel/debug/dri/0/clients 2>/dev/null | head -1 | tr -s ' ')
+          case "$row" in
+            *' y '*) cur=master;;
+            '') cur=absent;;
+            *) cur=present;;
+          esac
+          if [ "$cur" != "$prev" ]; then
+            echo "<6>NEXUS_HWC_MASTER uptime=$(cut -d' ' -f1 /proc/uptime) state=$cur row=${row:0:60}" > /dev/kmsg 2>/dev/null
+            prev=$cur
+          fi
+          sleep 1
+          w=$((w + 1))
+        done
+      ) > /dev/kmsg 2>/dev/null &
       # The composer starts ~40 s in and its DRM init logs only to logcat;
       # the tag-filtered dump proved blind when the ring was empty: this
       # build's composer may log under different tag names. A continuous
