@@ -1377,12 +1377,27 @@ case " $(cat /proc/cmdline) " in
         echo NEXUS_PREACTIVATE_STATE_UNAVAILABLE
       fi
       sleep 45
+      # Kernel-side state of the composer process: a composer blocked inside
+      # its DRM init shows a syscall/wchan here and no /dev/dri fd, while an
+      # idle one shows getevent/epoll. Three cheap proc reads, on the serial.
+      hpid=$(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null)
+      echo "<6>NEXUS_HWC_PROC uptime=$(cut -d' ' -f1 /proc/uptime) pid=${hpid:-none}" > /dev/kmsg 2>/dev/null
+      if [ -n "$hpid" ]; then
+        for hfd in /proc/$hpid/fd/*; do
+          htarget=$(readlink "$hfd" 2>/dev/null)
+          case "$htarget" in /dev/dri/*) echo "<6>NEXUS_HWC_FD fd=${hfd##*/} target=$htarget" > /dev/kmsg 2>/dev/null;; esac
+        done
+        echo "<6>NEXUS_HWC_SYSCALL $(cat /proc/$hpid/syscall 2>/dev/null | cut -c1-80)" > /dev/kmsg 2>/dev/null
+        echo "<6>NEXUS_HWC_WCHAN $(cat /proc/$hpid/wchan 2>/dev/null)" > /dev/kmsg 2>/dev/null
+      fi
       # The composer starts ~40 s in and its DRM init logs only to logcat;
       # every serial-side capture so far has begun after that window. One
       # bounded -d dump at 150 s reads the whole ring for the composer tags,
       # so the actual attach or failure line lands on the serial console.
       echo "NEXUS_HWC_DUMP_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) svc=$(getprop init.svc.vendor.hwcomposer-2-1) pid=$(pidof android.hardware.graphics.composer@2.1-service)"
-      timeout 45 logcat -d -v brief -s hwc-drm-two:V hwc-drm-device:V hwc-resource-manager:V hwc-display-configs:V hwc-drm-display-pipeline:V hwc-backend:V Composer:V 2>/dev/null | cut -c1-170 | head -140
+      timeout 45 logcat -d -v brief -s hwc-drm-two:V hwc-drm-device:V hwc-resource-manager:V hwc-display-configs:V hwc-drm-display-pipeline:V hwc-backend:V Composer:V 2>/dev/null | cut -c1-170 | head -140 > /data/nexus-hwc-dump.tmp
+      sed 's/^/<6>NEXUS_HWC_LINE /' /data/nexus-hwc-dump.tmp > /dev/kmsg 2>/dev/null
+      cat /data/nexus-hwc-dump.tmp
       echo "NEXUS_HWC_DUMP_END rc=$?"
       sleep 75
       echo "NEXUS_PREACTIVATE_LATE2 uptime=$(cut -d' ' -f1 /proc/uptime)"
@@ -1390,7 +1405,9 @@ case " $(cat /proc/cmdline) " in
         grep -E "^(crtc-|active=)" /sys/kernel/debug/dri/0/state 2>/dev/null | head -8
       fi
       echo "NEXUS_HWC_DUMP2_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) svc=$(getprop init.svc.vendor.hwcomposer-2-1) pid=$(pidof android.hardware.graphics.composer@2.1-service)"
-      timeout 45 logcat -d -v brief -s hwc-drm-two:V hwc-drm-device:V hwc-resource-manager:V hwc-display-configs:V hwc-drm-display-pipeline:V hwc-backend:V Composer:V 2>/dev/null | cut -c1-170 | tail -40
+      timeout 45 logcat -d -v brief -s hwc-drm-two:V hwc-drm-device:V hwc-resource-manager:V hwc-display-configs:V hwc-drm-display-pipeline:V hwc-backend:V Composer:V 2>/dev/null | cut -c1-170 | tail -40 > /data/nexus-hwc-dump2.tmp
+      sed 's/^/<6>NEXUS_HWC_LINE /' /data/nexus-hwc-dump2.tmp > /dev/kmsg 2>/dev/null
+      cat /data/nexus-hwc-dump2.tmp
       echo "NEXUS_HWC_DUMP2_END rc=$?"
       grep "NEXUS_PREACTIVATE_" /data/nexus-preactivate.log 2>/dev/null | while IFS= read -r line; do
         echo "<6>$line" > /dev/kmsg 2>/dev/null
