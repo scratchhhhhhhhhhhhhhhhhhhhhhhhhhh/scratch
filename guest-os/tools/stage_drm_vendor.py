@@ -1489,7 +1489,7 @@ esac
         # probe's full output is mirrored to the console: it is short, and
         # its SET_MASTER and CONNECTOR lines are the boot's master-and-pipe
         # verdict, readable without a snapshot inspection.
-        timeout 15 /vendor/bin/nexus-drm-probe > /data/nexus-drm-probe-early.out 2>&1
+        timeout 15 /vendor/bin/nexus-drm-probe --no-master > /data/nexus-drm-probe-early.out 2>&1
         echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
         sed 's/^/<6>/' /data/nexus-drm-probe-early.out > /dev/kmsg 2>/dev/null
         cat /data/nexus-drm-probe-early.out

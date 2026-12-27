@@ -136,9 +136,6 @@ static int modeset_once_probe(void) {
     struct drm_set_client_cap atomic_cap={.capability=DRM_CLIENT_CAP_ATOMIC,.value=1};
     errno=0;int arc=ioctl(fd,DRM_IOCTL_SET_CLIENT_CAP,&atomic_cap);
     printf("NEXUS_PREACTIVATE_ATOMIC_CAP rc=%d errno=%d\n",arc,arc<0?errno:0);
-    errno=0;int m=ioctl(fd,DRM_IOCTL_SET_MASTER,0);
-    printf("NEXUS_PREACTIVATE_SET_MASTER rc=%d errno=%d message=%s\n",m,m<0?errno:0,strerror(m<0?errno:0));
-    if (m!=0) {close(fd);return 2;}
     uint32_t crtcs[MAX_OBJECTS]={0}, encoders[MAX_OBJECTS]={0}, connectors[MAX_OBJECTS]={0};
     struct drm_mode_card_res res={.crtc_id_ptr=PTR(crtcs),.encoder_id_ptr=PTR(encoders),
         .connector_id_ptr=PTR(connectors),.count_crtcs=MAX_OBJECTS,
@@ -179,6 +176,15 @@ static int modeset_once_probe(void) {
     }
     printf("NEXUS_PREACTIVATE_TARGET connector=%u crtc=%u mode=%.32s size=%ux%u refresh=%u\n",
         connector_id,crtc_id,mode.name,mode.hdisplay,mode.vdisplay,mode.vrefresh);
+    /* Master is claimed only now, after the multi-second resource dump, and
+     * held only across the blob and the two commit attempts: boot DY18
+     * recorded the composer's 300 drmSetMaster attempts (1.1 s window at
+     * ~+45 s) all EBUSY against this probe's earlier hold, after which the
+     * composer fell back to a masterless null-display permanently. The
+     * master window must be milliseconds, not seconds. */
+    errno=0;int m=ioctl(fd,DRM_IOCTL_SET_MASTER,0);
+    printf("NEXUS_PREACTIVATE_SET_MASTER rc=%d errno=%d message=%s\n",m,m<0?errno:0,strerror(m<0?errno:0));
+    if (m!=0) {close(fd);return 2;}
     struct drm_mode_create_blob cb={.data=PTR(&mode),.length=(uint32_t)sizeof(mode)};
     errno=0;int brc=ioctl(fd,DRM_IOCTL_MODE_CREATEPROPBLOB,&cb);
     printf("NEXUS_PREACTIVATE_BLOB rc=%d errno=%d blob_id=%u\n",brc,brc<0?errno:0,brc==0?cb.blob_id:0);
@@ -315,22 +321,34 @@ int main(int argc, char **argv) {
     if (argc==2 && strcmp(argv[1],"--render-dumb")==0) return render_dumb_probe();
     if (argc==2 && strcmp(argv[1],"--master-matrix")==0) return master_matrix_probe();
     if (argc==2 && strcmp(argv[1],"--modeset-once")==0) return modeset_once_probe();
-    if (argc!=1) {fprintf(stderr,"unknown probe mode\n");return 2;}
+    int claim_master=1;
+    if (argc==2 && strcmp(argv[1],"--no-master")==0) claim_master=0;
+    else if (argc!=1) {fprintf(stderr,"unknown probe mode\n");return 2;}
     int fd=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);
     if (fd<0) {printf("NEXUS_DRM_PROBE_OPEN errno=%d\n",errno);return 1;}
     puts("NEXUS_DRM_PROBE_OPEN ok");
     /* Master is the whole composer question: who may claim it, and what the
      * kernel answers when nobody else should have it. The probe runs at
      * post-fs-data, before the composer, allocator, or SurfaceFlinger start,
-     * so a failure here is the kernel's own answer, not a userspace race. */
-    errno=0;
-    int mrc=ioctl(fd,DRM_IOCTL_SET_MASTER,0);
-    int merr=mrc<0?errno:0;
-    printf("NEXUS_DRM_PROBE_SET_MASTER rc=%d errno=%d message=%s\n",mrc,merr,strerror(merr));
-    if (mrc==0) {
+     * so a failure here is the kernel's own answer, not a userspace race.
+     * Boot DY18 recorded the composer's 300 drmSetMaster attempts falling
+     * inside this probe's multi-second resource dump under --no-master's
+     * predecessor: the composer retried for 1.1 s, gave up, and fell back
+     * to a masterless null-display for the rest of the boot. The default
+     * dump therefore runs masterless (--no-master semantics, kept as the
+     * only mode the early block calls), leaving the master race to the
+     * composer; --master-matrix still answers the master question in
+     * isolation, on demand. */
+    if (claim_master) {
         errno=0;
-        int drc=ioctl(fd,DRM_IOCTL_DROP_MASTER,0);
-        printf("NEXUS_DRM_PROBE_DROP_MASTER rc=%d errno=%d message=%s\n",drc,drc<0?errno:0,strerror(drc<0?errno:0));
+        int mrc=ioctl(fd,DRM_IOCTL_SET_MASTER,0);
+        int merr=mrc<0?errno:0;
+        printf("NEXUS_DRM_PROBE_SET_MASTER rc=%d errno=%d message=%s\n",mrc,merr,strerror(merr));
+        if (mrc==0) {
+            errno=0;
+            int drc=ioctl(fd,DRM_IOCTL_DROP_MASTER,0);
+            printf("NEXUS_DRM_PROBE_DROP_MASTER rc=%d errno=%d message=%s\n",drc,drc<0?errno:0,strerror(drc<0?errno:0));
+        }
     }
     caps(fd,DRM_CLIENT_CAP_UNIVERSAL_PLANES,"UNIVERSAL_PLANES");
     caps(fd,DRM_CLIENT_CAP_ATOMIC,"ATOMIC");
