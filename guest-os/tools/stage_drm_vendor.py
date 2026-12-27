@@ -1511,12 +1511,27 @@ case " $(cat /proc/cmdline) " in
       if [ "$spoll" -ge 300 ]; then
         echo "NEXUS_FIRST_PRESENT_SF_SERVICE_NEVER_PUBLISHED"
       fi
+      # Boot DY21: 'service check' said yes at +140 s but every 'service call'
+      # answered "does not exist" from +154 s, and the clients table showed
+      # SurfaceFlinger holding DRM master. Dump the service list, SF's dri
+      # file descriptors and master state before each attempt, and retry ten
+      # times at 60 s intervals: a transiently absent service reappears, and
+      # the fd dump names the master holder straight out.
       sleep 10
+      echo "NEXUS_FIRST_PRESENT_SERVICE_LIST $(service list 2>/dev/null | grep -i surfaceflinger | head -2 | tr '\n' ' ')"
       attempt=1
-      while [ "$attempt" -le 3 ]; do
+      while [ "$attempt" -le 10 ]; do
+        sp=$(pidof surfaceflinger 2>/dev/null)
+        fdcount=0
+        if [ -n "$sp" ]; then
+          for hfd in /proc/$sp/fd/*; do
+            case "$(readlink "$hfd" 2>/dev/null)" in /dev/dri/*) fdcount=$((fdcount + 1));; esac
+          done
+        fi
+        check=$(service check SurfaceFlinger >/dev/null 2>&1 && echo yes || echo no)
         call=$(timeout 25 service call SurfaceFlinger 1008 i32 1 2>&1 | head -1)
-        echo "NEXUS_FIRST_PRESENT_CALL$attempt uptime=$(cut -d' ' -f1 /proc/uptime) reply=$call"
-        sleep 30
+        echo "NEXUS_FIRST_PRESENT_CALL$attempt uptime=$(cut -d' ' -f1 /proc/uptime) pid=$sp dri_fds=$fdcount check=$check reply=$call"
+        sleep 60
         attempt=$((attempt + 1))
       done
       if [ -r /sys/kernel/debug/dri/0/state ]; then
