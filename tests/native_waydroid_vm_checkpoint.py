@@ -650,9 +650,14 @@ def main():
          # framebuffer at probe time — the exact state a real device's
          # composer takes over on every boot — so the composer is given that
          # state instead: fbdev on, vsync from boot, display pre-activated
-         # with genuine scanout memory. If the handoff still refuses, the
-         # composer-master gate and the master-transition watcher now on the
-         # console name the failing step.
+         # with genuine scanout memory. The parameter is real only because
+         # the kernel build enables DRM_FBDEV_EMULATION and the framebuffer
+         # console; on the earlier kernel where the config disabled the
+         # client this parameter was a silent no-op and every boot stayed
+         # scanout-dark (boots DY29-DY35: pipeline bound, set=0). If the
+         # handoff still refuses, the composer-master gate and the
+         # master-transition watcher now on the console name the failing
+         # step.
          'drm.fbdev_emulation=1 '
          'androidboot.hardware=waydroid androidboot.selinux=permissive rdinit=/init '
          # `androidboot.` prefixes become the `ro.boot.*` properties, which are

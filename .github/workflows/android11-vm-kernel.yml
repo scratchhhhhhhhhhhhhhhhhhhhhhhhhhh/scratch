@@ -76,25 +76,38 @@ jobs:
           if [ '${{ inputs.drm_debugfs_diagnostic || false }}' = true ]; then
             scripts/config -e DEBUG_FS
           fi
-          # The virtio_gpu fbdev client claims DRM master at probe time and the
-          # runtime drm.fbdev_emulation=0 parameter does not stop it (boot
-          # 50440610197 carried the parameter yet still probed fb1 and the
-          # composer kept failing with "DRM/KMS master access required",
-          # falling back to a headless null-display). The kernel fbcon renders
-          # nothing this pipeline needs — the display is the composer's atomic
-          # KMS path — so fbdev emulation is disabled at the config level and
-          # the composer becomes the only master claimant.
-          scripts/config -d DRM_FBDEV_EMULATION
+          # fbdev emulation is REQUIRED platform bring-up, not an option:
+          # boot DY17 proved the alternative dead end - with fbdev off the
+          # crtc only activates through the composer's own first commit,
+          # which never happens because the composer applies power mode only
+          # inside its next present and that present needs the vsync of an
+          # active crtc (boots DY6/DY8 and DY29-DY35: pipeline bound, master
+          # held, zero SET_SCANOUT, zero frames). The kernel fbdev/fbcon
+          # client activates the crtc with a real framebuffer at probe time
+          # - the exact state a real device's composer takes over - so the
+          # composer is given that state instead: fbdev on, vsync from boot,
+          # display pre-activated with genuine scanout memory. The fbdev
+          # master-claim hazard that motivated the old -d flag is owned by
+          # the drop-at-open guards staged with every disk: the fbdev client
+          # holds master only transiently at probe, the composer's claim
+          # comes ~60-150 s in, and boots DY30-DY35 all show composer
+          # master=y. The earlier drm.fbdev_emulation=1 cmdline parameter
+          # was a no-op on this kernel because the config disabled the
+          # client the parameter asks for.
+          scripts/config -e DRM_FBDEV_EMULATION -e FRAMEBUFFER_CONSOLE -e FRAMEBUFFER_CONSOLE_DETECT_PRIMARY -e VT -e VT_CONSOLE
           make olddefconfig
-          if grep -q '^CONFIG_DRM_FBDEV_EMULATION=y' .config; then
-            echo '::error::fbdev emulation still enabled'; exit 1
+          if ! grep -q '^CONFIG_DRM_FBDEV_EMULATION=y' .config; then
+            echo '::error::fbdev emulation not enabled'; exit 1
+          fi
+          if ! grep -q '^CONFIG_FRAMEBUFFER_CONSOLE=y' .config; then
+            echo '::error::framebuffer console not enabled'; exit 1
           fi
           if [ '${{ inputs.drm_debugfs_diagnostic || false }}' = true ]; then
             grep -q '^CONFIG_DEBUG_FS=y' .config || { echo '::error::debugfs not enabled'; exit 1; }
           fi
           scripts/config --set-str ANDROID_BINDER_DEVICES "binder,hwbinder,vndbinder"
           missing=()
-          for setting in FUSE_FS UNIX98_PTYS TMPFS_POSIX_ACL FS_POSIX_ACL BPF NETFILTER_NETLINK XFRM XFRM_USER INET_DIAG NET_SCH_INGRESS NET_CLS_U32 NETFILTER_XT_MATCH_MARK NETFILTER_XT_TARGET_MARK BPF_SYSCALL BPF_JIT CGROUP_BPF IA32_EMULATION SMP X86_LOCAL_APIC X86_IO_APIC PROC_FS SYSFS MULTIUSER TMPFS UNIX NET FUTEX EPOLL SIGNALFD TIMERFD EVENTFD INOTIFY_USER CGROUPS NAMESPACES EXT4_FS VIRTIO VIRTIO_MMIO VIRTIO_BLK VIRTIO_INPUT DRM DRM_VIRTIO_GPU ANDROID_BINDER_IPC ASHMEM ADVISE_SYSCALLS BINFMT_SCRIPT FILE_LOCKING MEMFD_CREATE SYNC_FILE HIGH_RES_TIMERS EXT4_FS_SECURITY EXT4_FS_POSIX_ACL NETFILTER NETFILTER_XTABLES IP_NF_IPTABLES IP6_NF_IPTABLES IP_MULTIPLE_TABLES IPV6_MULTIPLE_TABLES IP_ADVANCED_ROUTER NET_SCHED DUMMY TUN RTC_CLASS HID_GENERIC FUTEX_PI; do
+          for setting in FUSE_FS UNIX98_PTYS TMPFS_POSIX_ACL FS_POSIX_ACL BPF NETFILTER_NETLINK XFRM XFRM_USER INET_DIAG NET_SCH_INGRESS NET_CLS_U32 NETFILTER_XT_MATCH_MARK NETFILTER_XT_TARGET_MARK BPF_SYSCALL BPF_JIT CGROUP_BPF IA32_EMULATION SMP X86_LOCAL_APIC X86_IO_APIC PROC_FS SYSFS MULTIUSER TMPFS UNIX NET FUTEX EPOLL SIGNALFD TIMERFD EVENTFD INOTIFY_USER CGROUPS NAMESPACES EXT4_FS VIRTIO VIRTIO_MMIO VIRTIO_BLK VIRTIO_INPUT DRM DRM_VIRTIO_GPU DRM_FBDEV_EMULATION FRAMEBUFFER_CONSOLE VT VT_CONSOLE ANDROID_BINDER_IPC ASHMEM ADVISE_SYSCALLS BINFMT_SCRIPT FILE_LOCKING MEMFD_CREATE SYNC_FILE HIGH_RES_TIMERS EXT4_FS_SECURITY EXT4_FS_POSIX_ACL NETFILTER NETFILTER_XTABLES IP_NF_IPTABLES IP6_NF_IPTABLES IP_MULTIPLE_TABLES IPV6_MULTIPLE_TABLES IP_ADVANCED_ROUTER NET_SCHED DUMMY TUN RTC_CLASS HID_GENERIC FUTEX_PI; do
             grep -q "CONFIG_${setting}=y" .config || missing+=("$setting")
           done
           # Report every omission at once so one run identifies all gaps.
