@@ -3304,8 +3304,17 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
         # init leaves at / for surfaceflinger, zygote and every app, so one
         # ini at / plus the /system alias serializes the rasterizer and
         # enlarges the routine caches for every renderer at once (the
-        # payload that fixed boots BT/BU/BZ/CB).
-        ini_payload=(b'[Renderer]\nThreadCount=1\n[Caches]\n'
+        # payload that fixed boots BT/BU/BZ/CB). Boots DY34-DY36 proved the
+        # cache enlargement alone is not enough once the crtc is active:
+        # with vsync flowing from boot the main thread renders every frame
+        # and the routine cache still corrupts within a minute (SF died
+        # with the identical pc 0x36d page in all three boots). Disable the
+        # optimizing Reactor JIT as well: unoptimized routines are simpler,
+        # fewer variants are compiled and the freed-routine race window
+        # closes. Slower rasterization is the right trade for a boot that
+        # must present one stable launcher frame. Unknown ini keys are
+        # ignored by SwiftShader's parser, so both spellings are harmless.
+        ini_payload=(b'[Renderer]\nThreadCount=1\n[Reactor]\nOptimize=0\nOptimizationLevel=0\n[Caches]\n'
                      b'VertexRoutineCacheSize=16384\nPixelRoutineCacheSize=16384\n')
         # surfaceflinger's ACTIVE service block is the LAST parsed definition:
         # boot DY's serial shows init parsing /init.waydroid.rc (496),
