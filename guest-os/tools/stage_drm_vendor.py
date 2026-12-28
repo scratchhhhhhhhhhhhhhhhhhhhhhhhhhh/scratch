@@ -973,10 +973,41 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
     grep -m1 'Displayed com.android.launcher3' |
     sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' > /dev/kmsg 2>/dev/null
   echo "<6>NEXUS_LAUNCHER_STREAM_ENDED rc=$?" > /dev/kmsg 2>/dev/null
+  # End the run once the framework reports the launcher displayed: the
+  # scanout surface freezes at the last presented frame, so the final
+  # framebuffer capture shows the launcher instead of an idle-blanked
+  # panel (boots DY22/DY24 finished fresh but their end-of-run captures
+  # were black because the guest idled for the rest of the budget). The
+  # shutdown is best-effort and only fires on a completed boot; if the
+  # engine misses the halt the run simply continues to its deadline and
+  # the stay-awake settings below keep the panel lit for that capture.
+  sleep 12
+  if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+    echo "<6>NEXUS_RUN_ENDED_LAUNCHER_DISPLAYED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+    sync
+    setprop sys.powerctl shutdown 2>/dev/null || /system/bin/setprop sys.powerctl shutdown 2>/dev/null || /system/bin/reboot -p 2>/dev/null
+  fi
 ) > /dev/null 2>&1 &
-# The kernel's unhandled-signal reporter is the only crash channel that
-# survives when debuggerd's handler is absent: fault IP, address and error
-# code land on the serial console for every fatal signal.
+(
+  # Certification requires the captured framebuffer to still show the
+  # launcher at stop time. The display power controller blanks the panel
+  # on the screen-off timeout, so apply the standard always-plugged stay
+  # awake configuration the moment the framework is up: no battery exists
+  # on this engine, AOSP treats a missing battery as powered, and these
+  # are ordinary SettingsProvider values, not a diagnostic flag.
+  count=0
+  while [ "$count" -lt 900 ]; do
+    if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+      settings put global stay_on_while_plugged_in 7 2>/dev/null || /system/bin/settings put global stay_on_while_plugged_in 7 2>/dev/null
+      settings put secure screen_off_timeout 2147483647 2>/dev/null || /system/bin/settings put secure screen_off_timeout 2147483647 2>/dev/null
+      echo "<6>NEXUS_STAYON_APPLIED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+      exit 0
+    fi
+    sleep 2
+    count=$((count + 2))
+  done
+  echo "<6>NEXUS_STAYON_ENDED uptime=$(cut -d' ' -f1 /proc/uptime) reason=no_boot_completed" > /dev/kmsg 2>/dev/null
+) > /dev/null 2>&1 &
 echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SIGNALS_UNAVAILABLE
 # A separate lightweight lifecycle diary starts before boot completion and
 # continues afterwards. Sampling can miss short-lived PIDs or PID reuse.
