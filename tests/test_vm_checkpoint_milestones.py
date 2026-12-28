@@ -279,6 +279,10 @@ class HomeMilestoneTests(unittest.TestCase):
 
 class LauncherScanoutStopTests(unittest.TestCase):
     def test_stop_requires_both_the_launcher_line_and_a_qualifying_frame(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('checkpoint', CHECKPOINT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
         self.assertFalse(module.launcher_scanout_stop_ready({}, False))
         self.assertFalse(module.launcher_scanout_stop_ready({'launcher': 413.0}, False))
         self.assertFalse(module.launcher_scanout_stop_ready({}, True))
