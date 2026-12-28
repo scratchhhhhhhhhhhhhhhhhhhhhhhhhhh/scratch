@@ -244,6 +244,14 @@ def select_scanout_sample(samples):
     qualifying = [sample for sample in valid if scanout_ready_for_input(sample)]
     return max(qualifying or valid, key=lambda sample: sample.get('mean_luminance_fraction', 0))
 
+
+def launcher_scanout_stop_ready(reached, threshold_met):
+    """Certification evidence observed: the framework's own launcher display
+    line on serial plus a live scanout frame that cleared the pixel bar.
+    Stopping on this pair ends the run while the launcher is on screen; the
+    threshold flag is latched, so a later blanked frame cannot un-see it."""
+    return reached.get('launcher') is not None and bool(threshold_met)
+
 def retain_selected_scanout(sample_path, frame, samples, destination, enabled=False):
     """Optionally retain the selected active image without changing selection."""
     if enabled and frame.get('valid') and select_scanout_sample(samples) is frame:
@@ -457,6 +465,16 @@ def live_window(exe, command, serial_path, stdout_path=None, stderr_path=None,
                         user.SendMessageW(hwnd, 0x201, 1, pos)
                         user.SendMessageW(hwnd, 0x202, 0, pos)
                         facts['post_boot_tap_sent'] = True
+                if launcher_scanout_stop_ready(reached, facts['live_scanout_threshold_met']):
+                    # Read-only early stop on the certification evidence pair;
+                    # it never forces the display or injects input. Idling to
+                    # the full budget only let the display blank (boots
+                    # DY22/DY24 finished fresh but captured black because the
+                    # window ran the whole run and the panel idle-blanked).
+                    facts['launcher_scanout_stop'] = True
+                    facts['launcher_scanout_stop_seconds'] = round(
+                        time.monotonic() - settle_start, 1)
+                    break
                 if (post_boot_injected_at is not None and
                         facts['launcher_input_capture_done'] and
                         time.monotonic()-post_boot_injected_at >= 10):

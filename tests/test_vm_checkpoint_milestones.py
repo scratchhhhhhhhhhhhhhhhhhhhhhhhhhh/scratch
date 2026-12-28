@@ -277,5 +277,13 @@ class HomeMilestoneTests(unittest.TestCase):
             self.assertTrue(any(each in line for each in launcher), line)
 
 
+class LauncherScanoutStopTests(unittest.TestCase):
+    def test_stop_requires_both_the_launcher_line_and_a_qualifying_frame(self):
+        self.assertFalse(module.launcher_scanout_stop_ready({}, False))
+        self.assertFalse(module.launcher_scanout_stop_ready({'launcher': 413.0}, False))
+        self.assertFalse(module.launcher_scanout_stop_ready({}, True))
+        self.assertTrue(module.launcher_scanout_stop_ready({'launcher': 413.0}, True))
+
+
 if __name__ == '__main__':
     unittest.main()
