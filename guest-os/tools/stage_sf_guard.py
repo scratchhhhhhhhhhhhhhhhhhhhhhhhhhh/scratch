@@ -103,6 +103,8 @@ def inject(data, jit_keep=False):
 
 def stage(image, guard, expected, manifest, jit_keep=None, jit_keep_hash=None):
     image, guard = Path(image), Path(guard)
+    if jit_keep is not None:
+        jit_keep = Path(jit_keep)
     if not image.is_file() or image.is_symlink() or not guard.is_file() or guard.is_symlink():
         raise ValueError('expected regular disposable image and guard')
     if hashlib.sha256(guard.read_bytes()).hexdigest() != expected:
