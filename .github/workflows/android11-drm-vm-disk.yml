@@ -448,10 +448,19 @@ jobs:
             printf '%s\n' '{"status":"launcher apk or aapt unavailable"}' > evidence/home-intents.json
           fi
           python3 guest-os/tools/audit_framework_wallpaper.py --image candidate/system-runtime.img --output evidence/framework-wallpaper-audit.json
-          if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
-            python3 -m unittest discover -s tests -p test_sf_guard_stage.py
-            python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json
-          fi
+          # Platform default, not a diagnostic: SurfaceFlinger's in-process
+          # gralloc mapper wins the primary-node implicit-master race before
+          # the composer's lazy DRM init (boot DY29 debugfs clients table:
+          # surfaceflinger master=y while the composer had no row at all ->
+          # no pipelines, zero SET_SCANOUT, black scanout with the launcher
+          # "displayed"). The drop-at-open guard keeps every SF card0 open
+          # masterless so the composer always wins the claim; boots DZ and
+          # DY30 proved the composer then holds master and attaches its
+          # display pipeline. The allocator keeps its own guard from the
+          # stage below, so both card0 openers are transient and the
+          # composer's claim is deterministic.
+          python3 -m unittest discover -s tests -p test_sf_guard_stage.py
+          python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json
           if [ "$BGRA_RENDERSURFACE_DIAGNOSTIC" = true ]; then
             if [ "$BGRA_COMPOSITION_DIAGNOSTIC" != true ]; then echo '::error::BGRA RenderSurface diagnostic requires BGRA composition property'; exit 1; fi
             python3 -m unittest discover -s tests -p test_sf_bgra_client.py

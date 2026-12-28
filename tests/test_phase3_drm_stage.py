@@ -396,26 +396,32 @@ class StageTests(unittest.TestCase):
             self.assertIn('--set-property ' + key + '=0,1 ', workflow)
         self.assertIn('NEXUS_POSTBOOT_LATINIME_DISABLED', m.DIAG_SH.decode())
 
-    def test_gralloc_render_node_is_the_platform_default(self):
+    def test_gralloc_device_follows_the_guard_platform_default(self):
         properties = m.requested_gralloc_render_node(m.PROPERTIES)
         self.assertEqual(properties['gralloc.gbm.device'], '/dev/dri/renderD128')
+        primary = m.requested_gralloc_primary_node(m.PROPERTIES)
+        self.assertEqual(primary['gralloc.gbm.device'], '/dev/dri/card0')
         # The base properties deliberately carry no gralloc device so the
-        # property comes from exactly one place: main() applies the render
-        # node to every boot that did not explicitly request the primary
-        # node ordering experiment. Boot DY29 settled the question the old
-        # opt-in note guarded: SurfaceFlinger's own mapper opened the
-        # gralloc device (debugfs clients: surfaceflinger master=y while
-        # the guarded allocator showed master=n) and the composer's lazy
-        # DRM init starved - 37 resources created, zero SET_SCANOUT, black
-        # scanout while the launcher was "displayed". Boot 50472263962's
-        # "failed to create BO" predates the current pinned allocator; the
-        # debug boot re-verifies allocation on the render node.
+        # property comes from exactly one place: main() pins card0 whenever
+        # the drop-at-open guard is staged (the disk workflow always stages
+        # it) and leaves the render node only for guardless synthetic
+        # fixtures. Boot DY29 proved card0 allocation works masterless (37
+        # GPU-backed resources from the guarded allocator) and boot DY31
+        # proved the render node yields no GPU resources at all (create=0,
+        # software fallback), which leaves the composer nothing scanable.
+        # Boot DY30 proved the composer attaches its pipeline and holds
+        # master the moment no SF-side mapper claims it first, which the
+        # unconditional stage_sf_guard.py step in the disk workflow now
+        # guarantees.
         self.assertNotIn('gralloc.gbm.device', m.PROPERTIES)
         self.assertEqual({k: v for k, v in properties.items() if k != 'gralloc.gbm.device'}, m.PROPERTIES)
         self.assertIn(b'gralloc.gbm.device', m.HOME_DIAG_SH)
         source = Path(m.__file__).read_text()
-        self.assertIn('PROPERTIES = requested_gralloc_render_node(PROPERTIES)', source)
-        self.assertIn('if a.gralloc_primary_order_diagnostic:\n        PROPERTIES = requested_gralloc_primary_node(PROPERTIES)\n    else:', source)
+        self.assertIn('if a.gralloc_primary_order_diagnostic or a.gralloc_master_guard:\n        PROPERTIES = requested_gralloc_primary_node(PROPERTIES)\n    else:', source)
+        workflow = Path(__file__).resolve().parents[1] / '.github' / 'workflows' / 'android11-drm-vm-disk.yml'
+        workflow_text = workflow.read_text()
+        self.assertIn('python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img', workflow_text)
+        self.assertNotIn("if [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then\n            python3 -m unittest discover -s tests -p test_sf_guard_stage.py", workflow_text)
 
     def test_cert_end_of_run_and_composer_trace_are_unconditional(self):
         script = m.DIAG_SH

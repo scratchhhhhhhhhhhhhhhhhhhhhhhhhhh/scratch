@@ -957,6 +957,17 @@ echo "<6>NEXUS_DIAG_STAGE cleanup_done uptime=$(cut -d' ' -f1 /proc/uptime)" > /
 echo "$boot_id" > /data/nexus-current-boot.id || exit 1
 echo "<6>NEXUS_DIAG_STAGE boot_id_write_rc=$?" > /dev/kmsg 2>&1
 echo "<6>NEXUS_DIAG_BOOT_ID=$boot_id" > /dev/kmsg
+# Early rc preload census: the post-boot diary prints the same lines, but a
+# boot that dies before Home never reaches it. The SF drop-at-open guard is
+# the platform master-race fix, so its presence must be visible on every
+# serial, including crashed boots.
+for nexus_rc in /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc /vendor/etc/init/android.hardware.graphics.composer@2.1-service.rc /system/etc/init/surfaceflinger.rc; do
+  if [ -f "$nexus_rc" ]; then
+    echo "<6>NEXUS_RC_EARLY rc=$nexus_rc preload=$(grep -c LD_PRELOAD "$nexus_rc" 2>/dev/null) windowed=$(grep -c NEXUS_GUARD_MODE "$nexus_rc" 2>/dev/null)" >/dev/kmsg
+  else
+    echo "<6>NEXUS_RC_EARLY rc=$nexus_rc absent" >/dev/kmsg
+  fi
+done
 LOG=/data/nexus-graphics-diag.log
 if : >>$LOG 2>/dev/null; then
   exec >$LOG 2>&1
@@ -3501,19 +3512,22 @@ def main():
                           'ro.opengles.version': '196608', 'ro.config.low_ram': 'false'})
     if a.software_vsync_diagnostic:
         PROPERTIES = requested_software_vsync(PROPERTIES)
-    # Platform default, not a diagnostic: the render node keeps every
-    # allocator and every client's in-process mapper off the primary node.
-    # The primary node grants DRM master to its first opener with no
-    # SET_MASTER call at all, so a gralloc pinned to card0 wins master
-    # under the display stack: on boot DY29 SurfaceFlinger's own mapper
-    # held master (debugfs clients: surfaceflinger master=y while the
-    # guarded allocator showed master=n) and the composer's lazy DRM init
-    # failed EBUSY forever - 37 resources created, zero SET_SCANOUT, a
-    # black scanout while the launcher was "displayed". Allocation belongs
-    # on the render node; the composer is the only process that needs the
-    # primary node. Certification boots carry no flags, so the property
-    # must be staged into the disk for every boot.
-    if a.gralloc_primary_order_diagnostic:
+    # Platform default: keep the allocator on the primary node, masterless.
+    # Both facts are now measured: boot DY29 proved card0 allocation works
+    # masterless (37 GPU-backed resources created by the guarded allocator;
+    # dumb buffers and gem creation need no master) while boot DY31 proved
+    # the render node yields NO GPU resources at all (create=0, the pinned
+    # minigbm falls back to software buffers) so the composer would have
+    # nothing scanable even with its pipeline attached. The primary node
+    # grants DRM master to its first opener with no SET_MASTER call, so the
+    # guards make every card0 open transient: the allocator's drop-at-open
+    # guard ships with every disk, and the disk workflow stages the same
+    # drop-at-open guard into SurfaceFlinger (whose in-process mapper won
+    # the implicit-master race on boot DY29: debugfs clients table showed
+    # surfaceflinger master=y while the composer had no row at all). The
+    # composer is then the only persistent master holder, which boots DZ
+    # and DY30 prove leads to "Attaching pipeline" and real scanout.
+    if a.gralloc_primary_order_diagnostic or a.gralloc_master_guard:
         PROPERTIES = requested_gralloc_primary_node(PROPERTIES)
     else:
         PROPERTIES = requested_gralloc_render_node(PROPERTIES)
