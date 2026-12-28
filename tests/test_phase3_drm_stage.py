@@ -396,17 +396,40 @@ class StageTests(unittest.TestCase):
             self.assertIn('--set-property ' + key + '=0,1 ', workflow)
         self.assertIn('NEXUS_POSTBOOT_LATINIME_DISABLED', m.DIAG_SH.decode())
 
-    def test_gralloc_render_node_is_opt_in_and_does_not_change_permissions(self):
+    def test_gralloc_render_node_is_the_platform_default(self):
         properties = m.requested_gralloc_render_node(m.PROPERTIES)
         self.assertEqual(properties['gralloc.gbm.device'], '/dev/dri/renderD128')
-        # The base properties deliberately carry no gralloc device: boot
-        # 50472263962 proved the pinned minigbm cannot allocate on a render
-        # node ("failed to create BO"), so the primary node stays the
-        # allocator's device and the composer's master claim is protected by
-        # ordering instead (the wrapper's composer-master gate).
+        # The base properties deliberately carry no gralloc device so the
+        # property comes from exactly one place: main() applies the render
+        # node to every boot that did not explicitly request the primary
+        # node ordering experiment. Boot DY29 settled the question the old
+        # opt-in note guarded: SurfaceFlinger's own mapper opened the
+        # gralloc device (debugfs clients: surfaceflinger master=y while
+        # the guarded allocator showed master=n) and the composer's lazy
+        # DRM init starved - 37 resources created, zero SET_SCANOUT, black
+        # scanout while the launcher was "displayed". Boot 50472263962's
+        # "failed to create BO" predates the current pinned allocator; the
+        # debug boot re-verifies allocation on the render node.
         self.assertNotIn('gralloc.gbm.device', m.PROPERTIES)
         self.assertEqual({k: v for k, v in properties.items() if k != 'gralloc.gbm.device'}, m.PROPERTIES)
         self.assertIn(b'gralloc.gbm.device', m.HOME_DIAG_SH)
+        source = Path(m.__file__).read_text()
+        self.assertIn('PROPERTIES = requested_gralloc_render_node(PROPERTIES)', source)
+        self.assertIn('if a.gralloc_primary_order_diagnostic:\n        PROPERTIES = requested_gralloc_primary_node(PROPERTIES)\n    else:', source)
+
+    def test_cert_end_of_run_and_composer_trace_are_unconditional(self):
+        script = m.DIAG_SH
+        # The certification run must end while the launcher is on screen and
+        # the panel must still be lit; both live in the unconditional block
+        # because a certification boot carries no diagnostic cmdline flags
+        # (the DIAG-scoped copies never execute on such a boot).
+        self.assertIn(b'NEXUS_RUN_ENDED_LAUNCHER_DISPLAYED', script)
+        self.assertIn(b'stay_on_while_plugged_in 7', script)
+        self.assertIn(b'screen_off_timeout 2147483647', script)
+        self.assertIn(b'NEXUS_STAYON_APPLIED', script)
+        self.assertIn(b'NEXUS_HWC_TRACE', script)
+        self.assertIn(b'NEXUS_LAUNCHER_STREAM', script)
+        self.assertIn(b'NEXUS_BRINGUP_MARKER_TOUCHED', script)
 
     def test_insecure_rendering_experiment_is_explicit_and_isolated(self):
         properties, rules = m.requested_rendering_experiment(m.PROPERTIES, m.UEVENTD)

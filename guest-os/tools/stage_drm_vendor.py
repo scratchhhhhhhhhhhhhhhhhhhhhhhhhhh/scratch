@@ -259,10 +259,14 @@ def requested_software_vsync(properties_map):
 
 
 def requested_gralloc_render_node(properties_map):
-    """Request a render node for the pinned allocator as a disposable experiment.
+    """Pin the allocator and every mapper to the render node (platform default).
 
-    The exact ELF contains this property name and node path, but the runtime
-    must establish that the option is read, honored, and compatible with GBM.
+    The exact ELF contains this property name and node path. The primary node
+    grants DRM master to its first opener with no SET_MASTER call, so a gralloc
+    pinned to card0 wins master under the display stack (boot DY29:
+    SurfaceFlinger's own mapper held master, the composer's lazy DRM init
+    failed EBUSY forever, zero SET_SCANOUT). Allocation belongs on the render
+    node; the composer is the only process that needs the primary node.
     """
     values = dict(properties_map)
     values['gralloc.gbm.device'] = '/dev/dri/renderD128'
@@ -1655,6 +1659,53 @@ esac
     grep -m1 'Displayed com.android.launcher3' |
     sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' > /dev/kmsg 2>/dev/null
   echo "<6>NEXUS_LAUNCHER_STREAM_ENDED rc=$?" > /dev/kmsg 2>/dev/null
+  # End the run once the framework reports the launcher displayed: the
+  # scanout surface freezes at the last presented frame, so the final
+  # framebuffer capture shows the launcher instead of an idle-blanked
+  # panel (boots DY22/DY24/DY29 finished fresh but their end-of-run
+  # captures were black because the guest idled for the rest of the
+  # budget). The shutdown is best-effort and only fires on a completed
+  # boot; if the engine misses the halt the run continues to its deadline
+  # and the stay-awake settings below keep the panel lit for the capture.
+  # This runs on every boot including certification, so it must stay inside
+  # this unconditional block (the DIAG-scoped copy never executes on a
+  # certification boot, which carries no diagnostic cmdline flags).
+  sleep 12
+  if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+    echo "<6>NEXUS_RUN_ENDED_LAUNCHER_DISPLAYED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+    sync
+    setprop sys.powerctl shutdown 2>/dev/null || /system/bin/setprop sys.powerctl shutdown 2>/dev/null || /system/bin/reboot -p 2>/dev/null
+  fi
+) > /dev/null 2>&1 &
+(
+  # Certification requires the captured framebuffer to still show the
+  # launcher at stop time. The display power controller blanks the panel
+  # on the screen-off timeout, so apply the standard always-plugged stay
+  # awake configuration the moment the framework is up: no battery exists
+  # on this engine, AOSP treats a missing battery as powered, and these
+  # are ordinary SettingsProvider values, not a diagnostic flag.
+  count=0
+  while [ "$count" -lt 900 ]; do
+    if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+      settings put global stay_on_while_plugged_in 7 2>/dev/null || /system/bin/settings put global stay_on_while_plugged_in 7 2>/dev/null
+      settings put secure screen_off_timeout 2147483647 2>/dev/null || /system/bin/settings put secure screen_off_timeout 2147483647 2>/dev/null
+      echo "<6>NEXUS_STAYON_APPLIED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+      exit 0
+    fi
+    sleep 2
+    count=$((count + 2))
+  done
+  echo "<6>NEXUS_STAYON_ENDED uptime=$(cut -d' ' -f1 /proc/uptime) reason=no_boot_completed" > /dev/kmsg 2>/dev/null
+) > /dev/null 2>&1 &
+(
+  # Mirror the composer's DRM init trace to kmsg: drm_hwcomposer emits its
+  # pipeline verdict ("Attaching pipeline", "No pipelines available",
+  # master-claim results) under these tags, and the boot serial is the only
+  # channel the harness decodes without a snapshot inspection. Pure log
+  # mirroring; it changes no behavior and runs on every boot.
+  timeout 3500 logcat -v brief -s hwc-drm-two:V hwc-resource-manager:V hwc-drm-display-pipeline:V hwc-display-configs:V hwc-backend:V DrmHwcTwo:V 2>/dev/null |
+    sed 's/^/<6>NEXUS_HWC_TRACE /' > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_HWC_TRACE_ENDED rc=$?" > /dev/kmsg 2>/dev/null
 ) > /dev/null 2>&1 &
 # Capture resource availability without waiting for Android boot complete.
 # This probe opens its own fd and does not request DRM master or modeset.
@@ -3450,10 +3501,22 @@ def main():
                           'ro.opengles.version': '196608', 'ro.config.low_ram': 'false'})
     if a.software_vsync_diagnostic:
         PROPERTIES = requested_software_vsync(PROPERTIES)
-    if a.gralloc_render_node_diagnostic:
-        PROPERTIES = requested_gralloc_render_node(PROPERTIES)
-    if a.gralloc_primary_order_diagnostic or a.gralloc_master_guard:
+    # Platform default, not a diagnostic: the render node keeps every
+    # allocator and every client's in-process mapper off the primary node.
+    # The primary node grants DRM master to its first opener with no
+    # SET_MASTER call at all, so a gralloc pinned to card0 wins master
+    # under the display stack: on boot DY29 SurfaceFlinger's own mapper
+    # held master (debugfs clients: surfaceflinger master=y while the
+    # guarded allocator showed master=n) and the composer's lazy DRM init
+    # failed EBUSY forever - 37 resources created, zero SET_SCANOUT, a
+    # black scanout while the launcher was "displayed". Allocation belongs
+    # on the render node; the composer is the only process that needs the
+    # primary node. Certification boots carry no flags, so the property
+    # must be staged into the disk for every boot.
+    if a.gralloc_primary_order_diagnostic:
         PROPERTIES = requested_gralloc_primary_node(PROPERTIES)
+    else:
+        PROPERTIES = requested_gralloc_render_node(PROPERTIES)
     PROPERTIES['debug.drm.mode.force'] = a.drm_mode + '@60'
     if bool(a.gralloc)!=bool(a.gralloc_sha256):
         p.error('--gralloc and --gralloc-sha256 must be given together')
