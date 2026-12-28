@@ -460,7 +460,8 @@ jobs:
           # stage below, so both card0 openers are transient and the
           # composer's claim is deterministic.
           python3 -m unittest discover -s tests -p test_sf_guard_stage.py
-          python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json
+          python3 guest-os/tools/stage_sf_guard.py --image candidate/system-runtime.img --guard candidate/guard-android.so --guard-sha256 "$(sha256sum candidate/guard-android.so | cut -d' ' -f1)" --manifest evidence/sf-guard.json \
+            --jit-keep candidate/jit-keep-android.so --jit-keep-sha256 "$(sha256sum candidate/jit-keep-android.so | cut -d' ' -f1)"
           if [ "$BGRA_RENDERSURFACE_DIAGNOSTIC" = true ]; then
             if [ "$BGRA_COMPOSITION_DIAGNOSTIC" != true ]; then echo '::error::BGRA RenderSurface diagnostic requires BGRA composition property'; exit 1; fi
             python3 -m unittest discover -s tests -p test_sf_bgra_client.py

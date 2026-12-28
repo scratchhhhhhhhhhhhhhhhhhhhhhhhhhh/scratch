@@ -54,7 +54,7 @@ exec /system/bin/surfaceflinger
 '''
 
 
-def inject(data):
+def inject(data, jit_keep=False):
     pattern = rb'(?m)^service[ \t]+surfaceflinger[ \t]+/system/bin/surfaceflinger[ \t]*$'
     matches = list(re.finditer(pattern, data))
     if len(matches) != 1 or b'LD_PRELOAD' in data:
@@ -65,7 +65,19 @@ def inject(data):
     # (SIGSEGV with pc inside heap memory in an SF worker thread, boots
     # BB/BD) points at corruption in exactly that path. Drop-at-open alone
     # is what the composer's win requires.
-    data = data[:i] + b'\n    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + data[i:]
+    preload = b'/system/lib64/libnexus_sf_guard.so'
+    if jit_keep:
+        # SwiftShader's Reactor jitcache munmaps routine pages on eviction
+        # while another thread still executes them (SIGSEGV SEGV_MAPERR with
+        # the faulting PC itself inside a malloc-backed executable page at a
+        # constant offset, boots DY34-DY42 at the boot-animation to launcher
+        # transition, 378 frames of boot animation presented clean first).
+        # MALLOC_CONF cannot stop that unmap: the jitcache owns its pages
+        # through direct mmap/munmap, outside jemalloc. The jit-keep
+        # interposer blocks only executable-page unmaps, leaving stale
+        # routines validly mapped for any thread still running them.
+        preload += b':/system/lib64/libnexus_jit_keep.so'
+    data = data[:i] + b'\n    setenv LD_PRELOAD ' + preload + b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + data[i:]
     # Boot DY3's traces showed the terminal wedge: the composer attaches the
     # display pipeline ~60 s into a cold boot, after surfaceflinger already
     # registered ("Ignoring VSYNC request while display is disconnected" 100
@@ -89,12 +101,17 @@ def inject(data):
     return stripped
 
 
-def stage(image, guard, expected, manifest):
+def stage(image, guard, expected, manifest, jit_keep=None, jit_keep_hash=None):
     image, guard = Path(image), Path(guard)
     if not image.is_file() or image.is_symlink() or not guard.is_file() or guard.is_symlink():
         raise ValueError('expected regular disposable image and guard')
     if hashlib.sha256(guard.read_bytes()).hexdigest() != expected:
         raise ValueError('guard fingerprint mismatch')
+    if (jit_keep is None) != (jit_keep_hash is None):
+        raise ValueError('jit-keep library and its fingerprint must be given together')
+    jit_keep_payload = jit_keep.read_bytes() if jit_keep is not None else None
+    if jit_keep_payload is not None and hashlib.sha256(jit_keep_payload).hexdigest() != jit_keep_hash:
+        raise ValueError('jit-keep fingerprint mismatch')
     with tempfile.TemporaryDirectory(prefix='nexus-sf-') as directory:
         tmp = Path(directory)
         def run(command, write=False):
@@ -141,7 +158,7 @@ def stage(image, guard, expected, manifest):
         if exists(lib):
             raise ValueError('guard already exists')
         # The candidate dump already holds the unmodified rc bytes.
-        payload = inject(original.read_bytes())
+        payload = inject(original.read_bytes(), jit_keep=jit_keep_payload is not None)
         label = tmp / 'rc-label'
         run(f'ea_get -f {label} {rc} security.selinux')
         lib_label = tmp / 'lib-label'
@@ -167,7 +184,20 @@ def stage(image, guard, expected, manifest):
         run(f'write {guard.resolve()} {lib}', True)
         run(f'set_inode_field {lib} mode 0100644', True)
         run(f'ea_set -f {lib_label} {lib} security.selinux', True)
-        for guest, expected_bytes in ((rc, payload), (lib, guard.read_bytes())):
+        expected_files = [(rc, payload), (lib, guard.read_bytes())]
+        if jit_keep_payload is not None:
+            # The preload path in the rc is /system/lib64; refuse a library
+            # directory that would silently diverge from it.
+            if libdir != '/system/lib64':
+                raise ValueError('jit-keep preload expects /system/lib64, got ' + libdir)
+            keep_lib = libdir + '/libnexus_jit_keep.so'
+            if exists(keep_lib):
+                raise ValueError('jit-keep library already exists')
+            run(f'write {jit_keep.resolve()} {keep_lib}', True)
+            run(f'set_inode_field {keep_lib} mode 0100644', True)
+            run(f'ea_set -f {lib_label} {keep_lib} security.selinux', True)
+            expected_files.append((keep_lib, jit_keep_payload))
+        for guest, expected_bytes in expected_files:
             check = tmp / ('check-' + str(len(expected_bytes)))
             run(f'dump {guest} {check}')
             if check.read_bytes() != expected_bytes:
@@ -250,6 +280,12 @@ def stage(image, guard, expected, manifest):
                 raise ValueError('no app_process64 zygote service block in ' + zygote_rc_path)
             zy_text = block.group(0)
             preload_value = b'/system/lib64/libnexus_sf_guard.so'
+            if jit_keep_payload is not None:
+                # Every 64-bit app inherits the interposer too: the launcher's
+                # RenderThread died in the identical freed-routine crash (boot
+                # CB), and the desktop can only freeze scanout if the launcher
+                # keeps drawing.
+                preload_value += b':/system/lib64/libnexus_jit_keep.so'
             preload_line = re.search(rb'(?m)^([ \t]*setenv LD_PRELOAD[ \t]+)([^\n]*)$', zy_text)
             if preload_line:
                 if b'libnexus_sf_guard.so' in preload_line.group(2):
@@ -325,6 +361,7 @@ def stage(image, guard, expected, manifest):
         else:
             hwservicemanager_cascade_stripped = False
         Path(manifest).write_text(json.dumps({'rc': rc, 'library': lib, 'guard_sha256': expected,
+                                              'jit_keep': jit_keep_payload is not None,
                                               'lmkd_neutralized': True,
                                               'swiftshader_ini': ini_paths,
                                               'zygote_preload': zygote_preload,
@@ -338,8 +375,11 @@ def main():
     parser.add_argument('--guard', required=True)
     parser.add_argument('--guard-sha256', required=True)
     parser.add_argument('--manifest', required=True)
+    parser.add_argument('--jit-keep', required=False, default=None)
+    parser.add_argument('--jit-keep-sha256', required=False, default=None)
     args = parser.parse_args()
-    stage(args.image, args.guard, args.guard_sha256, args.manifest)
+    stage(args.image, args.guard, args.guard_sha256, args.manifest,
+          jit_keep=args.jit_keep, jit_keep_hash=args.jit_keep_sha256)
 
 
 if __name__ == '__main__':

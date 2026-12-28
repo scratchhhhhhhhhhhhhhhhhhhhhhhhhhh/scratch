@@ -35,5 +35,11 @@ done
 test -x "$ndk_clang" || exit 221
 echo "::notice::NDK_CLANG=$ndk_clang"
 mkdir -p evidence
+# Host test for the JIT-keep interposer: executable pages survive munmap and
+# madvise, plain pages do not.
+gcc -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/nexus_jit_keep.c -o candidate/jit-keep-host.so || exit $((200+14))
+gcc -std=c11 -Wall -Wextra -Werror tests/nexus_jit_keep_test.c -o candidate/jit-keep-test || exit $((200+15))
+LD_PRELOAD="$PWD/candidate/jit-keep-host.so" candidate/jit-keep-test || exit $((200+16))
 "$ndk_clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/gralloc_master_guard.c -ldl -llog -o candidate/guard-android.so 2> evidence/ndk-clang-error.log || exit 222 || exit 222
+"$ndk_clang" -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/nexus_jit_keep.c -llog -o candidate/jit-keep-android.so 2>> evidence/ndk-clang-error.log || exit 223 || exit 223
 echo '::notice::GRALLOC_MASTER_GUARD=disposable non-certifying experiment'
