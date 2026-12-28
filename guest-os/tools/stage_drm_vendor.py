@@ -1602,13 +1602,22 @@ esac
   echo "<6>NEXUS_BRINGUP_SF pid=$(pidof surfaceflinger) waited=$spoll uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
   sleep 10
   attempt=1
-  while [ "$attempt" -le 3 ]; do
+  while [ "$attempt" -le 10 ]; do
     call=$(timeout 25 service call SurfaceFlinger 1008 i32 1 2>&1 | head -1)
     echo "<6>NEXUS_BRINGUP_CALL$attempt uptime=$(cut -d' ' -f1 /proc/uptime) reply=$call" > /dev/kmsg 2>/dev/null
-    sleep 30
+    # Stop forcing once the framework is up: the display chain has then
+    # either matured (first commit driven by an earlier call) or never will.
+    # Ten attempts at sixty seconds span the dexopt-churn boots where the
+    # composer only connects to the display several hundred seconds in
+    # (boot DY27: power mode 2 arrived long after a 3x30 s window ended).
+    if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+      echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime) reason=boot_completed" > /dev/kmsg 2>/dev/null
+      exit 0
+    fi
+    sleep 60
     attempt=$((attempt + 1))
   done
-  echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime) reason=exhausted" > /dev/kmsg 2>/dev/null
 ) > /dev/null 2>&1 &
 (
   timeout 3500 logcat -v brief -s ActivityTaskManager:V 2>/dev/null |
