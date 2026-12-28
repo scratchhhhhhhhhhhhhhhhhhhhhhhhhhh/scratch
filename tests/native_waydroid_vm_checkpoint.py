@@ -205,11 +205,21 @@ def scanout_sample_path(base, index):
     return base if index == 0 else base.with_name(base.stem + f'-{index:02}.ppm')
 
 
+# The engine's connector advertises exactly two modes: 800x600@60 and
+# 4096x2160@60 (boot DY26), and the capture bound excludes 4K, so a real
+# scanout at this engine carries an 800x600 header. The 1024x768 player era
+# remains accepted for older artifacts. Either header must clear the same
+# evidence bar: 10% of the mode's pixels non-black, or a 7% mean luminance.
+SCANOUT_HEADERS = {('800', '600'), ('1024', '768')}
+
+
 def scanout_ready_for_input(frame):
     """A pixel threshold enables a probe, never claims launcher or input proof."""
-    if not frame.get('valid') or frame.get('header', [None, None, None])[1:3] != ['1024', '768']:
+    header = frame.get('header', [None, None, None])[1:3]
+    if not frame.get('valid') or tuple(header) not in SCANOUT_HEADERS:
         return False
-    return bool(frame.get('mean_luminance_fraction', 0) >= 0.07 or frame.get('non_black_pixels', 0) >= 78643)
+    return bool(frame.get('mean_luminance_fraction', 0) >= 0.07 or
+                frame.get('non_black_pixels', 0) >= int(header[0]) * int(header[1]) // 10)
 
 
 def available_scanout_samples(base):
@@ -817,7 +827,7 @@ def main():
     if not frame.get('valid') or not frame.get('non_black_pixels'):
         raise RuntimeError('virtio-gpu capture is invalid or black; desktop is unverified')
     if not scanout_ready_for_input(frame):
-        raise RuntimeError('No qualifying 1024x768 scanout threshold; desktop is unverified')
+        raise RuntimeError('No qualifying scanout threshold; desktop is unverified')
     if focus_draw == '1':
         raise RuntimeError('Focus and draw diagnostic cannot certify a release')
     if unsafe_mount:

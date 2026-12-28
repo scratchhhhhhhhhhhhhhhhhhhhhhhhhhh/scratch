@@ -70,7 +70,13 @@ class FrameCaptureTests(unittest.TestCase):
         self.assertFalse(module.scanout_ready_for_input(base))
         self.assertTrue(module.scanout_ready_for_input({**base, 'non_black_pixels': 78643}))
         self.assertTrue(module.scanout_ready_for_input({**base, 'mean_luminance_fraction': 0.07}))
-        self.assertFalse(module.scanout_ready_for_input({**base, 'header': ['P6', '800', '600', '255'], 'non_black_pixels': 100000}))
+        # The engine's connector mode (boot DY26: 800x600@60 only, within the
+        # capture bound) with the same 10%-of-pixels evidence bar.
+        engine = {**base, 'header': ['P6', '800', '600', '255'], 'non_black_pixels': 47999}
+        self.assertFalse(module.scanout_ready_for_input(engine))
+        self.assertTrue(module.scanout_ready_for_input({**engine, 'non_black_pixels': 48000}))
+        self.assertTrue(module.scanout_ready_for_input({**engine, 'non_black_pixels': 100000}))
+        self.assertTrue(module.scanout_ready_for_input({**engine, 'mean_luminance_fraction': 0.07}))
         self.assertFalse(module.scanout_ready_for_input({**base, 'valid': False, 'mean_luminance_fraction': 0.07}))
         self.assertEqual(module.scanout_sample_path(Path('frame.ppm'), 0), Path('frame.ppm'))
         self.assertEqual(module.scanout_sample_path(Path('frame.ppm'), 15), Path('frame-15.ppm'))
