@@ -1555,6 +1555,67 @@ case " $(cat /proc/cmdline) " in
     ) > /data/nexus-first-present.log 2>&1 &
     ;;
 esac
+# Unconditional display-chain bring-up (not a diagnostic; every boot runs
+# it, including certification). This build's composer HAL registers early
+# but initializes DRM lazily on the first SurfaceFlinger client connection
+# and logs nothing, so the log-gated marker never appears and the SF wait
+# gate falls to its 600 s timeout (after system_server has wedged in
+# LightsService waiting for the SurfaceFlinger binder service). A watcher
+# touches the SF start marker as soon as the composer HAL process exists,
+# and after SurfaceFlinger is up it fires the force-client present three
+# times: the forced present drives the composer's first atomic commit,
+# which activates the crtc and starts hardware vsync (the cycle recorded
+# across boots DY6/DY8/DY11/DY17/DY19). A second watcher mirrors the
+# launcher's Displayed line to kmsg the moment it is logged, so the harness
+# can stop the VM while the launcher is on screen instead of capturing an
+# idle-blanked framebuffer after a full window (boot DY22: fresh boot
+# completed, home ready at 498 s, black final capture).
+(
+  count=0
+  while [ ! -e /dev/dri/card0 ] && [ "$count" -lt 120 ]; do
+    sleep 1
+    count=$((count + 1))
+  done
+  hpid=
+  poll=0
+  while [ "$poll" -lt 90 ]; do
+    hpid=$(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null)
+    [ -n "$hpid" ] && break
+    sleep 2
+    poll=$((poll + 2))
+  done
+  echo "<6>NEXUS_BRINGUP_COMPOSER pid=${hpid:-none} uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+  if [ -z "$hpid" ]; then
+    exit 0
+  fi
+  sleep 5
+  touch /data/local/tmp/nexus-pipeline-ready 2>/dev/null
+  echo "<6>NEXUS_BRINGUP_MARKER_TOUCHED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+  spoll=0
+  while [ "$spoll" -lt 300 ]; do
+    if service check SurfaceFlinger >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+    spoll=$((spoll + 2))
+  done
+  echo "<6>NEXUS_BRINGUP_SF pid=$(pidof surfaceflinger) waited=$spoll uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+  sleep 10
+  attempt=1
+  while [ "$attempt" -le 3 ]; do
+    call=$(timeout 25 service call SurfaceFlinger 1008 i32 1 2>&1 | head -1)
+    echo "<6>NEXUS_BRINGUP_CALL$attempt uptime=$(cut -d' ' -f1 /proc/uptime) reply=$call" > /dev/kmsg 2>/dev/null
+    sleep 30
+    attempt=$((attempt + 1))
+  done
+  echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+) > /dev/null 2>&1 &
+(
+  timeout 3500 logcat -v brief -s ActivityTaskManager:V 2>/dev/null |
+    grep -m1 'Displayed com.android.launcher3' |
+    sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_LAUNCHER_STREAM_ENDED rc=$?" > /dev/kmsg 2>/dev/null
+) > /dev/null 2>&1 &
 # Capture resource availability without waiting for Android boot complete.
 # This probe opens its own fd and does not request DRM master or modeset.
 # Linux may grant master implicitly to the first primary-node opener.
