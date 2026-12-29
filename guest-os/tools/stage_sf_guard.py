@@ -270,8 +270,26 @@ def stage(image, guard, expected, manifest, jit_keep=None, jit_keep_hash=None):
         # app inherits the no-trim mallopt. The 32-bit zygote_secondary must
         # NOT preload a 64-bit library, so only the app_process64 service
         # block is touched.
-        zygote_rc_path = next((p for p in ('/system/etc/init/hw/init.zygote64_32.rc',
-                                           '/system/etc/init/hw/init.zygote64.rc') if exists(p)), None)
+        # Every app is forked from this zygote, so a shim missing here leaves
+        # the launcher on the freed-routine crash regardless of SurfaceFlinger
+        # (boot 52555028988: launcher RenderThread SIGSEGV at pc 0x395 in a
+        # malloc page). The candidate that actually holds the 64-bit zygote
+        # block wins; when the shim is requested, finding none is fatal.
+        zygote_rc_path = None
+        for p in ('/system/etc/init/hw/init.zygote64_32.rc',
+                  '/system/etc/init/hw/init.zygote64.rc',
+                  '/system/etc/init/init.zygote64_32.rc',
+                  '/system/etc/init/init.zygote64.rc',
+                  '/init.zygote64_32.rc', '/init.zygote64.rc'):
+            if not exists(p):
+                continue
+            probe_check = tmp / ('zygote-probe-' + str(len(p)))
+            run(f'dump {p} {probe_check}')
+            if re.search(rb'(?ms)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b', probe_check.read_bytes()):
+                zygote_rc_path = p
+                break
+        if jit_keep_payload is not None and not zygote_rc_path:
+            raise ValueError('jit-keep requires the 64-bit zygote preload, but no zygote rc holds app_process64')
         if zygote_rc_path:
             z_probe = tmp / 'zygote-rc'
             run(f'dump {zygote_rc_path} {z_probe}')
