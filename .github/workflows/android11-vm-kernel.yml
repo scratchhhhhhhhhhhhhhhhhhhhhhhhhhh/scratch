@@ -73,6 +73,17 @@ jobs:
           echo '    default y' >> drivers/android/Kconfig
           echo 'obj-$(CONFIG_ASHMEM) += ashmem.o' >> drivers/android/Makefile
           python3 ../scripts/patch_binder_debug.py
+          # Platform display bring-up: upstream virtio-gpu has no vblank
+          # support (no drm_vblank_init / drm_crtc_handle_vblank), so the
+          # composer's vsync thread blocks on drmWaitVBlank forever,
+          # SurfaceFlinger never receives a vsync callback, and no page flip
+          # ever reaches the scanout (every boot: set=3 from the fbcon client
+          # only, black captures while the launcher was displayed). The
+          # 16 ms vblank timer gives the vblank core a real event source so
+          # the composer wakes, SF presents, and the atomic path - which now
+          # waits for vblanks like on real hardware - flips rendered frames
+          # onto the scanout.
+          python3 ../scripts/patch_virtio_vblank.py
           if [ '${{ inputs.drm_debugfs_diagnostic || false }}' = true ]; then
             scripts/config -e DEBUG_FS
           fi
