@@ -2440,6 +2440,19 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
             sed 's/^/<6>/' "/data/nexus-master-matrix-diary-$i.tmp" > /dev/kmsg 2>/dev/null
             rm -f "/data/nexus-master-matrix-diary-$i.tmp"
         fi
+        # The JIT-keep shim logs under its own tag, which none of the greps in
+        # this loop match, so until now no boot could show whether the preload
+        # reached a process at all (every boot read "0 NEXUS_JITKEEP" and that
+        # meant nothing). Two one-shot captures, one early and one after the
+        # launcher has had time to start, name every process that loaded the
+        # shim and what it did.
+        for jk_tick in 3 30; do
+            if [ "$i" -eq "$jk_tick" ] && [ ! -e /data/nexus-jitkeep-$jk_tick.done ]; then
+                timeout 15 logcat -d -v brief 2>/dev/null | grep 'NEXUS_JITKEEP' | head -40 \
+                    | cut -c1-160 | sed "s/^/NEXUS_JITKEEP_SEEN tick=$i /" > /dev/kmsg
+                touch /data/nexus-jitkeep-$jk_tick.done
+            fi
+        done
         # What the framework is doing, sampled while it is alive: the tail of the
         # main buffer names the last thing that happened, which is what a boot
         # that dies without a crash report has to be diagnosed from.
