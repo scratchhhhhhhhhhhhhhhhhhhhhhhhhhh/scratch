@@ -2448,8 +2448,10 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
         # shim and what it did.
         for jk_tick in 3 30; do
             if [ "$i" -eq "$jk_tick" ] && [ ! -e /data/nexus-jitkeep-$jk_tick.done ]; then
-                timeout 15 logcat -d -v brief 2>/dev/null | grep 'NEXUS_JITKEEP' | head -40 \
-                    | cut -c1-160 | sed "s/^/NEXUS_JITKEEP_SEEN tick=$i /" > /dev/kmsg
+                jk_lines=$(timeout 15 logcat -d -v brief 2>/dev/null | grep NEXUS_JITKEEP | head -40 | cut -c1-160)
+                jk_count=$(echo "$jk_lines" | grep -c NEXUS_JITKEEP || true)
+                echo "NEXUS_JITKEEP_CHECKED tick=$i lines=$jk_count" > /dev/kmsg
+                echo "$jk_lines" | grep NEXUS_JITKEEP | sed "s/^/NEXUS_JITKEEP_SEEN tick=$i /" > /dev/kmsg
                 touch /data/nexus-jitkeep-$jk_tick.done
             fi
         done
