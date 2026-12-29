@@ -29,7 +29,7 @@
 #define NEXUS_LOG(...) do { fprintf(stderr, "NEXUS_JITKEEP "); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #endif
 
-#define NEXUS_MAX_RANGES 256
+#define NEXUS_MAX_RANGES 8192
 #define NEXUS_LOG_PROTECT_BUDGET 32
 #define NEXUS_LOG_UNMAP_BUDGET 64
 
