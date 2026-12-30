@@ -15,6 +15,11 @@ grep -q 'kms atomic rc=-1 errno=22 flags=0x100 objects=1' candidate/kms-trace-te
 grep -q 'kms atomic object_id=42 property_id=11 value=1' candidate/kms-trace-test.log
 grep -q 'kms atomic payload unreadable' candidate/kms-trace-test.log
 gcc -std=c11 -Wall -Wextra -Werror tests/gralloc_master_guard_test.c -ldl -o candidate/guard-test  || exit $((200+5))
+# Full deferred-free queue: the guard must evict and finish (a deadlock here
+# would hang every preloaded process), bounded by a timeout.
+gcc -O2 -std=c11 -Wall -Wextra -Werror tests/gralloc_free_stress_test.c -o candidate/free-stress-test || exit 224
+gcc -O2 -std=c11 -Wall -Wextra -Werror -fPIC -shared guest-os/tools/gralloc_master_guard.c -ldl -o candidate/guard-stress.so || exit 224
+LD_PRELOAD="$PWD/candidate/guard-stress.so" timeout 120 candidate/free-stress-test 2>/dev/null || exit 225
 NEXUS_GUARD_MODE=windowed LD_PRELOAD="$PWD/candidate/guard-host.so:$PWD/candidate/guard-fake.so" candidate/guard-test windowed  || exit $((200+6))
 LD_PRELOAD="$PWD/candidate/guard-host.so:$PWD/candidate/guard-fake.so" candidate/guard-test dropopen  || exit $((200+7))
 gcc -std=c11 -Wall -Wextra -Werror tests/composer_trace_test.c -ldl -o candidate/composer-trace-test  || exit $((200+8))

@@ -550,20 +550,28 @@ static void nexus_defer_free(void *ptr) {
          * room, and the caller's own hold cannot starve for long. */
         size_t give_up = nexus_deferred_count / 2;
         if (give_up > 64) give_up = 64;
-        pthread_mutex_unlock(&nexus_defer_lock);
-        for (size_t i = 0; i < give_up; i++) {
-            pthread_mutex_lock(&nexus_defer_lock);
-            void *stale = nexus_deferred[0].ptr;
-            for (size_t j = 1; j < nexus_deferred_count; j++)
-                nexus_deferred[j - 1] = nexus_deferred[j];
-            nexus_deferred_count--;
-            nexus_deferred_bytes = 0;
-            for (size_t j = 0; j < nexus_deferred_count; j++) {
-                if (nexus_next_usable) nexus_deferred_bytes += nexus_next_usable(nexus_deferred[j].ptr);
+        /* One pass: take the oldest entries, shift the queue once, and take
+         * their usable sizes off the running total. Recomputing the total
+         * after each eviction made every over-budget free cost up to
+         * 64 * queue malloc_usable_size calls under the global lock, which
+         * is what kept the zygote at 84% CPU while it preloaded resources.
+         * The stack array is 64 pointers, which fits any thread. */
+        void *stale[64];
+        size_t evicted = 0;
+        /* The caller already holds nexus_defer_lock here. */
+        while (evicted < give_up && evicted < nexus_deferred_count) {
+            stale[evicted] = nexus_deferred[evicted].ptr;
+            if (nexus_next_usable) {
+                size_t gone = nexus_next_usable(stale[evicted]);
+                nexus_deferred_bytes = gone <= nexus_deferred_bytes ? nexus_deferred_bytes - gone : 0;
             }
-            pthread_mutex_unlock(&nexus_defer_lock);
-            nexus_really_free(stale);
+            evicted++;
         }
+        memmove(nexus_deferred, nexus_deferred + evicted,
+                (nexus_deferred_count - evicted) * sizeof(nexus_deferred[0]));
+        nexus_deferred_count -= evicted;
+        pthread_mutex_unlock(&nexus_defer_lock);
+        for (size_t i = 0; i < evicted; i++) nexus_really_free(stale[i]);
         pthread_mutex_lock(&nexus_defer_lock);
         /* fall through to the normal queue path with fresh room */
         if (nexus_deferred_count < NEXUS_DEFERRED_QUEUE &&
