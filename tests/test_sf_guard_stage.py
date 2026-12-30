@@ -46,3 +46,54 @@ class TestSurfaceFlingerGuard(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestZygotePreload(unittest.TestCase):
+    """The zygote patch must land in every rc init could read.
+
+    Boot 52658019320: the first candidate matched was init.zygote64_32.rc, but
+    init imports init.zygote64.rc, so the zygote never preloaded the shim and
+    the launcher forked without it.
+    """
+
+    BLOCK = (b'service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote --start-system-server\n'
+             b'    class main\n    priority -20\n    user root\n'
+             b'    socket zygote stream 660 root system\n'
+             b'service zygote_secondary /system/bin/app_process32 -Xzygote /system/bin --zygote --socket-name=zygote_secondary\n'
+             b'    class main\n')
+
+    def test_candidates_cover_the_file_init_imports(self):
+        # init.zygote64.rc is what ro.zygote=zygote64 imports on this image.
+        self.assertIn('/system/etc/init/hw/init.zygote64.rc', m.ZYGOTE_RC_CANDIDATES)
+        self.assertIn('/system/etc/init/hw/init.zygote64_32.rc', m.ZYGOTE_RC_CANDIDATES)
+
+    def test_adds_guard_and_jit_keep_when_no_preload_exists(self):
+        out = m.zygote_with_preload(self.BLOCK, jit_keep=True)
+        self.assertIn(b'    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so:/system/lib64/libnexus_jit_keep.so\n', out)
+        self.assertIn(b'setenv MALLOC_CONF retain:true', out)
+        self.assertEqual(out.count(b'libnexus_sf_guard.so'), 1)
+
+    def test_guard_only_without_jit_keep(self):
+        out = m.zygote_with_preload(self.BLOCK, jit_keep=False)
+        self.assertIn(b'    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n', out)
+        self.assertNotIn(b'jit_keep', out)
+
+    def test_secondary_zygote_is_not_touched(self):
+        out = m.zygote_with_preload(self.BLOCK, jit_keep=True)
+        secondary = out[out.index(b'service zygote_secondary'):]
+        self.assertNotIn(b'LD_PRELOAD', secondary)
+
+    def test_appends_to_an_existing_preload_line(self):
+        rc = self.BLOCK.replace(b'    class main\n    priority',
+                                b'    setenv LD_PRELOAD /system/lib64/libfoo.so\n    class main\n    priority', 1)
+        out = m.zygote_with_preload(rc, jit_keep=True)
+        self.assertIn(b'setenv LD_PRELOAD /system/lib64/libfoo.so:/system/lib64/libnexus_sf_guard.so:/system/lib64/libnexus_jit_keep.so', out)
+
+    def test_refuses_a_second_guard(self):
+        out = m.zygote_with_preload(self.BLOCK, jit_keep=True)
+        with self.assertRaises(ValueError):
+            m.zygote_with_preload(out, jit_keep=True)
+
+    def test_refuses_a_file_without_the_64bit_block(self):
+        with self.assertRaises(ValueError):
+            m.zygote_with_preload(b'service zygote_secondary /system/bin/app_process32\n', jit_keep=True)

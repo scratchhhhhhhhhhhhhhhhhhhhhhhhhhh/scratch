@@ -101,6 +101,52 @@ def inject(data, jit_keep=False):
     return stripped
 
 
+ZYGOTE_RC_CANDIDATES = (
+    '/system/etc/init/hw/init.zygote64_32.rc',
+    '/system/etc/init/hw/init.zygote64.rc',
+    '/system/etc/init/init.zygote64_32.rc',
+    '/system/etc/init/init.zygote64.rc',
+    '/init.zygote64_32.rc', '/init.zygote64.rc'
+)
+
+def zygote_with_preload(z_original, jit_keep):
+    """Return an rc whose 64-bit zygote service preloads the guard (and jit-keep).
+
+    Raises ValueError when the rc has no app_process64 zygote block, when the
+    block already preloads the guard, or when the result would not carry
+    exactly one guard preload line.
+    """
+    block = re.search(rb'(?ms)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b.*?(?=^service |\Z)',
+                      z_original)
+    if not block:
+        raise ValueError('no app_process64 zygote service block')
+    zy_text = block.group(0)
+    preload_value = b'/system/lib64/libnexus_sf_guard.so'
+    if jit_keep:
+        # Every 64-bit app inherits the interposer too: the launcher's
+        # RenderThread died in the identical freed-routine crash, and the
+        # desktop can only freeze scanout if the launcher keeps drawing.
+        preload_value += b':/system/lib64/libnexus_jit_keep.so'
+    preload_line = re.search(rb'(?m)^([ \t]*setenv LD_PRELOAD[ \t]+)([^\n]*)$', zy_text)
+    if preload_line:
+        if b'libnexus_sf_guard.so' in preload_line.group(2):
+            raise ValueError('zygote already preloads the guard')
+        zy_payload = zy_text[:preload_line.start()] + preload_line.group(1) + \
+            preload_line.group(2) + b':' + preload_value + \
+            zy_text[preload_line.end():] + \
+            b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1'
+    else:
+        header = re.search(rb'(?m)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b[^\n]*$', zy_text)
+        zy_payload = zy_text[:header.end()] + \
+            b'\n    setenv LD_PRELOAD ' + preload_value + \
+            b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + \
+            zy_text[header.end():]
+    zy_modified = z_original[:block.start()] + zy_payload + z_original[block.end():]
+    if zy_modified.count(b'libnexus_sf_guard.so') != 1:
+        raise ValueError('expected exactly one zygote preload line')
+    return zy_modified
+
+
 def stage(image, guard, expected, manifest, jit_keep=None, jit_keep_hash=None):
     image, guard = Path(image), Path(guard)
     if jit_keep is not None:
@@ -275,69 +321,42 @@ def stage(image, guard, expected, manifest, jit_keep=None, jit_keep_hash=None):
         # (boot 52555028988: launcher RenderThread SIGSEGV at pc 0x395 in a
         # malloc page). The candidate that actually holds the 64-bit zygote
         # block wins; when the shim is requested, finding none is fatal.
-        zygote_rc_path = None
-        for p in ('/system/etc/init/hw/init.zygote64_32.rc',
-                  '/system/etc/init/hw/init.zygote64.rc',
-                  '/system/etc/init/init.zygote64_32.rc',
-                  '/system/etc/init/init.zygote64.rc',
-                  '/init.zygote64_32.rc', '/init.zygote64.rc'):
+        # Every candidate that holds the 64-bit zygote block is patched, not
+        # just the first. Init imports ONE of these files (chosen by the
+        # ro.zygote property), and on this image the first match was
+        # init.zygote64_32.rc while init read init.zygote64.rc. Boot 52658019320
+        # shows the consequence: the zygote's environment had no LD_PRELOAD and
+        # it mapped no shim, so every app forked from it, including the
+        # launcher, ran without the freed-routine guard. A patch to an unread
+        # copy is harmless, so patching all of them removes the guess.
+        zygote_rc_paths = []
+        for zn, p in enumerate(ZYGOTE_RC_CANDIDATES):
             if not exists(p):
                 continue
-            probe_check = tmp / ('zygote-probe-' + str(len(p)))
+            probe_check = tmp / ('zygote-probe-' + str(zn))
             run(f'dump {p} {probe_check}')
             if re.search(rb'(?ms)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b', probe_check.read_bytes()):
-                zygote_rc_path = p
-                break
-        if jit_keep_payload is not None and not zygote_rc_path:
+                zygote_rc_paths.append(p)
+        if jit_keep_payload is not None and not zygote_rc_paths:
             raise ValueError('jit-keep requires the 64-bit zygote preload, but no zygote rc holds app_process64')
-        if zygote_rc_path:
-            z_probe = tmp / 'zygote-rc'
+        zygote_preload = False
+        for zn, zygote_rc_path in enumerate(zygote_rc_paths):
+            z_probe = tmp / ('zygote-rc-' + str(zn))
             run(f'dump {zygote_rc_path} {z_probe}')
             z_original = z_probe.read_bytes()
-            block = re.search(rb'(?ms)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b.*?(?=^service |\Z)',
-                              z_original)
-            if not block:
-                raise ValueError('no app_process64 zygote service block in ' + zygote_rc_path)
-            zy_text = block.group(0)
-            preload_value = b'/system/lib64/libnexus_sf_guard.so'
-            if jit_keep_payload is not None:
-                # Every 64-bit app inherits the interposer too: the launcher's
-                # RenderThread died in the identical freed-routine crash (boot
-                # CB), and the desktop can only freeze scanout if the launcher
-                # keeps drawing.
-                preload_value += b':/system/lib64/libnexus_jit_keep.so'
-            preload_line = re.search(rb'(?m)^([ \t]*setenv LD_PRELOAD[ \t]+)([^\n]*)$', zy_text)
-            if preload_line:
-                if b'libnexus_sf_guard.so' in preload_line.group(2):
-                    raise ValueError('zygote already preloads the guard')
-                zy_payload = zy_text[:preload_line.start()] + preload_line.group(1) + \
-                    preload_line.group(2) + b':' + preload_value + \
-                    zy_text[preload_line.end():] + \
-                    b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1'
-            else:
-                header = re.search(rb'(?m)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b[^\n]*$',
-                                   zy_text)
-                zy_payload = zy_text[:header.end()] + \
-                    b'\n    setenv LD_PRELOAD ' + preload_value + \
-                    b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + \
-                    zy_text[header.end():]
-            zy_modified = z_original[:block.start()] + zy_payload + z_original[block.end():]
-            if zy_modified.count(b'libnexus_sf_guard.so') != 1:
-                raise ValueError('expected exactly one zygote preload line')
-            z_label = tmp / 'zygote-label'
+            zy_modified = zygote_with_preload(z_original, jit_keep=jit_keep_payload is not None)
+            z_label = tmp / ('zygote-label-' + str(zn))
             run(f'ea_get -f {z_label} {zygote_rc_path} security.selinux')
-            z_file = tmp / 'zygote-modified.rc'; z_file.write_bytes(zy_modified)
+            z_file = tmp / ('zygote-modified-' + str(zn) + '.rc'); z_file.write_bytes(zy_modified)
             run('rm ' + zygote_rc_path, True)
             run(f'write {z_file} {zygote_rc_path}', True)
             run(f'set_inode_field {zygote_rc_path} mode 0100644', True)
             run(f'ea_set -f {z_label} {zygote_rc_path} security.selinux', True)
-            z_check = tmp / 'zygote-check'
+            z_check = tmp / ('zygote-check-' + str(zn))
             run(f'dump {zygote_rc_path} {z_check}')
             if z_check.read_bytes() != zy_modified:
                 raise ValueError('image readback mismatch: ' + zygote_rc_path)
             zygote_preload = True
-        else:
-            zygote_preload = False
         # hwservicemanager's onrestart class-restarts main, hal and
         # early_hal; when the manager itself dies — boot CP caught it with
         # signal 13 (SIGPIPE) writing to the init ctl socket under load —
@@ -385,6 +404,7 @@ def stage(image, guard, expected, manifest, jit_keep=None, jit_keep_hash=None):
                                               'lmkd_neutralized': True,
                                               'swiftshader_ini': ini_paths,
                                               'zygote_preload': zygote_preload,
+                                              'zygote_rc_paths': zygote_rc_paths,
                                               'hwservicemanager_cascade_stripped': hwservicemanager_cascade_stripped,
                                               'scope': 'disposable diagnostic, not certification'}, indent=2) + '\n')
 
