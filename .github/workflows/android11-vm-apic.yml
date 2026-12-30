@@ -48,6 +48,11 @@ on:
         description: 'Disposable only: start SF on the composer card0 fd and force the first client present, to drive the first commit'
         type: boolean
         default: false
+      init_variant:
+        description: 'Disposable only: android = the framework boot; test_pattern = paint a known pattern on the scanout and idle (no Android, fast check of the display path)'
+        type: choice
+        options: ['android', 'test_pattern']
+        default: 'android'
       disk_run:
         description: 'Optional run containing android11-drm-experimental-disk and evidence'
         type: string
@@ -104,7 +109,14 @@ jobs:
           ./vm-init-options-test
       - name: Compile and package experimental static PID1
         run: |
-          gcc -std=c11 -static -O2 -Wall -Wextra -Werror guest-os/tools/vm_init.c -o phase3-vm-init
+          # The test-pattern PID 1 replaces the Android init only when asked; push
+          # runs and default dispatches still package the Android init.
+          variant="${{ inputs.init_variant || 'android' }}"
+          if [ "$variant" = test_pattern ]; then
+            gcc -std=c11 -static -O2 -Wall -Wextra -Werror guest-os/tools/vm_test_pattern.c -o phase3-vm-init
+          else
+            gcc -std=c11 -static -O2 -Wall -Wextra -Werror guest-os/tools/vm_init.c -o phase3-vm-init
+          fi
           mkdir vm-init
           python3 guest-os/tools/build_vm_initramfs.py phase3-vm-init vm-init/phase3-vm-init.cpio
       - uses: actions/upload-artifact@v4

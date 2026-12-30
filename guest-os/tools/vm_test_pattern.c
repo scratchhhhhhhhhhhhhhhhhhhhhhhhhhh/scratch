@@ -1,0 +1,112 @@
+/* Static PID 1 that paints a known test pattern on /dev/fb0 and then idles.
+ *
+ * Purpose: verify the scanout path (guest framebuffer -> virtual display ->
+ * engine capture) without waiting for Android. A correct capture shows eight
+ * labelled colour bars, a grey ramp and a white border. Anything else on the
+ * capture means the pixel layout, stride or byte order is wrong somewhere in
+ * the path, which is the open question for the Android frames.
+ *
+ * Build: gcc -std=c11 -static -O2 -Wall -Wextra -Werror vm_test_pattern.c
+ * Define NEXUS_TEST_PATTERN_NO_MAIN to compile only the drawing code (host test).
+ */
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifndef NEXUS_TEST_PATTERN_NO_MAIN
+#include <linux/fb.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#endif
+
+/* Writes one pixel. Only 32-bit formats are used by the scanout (XRGB8888);
+ * the byte order is B,G,R,X in memory, which is the little-endian XRGB word. */
+static void put_pixel(uint8_t *fb, size_t stride, int bpp, int x, int y,
+                      uint8_t r, uint8_t g, uint8_t b) {
+    uint8_t *p = fb + (size_t)y * stride + (size_t)x * (size_t)(bpp / 8);
+    p[0] = b;
+    p[1] = g;
+    p[2] = r;
+    if (bpp == 32) p[3] = 0xff;
+}
+
+/* Returns 0 on success, -1 for a format this pattern does not support. */
+int nexus_draw_test_pattern(uint8_t *fb, int width, int height, size_t stride, int bpp) {
+    if (!fb || width <= 0 || height <= 0 || bpp != 32 || stride < (size_t)width * 4) return -1;
+    static const uint8_t bars[8][3] = {
+        {255, 255, 255}, {255, 255, 0}, {0, 255, 255}, {0, 255, 0},
+        {255, 0, 255},   {255, 0, 0},   {0, 0, 255},   {0, 0, 0},
+    };
+    int ramp_top = height * 3 / 4;
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            uint8_t r, g, b;
+            if (y < ramp_top) {
+                int bar = x * 8 / width;
+                if (bar > 7) bar = 7;
+                r = bars[bar][0];
+                g = bars[bar][1];
+                b = bars[bar][2];
+            } else {
+                uint8_t v = (uint8_t)(x * 255 / (width > 1 ? width - 1 : 1));
+                r = g = b = v;
+            }
+            /* A two-pixel white border makes the edges and any offset obvious. */
+            if (x < 2 || y < 2 || x >= width - 2 || y >= height - 2) {
+                r = g = b = 255;
+            }
+            put_pixel(fb, stride, bpp, x, y, r, g, b);
+        }
+    }
+    return 0;
+}
+
+#ifndef NEXUS_TEST_PATTERN_NO_MAIN
+static void mark(const char *line) {
+    int fd = open("/dev/kmsg", O_WRONLY);
+    if (fd >= 0) {
+        dprintf(fd, "<6>NEXUS_TESTPAT %s\n", line);
+        close(fd);
+    }
+}
+
+int main(void) {
+    /* PID 1 must not exit. Mount devtmpfs so /dev/fb0 exists; ignore EBUSY. */
+    mkdir("/dev", 0755);
+    (void)mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+    mark("start");
+
+    int fd = open("/dev/fb0", O_RDWR);
+    if (fd < 0) {
+        mark("no_fb0");
+    } else {
+        struct fb_var_screeninfo var;
+        struct fb_fix_screeninfo fix;
+        if (ioctl(fd, FBIOGET_VSCREENINFO, &var) == 0 && ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0) {
+            size_t stride = fix.line_length;
+            size_t len = stride * var.yres_virtual;
+            uint8_t *fb = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            char line[160];
+            snprintf(line, sizeof line, "info w=%u h=%u bpp=%u stride=%zu", var.xres, var.yres,
+                     var.bits_per_pixel, stride);
+            mark(line);
+            if (fb != MAP_FAILED &&
+                nexus_draw_test_pattern(fb, (int)var.xres, (int)var.yres, stride, (int)var.bits_per_pixel) == 0) {
+                mark("drawn");
+            } else {
+                mark("draw_failed");
+            }
+        } else {
+            mark("ioctl_failed");
+        }
+        close(fd);
+    }
+    for (;;) pause();
+}
+#endif
