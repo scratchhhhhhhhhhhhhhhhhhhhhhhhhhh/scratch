@@ -2446,15 +2446,28 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
         # meant nothing). Two one-shot captures, one early and one after the
         # launcher has had time to start, name every process that loaded the
         # shim and what it did.
-        for jk_tick in 3 30; do
-            if [ "$i" -eq "$jk_tick" ] && [ ! -e /data/nexus-jitkeep-$jk_tick.done ]; then
-                jk_lines=$(timeout 15 logcat -d -v brief 2>/dev/null | grep NEXUS_JITKEEP | head -40 | cut -c1-160)
-                jk_count=$(echo "$jk_lines" | grep -c NEXUS_JITKEEP || true)
-                echo "NEXUS_JITKEEP_CHECKED tick=$i lines=$jk_count" > /dev/kmsg
-                echo "$jk_lines" | grep NEXUS_JITKEEP | sed "s/^/NEXUS_JITKEEP_SEEN tick=$i /" > /dev/kmsg
-                touch /data/nexus-jitkeep-$jk_tick.done
-            fi
-        done
+        # Logcat-independent proof that the JIT-keep preload is in effect. Read
+        # the live processes directly: the environment each one was started
+        # with, and whether the shim library is mapped into it. The logcat
+        # capture reported zero lines in every boot, which could not tell "the
+        # shim is not loaded" from "the capture did not read the log", and the
+        # SurfaceFlinger crash frame (pc in [anon:libc_malloc]) suggests the
+        # munmap guard was absent in that process.
+        case "$i" in
+            3|12|30|60)
+                jk_lib=no
+                if [ -r /system/lib64/libnexus_jit_keep.so ]; then jk_lib=yes; fi
+                jk_log=$(timeout 10 logcat -d -t 300 2>/dev/null | wc -l)
+                echo "NEXUS_JITKEEP_PROBE tick=$i staged=$jk_lib logcat_lines=$jk_log" > /dev/kmsg
+                for jk_name in surfaceflinger zygote64 droid.launcher3; do
+                    for jk_pid in $(pidof $jk_name); do
+                        jk_env=$(grep -a -o 'LD_PRELOAD=[^[:cntrl:]]*' /proc/$jk_pid/environ 2>/dev/null | head -1 | cut -c1-200)
+                        jk_maps=$(grep -c nexus_jit_keep /proc/$jk_pid/maps 2>/dev/null || true)
+                        echo "NEXUS_JITKEEP_PROBE tick=$i proc=$jk_name pid=$jk_pid maps=$jk_maps env=[$jk_env]" > /dev/kmsg
+                    done
+                done
+                ;;
+        esac
         # What the framework is doing, sampled while it is alive: the tail of the
         # main buffer names the last thing that happened, which is what a boot
         # that dies without a crash report has to be diagnosed from.
