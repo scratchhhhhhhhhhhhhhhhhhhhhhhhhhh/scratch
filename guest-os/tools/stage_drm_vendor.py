@@ -989,9 +989,10 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
 # logcat scan samples too rarely to catch the line; this continuous stream
 # mirrors it to kmsg within a second of the event.
 (
+  rm -f /data/nexus-launcher-stream.tmp 2>/dev/null
   timeout 3500 logcat -v brief -s ActivityTaskManager:V 2>/dev/null |
-    grep -m1 'Displayed com.android.launcher3' |
-    sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' > /dev/kmsg 2>/dev/null
+    grep -m1 'Displayed com.android.launcher3' > /data/nexus-launcher-stream.tmp 2>/dev/null
+  sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' /data/nexus-launcher-stream.tmp > /dev/kmsg 2>/dev/null
   echo "<6>NEXUS_LAUNCHER_STREAM_ENDED rc=$?" > /dev/kmsg 2>/dev/null
   # End the run once the framework reports the launcher displayed: the
   # scanout surface freezes at the last presented frame, so the final
@@ -1002,7 +1003,9 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
   # engine misses the halt the run simply continues to its deadline and
   # the stay-awake settings below keep the panel lit for that capture.
   sleep 12
-  if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+  # Shut down only on a matched Displayed line for the launcher. A boot that
+  # completes without that line must run to its deadline, not end early.
+  if [ -s /data/nexus-launcher-stream.tmp ] && [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
     echo "<6>NEXUS_RUN_ENDED_LAUNCHER_DISPLAYED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
     sync
     setprop sys.powerctl shutdown 2>/dev/null || /system/bin/setprop sys.powerctl shutdown 2>/dev/null || /system/bin/reboot -p 2>/dev/null
@@ -1671,9 +1674,10 @@ esac
   echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime) reason=exhausted" > /dev/kmsg 2>/dev/null
 ) > /dev/null 2>&1 &
 (
+  rm -f /data/nexus-launcher-stream.tmp 2>/dev/null
   timeout 3500 logcat -v brief -s ActivityTaskManager:V 2>/dev/null |
-    grep -m1 'Displayed com.android.launcher3' |
-    sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' > /dev/kmsg 2>/dev/null
+    grep -m1 'Displayed com.android.launcher3' > /data/nexus-launcher-stream.tmp 2>/dev/null
+  sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' /data/nexus-launcher-stream.tmp > /dev/kmsg 2>/dev/null
   echo "<6>NEXUS_LAUNCHER_STREAM_ENDED rc=$?" > /dev/kmsg 2>/dev/null
   # End the run once the framework reports the launcher displayed: the
   # scanout surface freezes at the last presented frame, so the final
@@ -1687,7 +1691,9 @@ esac
   # this unconditional block (the DIAG-scoped copy never executes on a
   # certification boot, which carries no diagnostic cmdline flags).
   sleep 12
-  if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+  # Shut down only on a matched Displayed line for the launcher. A boot that
+  # completes without that line must run to its deadline, not end early.
+  if [ -s /data/nexus-launcher-stream.tmp ] && [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
     echo "<6>NEXUS_RUN_ENDED_LAUNCHER_DISPLAYED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
     sync
     setprop sys.powerctl shutdown 2>/dev/null || /system/bin/setprop sys.powerctl shutdown 2>/dev/null || /system/bin/reboot -p 2>/dev/null
