@@ -131,12 +131,29 @@ def ppm_facts(path):
         r, g, b = pixels[offset:offset + 3]
         non_black += bool(r or g or b)
         luminance += 2126 * r + 7152 * g + 722 * b
+    # Structure: the share of pixels equal to their right-hand neighbour and
+    # to the one below. Random noise is near 0; a misaligned, banded frame sits
+    # near 0.5; colour bars, a photo wallpaper and real UI are 0.7 and up.
+    equal_right = 0
+    equal_below = 0
+    row_bytes = width * 3
+    for row in range(height):
+        start = row * row_bytes
+        for offset in range(start, start + row_bytes - 3, 3):
+            equal_right += pixels[offset:offset + 3] == pixels[offset + 3:offset + 6]
+        if row + 1 < height:
+            below = start + row_bytes
+            for offset in range(start, start + row_bytes, 3):
+                equal_below += pixels[offset:offset + 3] == pixels[below + offset - start:below + offset - start + 3]
     maximum_luminance = width * height * 255 * 10000
     return {'exists': True, 'valid': True, 'header': tokens, 'bytes': size,
             'non_black_pixels': non_black,
             'non_black_fraction': non_black / (width * height),
             'mean_luminance_fraction': luminance / maximum_luminance,
             'above_10_percent_mean_luminance': luminance * 10 > maximum_luminance,
+            # The weaker axis decides. A one-pixel-wide frame is never structured.
+            'uniform_neighbour_fraction': min(equal_right / (height * (width - 1)),
+                                              equal_below / ((height - 1) * width)) if width > 1 and height > 1 else 0.0,
             'sampled_distinct_rgb': len({pixels[o:o + 3] for o in range(0, min(len(pixels), 300000), 3)})}
 
 
@@ -213,10 +230,18 @@ def scanout_sample_path(base, index):
 SCANOUT_HEADERS = {('800', '600'), ('1024', '768')}
 
 
+# Brightness and non-black counts alone accept noise: a frame of random pixels
+# clears both thresholds. Real frames are made of uniform runs, so require that
+# at least 60% of neighbours match on both axes. The field is mandatory.
+STRUCTURE_MIN_UNIFORM = 0.6
+
+
 def scanout_ready_for_input(frame):
     """A pixel threshold enables a probe, never claims launcher or input proof."""
     header = frame.get('header', [None, None, None])[1:3]
     if not frame.get('valid') or tuple(header) not in SCANOUT_HEADERS:
+        return False
+    if frame.get('uniform_neighbour_fraction', 0) < STRUCTURE_MIN_UNIFORM:
         return False
     return bool(frame.get('mean_luminance_fraction', 0) >= 0.07 or
                 frame.get('non_black_pixels', 0) >= int(header[0]) * int(header[1]) // 10)

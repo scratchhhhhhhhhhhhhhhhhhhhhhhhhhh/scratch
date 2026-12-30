@@ -66,7 +66,8 @@ class FrameCaptureTests(unittest.TestCase):
 
     def test_poll_gate_requires_matching_geometry_and_uses_either_threshold(self):
         base = {'exists': True, 'valid': True, 'header': ['P6', '1024', '768', '255'],
-                'non_black_pixels': 78642, 'mean_luminance_fraction': 0.0}
+                'non_black_pixels': 78642, 'mean_luminance_fraction': 0.0,
+                'uniform_neighbour_fraction': 0.9}
         self.assertFalse(module.scanout_ready_for_input(base))
         self.assertTrue(module.scanout_ready_for_input({**base, 'non_black_pixels': 78643}))
         self.assertTrue(module.scanout_ready_for_input({**base, 'mean_luminance_fraction': 0.07}))
@@ -89,7 +90,8 @@ class FrameCaptureTests(unittest.TestCase):
                 (base.parent / name).touch()
             self.assertEqual([i for i, _ in module.available_scanout_samples(base)], [0, 1, 100])
         frame = {'valid': True, 'header': ['P6', '1024', '768', '255'],
-                 'non_black_pixels': 0, 'mean_luminance_fraction': 0.07}
+                 'non_black_pixels': 0, 'mean_luminance_fraction': 0.07,
+                 'uniform_neighbour_fraction': 0.9}
         self.assertTrue(module.scanout_ready_for_input(frame))
         self.assertFalse(module.scanout_ready_for_input({**frame, 'mean_luminance_fraction': 0.069999}))
 
@@ -125,6 +127,43 @@ class FrameCaptureTests(unittest.TestCase):
             self.assertFalse(facts['valid'], facts)
             self.assertEqual(facts['non_black_pixels'], 0)
 
+
+    def _frame_800x600(self, pixel):
+        rows = bytearray()
+        for y in range(600):
+            for x in range(800):
+                rows.extend(pixel(x, y))
+        return b'P6\n800 600\n255\n' + bytes(rows)
+
+    def test_noise_frame_is_rejected_even_when_brightness_passes(self):
+        import random
+        rng = random.Random(7)
+        noise = bytearray(rng.getrandbits(8) for _ in range(800 * 600 * 3))
+        facts = self.read(b'P6\n800 600\n255\n' + bytes(noise))
+        # The noise clears both brightness bars, which is exactly the gap.
+        self.assertGreaterEqual(facts['mean_luminance_fraction'], 0.07)
+        self.assertGreaterEqual(facts['non_black_pixels'], 48000)
+        self.assertLess(facts['uniform_neighbour_fraction'], 0.05)
+        self.assertFalse(module.scanout_ready_for_input(facts))
+
+    def test_structured_bar_frame_is_accepted(self):
+        bars = [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0),
+                (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)]
+        def pixel(x, y):
+            if y < 450:
+                return bars[min(x * 8 // 800, 7)]
+            v = x * 255 // 799
+            return (v, v, v)
+        facts = self.read(self._frame_800x600(pixel))
+        self.assertGreater(facts['uniform_neighbour_fraction'], 0.5)
+        self.assertTrue(module.scanout_ready_for_input(facts))
+
+    def test_structure_field_is_mandatory_for_the_gate(self):
+        frame = {'valid': True, 'header': ['P6', '800', '600', '255'],
+                 'non_black_pixels': 480000, 'mean_luminance_fraction': 0.5}
+        self.assertFalse(module.scanout_ready_for_input(frame))
+        self.assertFalse(module.scanout_ready_for_input({**frame, 'uniform_neighbour_fraction': 0.5}))
+        self.assertTrue(module.scanout_ready_for_input({**frame, 'uniform_neighbour_fraction': 0.6}))
 
 if __name__ == '__main__':
     unittest.main()
