@@ -89,9 +89,9 @@ PROPERTIES = {'ro.hardware.hwcomposer': 'drm', 'ro.hardware.gralloc': 'gbm',
               # Request at most two dex2oat threads per compiler process.
               # Two-core affinity below is a diagnostic request; concurrency
               # and boot-time benefit are not established by property values.
-              'dalvik.vm.dex2oat-threads': '2',
-              'dalvik.vm.boot-dex2oat-threads': '2',
-              'dalvik.vm.image-dex2oat-threads': '2',
+              'dalvik.vm.dex2oat-threads': '1',
+              'dalvik.vm.boot-dex2oat-threads': '1',
+              'dalvik.vm.image-dex2oat-threads': '1',
               # This image requires at least two online CPUs: ART rejects any
               # offline CPU in its affinity list. Runtime performance is unknown.
               'dalvik.vm.dex2oat-cpu-set': '0,1',
