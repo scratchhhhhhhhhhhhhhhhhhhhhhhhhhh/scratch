@@ -109,28 +109,40 @@ ZYGOTE_RC_CANDIDATES = (
     '/init.zygote64_32.rc', '/init.zygote64.rc'
 )
 
-def zygote_with_preload(z_original, jit_keep):
-    """Return an rc whose 64-bit zygote service preloads the guard (and jit-keep).
+# Which shims the 64-bit zygote preloads. Every app forks from it, so each one
+# lands in every app. Boot 52689360372: with the guard and jit-keep both live,
+# the zygote finished preloadResources and then stopped logging at 84% CPU,
+# before preloadOpenGL's SwiftShader/EGL init. The guard is the one of the two
+# whose free() path is heavy, so the zygote is first tested with jit-keep alone.
+ZYGOTE_PRELOAD_GUARD = False
+
+
+def zygote_with_preload(z_original, jit_keep, guard=ZYGOTE_PRELOAD_GUARD):
+    """Return an rc whose 64-bit zygote service preloads the requested shims.
 
     Raises ValueError when the rc has no app_process64 zygote block, when the
-    block already preloads the guard, or when the result would not carry
-    exactly one guard preload line.
+    block already preloads one of them, or when the result would not carry
+    exactly one preload line for each.
     """
+    libs = []
+    if guard:
+        libs.append(b'/system/lib64/libnexus_sf_guard.so')
+    if jit_keep:
+        # The launcher's RenderThread died in the freed-routine race in apps.
+        libs.append(b'/system/lib64/libnexus_jit_keep.so')
+    if not libs:
+        raise ValueError('nothing to preload into the zygote')
+    preload_value = b':'.join(libs)
+    marker = b'libnexus_sf_guard.so' if guard else b'libnexus_jit_keep.so'
     block = re.search(rb'(?ms)^service[ \t]+zygote[ \t]+/system/bin/app_process64\b.*?(?=^service |\Z)',
                       z_original)
     if not block:
         raise ValueError('no app_process64 zygote service block')
     zy_text = block.group(0)
-    preload_value = b'/system/lib64/libnexus_sf_guard.so'
-    if jit_keep:
-        # Every 64-bit app inherits the interposer too: the launcher's
-        # RenderThread died in the identical freed-routine crash, and the
-        # desktop can only freeze scanout if the launcher keeps drawing.
-        preload_value += b':/system/lib64/libnexus_jit_keep.so'
     preload_line = re.search(rb'(?m)^([ \t]*setenv LD_PRELOAD[ \t]+)([^\n]*)$', zy_text)
     if preload_line:
-        if b'libnexus_sf_guard.so' in preload_line.group(2):
-            raise ValueError('zygote already preloads the guard')
+        if marker in preload_line.group(2):
+            raise ValueError('zygote already preloads ' + marker.decode())
         zy_payload = zy_text[:preload_line.start()] + preload_line.group(1) + \
             preload_line.group(2) + b':' + preload_value + \
             zy_text[preload_line.end():] + \
@@ -142,7 +154,7 @@ def zygote_with_preload(z_original, jit_keep):
             b'\n    setenv MALLOC_CONF retain:true,dirty_decay_ms:-1,muzzy_decay_ms:-1' + \
             zy_text[header.end():]
     zy_modified = z_original[:block.start()] + zy_payload + z_original[block.end():]
-    if zy_modified.count(b'libnexus_sf_guard.so') != 1:
+    if zy_modified.count(marker) != 1:
         raise ValueError('expected exactly one zygote preload line')
     return zy_modified
 

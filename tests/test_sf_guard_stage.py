@@ -68,25 +68,25 @@ class TestZygotePreload(unittest.TestCase):
         self.assertIn('/system/etc/init/hw/init.zygote64_32.rc', m.ZYGOTE_RC_CANDIDATES)
 
     def test_adds_guard_and_jit_keep_when_no_preload_exists(self):
-        out = m.zygote_with_preload(self.BLOCK, jit_keep=True)
+        out = m.zygote_with_preload(self.BLOCK, jit_keep=True, guard=True)
         self.assertIn(b'    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so:/system/lib64/libnexus_jit_keep.so\n', out)
         self.assertIn(b'setenv MALLOC_CONF retain:true', out)
         self.assertEqual(out.count(b'libnexus_sf_guard.so'), 1)
 
     def test_guard_only_without_jit_keep(self):
-        out = m.zygote_with_preload(self.BLOCK, jit_keep=False)
+        out = m.zygote_with_preload(self.BLOCK, jit_keep=False, guard=True)
         self.assertIn(b'    setenv LD_PRELOAD /system/lib64/libnexus_sf_guard.so\n', out)
         self.assertNotIn(b'jit_keep', out)
 
     def test_secondary_zygote_is_not_touched(self):
-        out = m.zygote_with_preload(self.BLOCK, jit_keep=True)
+        out = m.zygote_with_preload(self.BLOCK, jit_keep=True, guard=True)
         secondary = out[out.index(b'service zygote_secondary'):]
         self.assertNotIn(b'LD_PRELOAD', secondary)
 
     def test_appends_to_an_existing_preload_line(self):
         rc = self.BLOCK.replace(b'    class main\n    priority',
                                 b'    setenv LD_PRELOAD /system/lib64/libfoo.so\n    class main\n    priority', 1)
-        out = m.zygote_with_preload(rc, jit_keep=True)
+        out = m.zygote_with_preload(rc, jit_keep=True, guard=True)
         self.assertIn(b'setenv LD_PRELOAD /system/lib64/libfoo.so:/system/lib64/libnexus_sf_guard.so:/system/lib64/libnexus_jit_keep.so', out)
 
     def test_refuses_a_second_guard(self):
@@ -97,3 +97,14 @@ class TestZygotePreload(unittest.TestCase):
     def test_refuses_a_file_without_the_64bit_block(self):
         with self.assertRaises(ValueError):
             m.zygote_with_preload(b'service zygote_secondary /system/bin/app_process32\n', jit_keep=True)
+
+    def test_default_zygote_preloads_jit_keep_only(self):
+        # Boot 52689360372: with the guard in the zygote, EGL init stalled.
+        self.assertFalse(m.ZYGOTE_PRELOAD_GUARD)
+        out = m.zygote_with_preload(self.BLOCK, jit_keep=True)
+        self.assertIn(b'    setenv LD_PRELOAD /system/lib64/libnexus_jit_keep.so\n', out)
+        self.assertNotIn(b'libnexus_sf_guard.so', out)
+
+    def test_default_refuses_nothing_to_preload(self):
+        with self.assertRaises(ValueError):
+            m.zygote_with_preload(self.BLOCK, jit_keep=False)
