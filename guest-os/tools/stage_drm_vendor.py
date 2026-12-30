@@ -442,9 +442,14 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
     (
       boot_id=$(cat /proc/sys/kernel/random/boot_id)
       echo "NEXUS_EARLY_HOME_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getprop sys.boot_completed)"
-      timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1
+      am_out=$(timeout 20 am start --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1)
       home_rc=$?
       echo "NEXUS_EARLY_HOME_RC $home_rc"
+      # Diagnostic: the am output and the resumed activity reach the host only through kmsg.
+      echo "<6>NEXUS_EARLY_HOME_AM rc=$home_rc out=$(echo $am_out | tr '\n' ' ' | cut -c1-300)" > /dev/kmsg
+      sleep 15
+      resumed=$(dumpsys activity activities 2>/dev/null | grep -m1 'mResumedActivity')
+      echo "<6>NEXUS_EARLY_HOME_RESUMED $(echo $resumed | cut -c1-240)" > /dev/kmsg
       echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
 # A separate bounded worker requests Home after an observed unlock. The request
