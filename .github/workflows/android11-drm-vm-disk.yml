@@ -77,6 +77,10 @@ on:
         description: 'Disposable only: request BGRA_8888 SurfaceFlinger client-target allocation; not certification'
         type: boolean
         default: false
+      bootanim_test_diagnostic:
+        description: 'Disposable only: boot animation draws a known test frame through the Android path (no suppression); not certification'
+        type: boolean
+        default: false
       hwui_gl_diagnostic:
         description: 'Disposable only: request OpenGL HWUI, GLES 3.0 and non-low-RAM configuration; not certification'
         type: boolean
@@ -366,7 +370,7 @@ jobs:
             --source-sha256 "$branded_system" \
             --set-property debug.stagefright.ccodec=0 \
             --set-property ro.zygote.disable_gl_preload=true \
-            --set-property debug.sf.nobootanimation=1 \
+            --set-property debug.sf.nobootanimation=${{ inputs.bootanim_test_diagnostic && '0' || '1' }} \
             --set-property "debug.sf.hw=${sf_hw}" \
             --set-property ro.hardware.hwcomposer=drm \
             --set-property ro.hardware.gralloc=gbm \
@@ -490,7 +494,7 @@ jobs:
           if [ '${{ inputs.sf_map_diagnostic || false }}' = true ]; then
             render_args+=(--sf-map-diagnostic)
           fi
-          python3 guest-os/tools/stage_drm_vendor.py --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}" "${render_hwui[@]}" "${render_light[@]}"
+          python3 guest-os/tools/stage_drm_vendor.py ${{ inputs.bootanim_test_diagnostic && '--bootanim-test' || '' }} --source candidate/vendor-branded.img --composer hwcomposer.drm.so --output candidate/vendor-runtime.img --manifest evidence/derived-vendor.json --source-sha256 "$branded" --composer-sha256 515a72eefb61205f63fc03531e3533c5ce75e05a00ced0cb0dc2e2973dc47e17 --gralloc gralloc.gbm.so --gralloc-sha256 ea2d08e2b72d36fb21c621b5938d4453d771252fa011822388c69c78e7e56642 --drm-probe nexus-drm-probe --drm-probe-sha256 "$probe_hash" --drm-mode "$drm_mode" --wake-diagnostic "${render_args[@]}" "${render_hwui[@]}" "${render_light[@]}"
           python3 -m unittest discover -s tests -p test_extract_properties_audit.py
           python3 guest-os/tools/audit_extract_properties.py --system candidate/system-runtime.img --vendor candidate/vendor-runtime.img --output evidence/extract-properties-audit.json
           e2fsck -fn candidate/vendor-runtime.img
@@ -765,7 +769,12 @@ jobs:
             test -z '${{ inputs.warm_overlay_run }}'
             noanim_args=(--fresh-unencrypted-diagnostic)
           fi
-          python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json "${noanim_args[@]}"
+          if [ '${{ inputs.bootanim_test_diagnostic || false }}' = true ]; then
+            # Boot-animation check: keep bootanimation registered and install the known frame.
+            python3 guest-os/tools/stage_bootanim_test.py --system "$system_for_disk" --output evidence/bootanim-test.json
+          else
+            python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json "${noanim_args[@]}"
+          fi
           jit_audit_args=()
           if [ '${{ inputs.captured_permission_replay || false }}' = true ] && [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
             jit_audit_args=(--require-jit)

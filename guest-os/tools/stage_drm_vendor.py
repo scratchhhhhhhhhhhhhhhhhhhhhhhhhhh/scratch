@@ -3524,9 +3524,13 @@ def main():
                    help='Disposable only: request allocator render node; not a certified fix')
     p.add_argument('--gralloc-primary-order-diagnostic', action='store_true',
                    help='Disposable only: wait for composer card fd before starting allocator')
+    p.add_argument('--bootanim-test', action='store_true', help='Disposable: let bootanimation draw the known test frame; not certification')
     p.add_argument('--insecure-rendering-experiment', action='store_true',
                    help='Disposable only: world-accessible DRM and ion, and requested rendering properties')
     a=p.parse_args()
+    if a.bootanim_test:
+        # Disposable boot-animation check: let bootanimation draw the test frame.
+        PROPERTIES['debug.sf.nobootanimation']='0'
     if a.insecure_rendering_experiment:
         PROPERTIES, UEVENTD = requested_rendering_experiment(PROPERTIES, UEVENTD)
     # The render-node request and the master guard are complementary, not

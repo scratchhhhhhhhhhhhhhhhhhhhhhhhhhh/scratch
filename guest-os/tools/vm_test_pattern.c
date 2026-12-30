@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef NEXUS_TEST_PATTERN_NO_MAIN
@@ -76,15 +77,45 @@ static void mark(const char *line) {
     }
 }
 
+/* Logs what framebuffer devices the kernel has, so a missing /dev/fb0 is
+ * explained by the next run instead of guessed at. */
+static void mark_fb_inventory(void) {
+    char line[256];
+    int fd = open("/proc/fb", O_RDONLY);
+    if (fd >= 0) {
+        ssize_t n = read(fd, line, sizeof line - 1);
+        close(fd);
+        if (n > 0) {
+            line[n] = '\0';
+            for (char *p = line; *p; p++) if (*p == '\n') *p = ';';
+            char out[320];
+            snprintf(out, sizeof out, "proc_fb %s", line);
+            mark(out);
+            return;
+        }
+    }
+    mark("proc_fb_empty");
+}
+
 int main(void) {
     /* PID 1 must not exit. Mount devtmpfs so /dev/fb0 exists; ignore EBUSY. */
     mkdir("/dev", 0755);
     (void)mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
     mark("start");
 
-    int fd = open("/dev/fb0", O_RDWR);
+    /* The fbdev node can register a little after PID 1 starts, so poll for it
+     * for up to 60 s before concluding it is absent. */
+    int fd = -1;
+    for (int attempt = 0; attempt < 120 && fd < 0; attempt++) {
+        fd = open("/dev/fb0", O_RDWR);
+        if (fd < 0) {
+            struct timespec ts = {0, 500000000L};
+            nanosleep(&ts, NULL);
+        }
+    }
     if (fd < 0) {
         mark("no_fb0");
+        mark_fb_inventory();
     } else {
         struct fb_var_screeninfo var;
         struct fb_fix_screeninfo fix;
