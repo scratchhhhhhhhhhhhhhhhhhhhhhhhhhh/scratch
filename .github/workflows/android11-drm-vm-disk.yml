@@ -766,6 +766,8 @@ jobs:
           else
             python3 guest-os/tools/stage_no_bootanimation.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/no-bootanimation.json "${noanim_args[@]}"
           fi
+          # drmserver held 56-64% of the vCPUs; the launcher does not use it.
+          python3 guest-os/tools/stage_drmserver_off.py --system "$system_for_disk" --vendor "$vendor_for_disk" --output evidence/drmserver-off.json
           jit_audit_args=()
           if [ '${{ inputs.captured_permission_replay || false }}' = true ] && [ '${{ inputs.sf_master_guard_diagnostic || false }}' = true ]; then
             jit_audit_args=(--require-jit)
