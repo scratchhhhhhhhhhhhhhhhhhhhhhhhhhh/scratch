@@ -1095,19 +1095,36 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
   # and emit only the lines that have not been seen yet. Bounded: 400 x 10 s.
   seen=0
   tick=0
+  traces_size=''
+  traces_seen=0
   while [ "$tick" -lt 400 ]; do
-    logcat -b main -d -v epoch -s Watchdog:V -t 300 > /data/nexus-watchdog-dump.tmp 2>&1
-    total=$(wc -l < /data/nexus-watchdog-dump.tmp)
+    logcat -b main -d -v epoch -t 2000 > /data/nexus-watchdog-dump.tmp 2>&1
+    grep -i watchdog /data/nexus-watchdog-dump.tmp > /data/nexus-watchdog-match.tmp
+    total=$(wc -l < /data/nexus-watchdog-match.tmp)
     if [ "$total" -gt "$seen" ]; then
-      tail -n $((total - seen)) /data/nexus-watchdog-dump.tmp
+      tail -n $((total - seen)) /data/nexus-watchdog-match.tmp
       seen=$total
+    fi
+    # Heartbeat: shows whether logcat returns any main-buffer data at all.
+    if [ $((tick % 6)) -eq 0 ]; then
+      echo "<6>NEXUS_WD_TICK tick=$tick main_lines=$(wc -l < /data/nexus-watchdog-dump.tmp) watchdog_lines=$total" > /dev/kmsg 2>&1
+    fi
+    # Watchdog kills write /data/anr/traces.txt; mirror its headers and the
+    # blocked-thread lines when the file changes (bounded to 4 looks).
+    if [ -s /data/anr/traces.txt ]; then
+      size=$(wc -c < /data/anr/traces.txt)
+      if [ "$size" != "$traces_size" ] && [ "$traces_seen" -lt 4 ]; then
+        traces_size=$size
+        traces_seen=$((traces_seen + 1))
+        grep -E 'Cmd line|WATCHDOG|Blocked|waiting to lock|waiting on|^"(main|watchdog|android[.]|Binder|ActivityManager|system_server)' /data/anr/traces.txt | head -60 | sed 's/^/NEXUS_WD_TRACE /'
+      fi
     fi
     sleep 10
     tick=$((tick + 1))
   done |
   while IFS= read -r line; do
     wd_lines=$((wd_lines + 1))
-    if [ "$wd_lines" -le 120 ]; then
+    if [ "$wd_lines" -le 300 ]; then
       printf '%s\n' "<6>NEXUS_WD_LINE $(printf '%s' "$line" | cut -c1-240)" > /dev/kmsg 2>&1
     fi
     case "$line" in *'Watchdog: WAITED_HALF'*) ;; *) continue;; esac
