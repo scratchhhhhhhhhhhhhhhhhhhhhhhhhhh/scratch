@@ -2191,6 +2191,13 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         echo NEXUS_PS_BEGIN > /dev/kmsg
         ps -A -o pid,ppid,stat,pcpu,args 2>/dev/null | sort -k4 -rn | head -12 \
             | cut -c1-150 | sed 's/^/NEXUS_PS /' > /dev/kmsg
+        # Which thread holds realtime priority: the kernel logs only "RT
+        # throttling activated" and names no task. Scheduling class and rt
+        # priority per process, then per-thread CPU, identify the spinner.
+        echo "NEXUS_RT runtime_us=$(cat /proc/sys/kernel/sched_rt_runtime_us 2>/dev/null) period_us=$(cat /proc/sys/kernel/sched_rt_period_us 2>/dev/null)" > /dev/kmsg
+        ps -A -o pid,cls,rtprio,pcpu,comm 2>/dev/null | awk 'NR==1 || ($3 ~ /^[0-9]+$/ && $3 > 0)' \
+            | cut -c1-150 | sed 's/^/NEXUS_RT_PS /' > /dev/kmsg
+        top -H -b -n 1 -m 12 2>/dev/null | cut -c1-150 | sed 's/^/NEXUS_TOP_H /' > /dev/kmsg
         echo NEXUS_PS_END > /dev/kmsg
         # The watchdog's own dump names every thread and where it is blocked,
         # but it goes to DropBox and /data/anr, and on this image DropBox starts
