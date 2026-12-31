@@ -1089,9 +1089,10 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
   # Mirror every Watchdog-tag line to the serial (bounded). The blocked-handler
   # name is only in these lines, and /data is not collected by the harness.
   wd_lines=0
-  # Watchdog logs through Slog, which lands in the main buffer. The earlier
+  # Watchdog logs through Slog, which lands in the main buffer (one -b only:
+  # toybox printed nothing with two). The earlier
   # system-only read never saw a Watchdog line, so this trigger was blind.
-  timeout 1700 logcat -b main -b system -T 1 -v epoch -s Watchdog:V 2>&1 |
+  timeout 1700 logcat -b main -T 1 -v epoch -s Watchdog:V 2>&1 |
   while IFS= read -r line; do
     wd_lines=$((wd_lines + 1))
     if [ "$wd_lines" -le 120 ]; then
