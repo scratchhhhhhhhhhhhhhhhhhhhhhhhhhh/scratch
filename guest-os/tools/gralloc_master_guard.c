@@ -477,9 +477,9 @@ int drmIsMaster(int fd) {
  * page-sized scudo secondary blocks. Defer from one page up; the queue grows
  * so a compositing process's free churn cannot evict fresh holds. */
 #define NEXUS_DEFERRED_FREE_MIN (4096u)
-#define NEXUS_DEFERRED_FREE_LIMIT (256u * 1024u * 1024u)
+#define NEXUS_DEFERRED_FREE_LIMIT (384u * 1024u * 1024u)
 #define NEXUS_DEFERRED_FREE_HOLD_NS (30LL * 1000000000LL)
-#define NEXUS_DEFERRED_QUEUE (2048u)
+#define NEXUS_DEFERRED_QUEUE (8192u)
 
 struct nexus_deferred_entry { void *ptr; struct timespec when; };
 
@@ -489,6 +489,12 @@ static size_t nexus_deferred_count;
 static size_t nexus_deferred_bytes;
 static pthread_t nexus_defer_thread;
 static int nexus_defer_thread_started;
+/* Entries released by the budget/queue-full path before their hold expired.
+ * Each one is a free that a running worker may still read (SwiftShader
+ * constants); the drainer logs the running total so a boot shows how often
+ * the eviction, rather than the hold, decided when a block was unmapped. */
+static size_t nexus_budget_evictions;
+static size_t nexus_budget_evictions_logged;
 static int (*nexus_next_free)(void *) = NULL;
 static size_t (*nexus_next_usable)(void *) = NULL;
 
@@ -530,6 +536,10 @@ static void *nexus_defer_drainer(void *arg) {
             for (size_t i = 0; i < count; i++) nexus_really_free(nexus_release_wave[i]);
             if (count < 64) break;
         }
+        if (nexus_budget_evictions != nexus_budget_evictions_logged) {
+            nexus_budget_evictions_logged = nexus_budget_evictions;
+            LOG("budget evictions=%zu queued=%zu bytes=%zu", nexus_budget_evictions, nexus_deferred_count, nexus_deferred_bytes);
+        }
         struct timespec delay = {2, 0};
         nanosleep(&delay, NULL);
     }
@@ -570,6 +580,7 @@ static void nexus_defer_free(void *ptr) {
         memmove(nexus_deferred, nexus_deferred + evicted,
                 (nexus_deferred_count - evicted) * sizeof(nexus_deferred[0]));
         nexus_deferred_count -= evicted;
+        nexus_budget_evictions += evicted;
         pthread_mutex_unlock(&nexus_defer_lock);
         for (size_t i = 0; i < evicted; i++) nexus_really_free(stale[i]);
         pthread_mutex_lock(&nexus_defer_lock);
