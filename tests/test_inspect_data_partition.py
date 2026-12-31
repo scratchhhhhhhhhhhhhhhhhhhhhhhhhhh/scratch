@@ -96,6 +96,45 @@ def make_fs(root, *, ext4=True, root_empty=False, anr=True, dropbox=False):
     return img, fs
 
 
+def tool_path(name):
+    for d in os.environ.get('PATH', '').split(os.pathsep) + ['/usr/sbin', '/sbin']:
+        candidate = os.path.join(d, name)
+        if os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+class RealDebugfsTests(unittest.TestCase):
+    """Runs the real e2fsprogs tools; skipped where they are not installed."""
+
+    @unittest.skipUnless(tool_path('debugfs') and tool_path('mke2fs'), 'needs e2fsprogs')
+    def test_real_ext4_listing_and_dump(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        img = base / 'data.raw'
+        subprocess.run([tool_path('mke2fs'), '-q', '-F', '-t', 'ext4', str(img), '8M'], check=True,
+                       capture_output=True)
+        src = base / 'traces.txt'
+        src.write_bytes(TRACES)
+        script = base / 'cmds.txt'
+        script.write_text(f'mkdir anr\ncd anr\nwrite {src} traces.txt\n')
+        subprocess.run([tool_path('debugfs'), '-w', '-f', str(script), str(img)], check=True,
+                       capture_output=True)
+        out = base / 'out'
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = idp.main(['--input', str(img), '--out-dir', str(out),
+                           '--work-dir', str(base / 'work'), '--require-ok'])
+        report = json.loads((out / 'inspection.json').read_text())
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(report['status'], 'ok')
+        self.assertIn('lost+found', report['root'])
+        self.assertEqual(report['targets']['/anr'], 1)
+        self.assertEqual((out / 'files/anr/traces.txt').read_bytes(), TRACES)
+        self.assertIn('KEY anr traces.txt: WATCHDOG KILLING', buf.getvalue())
+
+
 class InspectorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -211,6 +250,9 @@ class InspectorTests(unittest.TestCase):
         empty = Path(self.tmp.name) / 'empty'
         empty.mkdir()
         os.environ['PATH'] = str(empty)
+        saved = idp.DEBUGFS_CANDIDATES
+        idp.DEBUGFS_CANDIDATES = (str(empty / 'debugfs'),)
+        self.addCleanup(lambda: setattr(idp, 'DEBUGFS_CANDIDATES', saved))
         rc, report, stdout, _ = self.run_main(img, fs)
         self.assertEqual(report['status'], 'failed')
         self.assertTrue(any('debugfs' in e for e in report['errors']))

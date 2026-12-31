@@ -20,6 +20,7 @@ import base64
 import gzip
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -46,6 +47,23 @@ DROPBOX_PATTERN = re.compile(r'WATCHDOG|ANR|crash|SYSTEM_SERVER', re.IGNORECASE)
 
 class ToolMissing(RuntimeError):
     pass
+
+
+# debugfs lives in /usr/sbin on Debian and Ubuntu, which a plain PATH lookup
+# can miss. PATH is tried first so a test (or an override) can shadow the tool.
+DEBUGFS_CANDIDATES = ('debugfs', '/usr/sbin/debugfs', '/sbin/debugfs')
+
+
+def debugfs_path():
+    for candidate in DEBUGFS_CANDIDATES:
+        if os.path.isabs(candidate):
+            if os.access(candidate, os.X_OK):
+                return candidate
+        else:
+            found = shutil.which(candidate)
+            if found:
+                return found
+    raise ToolMissing('debugfs not installed (e2fsprogs)')
 
 
 def sha256_file(path):
@@ -115,8 +133,9 @@ def is_ext4(raw):
 
 
 def run_debugfs(raw, command):
+    exe = debugfs_path()
     try:
-        done = subprocess.run(['debugfs', '-R', command, str(raw)],
+        done = subprocess.run([exe, '-R', command, str(raw)],
                               capture_output=True, timeout=300)
     except FileNotFoundError as exc:
         raise ToolMissing('debugfs not installed (e2fsprogs)') from exc
@@ -137,7 +156,9 @@ def parse_ls(text):
             continue
         try:
             mode = int(parts[2], 8)
-            size = int(parts[6])
+            # debugfs prints the size for files only; a directory's field is
+            # empty, and that is a valid entry, not a malformed line.
+            size = int(parts[6]) if parts[6].strip() else 0
         except ValueError:
             continue
         kind = 'file' if mode & 0o170000 == 0o100000 else 'dir' if mode & 0o170000 == 0o040000 else 'other'
