@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Read-only inspection of the disposable /data partition from a boot snapshot.
+
+Evidence collection only. The image is opened with debugfs in read-only mode
+(never mounted, repaired or written). The files the Watchdog and framework
+leave behind are copied out and hashed, and key lines are extracted for the
+CI log. Absence of a file is recorded as absence, not as a finding.
+
+Inputs:
+  --input FILE        gzip of a raw partition (the harness's waydroid-data.img.gz)
+                      or a raw partition image
+  --zlag FILE --partition N
+                      validation only: slice partition N out of a ZLAG base disk
+
+Outputs in --out-dir: inspection.json (self-report), inspection-key.txt (the
+text that is also emitted as GZ_INSPECT_<n> notices), files/ (copied evidence).
+"""
+import argparse
+import base64
+import gzip
+import hashlib
+import json
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+SECTOR = 512
+ZLAG_HEADER = 64
+EXT4_SUPER_OFFSET = 1024 + 56
+EXT4_MAGIC = 0xEF53
+MAX_PARTITION = 2 * 1024**3
+MAX_FILE = 64 * 1024 * 1024
+MAX_TOTAL = 256 * 1024 * 1024
+KEY_LIMIT = 60 * 1024
+NOTICE_CHUNK = 3800
+NOTICE_LIMIT = 10
+# Order matters: the Watchdog's own dump is the most valuable thing here.
+TARGETS = ('/anr', '/system/dropbox', '/tombstones', '/misc/logd')
+ANR_PATTERN = re.compile(r'WATCHDOG|Blocked in|^"main"|Watchdog|ANR in|am_anr')
+DROPBOX_PATTERN = re.compile(r'WATCHDOG|ANR|crash|SYSTEM_SERVER', re.IGNORECASE)
+
+
+class ToolMissing(RuntimeError):
+    pass
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def partition_from_zlag(zlag, partition, dest):
+    """Copy MBR partition N out of a ZLAG base disk. Read-only on the source."""
+    if not 1 <= partition <= 4:
+        raise ValueError('partition must be 1-4')
+    zlag = Path(zlag)
+    with zlag.open('rb') as src:
+        header = src.read(ZLAG_HEADER)
+        if len(header) != ZLAG_HEADER or header[:8] != b'ZLAGIMG\0':
+            raise ValueError('not a ZLAG image')
+        if struct.unpack_from('<III', header, 8) != (1, 64, SECTOR):
+            raise ValueError('unsupported ZLAG header')
+        if zlib.crc32(header[:60]) & 0xffffffff != struct.unpack_from('<I', header, 60)[0]:
+            raise ValueError('ZLAG header checksum mismatch')
+        disk_bytes = struct.unpack_from('<Q', header, 24)[0]
+        if not disk_bytes or disk_bytes % SECTOR or zlag.stat().st_size != ZLAG_HEADER + disk_bytes:
+            raise ValueError('ZLAG length does not match its header')
+        mbr = src.read(SECTOR)
+        if len(mbr) != SECTOR or mbr[510:] != b'\x55\xaa':
+            raise ValueError('invalid MBR')
+        entry = mbr[446 + (partition - 1) * 16:462 + (partition - 1) * 16]
+        start, sectors = struct.unpack_from('<II', entry, 8)
+        if entry[4] != 0x83 or not start or not sectors:
+            raise ValueError('partition is not a Linux partition')
+        if sectors * SECTOR > MAX_PARTITION or (start + sectors) * SECTOR > disk_bytes:
+            raise ValueError('partition outside disk or oversized')
+        src.seek(ZLAG_HEADER + start * SECTOR)
+        left = sectors * SECTOR
+        with Path(dest).open('xb') as out:
+            while left:
+                block = src.read(min(left, 1024 * 1024))
+                if not block:
+                    raise ValueError('truncated base disk')
+                out.write(block)
+                left -= len(block)
+    return {'partition': partition, 'start_sector': start, 'sectors': sectors}
+
+
+def gunzip_to(src, dest):
+    total = 0
+    with gzip.open(src, 'rb') as fh, Path(dest).open('xb') as out:
+        while True:
+            block = fh.read(1024 * 1024)
+            if not block:
+                break
+            total += len(block)
+            if total > MAX_PARTITION:
+                raise ValueError('partition larger than 2 GiB')
+            out.write(block)
+    return total
+
+
+def is_ext4(raw):
+    with open(raw, 'rb') as fh:
+        fh.seek(EXT4_SUPER_OFFSET)
+        magic = fh.read(2)
+    return len(magic) == 2 and struct.unpack('<H', magic)[0] == EXT4_MAGIC
+
+
+def run_debugfs(raw, command):
+    try:
+        done = subprocess.run(['debugfs', '-R', command, str(raw)],
+                              capture_output=True, timeout=300)
+    except FileNotFoundError as exc:
+        raise ToolMissing('debugfs not installed (e2fsprogs)') from exc
+    except subprocess.TimeoutExpired:
+        return 124, b'', 'debugfs timed out'
+    return done.returncode, done.stdout, done.stderr.decode(errors='replace')
+
+
+def parse_ls(text):
+    """Parse `debugfs -R 'ls -p DIR'`: /inode/mode/uid/gid/name/size/."""
+    entries = []
+    for line in text.splitlines():
+        parts = line.split('/')
+        if len(parts) < 8 or parts[0] != '':
+            continue
+        name = parts[5]
+        if name in ('', '.', '..'):
+            continue
+        try:
+            mode = int(parts[2], 8)
+            size = int(parts[6])
+        except ValueError:
+            continue
+        kind = 'file' if mode & 0o170000 == 0o100000 else 'dir' if mode & 0o170000 == 0o040000 else 'other'
+        entries.append({'inode': parts[1], 'type': kind, 'name': name, 'size': size})
+    return entries
+
+
+def list_dir(raw, path):
+    """Entries of a directory, or None when the directory does not exist."""
+    code, out, err = run_debugfs(raw, f'ls -p {path}')
+    if 'not found' in err.lower() or 'not a directory' in err.lower():
+        return None
+    if code != 0:
+        raise RuntimeError(f'ls {path} rc={code}: {err.strip()[:200]}')
+    return parse_ls(out.decode(errors='replace'))
+
+
+def dump_file(raw, path, dest):
+    code, _, err = run_debugfs(raw, f'dump {path} {dest}')
+    return code == 0 and Path(dest).is_file() and 'error' not in err.lower()
+
+
+def key_lines_for(name, data):
+    text = data.decode(errors='replace')
+    if name.endswith('.gz'):
+        try:
+            text = gzip.decompress(data).decode(errors='replace')
+        except (OSError, EOFError, zlib.error):
+            pass
+    return text.splitlines()
+
+
+def inspect(raw, out_dir):
+    out_dir = Path(out_dir)
+    files_dir = out_dir / 'files'
+    report = {'status': 'failed', 'ext4': False, 'root': [], 'targets': {},
+              'files': [], 'skipped': [], 'errors': [], 'bytes': 0}
+    body = []
+    if not is_ext4(raw):
+        report['errors'].append('no ext4 superblock magic at offset 1080')
+        return report, body
+    report['ext4'] = True
+    root = list_dir(raw, '/')
+    if not root:
+        report['errors'].append('root listing empty or failed')
+        return report, body
+    report['root'] = sorted(e['name'] for e in root)
+    body.append('ROOT ' + ' '.join(report['root']))
+    total = 0
+    for target in TARGETS:
+        entries = list_dir(raw, target)
+        if entries is None:
+            report['targets'][target] = 'missing'
+            body.append(f'TARGET {target} missing')
+            continue
+        report['targets'][target] = len(entries)
+        body.append(f'TARGET {target} entries={len(entries)}')
+        for entry in sorted(entries, key=lambda e: e['name']):
+            if entry['type'] != 'file':
+                continue
+            path = f"{target}/{entry['name']}"
+            if re.search(r'\s', entry['name']):
+                report['skipped'].append(path + ' (whitespace in name)')
+                continue
+            if entry['size'] > MAX_FILE or total + entry['size'] > MAX_TOTAL:
+                report['skipped'].append(path + ' (size cap)')
+                continue
+            dest = files_dir / target.strip('/') / entry['name']
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dump_file(raw, path, dest) or dest.stat().st_size != entry['size']:
+                report['errors'].append(f'dump failed: {path}')
+                continue
+            total += entry['size']
+            digest = sha256_file(dest)
+            report['files'].append({'path': path, 'size': entry['size'], 'sha256': digest})
+            body.append(f"FILE {path} size={entry['size']} sha8={digest[:8]}")
+            lines = key_lines_for(entry['name'], dest.read_bytes())
+            if target == '/anr':
+                hits = [l[:170] for l in lines if ANR_PATTERN.search(l)][:80]
+                body.extend(f'KEY anr {entry["name"]}: {h}' for h in hits)
+            elif target == '/system/dropbox' and DROPBOX_PATTERN.search(entry['name']):
+                body.extend(f'KEY dropbox {entry["name"]}: {l[:170]}' for l in lines[:60])
+            elif target == '/tombstones':
+                body.extend(f'KEY tomb {entry["name"]}: {l[:170]}' for l in lines[:40])
+    report['bytes'] = total
+    report['status'] = 'ok' if not report['errors'] else 'partial'
+    end = (f"INSPECTOR_END status={report['status']} files={len(report['files'])} "
+           f"bytes={total} errors={len(report['errors'])} skipped={len(report['skipped'])}")
+    body.append(end)
+    return report, body
+
+
+def build_text(report, body):
+    lines = ['INSPECTOR_BEGIN ext4=' + str(report['ext4']).lower()] + body
+    if not any(l.startswith('INSPECTOR_END') for l in body):
+        lines.append(f"INSPECTOR_END status={report['status']} errors={len(report['errors'])}")
+    lines.extend('ERROR ' + err[:200] for err in report['errors'])
+    return '\n'.join(lines) + '\n'
+
+
+def emit_notices(text, out=sys.stdout, limit=NOTICE_LIMIT):
+    """Print GZ_INSPECT_<n> chunks; decode with scripts/decode_handoff.py."""
+    packed = base64.b64encode(gzip.compress(text.encode('utf-8', 'replace'), 9, mtime=0)).decode()
+    chunks = [packed[i:i + NOTICE_CHUNK] for i in range(0, len(packed), NOTICE_CHUNK)]
+    if len(chunks) > limit:
+        print(f'::notice::INSPECTOR_CHUNKS_OVER_BUDGET chunks={len(chunks)} limit={limit}', file=out)
+        return False
+    for index, chunk in enumerate(chunks):
+        print(f'::notice::GZ_INSPECT_{index}={chunk}', file=out, flush=True)
+    return True
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--input', type=Path)
+    p.add_argument('--zlag', type=Path)
+    p.add_argument('--partition', type=int, default=3)
+    p.add_argument('--out-dir', type=Path, required=True)
+    p.add_argument('--work-dir', type=Path, required=True)
+    p.add_argument('--emit-notices', action='store_true')
+    p.add_argument('--require-ok', action='store_true')
+    args = p.parse_args(argv)
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    raw = args.work_dir / 'data.raw'
+    raw.unlink(missing_ok=True)
+    report = {'status': 'absent', 'errors': [], 'files': [], 'skipped': [], 'targets': {},
+              'root': [], 'bytes': 0, 'ext4': False}  # replaced by inspect() when a raw image exists
+    body = []
+    try:
+        if args.zlag is not None:
+            info = partition_from_zlag(args.zlag, args.partition, raw)
+            body.append(f"SOURCE zlag partition={args.partition} sectors={info['sectors']}")
+        elif args.input is not None and args.input.is_file():
+            if args.input.name.endswith('.gz'):
+                size = gunzip_to(args.input, raw)
+            else:
+                shutil.copyfile(args.input, raw)
+                size = raw.stat().st_size
+            body.append(f'SOURCE snapshot bytes={size}')
+        else:
+            body.append('SOURCE absent (no data snapshot was produced)')
+        if raw.is_file():
+            report, inspected = inspect(raw, args.out_dir)
+            body.extend(inspected)
+            raw.unlink()
+        else:
+            report['status'] = 'absent'
+    except ToolMissing as exc:
+        report['status'] = 'failed'
+        report['errors'].append(str(exc))
+    except (ValueError, OSError, RuntimeError) as exc:
+        report['status'] = 'failed'
+        report['errors'].append(f'{type(exc).__name__}: {exc}'[:200])
+
+    text = build_text(report, body)
+    if len(text.encode()) > KEY_LIMIT:
+        text = text.encode()[:KEY_LIMIT - 200].decode(errors='ignore') + '\nINSPECTOR_TRUNCATED\n'
+    (args.out_dir / 'inspection-key.txt').write_text(text)
+    (args.out_dir / 'inspection.json').write_text(json.dumps(report, indent=2, sort_keys=True))
+    sys.stdout.write(text)
+    if args.emit_notices:
+        emit_notices(text)
+    if args.require_ok and report['status'] != 'ok':
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

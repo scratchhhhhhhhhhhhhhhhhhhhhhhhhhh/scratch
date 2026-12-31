@@ -2252,6 +2252,14 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         cat /proc/interrupts 2>/dev/null | sed 's/^/NEXUS_IRQ_B /' > /dev/kmsg
         cat /proc/softirqs 2>/dev/null | sed 's/^/NEXUS_SIRQ_B /' > /dev/kmsg
         top -H -b -n 2 -d 3 -m 12 2>/dev/null | tail -n 16 | cut -c1-150 | sed 's/^/NEXUS_TOP_H /' > /dev/kmsg
+        # Route B: the watchdog's dump and the main buffer are kept on /data,
+        # where the disposable snapshot can be read after the VM stops. The
+        # full text never goes to serial: the engine fails a run past its
+        # 1 MB UART limit, so kmsg gets only the matching lines.
+        cat /data/anr/traces.txt 2>/dev/null > /data/nexus-ps-traces.txt || true
+        logcat -d -b main -t 5000 2>/dev/null > /data/nexus-ps-main.txt || true
+        grep -hE 'WATCHDOG|Blocked in' /data/nexus-ps-main.txt /data/nexus-ps-traces.txt 2>/dev/null \
+            | cut -c1-170 | head -12 | sed 's/^/NEXUS_PS_WD /' > /dev/kmsg
         echo NEXUS_PS_END > /dev/kmsg
         # The watchdog's own dump names every thread and where it is blocked,
         # but it goes to DropBox and /data/anr, and on this image DropBox starts

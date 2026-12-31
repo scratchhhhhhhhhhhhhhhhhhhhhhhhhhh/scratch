@@ -105,6 +105,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p test_vm_frame_capture.py
           python3 -m unittest discover -s tests -p test_vm_checkpoint_milestones.py
+          python3 -m unittest discover -s tests -p test_inspect_data_partition.py
           gcc -std=c11 -O2 -Wall -Wextra -Werror tests/vm_init_options_test.c -o vm-init-options-test
           ./vm-init-options-test
       - name: Compile and package experimental static PID1
@@ -457,3 +458,36 @@ jobs:
             waydroid-handoff.cow.sha256
           if-no-files-found: warn
           retention-days: 3
+  inspect-data:
+    # Read-only evidence from the disposable /data snapshot. It runs on Linux
+    # because debugfs is an e2fsprogs tool and the boot job is Windows. A run
+    # with no snapshot reports "absent"; that is not a boot failure.
+    needs: boot
+    if: ${{ always() && inputs.collect_data }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the data snapshot if the boot produced one
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A boot that exported no snapshot has no such artifact; that is the
+          # "absent" case the inspector reports, so the download may fail here.
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" \
+            -n android11-disposable-data-snapshot -D snapshot || echo "::notice::SNAPSHOT_DOWNLOAD_NONE"
+      - name: Inspect the data snapshot read-only
+        shell: bash
+        run: |
+          command -v debugfs >/dev/null || echo "::notice::INSPECTOR_DEBUGFS_MISSING"
+          python3 guest-os/tools/inspect_data_partition.py \
+            --input snapshot/waydroid-data.img.gz \
+            --out-dir inspect-out --work-dir inspect-work --emit-notices
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-data-inspection
+          path: inspect-out/
+          if-no-files-found: warn
+          retention-days: 14
