@@ -49,7 +49,9 @@ ANR_PATTERN = re.compile(r'WATCHDOG|Blocked in|^"main"|Watchdog|ANR in|am_anr')
 # so the Watchdog's own evidence is never pushed out of the key text.
 WATCH_NEXUS = ('nexus-watchdog-trigger.log', 'nexus-watchdog-dump.tmp', 'nexus-watchdog-match.tmp',
                'nexus-stack-sampler.log', 'nexus-server-lifecycle.log')
-NEXUS_PATTERN = re.compile(r'WATCHDOG|Blocked|SIGQUIT|SIGKILL|NEXUS_|system_server|tid=|sysrq|sampler|stack', re.IGNORECASE)
+NEXUS_PATTERN = re.compile(r'WATCHDOG|Blocked|SIGQUIT|SIGKILL|NEXUS_|system_server|tid=|sysrq|sampler|stack|'
+                           r'SurfaceFlinger|servicemanager|segfault|SIGSEGV|SIGABRT|gralloc|hwcomposer|'
+                           r'Lights|getService|died|Fatal|fault', re.IGNORECASE)
 DROPBOX_PATTERN = re.compile(r'WATCHDOG|ANR|crash|SYSTEM_SERVER', re.IGNORECASE)
 
 
@@ -287,7 +289,7 @@ def inspect(raw, out_dir):
                     nexus_watch.extend(f'KEY nexus {name} MATCH: {l}' for l in matches)
                     nexus_watch.extend(f'KEY nexus {name} TAIL: {l[:170]}' for l in lines[-15:])
                 else:
-                    matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:8]
+                    matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:24]
                     nexus_rest.extend(f'KEY nexus {name} MATCH: {l}' for l in matches)
                     nexus_rest.extend(f'KEY nexus {name} TAIL: {l[:170]}' for l in lines[-3:])
             elif target == '/anr':
@@ -307,9 +309,14 @@ def inspect(raw, out_dir):
     key.extend(nexus_rest)
     # Watchdog-named dropbox entries first, then the rest, each capped, so
     # the wtf noise cannot push the Watchdog's own entry out of the key text.
-    dropbox.sort(key=lambda item: 0 if 'watchdog' in item[0].lower() else 1)
-    for name, lines in dropbox[:6]:
-        limit = 60 if 'watchdog' in name.lower() else 12
+    # system_server_wtf entries are small and name what system_server failed on,
+    # so they are read before the (larger) ANR and generic dropbox entries.
+    def dropbox_rank(item):
+        low = item[0].lower()
+        return 0 if 'watchdog' in low else 1 if 'wtf' in low else 2
+    dropbox.sort(key=dropbox_rank)
+    for name, lines in dropbox[:12]:
+        limit = 60 if 'watchdog' in name.lower() else 16 if 'wtf' in name.lower() else 12
         key.extend(f'KEY dropbox {name}: {l[:170]}' for l in lines[:limit])
     body.extend(key)
     report['bytes'] = total
