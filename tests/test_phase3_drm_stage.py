@@ -121,7 +121,7 @@ class StageTests(unittest.TestCase):
         self.assertIn('/proc/$watchdog_pid/cmdline', script)
         self.assertIn('[ "${1:-}" != system_server ]', script)
         self.assertIn('NEXUS_WATCHDOG_SAMPLE_SKIP', script)
-        self.assertIn('logcat -b system -T 1', script)
+        self.assertIn('logcat -b main -b system -T 1', script)
         self.assertNotIn('logcat -c', script)
 
     def test_focus_home_request_waits_for_observed_unlocked_user(self):
