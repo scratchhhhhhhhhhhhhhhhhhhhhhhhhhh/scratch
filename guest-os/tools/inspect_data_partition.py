@@ -45,6 +45,10 @@ NOTICE_LIMIT = 10
 ROOT_TARGETS = ('/', '/local/tmp')
 TARGETS = ('/', '/local/tmp', '/anr', '/system/dropbox', '/tombstones', '/misc/logd')
 ANR_PATTERN = re.compile(r'WATCHDOG|Blocked in|^"main"|Watchdog|ANR in|am_anr')
+# The guest's Watchdog-related logs are read in full; the rest only as tails,
+# so the Watchdog's own evidence is never pushed out of the key text.
+WATCH_NEXUS = ('nexus-watchdog-trigger.log', 'nexus-watchdog-dump.tmp', 'nexus-watchdog-match.tmp',
+               'nexus-stack-sampler.log', 'nexus-server-lifecycle.log')
 NEXUS_PATTERN = re.compile(r'WATCHDOG|Blocked|SIGQUIT|SIGKILL|NEXUS_|system_server|tid=|sysrq|sampler|stack', re.IGNORECASE)
 DROPBOX_PATTERN = re.compile(r'WATCHDOG|ANR|crash|SYSTEM_SERVER', re.IGNORECASE)
 
@@ -238,6 +242,8 @@ def inspect(raw, out_dir):
     report['root'] = sorted(e['name'] for e in root)
     body.append('ROOT ' + ' '.join(report['root']))
     key = []
+    nexus_watch = []
+    nexus_rest = []
     anr_files = []
     dropbox = []
     total = 0
@@ -274,9 +280,16 @@ def inspect(raw, out_dir):
             if target in ROOT_TARGETS:
                 # The guest's own logs end where the guest ended: the tail says
                 # the last thing it did, and the matches say what it saw.
-                matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:40]
-                key.extend(f'KEY nexus {entry["name"]}: {l}' for l in matches)
-                key.extend(f'KEY nexus {entry["name"]} TAIL: {l[:170]}' for l in lines[-30:])
+                name = entry['name']
+                if name in WATCH_NEXUS:
+                    matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:30]
+                    nexus_watch.extend(f'KEY nexus {name}: {l[:170]}' for l in lines[:40])
+                    nexus_watch.extend(f'KEY nexus {name} MATCH: {l}' for l in matches)
+                    nexus_watch.extend(f'KEY nexus {name} TAIL: {l[:170]}' for l in lines[-15:])
+                else:
+                    matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:8]
+                    nexus_rest.extend(f'KEY nexus {name} MATCH: {l}' for l in matches)
+                    nexus_rest.extend(f'KEY nexus {name} TAIL: {l[:170]}' for l in lines[-3:])
             elif target == '/anr':
                 anr_files.append((entry['name'], lines))
             elif target == '/system/dropbox':
@@ -284,10 +297,14 @@ def inspect(raw, out_dir):
                     dropbox.append((entry['name'], lines))
             elif target == '/tombstones':
                 key.extend(f'KEY tomb {entry["name"]}: {l[:170]}' for l in lines[:40])
-    for name, lines in anr_files[-2:]:
+    # Watchdog-specific guest logs come first (small, fixed size); then the
+    # newest ANR dumps, since the last Watchdog dump names the state the run ended in.
+    key.extend(nexus_watch)
+    for name, lines in reversed(anr_files[-4:]):
         key.extend(anr_key_lines(name, lines))
-    for name, lines in anr_files[:-2]:
-        key.extend([f'KEY anr {name}: {l[:170]}' for l in lines if ANR_PATTERN.search(l)][:6])
+    for name, lines in anr_files[:-4]:
+        key.extend([f'KEY anr {name}: {l[:170]}' for l in lines if ANR_PATTERN.search(l)][:4])
+    key.extend(nexus_rest)
     # Watchdog-named dropbox entries first, then the rest, each capped, so
     # the wtf noise cannot push the Watchdog's own entry out of the key text.
     dropbox.sort(key=lambda item: 0 if 'watchdog' in item[0].lower() else 1)
