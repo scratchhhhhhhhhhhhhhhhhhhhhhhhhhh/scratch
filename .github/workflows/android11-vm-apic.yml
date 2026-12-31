@@ -93,6 +93,11 @@ on:
         description: 'Optional run id whose kept overlay (android11-vm-apic-overlay) this run resumes from, so first-boot dexopt work is not repaid'
         type: string
         required: false
+      inspector_check:
+        description: 'Validation only, no boot: run the read-only data inspector on partition 3 of the disk_run base ZLAG'
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   actions: read
@@ -126,6 +131,7 @@ jobs:
           path: vm-init/
   boot:
     needs: initramfs
+    if: ${{ !inputs.inspector_check }}
     runs-on: windows-2022
     # Setup and artifact download take about three minutes and the reporting
     # steps are seconds. The default 600 s run therefore costs about 13 minutes.
@@ -458,12 +464,45 @@ jobs:
             waydroid-handoff.cow.sha256
           if-no-files-found: warn
           retention-days: 3
+  inspect-base-data:
+    # Validation only: exercises the inspector's debugfs open, list and dump
+    # path on partition 3 (/dev/vda3, the data partition) of an existing base
+    # disk. It runs no boot and proves nothing about a boot's data partition.
+    if: ${{ inputs.inspector_check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require a disk run
+        shell: bash
+        run: |
+          if [ -z "${{ inputs.disk_run }}" ]; then echo "::error::inspector_check needs disk_run"; exit 1; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: android11-drm-experimental-disk
+          path: disk
+          run-id: ${{ inputs.disk_run }}
+          github-token: ${{ github.token }}
+      - name: Validate the inspector against the base data partition
+        shell: bash
+        run: |
+          command -v debugfs >/dev/null || { echo "::error::debugfs missing"; exit 1; }
+          python3 guest-os/tools/inspect_data_partition.py \
+            --zlag disk/phase3-guest.zlag --partition 3 \
+            --out-dir inspect-out --work-dir inspect-work --emit-notices --require-ok
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-data-inspector-validation
+          path: inspect-out/
+          if-no-files-found: warn
+          retention-days: 7
   inspect-data:
     # Read-only evidence from the disposable /data snapshot. It runs on Linux
     # because debugfs is an e2fsprogs tool and the boot job is Windows. A run
     # with no snapshot reports "absent"; that is not a boot failure.
     needs: boot
-    if: ${{ always() && inputs.collect_data }}
+    if: ${{ always() && inputs.collect_data && !inputs.inspector_check }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
