@@ -285,13 +285,13 @@ def inspect(raw, out_dir):
                 name = entry['name']
                 if name in WATCH_NEXUS:
                     matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:30]
-                    nexus_watch.extend(f'KEY nexus {name}: {l[:170]}' for l in lines[:40])
+                    nexus_watch.extend(f'KEY nexus {name}: {l[:170]}' for l in lines[:5])
                     nexus_watch.extend(f'KEY nexus {name} MATCH: {l}' for l in matches)
                     nexus_watch.extend(f'KEY nexus {name} TAIL: {l[:170]}' for l in lines[-15:])
                 else:
-                    matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:24]
+                    matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:6]
                     nexus_rest.extend(f'KEY nexus {name} MATCH: {l}' for l in matches)
-                    nexus_rest.extend(f'KEY nexus {name} TAIL: {l[:170]}' for l in lines[-3:])
+                    nexus_rest.extend(f'KEY nexus {name} TAIL: {l[:170]}' for l in lines[-2:])
             elif target == '/anr':
                 anr_files.append((entry['name'], lines))
             elif target == '/system/dropbox':
@@ -316,7 +316,7 @@ def inspect(raw, out_dir):
         return 0 if 'watchdog' in low else 1 if 'wtf' in low else 2
     dropbox.sort(key=dropbox_rank)
     for name, lines in dropbox[:12]:
-        limit = 60 if 'watchdog' in name.lower() else 16 if 'wtf' in name.lower() else 12
+        limit = 60 if 'watchdog' in name.lower() else 10 if 'wtf' in name.lower() else 8
         key.extend(f'KEY dropbox {name}: {l[:170]}' for l in lines[:limit])
     body.extend(key)
     report['bytes'] = total
