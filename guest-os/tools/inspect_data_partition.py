@@ -180,9 +180,13 @@ def inspect(raw, out_dir):
         report['errors'].append('no ext4 superblock magic at offset 1080')
         return report, body
     report['ext4'] = True
-    root = list_dir(raw, '/')
+    code, out, err = run_debugfs(raw, 'ls -p /')
+    root = parse_ls(out.decode(errors='replace'))
     if not root:
-        report['errors'].append('root listing empty or failed')
+        # Keep the raw answer: an empty listing without a reason cannot be
+        # told apart from a parser that is wrong for this debugfs version.
+        report['errors'].append(
+            f'root listing empty: rc={code} stdout={out[:200]!r} stderr={err.strip()[:300]!r}')
         return report, body
     report['root'] = sorted(e['name'] for e in root)
     body.append('ROOT ' + ' '.join(report['root']))
@@ -234,7 +238,7 @@ def build_text(report, body):
     lines = ['INSPECTOR_BEGIN ext4=' + str(report['ext4']).lower()] + body
     if not any(l.startswith('INSPECTOR_END') for l in body):
         lines.append(f"INSPECTOR_END status={report['status']} errors={len(report['errors'])}")
-    lines.extend('ERROR ' + err[:200] for err in report['errors'])
+    lines.extend("ERROR " + err[:400] for err in report["errors"])
     return '\n'.join(lines) + '\n'
 
 

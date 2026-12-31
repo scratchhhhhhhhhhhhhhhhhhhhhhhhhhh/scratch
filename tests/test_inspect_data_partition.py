@@ -206,7 +206,11 @@ class InspectorTests(unittest.TestCase):
 
     def test_missing_debugfs_is_reported_as_failure(self):
         img, fs = make_fs(self.tmp.name)
-        os.environ['PATH'] = self.saved_path
+        # A runner has a real debugfs in /usr/sbin, so an empty PATH is the
+        # only way to make the tool genuinely absent.
+        empty = Path(self.tmp.name) / 'empty'
+        empty.mkdir()
+        os.environ['PATH'] = str(empty)
         rc, report, stdout, _ = self.run_main(img, fs)
         self.assertEqual(report['status'], 'failed')
         self.assertTrue(any('debugfs' in e for e in report['errors']))
