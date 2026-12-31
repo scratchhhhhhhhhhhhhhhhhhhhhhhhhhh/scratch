@@ -1086,8 +1086,15 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
 # Do not clear logcat or existing /data/anr records.
 (
   echo "NEXUS_WATCHDOG_TRIGGER_BEGIN boot_id=$boot_id epoch=$(date +%s)"
+  # Mirror every Watchdog-tag line to the serial (bounded). The blocked-handler
+  # name is only in these lines, and /data is not collected by the harness.
+  wd_lines=0
   timeout 1700 logcat -b system -T 1 -v epoch -s Watchdog:V 2>&1 |
   while IFS= read -r line; do
+    wd_lines=$((wd_lines + 1))
+    if [ "$wd_lines" -le 120 ]; then
+      printf '%s\n' "<6>NEXUS_WD_LINE $(printf '%s' "$line" | cut -c1-240)" > /dev/kmsg 2>&1
+    fi
     case "$line" in *'Watchdog: WAITED_HALF'*) ;; *) continue;; esac
     set -- $line
     watchdog_pid=$2
