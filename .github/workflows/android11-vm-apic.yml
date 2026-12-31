@@ -262,6 +262,9 @@ jobs:
           # not finish; a longer run is a diagnostic.
           NEXUS_LIVE_SETTLE: ${{ inputs.run_seconds || '600' }}
           NEXUS_COW_IN: ${{ inputs.cow_in && 'resume-overlay/waydroid-handoff.cow' || '' }}
+          # Guest kernel symbol table (same kernel as the boot). The engine maps a
+          # deadline-exceeded RIP to a function name; a missing file only drops the name.
+          NEXUS_KERNEL_SYSTEM_MAP: apic-kernel/System.map
           # The engine's own Android deadline is a separate stopwatch, and it
           # is the one that actually stops the guest: at 600 s it ended runs
           # while system_server was still inside startOtherServices, before any

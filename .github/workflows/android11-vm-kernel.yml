@@ -84,6 +84,9 @@ jobs:
           # waits for vblanks like on real hardware - flips rendered frames
           # onto the scanout.
           python3 ../scripts/patch_virtio_vblank.py
+          # Name the sender of every SIGKILL (zygote dies with signal 9 before
+          # system_server starts; init's log names no killer). Printing only.
+          python3 ../scripts/patch_sigkill_sender.py
           if [ '${{ inputs.drm_debugfs_diagnostic || false }}' = true ]; then
             scripts/config -e DEBUG_FS
           fi
@@ -139,6 +142,8 @@ jobs:
           mkdir ../android-vm-kernel
           cp arch/x86/boot/bzImage ../android-vm-kernel/
           cp .config ../android-vm-kernel/kernel.config
+          # Symbol table for the engine: it maps a deadline-exceeded RIP to a function.
+          cp System.map ../android-vm-kernel/System.map
           echo 'debugfs diagnostic=${{ inputs.drm_debugfs_diagnostic || false }}' >> ../android-vm-kernel/BUILD-OPTIONS.txt
           cp COPYING ../android-vm-kernel/
           echo 'Experimental Linux v6.6 ffc253263a1375a65fa6c9f62a893e9767fbebfa tinyconfig with Android options and ashmem backport. Not Android-certified.' > ../android-vm-kernel/SOURCE.txt
