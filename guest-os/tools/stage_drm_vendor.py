@@ -2195,9 +2195,24 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         # throttling activated" and names no task. Scheduling class and rt
         # priority per process, then per-thread CPU, identify the spinner.
         echo "NEXUS_RT runtime_us=$(cat /proc/sys/kernel/sched_rt_runtime_us 2>/dev/null) period_us=$(cat /proc/sys/kernel/sched_rt_period_us 2>/dev/null)" > /dev/kmsg
-        ps -A -o pid,cls,rtprio,pcpu,comm 2>/dev/null | awk 'NR==1 || ($3 ~ /^[0-9]+$/ && $3 > 0)' \
-            | cut -c1-150 | sed 's/^/NEXUS_RT_PS /' > /dev/kmsg
-        top -H -b -n 1 -m 12 2>/dev/null | cut -c1-150 | sed 's/^/NEXUS_TOP_H /' > /dev/kmsg
+        # Every thread whose policy is not SCHED_OTHER (0), read from its own
+        # stat: field 40 is rt_priority and field 41 the policy. Fields after
+        # the parenthesised comm start at field 3, so field n is ${n-2}.
+        for tstat in /proc/[0-9]*/task/[0-9]*/stat; do
+            read -r tline < "$tstat" 2>/dev/null || continue
+            tcomm=${tline#*(}; tcomm=${tcomm%%) *}
+            tpol_rest=${tline##*) }
+            set -- $tpol_rest
+            if [ "${39:-0}" != 0 ] 2>/dev/null; then
+                echo "NEXUS_RT_THREAD tid=$(echo "$tstat" | cut -d/ -f5) comm=$tcomm policy=${39} rtprio=${38}" > /dev/kmsg
+            fi
+        done
+        cat /proc/interrupts 2>/dev/null | sed 's/^/NEXUS_IRQ_A /' > /dev/kmsg
+        cat /proc/softirqs 2>/dev/null | sed 's/^/NEXUS_SIRQ_A /' > /dev/kmsg
+        sleep 5
+        cat /proc/interrupts 2>/dev/null | sed 's/^/NEXUS_IRQ_B /' > /dev/kmsg
+        cat /proc/softirqs 2>/dev/null | sed 's/^/NEXUS_SIRQ_B /' > /dev/kmsg
+        top -H -b -n 2 -d 3 -m 12 2>/dev/null | tail -n 16 | cut -c1-150 | sed 's/^/NEXUS_TOP_H /' > /dev/kmsg
         echo NEXUS_PS_END > /dev/kmsg
         # The watchdog's own dump names every thread and where it is blocked,
         # but it goes to DropBox and /data/anr, and on this image DropBox starts
