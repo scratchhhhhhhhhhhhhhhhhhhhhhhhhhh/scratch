@@ -73,7 +73,7 @@ def write_zlag(path, partition_sectors=8, partition_start=4, disk_sectors=32, pa
     return body
 
 
-def make_fs(root, *, ext4=True, root_empty=False, anr=True, dropbox=False):
+def make_fs(root, *, ext4=True, root_empty=False, anr=True, dropbox=False, nexus=False):
     fs = Path(root) / 'fs'
     (fs / 'files/anr').mkdir(parents=True)
     raw = bytearray(4096 * 4)
@@ -81,7 +81,15 @@ def make_fs(root, *, ext4=True, root_empty=False, anr=True, dropbox=False):
         struct.pack_into('<H', raw, idp.EXT4_SUPER_OFFSET, idp.EXT4_MAGIC)
     img = Path(root) / 'data.raw'
     img.write_bytes(bytes(raw))
-    (fs / 'ls_.txt').write_text('' if root_empty else ROOT_LS)
+    root_ls = ROOT_LS
+    if nexus:
+        nexus_body = b'NEXUS_WD_TICK tick=0\nWATCHDOG KILLING SYSTEM PROCESS\nsampler done\n'
+        (fs / 'files').mkdir(parents=True, exist_ok=True)
+        (fs / 'files/nexus-watchdog-trigger.log').write_bytes(nexus_body)
+        (fs / 'files/unrelated.bin').write_bytes(b'123456789')
+        root_ls += (f'/50/100600/0/0/nexus-watchdog-trigger.log/{len(nexus_body)}/\n'
+                    '/51/100600/0/0/unrelated.bin/9/\n')
+    (fs / 'ls_.txt').write_text('' if root_empty else root_ls)
     if anr:
         (fs / 'files/anr/traces.txt').write_bytes(TRACES)
         (fs / 'ls_anr.txt').write_text(ANR_LS.format(size=len(TRACES)))
@@ -206,8 +214,19 @@ class InspectorTests(unittest.TestCase):
         copied = (out / 'files/anr/traces.txt').read_bytes()
         self.assertEqual(copied, TRACES)
         self.assertIn('KEY anr traces.txt: WATCHDOG KILLING SYSTEM PROCESS', stdout)
-        self.assertNotIn('unrelated line', stdout)
+        self.assertNotIn('KEY anr traces.txt: unrelated line', stdout)
+        self.assertIn('KEY anr traces.txt MAIN:   at com.android.server.Foo.bar', stdout)
         self.assertIn('INSPECTOR_END status=ok', stdout)
+
+    def test_root_nexus_logs_are_collected_first_and_others_ignored(self):
+        img, fs = make_fs(self.tmp.name, nexus=True)
+        rc, report, stdout, out = self.run_main(img, fs)
+        self.assertEqual(rc, 0)
+        paths = [f['path'] for f in report['files']]
+        self.assertIn('/nexus-watchdog-trigger.log', paths)
+        self.assertNotIn('/unrelated.bin', paths)
+        self.assertIn('KEY nexus nexus-watchdog-trigger.log: WATCHDOG KILLING SYSTEM PROCESS', stdout)
+        self.assertLess(stdout.index('KEY nexus'), stdout.index('KEY anr'))
 
     def test_dropbox_gzip_entry_is_decompressed_for_key_lines(self):
         img, fs = make_fs(self.tmp.name, dropbox=True)

@@ -36,12 +36,16 @@ EXT4_MAGIC = 0xEF53
 MAX_PARTITION = 2 * 1024**3
 MAX_FILE = 64 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
-KEY_LIMIT = 60 * 1024
+KEY_LIMIT = 80 * 1024
 NOTICE_CHUNK = 3800
 NOTICE_LIMIT = 10
 # Order matters: the Watchdog's own dump is the most valuable thing here.
-TARGETS = ('/anr', '/system/dropbox', '/tombstones', '/misc/logd')
+# /data root and /local/tmp hold the guest's own nexus-* files (written by the
+# boot scripts straight to disk, so they survive a dead serial console).
+ROOT_TARGETS = ('/', '/local/tmp')
+TARGETS = ('/', '/local/tmp', '/anr', '/system/dropbox', '/tombstones', '/misc/logd')
 ANR_PATTERN = re.compile(r'WATCHDOG|Blocked in|^"main"|Watchdog|ANR in|am_anr')
+NEXUS_PATTERN = re.compile(r'WATCHDOG|Blocked|SIGQUIT|SIGKILL|NEXUS_|system_server|tid=|sysrq|sampler|stack', re.IGNORECASE)
 DROPBOX_PATTERN = re.compile(r'WATCHDOG|ANR|crash|SYSTEM_SERVER', re.IGNORECASE)
 
 
@@ -191,6 +195,28 @@ def key_lines_for(name, data):
     return text.splitlines()
 
 
+def target_dest(target):
+    return target.strip('/').replace('/', '_') or 'root'
+
+
+def wanted(target, name):
+    """Root and /local/tmp are scanned only for the guest's own nexus-* logs."""
+    if target in ROOT_TARGETS:
+        return name.startswith('nexus-')
+    return True
+
+
+def anr_key_lines(name, lines):
+    """Watchdog and ANR dumps: the matching lines, and the main thread's block."""
+    out = [f'KEY anr {name}: {l[:170]}' for l in lines if ANR_PATTERN.search(l)][:40]
+    for i, line in enumerate(lines):
+        if line.startswith('"main"'):
+            block = lines[i:i + 25]
+            out.extend(f'KEY anr {name} MAIN: {l[:170]}' for l in block)
+            break
+    return out
+
+
 def inspect(raw, out_dir):
     out_dir = Path(out_dir)
     files_dir = out_dir / 'files'
@@ -211,6 +237,9 @@ def inspect(raw, out_dir):
         return report, body
     report['root'] = sorted(e['name'] for e in root)
     body.append('ROOT ' + ' '.join(report['root']))
+    key = []
+    anr_files = []
+    dropbox = []
     total = 0
     for target in TARGETS:
         entries = list_dir(raw, target)
@@ -218,19 +247,20 @@ def inspect(raw, out_dir):
             report['targets'][target] = 'missing'
             body.append(f'TARGET {target} missing')
             continue
+        entries = [e for e in entries if wanted(target, e['name'])]
         report['targets'][target] = len(entries)
         body.append(f'TARGET {target} entries={len(entries)}')
         for entry in sorted(entries, key=lambda e: e['name']):
             if entry['type'] != 'file':
                 continue
-            path = f"{target}/{entry['name']}"
+            path = target.rstrip('/') + '/' + entry['name']
             if re.search(r'\s', entry['name']):
                 report['skipped'].append(path + ' (whitespace in name)')
                 continue
             if entry['size'] > MAX_FILE or total + entry['size'] > MAX_TOTAL:
                 report['skipped'].append(path + ' (size cap)')
                 continue
-            dest = files_dir / target.strip('/') / entry['name']
+            dest = files_dir / target_dest(target) / entry['name']
             dest.parent.mkdir(parents=True, exist_ok=True)
             if not dump_file(raw, path, dest) or dest.stat().st_size != entry['size']:
                 report['errors'].append(f'dump failed: {path}')
@@ -239,14 +269,32 @@ def inspect(raw, out_dir):
             digest = sha256_file(dest)
             report['files'].append({'path': path, 'size': entry['size'], 'sha256': digest})
             body.append(f"FILE {path} size={entry['size']} sha8={digest[:8]}")
-            lines = key_lines_for(entry['name'], dest.read_bytes())
-            if target == '/anr':
-                hits = [l[:170] for l in lines if ANR_PATTERN.search(l)][:80]
-                body.extend(f'KEY anr {entry["name"]}: {h}' for h in hits)
-            elif target == '/system/dropbox' and DROPBOX_PATTERN.search(entry['name']):
-                body.extend(f'KEY dropbox {entry["name"]}: {l[:170]}' for l in lines[:60])
+            data = dest.read_bytes()
+            lines = key_lines_for(entry['name'], data)
+            if target in ROOT_TARGETS:
+                # The guest's own logs end where the guest ended: the tail says
+                # the last thing it did, and the matches say what it saw.
+                matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:40]
+                key.extend(f'KEY nexus {entry["name"]}: {l}' for l in matches)
+                key.extend(f'KEY nexus {entry["name"]} TAIL: {l[:170]}' for l in lines[-30:])
+            elif target == '/anr':
+                anr_files.append((entry['name'], lines))
+            elif target == '/system/dropbox':
+                if DROPBOX_PATTERN.search(entry['name']):
+                    dropbox.append((entry['name'], lines))
             elif target == '/tombstones':
-                body.extend(f'KEY tomb {entry["name"]}: {l[:170]}' for l in lines[:40])
+                key.extend(f'KEY tomb {entry["name"]}: {l[:170]}' for l in lines[:40])
+    for name, lines in anr_files[-2:]:
+        key.extend(anr_key_lines(name, lines))
+    for name, lines in anr_files[:-2]:
+        key.extend([f'KEY anr {name}: {l[:170]}' for l in lines if ANR_PATTERN.search(l)][:6])
+    # Watchdog-named dropbox entries first, then the rest, each capped, so
+    # the wtf noise cannot push the Watchdog's own entry out of the key text.
+    dropbox.sort(key=lambda item: 0 if 'watchdog' in item[0].lower() else 1)
+    for name, lines in dropbox[:6]:
+        limit = 60 if 'watchdog' in name.lower() else 12
+        key.extend(f'KEY dropbox {name}: {l[:170]}' for l in lines[:limit])
+    body.extend(key)
     report['bytes'] = total
     report['status'] = 'ok' if not report['errors'] else 'partial'
     end = (f"INSPECTOR_END status={report['status']} files={len(report['files'])} "

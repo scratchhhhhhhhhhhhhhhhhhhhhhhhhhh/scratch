@@ -98,6 +98,10 @@ on:
         type: boolean
         required: false
         default: false
+      inspect_run:
+        description: 'Inspector only, no boot: inspect the android11-disposable-data-snapshot of this earlier run id'
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
@@ -131,7 +135,7 @@ jobs:
           path: vm-init/
   boot:
     needs: initramfs
-    if: ${{ !inputs.inspector_check }}
+    if: ${{ !inputs.inspector_check && inputs.inspect_run == '' }}
     runs-on: windows-2022
     # Setup and artifact download take about three minutes and the reporting
     # steps are seconds. The default 600 s run therefore costs about 13 minutes.
@@ -497,12 +501,41 @@ jobs:
           path: inspect-out/
           if-no-files-found: warn
           retention-days: 7
+  inspect-snapshot-run:
+    # Inspector-only rerun on the data snapshot an earlier boot exported, so a
+    # new reading of the same disk needs no new boot.
+    if: ${{ inputs.inspect_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the earlier run's data snapshot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.inspect_run }}
+        run: |
+          gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n android11-disposable-data-snapshot -D snapshot
+      - name: Inspect the earlier snapshot read-only
+        shell: bash
+        run: |
+          command -v debugfs >/dev/null || { echo "::error::debugfs missing"; exit 1; }
+          python3 guest-os/tools/inspect_data_partition.py \
+            --input snapshot/waydroid-data.img.gz \
+            --out-dir inspect-out --work-dir inspect-work --emit-notices
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android11-data-inspection-rerun
+          path: inspect-out/
+          if-no-files-found: warn
+          retention-days: 14
   inspect-data:
     # Read-only evidence from the disposable /data snapshot. It runs on Linux
     # because debugfs is an e2fsprogs tool and the boot job is Windows. A run
     # with no snapshot reports "absent"; that is not a boot failure.
     needs: boot
-    if: ${{ always() && inputs.collect_data && !inputs.inspector_check }}
+    if: ${{ always() && inputs.collect_data && !inputs.inspector_check && inputs.inspect_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
