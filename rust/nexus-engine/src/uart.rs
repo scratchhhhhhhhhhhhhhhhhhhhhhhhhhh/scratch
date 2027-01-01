@@ -37,7 +37,7 @@ impl EarlyUart {
                 if self.regs[4]&0x10!=0 {
                     if self.rx.is_some() {self.overrun=true;}self.rx=Some(byte);
                 } else {
-                    if self.output.len()>=1024*1024 {return Err("Kernel serial output limit exceeded".into());}
+                    if self.output.len()>=16*1024*1024 {return Err("Kernel serial output limit exceeded".into());} // was 1 MiB: a run that logged more died here
                     self.output.push(byte);
                 }
                 self.tx_pending=true;
