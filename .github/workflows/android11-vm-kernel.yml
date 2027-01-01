@@ -144,12 +144,16 @@ jobs:
           cp .config ../android-vm-kernel/kernel.config
           # Symbol table for the engine: it maps a deadline-exceeded RIP to a function.
           cp System.map ../android-vm-kernel/System.map
+          # The unstripped kernel image: names the instruction behind a RIP that
+          # System.map can only place in a section (addr2line -f -e vmlinux).
+          cp vmlinux ../android-vm-kernel/vmlinux
           echo 'debugfs diagnostic=${{ inputs.drm_debugfs_diagnostic || false }}' >> ../android-vm-kernel/BUILD-OPTIONS.txt
           cp COPYING ../android-vm-kernel/
           echo 'Experimental Linux v6.6 ffc253263a1375a65fa6c9f62a893e9767fbebfa tinyconfig with Android options and ashmem backport. Not Android-certified.' > ../android-vm-kernel/SOURCE.txt
           cd ../android-vm-kernel
           sha256sum bzImage > SHA256SUMS.txt
-          echo "::notice::KERNEL_BZIMAGE_SHA256=$(cut -d' ' -f1 SHA256SUMS.txt)"
+          sha256sum vmlinux >> SHA256SUMS.txt
+          echo "::notice::KERNEL_BZIMAGE_SHA256=$(grep bzImage SHA256SUMS.txt | cut -d' ' -f1)"
       - uses: actions/upload-artifact@v4
         if: success()
         with:

@@ -233,6 +233,66 @@ COLLECTOR_KMSG_FILE = 'nexus-collector-kmsg.log'
 BUSY_WINDOW = 0.95
 
 
+def softirq_delta(samples, start, end):
+    """Per-CPU growth of one softirq row between the first and last sample in [start, end]."""
+    inside = sorted((t, c) for t, c in samples.items() if start <= t <= end)
+    if len(inside) < 2:
+        return None
+    first, last = inside[0][1], inside[-1][1]
+    if len(first) != len(last):
+        return None
+    return [b - a for a, b in zip(first, last)]
+
+
+def softirq_window_lines(softirq, start, end, names_shown=4):
+    """Softirq names that grew most inside one busy window, per CPU."""
+    grown = []
+    for name, samples in softirq.items():
+        delta = softirq_delta(samples, start, end)
+        if delta is not None and sum(delta) > 0:
+            grown.append((sum(delta), name, delta))
+    grown.sort(reverse=True)
+    return [f'window uptime={start:.2f}-{end:.2f} softirq name={name} per_cpu_delta={delta} total={total}'
+            for total, name, delta in grown[:names_shown]]
+
+
+def softirq_run_lines(softirq, names_shown=6):
+    """Softirq growth over the whole sampler run, per CPU, largest first."""
+    grown = []
+    for name, samples in softirq.items():
+        times = sorted(samples)
+        if len(times) < 2:
+            continue
+        first, last = samples[times[0]], samples[times[-1]]
+        if len(first) == len(last):
+            delta = [b - a for a, b in zip(first, last)]
+            if sum(delta) > 0:
+                grown.append((sum(delta), name, delta))
+    grown.sort(reverse=True)
+    return [f'run softirq name={name} per_cpu_delta={delta} total={total}'
+            for total, name, delta in grown[:names_shown]]
+
+
+def pid1_window_lines(pid1, start, end, shown=3):
+    """PID 1 states, wchan and syscall values seen inside one busy window."""
+    rows = [(state, wchan, sc) for t, state, wchan, sc in pid1 if start <= t <= end]
+    out = []
+    for (state, wchan, sc), count in collections.Counter(rows).most_common(shown):
+        out.append(f'window uptime={start:.2f}-{end:.2f} pid1 state={state} wchan={wchan} sc={sc} count={count}')
+    return out
+
+
+def pid1_run_lines(pid1, shown=5):
+    """PID 1 wchan and syscall values over the whole run."""
+    if not pid1:
+        return ['pid1 no samples']
+    wchans = collections.Counter(wchan for _, _, wchan, _ in pid1)
+    syscalls = collections.Counter(sc for _, _, _, sc in pid1)
+    out = [f'pid1 samples={len(pid1)} wchan_top=' + ','.join(f'{k}:{v}' for k, v in wchans.most_common(shown))]
+    out.append('pid1 syscall_top=' + ','.join(f'{k}:{v}' for k, v in syscalls.most_common(shown)))
+    return out
+
+
 def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     """Summarize the raw counters written by the task sampler (stage_drm_vendor.py).
 
@@ -250,9 +310,38 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     t_rows = []
     raw = []
     self_pid = None
+    softirq = {}
+    pid1 = []
+    rsys = []
     for line in text.splitlines():
         if line.startswith('NEXUS_TASK_SAMPLER_'):
             header.append(line[:160])
+        elif line.startswith('S '):
+            parts = line.split()
+            # Counter rows look like "S <uptime> NAME: <per-cpu counts>"; the
+            # CPU header row has no colon and is skipped.
+            if len(parts) >= 4 and parts[2].endswith(':'):
+                try:
+                    counts = [int(v) for v in parts[3:]]
+                    softirq.setdefault(parts[2][:-1], {})[float(parts[1])] = counts
+                except ValueError:
+                    pass
+        elif line.startswith('P1 '):
+            parts = line.split()
+            if len(parts) >= 5:
+                try:
+                    pid1.append((float(parts[1]), parts[2][6:], parts[3][6:], parts[4][3:]))
+                    raw.append((float(parts[1]), line))
+                except ValueError:
+                    pass
+        elif line.startswith('Y '):
+            parts = line.split(' ', 5)
+            if len(parts) >= 5:
+                try:
+                    rsys.append((float(parts[1]), parts[2], parts[3], parts[4], parts[5] if len(parts) > 5 else '?'))
+                    raw.append((float(parts[1]), line))
+                except ValueError:
+                    pass
         elif line.startswith('SELF '):
             fields = line.split()
             self_pid = fields[1] if len(fields) > 1 else None
@@ -350,11 +439,18 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
                 break
             _, comm, pid = last_seen[tid]
             out.append(f'window uptime={start:.2f}-{end:.2f} cpu_ticks comm={comm} pid={pid} tid={tid} delta={delta}')
+        out.extend(softirq_window_lines(softirq, start, end))
+        out.extend(pid1_window_lines(pid1, start, end))
+        syscalls = collections.Counter(row[3] for row in rsys if start <= row[0] <= end)
+        for number, count in syscalls.most_common(5):
+            out.append(f'window uptime={start:.2f}-{end:.2f} r_task_syscall={number} count={count}')
+    out.extend(softirq_run_lines(softirq))
+    out.extend(pid1_run_lines(pid1))
     if ordered:
         start, end, _ = ordered[0]
-        out.append(f'RAW window {start:.2f}-{end:.2f} (C/I and runnable task lines):')
-        shown = [line for uptime, line in raw if start <= uptime <= end]
-        out.extend(f'RAW {line[:150]}' for line in shown[:60])
+        out.append(f'RAW window {start:.2f}-{end:.2f} (C/I, softirq, PID 1, syscall and runnable task lines):')
+        shown = [line for uptime, line in raw if start <= uptime <= end and not line.startswith('S ')]
+        out.extend(f'RAW {line[:150]}' for line in shown[:120])
     # Top consumers over the whole run, from the first and last full snapshots.
     deltas = []
     for tid, marks in full_times.items():

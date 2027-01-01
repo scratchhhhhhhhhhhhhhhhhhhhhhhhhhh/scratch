@@ -304,9 +304,6 @@ class InspectorTests(unittest.TestCase):
         self.assertIn('INSPECTOR_CHUNKS_OVER_BUDGET', buf.getvalue())
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 def sampler_text():
     """Synthetic sampler output: CPU1 stops counting for two samples; CPU0 is busy."""
@@ -370,3 +367,46 @@ class TaskSamplerSummaryTest(unittest.TestCase):
         self.assertEqual(idp.COLLECTOR_KMSG_FILE, 'nexus-collector-kmsg.log')
         self.assertIn('nexus-task-sampler.log', idp.SAMPLER_FILE)
 
+
+def sampler_text_with_softirq():
+    """sampler_text() plus softirq rows, PID 1 rows and R-task syscall rows inside the busy window."""
+    base = sampler_text().replace('NEXUS_TASK_SAMPLER_END', 'XEND')
+    extra = ['S 100.00 CPU0 CPU1']
+    # TIMER on CPU0 grows by 50 across the window, on CPU1 by 5; NET_RX is flat.
+    for i in range(6):
+        t = 100.0 + 2.0 * i
+        extra.append(f'S {t:.2f} TIMER: {1000 + 10 * i} {2000 + i}')
+        extra.append(f'S {t:.2f} NET_RX: 7 7')
+    extra.append('P1 102.00 state=S wchan=futex_wait sc=-')
+    extra.append('P1 104.00 state=R wchan=- sc=0')
+    extra.append('P1 106.00 state=S wchan=futex_wait sc=-')
+    extra.append('Y 104.00 777 777 1 RenderThread')
+    extra.append('Y 106.00 777 777 1 RenderThread')
+    return base + '\n'.join(extra) + '\nNEXUS_TASK_SAMPLER_END' + base.split('XEND', 1)[1]
+
+
+class SoftirqPid1SyscallTest(unittest.TestCase):
+    def test_softirq_deltas_name_the_storm_per_cpu_in_each_window(self):
+        out = idp.task_sampler_lines(sampler_text_with_softirq())
+        self.assertIn("window uptime=100.00-110.00 softirq name=TIMER per_cpu_delta=[50, 5] total=55", out)
+        self.assertIn("run softirq name=TIMER per_cpu_delta=[50, 5] total=55", out)
+        self.assertFalse(any('name=CPU0' in l for l in out), out)
+        self.assertFalse(any('name=NET_RX' in l and 'total=0' in l for l in out), out)
+
+    def test_pid1_wchan_and_r_task_syscalls_are_summarised(self):
+        out = idp.task_sampler_lines(sampler_text_with_softirq())
+        text = '\n'.join(out)
+        self.assertIn('pid1 samples=3 wchan_top=futex_wait:2,-:1', text)
+        self.assertIn('pid1 syscall_top=-:2,0:1', text)
+        self.assertIn('window uptime=100.00-110.00 pid1 state=S wchan=futex_wait sc=- count=2', out)
+        self.assertIn('window uptime=100.00-110.00 r_task_syscall=1 count=2', out)
+        self.assertTrue(any(l.startswith('RAW P1 ') for l in out) or any(l.startswith('RAW Y ') for l in out), out)
+
+    def test_sampler_without_softirq_or_pid1_rows_still_summarises(self):
+        out = idp.task_sampler_lines(sampler_text())
+        self.assertIn('pid1 no samples', out)
+        self.assertFalse(any(l.startswith('run softirq') for l in out))
+
+
+if __name__ == '__main__':
+    unittest.main()

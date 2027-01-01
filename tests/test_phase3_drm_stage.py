@@ -1444,6 +1444,37 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
             self.assertIn(token, self.sampler)
         self.assertIn('/data/nexus-task-sampler.log', self.src)
 
+    def test_sampler_records_softirqs_pid1_state_and_r_task_syscalls(self):
+        # Per-CPU softirq rows every sample (host computes deltas), PID 1 state,
+        # wchan and syscall every sample, and the syscall of every R task.
+        for token in ('echo \"S $u $l\"', '/proc/softirqs', 'echo \"P1 $u state=$p1state wchan=${p1wchan:--} sc=$p1sc\"',
+                      '/proc/1/wchan', '/proc/1/syscall', '/proc/1/stat', '${s%/stat}/syscall', 'echo \"Y $u $p $t $sc $comm\"'):
+            self.assertIn(token, self.sampler, token)
+        # Each of those reads redirects stdin from its file after stderr is
+        # discarded, so a missing file in the guest is silent.
+        for token in ('read -r p1wchan 2>/dev/null < /proc/1/wchan', 'read -r p1sc 2>/dev/null < /proc/1/syscall',
+                      'read -r sc 2>/dev/null < '):
+            self.assertIn(token, self.sampler, token)
+
+    def test_kernel_artifact_ships_vmlinux_beside_system_map(self):
+        wf = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-vm-kernel.yml').read_text(encoding='utf-8')
+        self.assertIn('cp vmlinux ../android-vm-kernel/vmlinux', wf)
+        self.assertIn('cp System.map ../android-vm-kernel/System.map', wf)
+        self.assertIn('sha256sum vmlinux >> SHA256SUMS.txt', wf)
+
+    def test_sampler_body_is_valid_posix_shell(self):
+        import shutil, subprocess, tempfile
+        sh = shutil.which('dash') or shutil.which('sh')
+        self.assertIsNotNone(sh)
+        body = '#!/bin/sh\n' + self.sampler + ')\n'
+        with tempfile.NamedTemporaryFile('w', suffix='.sh', delete=False) as f:
+            f.write(body)
+        try:
+            result = subprocess.run([sh, '-n', f.name], capture_output=True, text=True)
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_sampler_starts_before_the_first_console_write_of_the_script(self):
         first_console = self.src.index('echo "<6>NEXUS_DIAG_STAGE boot_id_ok')
         self.assertLess(self.src.index('# Task and CPU sampler'), first_console)

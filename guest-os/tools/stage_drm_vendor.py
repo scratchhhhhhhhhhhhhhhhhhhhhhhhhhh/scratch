@@ -960,7 +960,10 @@ esac
 # C (per-CPU /proc/stat counters, every sample), I (LOC interrupt row), F (start
 # of a full task snapshot, every 20 samples), T (task: uptime pid tid state utime
 # stime processor wchan comm; full snapshots list every task, other samples list
-# only R and D tasks). Delay: read -t 2 on a FIFO nobody writes; if that returns
+# only R and D tasks), Y (syscall number or "running" for each R task; -1 means
+# not in a syscall), S (one line per /proc/softirqs row, every sample, for
+# per-CPU deltas on the host), P1 (PID 1 state, wchan and syscall, every sample).
+# Delay: read -t 2 on a FIFO nobody writes; if that returns
 # at once (no read -t in this shell) it falls back to a bounded busy wait and
 # says so in the log.
 (
@@ -990,6 +993,22 @@ esac
     while read -r l; do
       case "$l" in *LOC:*) echo "I $u $l";; esac
     done < /proc/interrupts
+    while read -r l; do
+      echo "S $u $l"
+    done < /proc/softirqs
+    if read -r p1stat 2>/dev/null < /proc/1/stat; then
+      p1rest=${p1stat##*") "}
+      set -f
+      set -- $p1rest
+      set +f
+      p1state=$1
+    else
+      p1state=-
+    fi
+    read -r p1wchan 2>/dev/null < /proc/1/wchan || p1wchan=-
+    read -r p1sc 2>/dev/null < /proc/1/syscall || p1sc=-
+    p1sc=${p1sc%% *}
+    echo "P1 $u state=$p1state wchan=${p1wchan:--} sc=$p1sc"
     full=0
     if [ $((n % 20)) -eq 1 ]; then
       full=1
@@ -1018,6 +1037,12 @@ esac
         fi
         w=${w:--}
         echo "T $u $p $t $state $ut $stt $cpu $w $comm"
+        if [ "$state" = R ]; then
+          sc=-
+          read -r sc 2>/dev/null < "${s%/stat}/syscall" || sc=-
+          sc=${sc%% *}
+          echo "Y $u $p $t $sc $comm"
+        fi
       fi
     done
     if [ "$mode" = timed ]; then
