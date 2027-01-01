@@ -1410,4 +1410,59 @@ getevent() { /bin/sleep 0.3; }
         self.assertIn('timer_tick i=%d slept_ms=%ld', src)
         self.assertIn('mark("timer_ticks_done");', src)
 
+class TaskSamplerAndConsoleTests(unittest.TestCase):
+    """Pins the wedge-isolation contract: the sampler forks nothing and no
+    background collector writes the console; the only console writes left are
+    main-path stage markers and the lines the host harness gates on."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text(encoding='utf-8')
+        start = cls.src.index('# Task and CPU sampler')
+        end = cls.src.index(') > /data/nexus-task-sampler.log 2>&1 &', start)
+        cls.sampler = cls.src[start:end]
+
+    def test_sampler_is_gated_on_the_harness_flag(self):
+        self.assertIn('*nexus.task_sampler=1*)', self.sampler)
+        self.assertIn('NEXUS_TASK_SAMPLER_SKIPPED flag_absent', self.sampler)
+
+    def test_sampler_body_forks_nothing_and_writes_no_console(self):
+        import re
+        body = self.sampler
+        self.assertNotIn('/dev/kmsg', body)
+        self.assertIsNone(re.search(r'\$\((?!\()', body), 'command substitution forks')
+        self.assertNotIn('`', body)
+        for command in ('cat ', 'cut ', 'sed ', 'grep ', 'sleep ', 'date', 'wc ', 'tr ', 'awk ', 'timeout ', 'pidof ', 'logcat ', 'getprop ', 'tail ', 'head '):
+            self.assertNotIn(command, body, f'sampler body uses {command!r}')
+        # rm and mkfifo run once, before the loop, and only to create the FIFO.
+        loop = body.index('while [ "$n" -lt 2000 ]')
+        self.assertNotIn('rm ', body[loop:])
+        self.assertNotIn('mkfifo', body[loop:])
+
+    def test_sampler_reads_the_counters_the_inspector_parses(self):
+        for token in ('echo "C $u $l"', 'echo "I $u $l"', 'echo "F $u"', 'echo "T $u $p $t $state $ut $stt $cpu $w $comm"', 'echo "SELF $self"', '/proc/stat', '/proc/interrupts', '/proc/[0-9]*/task/[0-9]*/stat', 'read -t 2 junk <&9'):
+            self.assertIn(token, self.sampler)
+        self.assertIn('/data/nexus-task-sampler.log', self.src)
+
+    def test_sampler_starts_before_the_first_console_write_of_the_script(self):
+        first_console = self.src.index('echo "<6>NEXUS_DIAG_STAGE boot_id_ok')
+        self.assertLess(self.src.index('# Task and CPU sampler'), first_console)
+
+    def test_every_remaining_console_write_is_a_stage_marker_or_a_harness_gate(self):
+        allowed = ('NEXUS_GRALLOC_WAIT', 'NEXUS_BOOT_COMPLETED', 'NEXUS_USER0_UNLOCKED_STATE',
+                   'NEXUS_LAUNCHER_INPUT_CAPTURE', 'NEXUS_EARLY_HOME_REQUESTS_DONE', 'LAUNCHER_STREAM',
+                   'RUN_ENDED_LAUNCHER_DISPLAYED', 'android_home_ready', 'NEXUS_DIAG_', 'NEXUS_RC_EARLY',
+                   'NEXUS_HOME_READY')
+        lines = [l for l in self.src.split('\n') if '/dev/kmsg' in l]
+        self.assertTrue(lines)
+        stray = [l.strip()[:120] for l in lines if not any(t in l for t in allowed)]
+        self.assertEqual(stray, [], 'collector console writes must go to /data')
+
+    def test_converted_collector_writes_land_in_the_collector_kmsg_file(self):
+        self.assertIn('>> /data/nexus-collector-kmsg.log', self.src)
+        self.assertIn('NEXUS_WD_TICK', self.src)
+        tick = [l for l in self.src.split('\n') if 'NEXUS_WD_TICK' in l and 'echo' in l]
+        self.assertTrue(tick)
+        self.assertTrue(all('/dev/kmsg' not in l for l in tick), tick)
+
 if __name__=='__main__': unittest.main()

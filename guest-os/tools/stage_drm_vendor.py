@@ -446,10 +446,10 @@ echo "NEXUS_HOME_TRIGGER_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) boot=$(getpr
       home_rc=$?
       echo "NEXUS_EARLY_HOME_RC $home_rc"
       # Diagnostic: the am output and the resumed activity reach the host only through kmsg.
-      echo "<6>NEXUS_EARLY_HOME_AM rc=$home_rc out=$(echo $am_out | tr '\n' ' ' | cut -c1-300)" > /dev/kmsg
+      echo "<6>NEXUS_EARLY_HOME_AM rc=$home_rc out=$(echo $am_out | tr '\n' ' ' | cut -c1-300)" >> /data/nexus-collector-kmsg.log
       sleep 15
       resumed=$(dumpsys activity activities 2>/dev/null | grep -m1 'mResumedActivity')
-      echo "<6>NEXUS_EARLY_HOME_RESUMED $(echo $resumed | cut -c1-240)" > /dev/kmsg
+      echo "<6>NEXUS_EARLY_HOME_RESUMED $(echo $resumed | cut -c1-240)" >> /data/nexus-collector-kmsg.log
       echo "<6>NEXUS_EARLY_HOME_REQUESTS_DONE boot_id=$boot_id home_rc=$home_rc" > /dev/kmsg
     ) > /data/nexus-early-home.log 2>&1 &
 # A separate bounded worker requests Home after an observed unlock. The request
@@ -764,13 +764,13 @@ input_collector=$!
         comm=$(cat "/proc/$pid/comm" 2>/dev/null || echo unknown)
         names="$names $pid:$comm"
       done
-      echo "<6>NEXUS_CARD0_OPENERS uptime=$(cut -d' ' -f1 /proc/uptime) pids=$names" > /dev/kmsg 2>/dev/null
+      echo "<6>NEXUS_CARD0_OPENERS uptime=$(cut -d' ' -f1 /proc/uptime) pids=$names" >> /data/nexus-collector-kmsg.log 2>/dev/null
       previous=$seen
     fi
     sleep 2
     count=$((count + 1))
   done
-  echo "<6>NEXUS_CARD0_WATCHER_END uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_CARD0_WATCHER_END uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>/dev/null
 ) &
 # Run connector evidence independently of allocator/lshal, so a slow binder
 # query cannot suppress the device and KMS state observations.
@@ -798,23 +798,23 @@ input_collector=$!
         # handover steps stay diagnostic either way and master is dropped.
         timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > /data/nexus-master-matrix-late.tmp 2>&1
         echo "NEXUS_HOTPLUG_RESOURCE_PROBE_END rc=$?"
-        sed 's/^/<6>/' /data/nexus-master-matrix-late.tmp > /dev/kmsg 2>/dev/null
+        sed 's/^/<6>/' /data/nexus-master-matrix-late.tmp >> /data/nexus-collector-kmsg.log 2>/dev/null
         cat /data/nexus-master-matrix-late.tmp
         composer_pid=$(pidof android.hardware.graphics.composer 2>/dev/null | cut -d' ' -f1)
         [ -n "$composer_pid" ] && [ -r "/proc/$composer_pid/status" ] \
-            && sed -n 's/^Uid:/<6>NEXUS_HOTPLUG_COMPOSER_UID /p' "/proc/$composer_pid/status" > /dev/kmsg 2>/dev/null \
-            || echo "<6>NEXUS_HOTPLUG_COMPOSER_UID none" > /dev/kmsg 2>/dev/null
+            && sed -n 's/^Uid:/<6>NEXUS_HOTPLUG_COMPOSER_UID /p' "/proc/$composer_pid/status" >> /data/nexus-collector-kmsg.log 2>/dev/null \
+            || echo "<6>NEXUS_HOTPLUG_COMPOSER_UID none" >> /data/nexus-collector-kmsg.log 2>/dev/null
         # The late matrix proves somebody holds master by composer time; the
         # debugfs clients table names that holder with pid and command.
         if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
-            mount -t debugfs debugfs /sys/kernel/debug > /dev/kmsg 2>&1
+            mount -t debugfs debugfs /sys/kernel/debug >> /data/nexus-collector-kmsg.log 2>&1
         fi
         if [ -r /sys/kernel/debug/dri/0/clients ]; then
-            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_BEGIN" > /dev/kmsg 2>/dev/null
-            sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients > /dev/kmsg 2>/dev/null
-            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_END" > /dev/kmsg 2>/dev/null
+            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_BEGIN" >> /data/nexus-collector-kmsg.log 2>/dev/null
+            sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients >> /data/nexus-collector-kmsg.log 2>/dev/null
+            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_END" >> /data/nexus-collector-kmsg.log 2>/dev/null
         else
-            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_UNAVAILABLE" > /dev/kmsg 2>/dev/null
+            echo "<6>NEXUS_HOTPLUG_DRM_CLIENTS_UNAVAILABLE" >> /data/nexus-collector-kmsg.log 2>/dev/null
         fi
         echo NEXUS_HOTPLUG_LOG_BEGIN
         timeout 10 logcat -d -v brief -t 3000 > /data/nexus-hotplug-logcat.tmp 2>&1
@@ -950,6 +950,94 @@ case "$boot_id" in
   ????????-????-????-????-????????????) ;;
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
+# Task and CPU sampler (trace only; armed by nexus.task_sampler=1 from the
+# harness). The collectors before it each forked a child per step, and the
+# steps that stopped were the ones that forked or wrote the console. This one
+# forks nothing after setup: /proc is read with redirections, globs, read,
+# case and arithmetic, and it writes no console line. It starts before the
+# first console write of this script so it also sees the onset. Raw counters go
+# to /data; the host computes deltas. Lines: SELF (this sampler's own stat line),
+# C (per-CPU /proc/stat counters, every sample), I (LOC interrupt row), F (start
+# of a full task snapshot, every 20 samples), T (task: uptime pid tid state utime
+# stime processor wchan comm; full snapshots list every task, other samples list
+# only R and D tasks). Delay: read -t 2 on a FIFO nobody writes; if that returns
+# at once (no read -t in this shell) it falls back to a bounded busy wait and
+# says so in the log.
+(
+  read -r cmdline < /proc/cmdline
+  case "$cmdline" in
+    *nexus.task_sampler=1*) ;;
+    *) echo "NEXUS_TASK_SAMPLER_SKIPPED flag_absent"; exit 0;;
+  esac
+  read -r u junk < /proc/uptime
+  echo "NEXUS_TASK_SAMPLER_BEGIN uptime=$u"
+  read -r self < /proc/self/stat
+  echo "SELF $self"
+  fifo=/dev/nexus-task-sampler.fifo
+  rm -f "$fifo"
+  mkfifo "$fifo"
+  exec 9<>"$fifo"
+  mode=timed
+  n=0
+  while [ "$n" -lt 2000 ]; do
+    n=$((n + 1))
+    read -r u junk < /proc/uptime
+    f=${u#*.}
+    t0=$(( ${u%%.*} * 100 + 1$f - 100 ))
+    while read -r l; do
+      case "$l" in cpu[0-9]*) echo "C $u $l";; esac
+    done < /proc/stat
+    while read -r l; do
+      case "$l" in *LOC:*) echo "I $u $l";; esac
+    done < /proc/interrupts
+    full=0
+    if [ $((n % 20)) -eq 1 ]; then
+      full=1
+      echo "F $u"
+    fi
+    for s in /proc/[0-9]*/task/[0-9]*/stat; do
+      read -r st 2>/dev/null < "$s" || continue
+      rest=${st##*") "}
+      comm=${st#*"("}
+      comm=${comm%") "*}
+      set -f
+      set -- $rest
+      set +f
+      state=$1
+      ut=${12}
+      stt=${13}
+      cpu=${37}
+      if [ "$full" = 1 ] || [ "$state" = R ] || [ "$state" = D ]; then
+        p=${s#/proc/}
+        p=${p%%/*}
+        t=${s%/stat}
+        t=${t##*/}
+        w=-
+        if [ "$state" = R ] || [ "$state" = D ]; then
+          read -r w 2>/dev/null < "${s%/stat}/wchan" || w=-
+        fi
+        w=${w:--}
+        echo "T $u $p $t $state $ut $stt $cpu $w $comm"
+      fi
+    done
+    if [ "$mode" = timed ]; then
+      read -t 2 junk <&9
+    fi
+    read -r v junk < /proc/uptime
+    g=${v#*.}
+    c=$(( ${v%%.*} * 100 + 1$g - 100 ))
+    if [ "$mode" = timed ] && [ $((c - t0)) -lt 150 ]; then
+      mode=spin
+      echo "NEXUS_TASK_SAMPLER_DELAY mode=spin n=$n uptime=$v"
+    fi
+    while [ "$mode" = spin ] && [ $((c - t0)) -lt 200 ]; do
+      read -r v junk < /proc/uptime
+      g=${v#*.}
+      c=$(( ${v%%.*} * 100 + 1$g - 100 ))
+    done
+  done
+  echo "NEXUS_TASK_SAMPLER_END n=$n uptime=$v mode=$mode"
+) > /data/nexus-task-sampler.log 2>&1 &
 echo "<6>NEXUS_DIAG_STAGE boot_id_ok uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
 rm -f /data/nexus-current-boot.id || exit 1
 echo "<6>NEXUS_DIAG_STAGE cleanup_1_rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
@@ -1023,13 +1111,13 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
     if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
       settings put global stay_on_while_plugged_in 7 2>/dev/null || /system/bin/settings put global stay_on_while_plugged_in 7 2>/dev/null
       settings put secure screen_off_timeout 2147483647 2>/dev/null || /system/bin/settings put secure screen_off_timeout 2147483647 2>/dev/null
-      echo "<6>NEXUS_STAYON_APPLIED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+      echo "<6>NEXUS_STAYON_APPLIED uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>/dev/null
       exit 0
     fi
     sleep 2
     count=$((count + 2))
   done
-  echo "<6>NEXUS_STAYON_ENDED uptime=$(cut -d' ' -f1 /proc/uptime) reason=no_boot_completed" > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_STAYON_ENDED uptime=$(cut -d' ' -f1 /proc/uptime) reason=no_boot_completed" >> /data/nexus-collector-kmsg.log 2>/dev/null
 ) > /dev/null 2>&1 &
 echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SIGNALS_UNAVAILABLE
 # A separate lightweight lifecycle diary starts before boot completion and
@@ -1160,8 +1248,9 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
 # Do not clear logcat or existing /data/anr records.
 (
   echo "NEXUS_WATCHDOG_TRIGGER_BEGIN boot_id=$boot_id epoch=$(date +%s)"
-  # Mirror every Watchdog-tag line to the serial (bounded). The blocked-handler
-  # name is only in these lines, and /data is not collected by the harness.
+  # Mirror every Watchdog-tag line to /data (bounded). The blocked-handler name
+  # is only in these lines. Collectors write /data only: a console write from a
+  # collector is a possible wedge, and the sampler exists to check that.
   wd_lines=0
   # Watchdog logs through Slog, which lands in the main buffer. A follow-mode
   # logcat piped into this loop is block-buffered and its output was lost when
@@ -1181,7 +1270,7 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
     fi
     # Heartbeat: shows whether logcat returns any main-buffer data at all.
     if [ $((tick % 6)) -eq 0 ]; then
-      echo "<6>NEXUS_WD_TICK tick=$tick main_lines=$(wc -l < /data/nexus-watchdog-dump.tmp) watchdog_lines=$total" > /dev/kmsg 2>&1
+      echo "<6>NEXUS_WD_TICK tick=$tick main_lines=$(wc -l < /data/nexus-watchdog-dump.tmp) watchdog_lines=$total" >> /data/nexus-collector-kmsg.log 2>&1
     fi
     # Liveness on /data: the serial is gone long before a Watchdog kill, so the
     # file must show the loop still turning. Written directly, not via the pipe.
@@ -1204,7 +1293,7 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
   while IFS= read -r line; do
     wd_lines=$((wd_lines + 1))
     if [ "$wd_lines" -le 300 ]; then
-      printf '%s\n' "<6>NEXUS_WD_LINE $(printf '%s' "$line" | cut -c1-240)" > /dev/kmsg 2>&1
+      printf '%s\n' "<6>NEXUS_WD_LINE $(printf '%s' "$line" | cut -c1-240)" >> /data/nexus-collector-kmsg.log 2>&1
     fi
     case "$line" in *'Watchdog: WAITED_HALF'*) ;; *) continue;; esac
     set -- $line
@@ -1266,7 +1355,7 @@ echo "<6>NEXUS_DIAG_STAGE stack_sampler_spawn" > /dev/kmsg 2>&1
     exit 0
   fi
   echo "NEXUS_STACK_SAMPLER_BEGIN boot_id=$boot_id epoch=$(date +%s)"
-  echo "<6>NEXUS_STACK_SAMPLER_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
+  echo "<6>NEXUS_STACK_SAMPLER_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>&1
   count=0
   while [ "$count" -lt 6 ]; do
     sleep 300
@@ -1288,9 +1377,9 @@ echo "<6>NEXUS_DIAG_STAGE stack_sampler_spawn" > /dev/kmsg 2>&1
     out=/data/nexus-stack-$target_tag-$count.log
     timeout 30 "$dbg" -b "$target_pid" > "$out" 2>&1
     echo "NEXUS_STACK_SAMPLE count=$count tag=$target_tag pid=$target_pid rc=$? uptime=$(cut -d' ' -f1 /proc/uptime) bytes=$(wc -c < "$out" 2>/dev/null)"
-    echo "<6>NEXUS_STACK_SAMPLE count=$count tag=$target_tag pid=$target_pid uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
+    echo "<6>NEXUS_STACK_SAMPLE count=$count tag=$target_tag pid=$target_pid uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>&1
     grep -E 'RenderThread|android\.ui|main\" prio|SwiftShader|swiftshader|libhwui|libEGL|libGLESv2|Skia|skia|Gralloc|gralloc|egl[A-Z]|FrameBuffer|vendor/lib64/egl' "$out" 2>/dev/null \
-      | cut -c1-110 | sed "s/^/NEXUS_STACK_F $target_tag $count /" | head -160 > /dev/kmsg
+      | cut -c1-110 | sed "s/^/NEXUS_STACK_F $target_tag $count /" | head -160 >> /data/nexus-collector-kmsg.log
     count=$((count + 1))
   done
   echo "NEXUS_STACK_SAMPLER_END boot_id=$boot_id epoch=$(date +%s)"
@@ -1385,9 +1474,9 @@ case " $(cat /proc/cmdline) " in
       rc=$?
       if [ "$rc" = 0 ]; then
         touch /data/local/tmp/nexus-pipeline-ready
-        echo "<6>NEXUS_PIPELINE_READY_MARKER uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+        echo "<6>NEXUS_PIPELINE_READY_MARKER uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log
       else
-        echo "<6>NEXUS_PIPELINE_WATCH_ENDED rc=$rc uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+        echo "<6>NEXUS_PIPELINE_WATCH_ENDED rc=$rc uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log
       fi
     ) > /data/nexus-pipeline-watch.log 2>&1 &
     # This isolated render-node ioctl is not a GBM call and does not establish
@@ -1547,7 +1636,7 @@ case " $(cat /proc/cmdline) " in
       fi
       echo "NEXUS_PREACTIVATE_END uptime=$(cut -d' ' -f1 /proc/uptime)"
       grep "NEXUS_PREACTIVATE_" /data/nexus-preactivate.log 2>/dev/null | while IFS= read -r line; do
-        echo "<6>$line" > /dev/kmsg 2>/dev/null
+        echo "<6>$line" >> /data/nexus-collector-kmsg.log 2>/dev/null
       done
     ) > /data/nexus-preactivate.log 2>&1 &
     # Persistence samples: the composer claims master ~60 s into a cold boot;
@@ -1566,14 +1655,14 @@ case " $(cat /proc/cmdline) " in
       # its DRM init shows a syscall/wchan here and no /dev/dri fd, while an
       # idle one shows getevent/epoll. Three cheap proc reads, on the serial.
       hpid=$(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null)
-      echo "<6>NEXUS_HWC_PROC uptime=$(cut -d' ' -f1 /proc/uptime) pid=${hpid:-none}" > /dev/kmsg 2>/dev/null
+      echo "<6>NEXUS_HWC_PROC uptime=$(cut -d' ' -f1 /proc/uptime) pid=${hpid:-none}" >> /data/nexus-collector-kmsg.log 2>/dev/null
       if [ -n "$hpid" ]; then
         for hfd in /proc/$hpid/fd/*; do
           htarget=$(readlink "$hfd" 2>/dev/null)
-          case "$htarget" in /dev/dri/*) echo "<6>NEXUS_HWC_FD fd=${hfd##*/} target=$htarget" > /dev/kmsg 2>/dev/null;; esac
+          case "$htarget" in /dev/dri/*) echo "<6>NEXUS_HWC_FD fd=${hfd##*/} target=$htarget" >> /data/nexus-collector-kmsg.log 2>/dev/null;; esac
         done
-        echo "<6>NEXUS_HWC_SYSCALL $(cat /proc/$hpid/syscall 2>/dev/null | cut -c1-80)" > /dev/kmsg 2>/dev/null
-        echo "<6>NEXUS_HWC_WCHAN $(cat /proc/$hpid/wchan 2>/dev/null)" > /dev/kmsg 2>/dev/null
+        echo "<6>NEXUS_HWC_SYSCALL $(cat /proc/$hpid/syscall 2>/dev/null | cut -c1-80)" >> /data/nexus-collector-kmsg.log 2>/dev/null
+        echo "<6>NEXUS_HWC_WCHAN $(cat /proc/$hpid/wchan 2>/dev/null)" >> /data/nexus-collector-kmsg.log 2>/dev/null
         # The main thread serves hwbinder; the DRM init runs on a worker.
         # A worker blocked in a kernel call names the exact stall point.
         n=0
@@ -1582,7 +1671,7 @@ case " $(cat /proc/cmdline) " in
           [ "$n" -gt 12 ] && break
           htid=${htask##*/}
           [ "$htid" = "$hpid" ] && continue
-          echo "<6>NEXUS_HWC_TASK tid=$htid syscall=$(cat $htask/syscall 2>/dev/null | cut -c1-60) wchan=$(cat $htask/wchan 2>/dev/null)" > /dev/kmsg 2>/dev/null
+          echo "<6>NEXUS_HWC_TASK tid=$htid syscall=$(cat $htask/syscall 2>/dev/null | cut -c1-60) wchan=$(cat $htask/wchan 2>/dev/null)" >> /data/nexus-collector-kmsg.log 2>/dev/null
         done
       fi
       # Master-transition watcher: the composer claims master when its DRM
@@ -1599,13 +1688,13 @@ case " $(cat /proc/cmdline) " in
             *) cur=present;;
           esac
           if [ "$cur" != "$prev" ]; then
-            echo "<6>NEXUS_HWC_MASTER uptime=$(cut -d' ' -f1 /proc/uptime) state=$cur row=${row:0:60}" > /dev/kmsg 2>/dev/null
+            echo "<6>NEXUS_HWC_MASTER uptime=$(cut -d' ' -f1 /proc/uptime) state=$cur row=${row:0:60}" >> /data/nexus-collector-kmsg.log 2>/dev/null
             prev=$cur
           fi
           sleep 1
           w=$((w + 1))
         done
-      ) > /dev/kmsg 2>/dev/null &
+      ) >> /data/nexus-collector-kmsg.log 2>/dev/null &
       # The composer starts ~40 s in and its DRM init logs only to logcat;
       # the tag-filtered dump proved blind when the ring was empty: this
       # build's composer may log under different tag names. A continuous
@@ -1616,7 +1705,7 @@ case " $(cat /proc/cmdline) " in
       echo "NEXUS_HWC_DUMP_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) svc=$(getprop init.svc.vendor.hwcomposer-2-1) pid=$(pidof android.hardware.graphics.composer@2.1-service) stream=$(wc -l < /data/nexus-hwc-stream.log 2>/dev/null)"
       grep -aicE 'hwc|drm_hw|drmhwc|backend|composer|card0|renderD|Attaching|connector' /data/nexus-hwc-stream.log 2>/dev/null
       grep -aiE 'hwc|drm_hw|drmhwc|backend|composer|card0|renderD|Attaching|connector' /data/nexus-hwc-stream.log 2>/dev/null | cut -c1-170 | head -100 > /data/nexus-hwc-dump.tmp
-      sed 's/^/<6>NEXUS_HWC_LINE /' /data/nexus-hwc-dump.tmp > /dev/kmsg 2>/dev/null
+      sed 's/^/<6>NEXUS_HWC_LINE /' /data/nexus-hwc-dump.tmp >> /data/nexus-collector-kmsg.log 2>/dev/null
       cat /data/nexus-hwc-dump.tmp
       echo "NEXUS_HWC_DUMP_END rc=$?"
       sleep 75
@@ -1626,11 +1715,11 @@ case " $(cat /proc/cmdline) " in
       fi
       echo "NEXUS_HWC_DUMP2_BEGIN uptime=$(cut -d' ' -f1 /proc/uptime) svc=$(getprop init.svc.vendor.hwcomposer-2-1) pid=$(pidof android.hardware.graphics.composer@2.1-service) stream=$(wc -l < /data/nexus-hwc-stream.log 2>/dev/null)"
       grep -aiE 'hwc|drm_hw|drmhwc|backend|composer|card0|renderD|Attaching|connector' /data/nexus-hwc-stream.log 2>/dev/null | cut -c1-170 | tail -60 > /data/nexus-hwc-dump2.tmp
-      sed 's/^/<6>NEXUS_HWC_LINE /' /data/nexus-hwc-dump2.tmp > /dev/kmsg 2>/dev/null
+      sed 's/^/<6>NEXUS_HWC_LINE /' /data/nexus-hwc-dump2.tmp >> /data/nexus-collector-kmsg.log 2>/dev/null
       cat /data/nexus-hwc-dump2.tmp
       echo "NEXUS_HWC_DUMP2_END rc=$?"
       grep "NEXUS_PREACTIVATE_" /data/nexus-preactivate.log 2>/dev/null | while IFS= read -r line; do
-        echo "<6>$line" > /dev/kmsg 2>/dev/null
+        echo "<6>$line" >> /data/nexus-collector-kmsg.log 2>/dev/null
       done
     ) >> /data/nexus-preactivate.log 2>&1 &
     ;;
@@ -1723,7 +1812,7 @@ case " $(cat /proc/cmdline) " in
         grep -E "^(crtc-|active=)" /sys/kernel/debug/dri/0/state 2>/dev/null | head -6
       fi
       echo "NEXUS_FIRST_PRESENT_END uptime=$(cut -d' ' -f1 /proc/uptime)"
-      sed 's/^/<6>NEXUS_FP /' /data/nexus-first-present.log > /dev/kmsg 2>/dev/null
+      sed 's/^/<6>NEXUS_FP /' /data/nexus-first-present.log >> /data/nexus-collector-kmsg.log 2>/dev/null
     ) > /data/nexus-first-present.log 2>&1 &
     ;;
 esac
@@ -1756,13 +1845,13 @@ esac
     sleep 2
     poll=$((poll + 2))
   done
-  echo "<6>NEXUS_BRINGUP_COMPOSER pid=${hpid:-none} uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_BRINGUP_COMPOSER pid=${hpid:-none} uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>/dev/null
   if [ -z "$hpid" ]; then
     exit 0
   fi
   sleep 5
   touch /data/local/tmp/nexus-pipeline-ready 2>/dev/null
-  echo "<6>NEXUS_BRINGUP_MARKER_TOUCHED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_BRINGUP_MARKER_TOUCHED uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>/dev/null
   spoll=0
   while [ "$spoll" -lt 300 ]; do
     if service check SurfaceFlinger >/dev/null 2>&1; then
@@ -1771,25 +1860,25 @@ esac
     sleep 2
     spoll=$((spoll + 2))
   done
-  echo "<6>NEXUS_BRINGUP_SF pid=$(pidof surfaceflinger) waited=$spoll uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_BRINGUP_SF pid=$(pidof surfaceflinger) waited=$spoll uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>/dev/null
   sleep 10
   attempt=1
   while [ "$attempt" -le 10 ]; do
     call=$(timeout 25 service call SurfaceFlinger 1008 i32 1 2>&1 | head -1)
-    echo "<6>NEXUS_BRINGUP_CALL$attempt uptime=$(cut -d' ' -f1 /proc/uptime) reply=$call" > /dev/kmsg 2>/dev/null
+    echo "<6>NEXUS_BRINGUP_CALL$attempt uptime=$(cut -d' ' -f1 /proc/uptime) reply=$call" >> /data/nexus-collector-kmsg.log 2>/dev/null
     # Stop forcing once the framework is up: the display chain has then
     # either matured (first commit driven by an earlier call) or never will.
     # Ten attempts at sixty seconds span the dexopt-churn boots where the
     # composer only connects to the display several hundred seconds in
     # (boot DY27: power mode 2 arrived long after a 3x30 s window ended).
     if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-      echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime) reason=boot_completed" > /dev/kmsg 2>/dev/null
+      echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime) reason=boot_completed" >> /data/nexus-collector-kmsg.log 2>/dev/null
       exit 0
     fi
     sleep 60
     attempt=$((attempt + 1))
   done
-  echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime) reason=exhausted" > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_BRINGUP_END uptime=$(cut -d' ' -f1 /proc/uptime) reason=exhausted" >> /data/nexus-collector-kmsg.log 2>/dev/null
 ) > /dev/null 2>&1 &
 (
   rm -f /data/nexus-launcher-stream.tmp 2>/dev/null
@@ -1829,13 +1918,13 @@ esac
     if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
       settings put global stay_on_while_plugged_in 7 2>/dev/null || /system/bin/settings put global stay_on_while_plugged_in 7 2>/dev/null
       settings put secure screen_off_timeout 2147483647 2>/dev/null || /system/bin/settings put secure screen_off_timeout 2147483647 2>/dev/null
-      echo "<6>NEXUS_STAYON_APPLIED uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>/dev/null
+      echo "<6>NEXUS_STAYON_APPLIED uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>/dev/null
       exit 0
     fi
     sleep 2
     count=$((count + 2))
   done
-  echo "<6>NEXUS_STAYON_ENDED uptime=$(cut -d' ' -f1 /proc/uptime) reason=no_boot_completed" > /dev/kmsg 2>/dev/null
+  echo "<6>NEXUS_STAYON_ENDED uptime=$(cut -d' ' -f1 /proc/uptime) reason=no_boot_completed" >> /data/nexus-collector-kmsg.log 2>/dev/null
 ) > /dev/null 2>&1 &
 (
   # Mirror the composer's DRM init trace to kmsg: drm_hwcomposer emits its
@@ -1844,8 +1933,8 @@ esac
   # channel the harness decodes without a snapshot inspection. Pure log
   # mirroring; it changes no behavior and runs on every boot.
   timeout 3500 logcat -v brief -s hwc-drm-two:V hwc-resource-manager:V hwc-drm-display-pipeline:V hwc-display-configs:V hwc-backend:V DrmHwcTwo:V 2>/dev/null |
-    sed 's/^/<6>NEXUS_HWC_TRACE /' > /dev/kmsg 2>/dev/null
-  echo "<6>NEXUS_HWC_TRACE_ENDED rc=$?" > /dev/kmsg 2>/dev/null
+    sed 's/^/<6>NEXUS_HWC_TRACE /' >> /data/nexus-collector-kmsg.log 2>/dev/null
+  echo "<6>NEXUS_HWC_TRACE_ENDED rc=$?" >> /data/nexus-collector-kmsg.log 2>/dev/null
 ) > /dev/null 2>&1 &
 # Capture resource availability without waiting for Android boot complete.
 # This probe opens its own fd and does not request DRM master or modeset.
@@ -1888,7 +1977,7 @@ esac
         # verdict, readable without a snapshot inspection.
         timeout 15 /vendor/bin/nexus-drm-probe --no-master > /data/nexus-drm-probe-early.out 2>&1
         echo "NEXUS_DRM_EARLY_PROBE_END rc=$?"
-        sed 's/^/<6>/' /data/nexus-drm-probe-early.out > /dev/kmsg 2>/dev/null
+        sed 's/^/<6>/' /data/nexus-drm-probe-early.out >> /data/nexus-collector-kmsg.log 2>/dev/null
         cat /data/nexus-drm-probe-early.out
         # The composer runs as uid system under the rc override while this
         # diagnostic runs as root. A master claim that works as root but
@@ -1900,13 +1989,13 @@ esac
         echo NEXUS_DRM_MASTER_MATRIX_ROOT_BEGIN
         timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > /data/nexus-master-matrix-root.tmp 2>&1
         echo "NEXUS_DRM_MASTER_MATRIX_ROOT_END rc=$?"
-        sed 's/^/<6>/' /data/nexus-master-matrix-root.tmp > /dev/kmsg 2>/dev/null
+        sed 's/^/<6>/' /data/nexus-master-matrix-root.tmp >> /data/nexus-collector-kmsg.log 2>/dev/null
         cat /data/nexus-master-matrix-root.tmp
         if [ -x /system/bin/setpriv ]; then
             echo NEXUS_DRM_MASTER_MATRIX_SYSTEM_BEGIN
             timeout 15 setpriv --reuid 1000 --regid 1000 --clear-groups /vendor/bin/nexus-drm-probe --master-matrix > /data/nexus-master-matrix-system.tmp 2>&1
             echo "NEXUS_DRM_MASTER_MATRIX_SYSTEM_END rc=$?"
-            sed 's/^/<6>/' /data/nexus-master-matrix-system.tmp > /dev/kmsg 2>/dev/null
+            sed 's/^/<6>/' /data/nexus-master-matrix-system.tmp >> /data/nexus-collector-kmsg.log 2>/dev/null
             cat /data/nexus-master-matrix-system.tmp
         else
             echo NEXUS_DRM_MASTER_MATRIX_SYSTEM_UNAVAILABLE
@@ -1950,7 +2039,7 @@ while [ $i -lt 90 ]; do
         # pidof says whether the framework is alive at this instant; two
         # consecutive ticks with an empty value and the boot has already died.
         sp=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
-        echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$sp" > /dev/kmsg
+        echo "NEXUS_TICK $i uptime=$up load=$load zygote=$(pidof zygote64 2>/dev/null) sysserver=$sp" >> /data/nexus-collector-kmsg.log
         # What is the framework's own main thread blocked on, right now? Two
         # runs were ended by a Watchdog kill that named a stack
         # (PackageInstallerService$Callbacks.register) while the same buffer
@@ -1965,7 +2054,7 @@ while [ $i -lt 90 ]; do
         if [ -n "$sp" ]; then
             echo "NEXUS_MAIN wchan=$(cat /proc/$sp/task/$sp/wchan 2>/dev/null) \
 syscall=$(cut -c1-80 /proc/$sp/task/$sp/syscall 2>/dev/null) \
-state=$(cut -d' ' -f3 /proc/$sp/task/$sp/stat 2>/dev/null)" > /dev/kmsg
+state=$(cut -d' ' -f3 /proc/$sp/task/$sp/stat 2>/dev/null)" >> /data/nexus-collector-kmsg.log
             # Every thread in the framework, by the kernel function it is
             # parked in. A thread waiting on another process shows as
             # binder_ioctl/unix_stream_read; one waiting on a lock shows as
@@ -1974,7 +2063,7 @@ state=$(cut -d' ' -f3 /proc/$sp/task/$sp/stat 2>/dev/null)" > /dev/kmsg
                 echo "$(cat /proc/$sp/task/$tid/comm 2>/dev/null)|\
 $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
             done | sort | uniq -c | sort -rn | head -8 \
-                | sed 's/^/NEXUS_THREAD /' > /dev/kmsg
+                | sed 's/^/NEXUS_THREAD /' >> /data/nexus-collector-kmsg.log
         fi
         if [ -n "$sp" ] && [ "$sp" != "$pinned_sp" ]; then
             pinned_sp=$sp
@@ -1988,16 +2077,16 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
             # Use the actual online set, so two-vCPU diagnostics remain valid.
             online=$(cat /sys/devices/system/cpu/online 2>/dev/null)
             case "$online" in
-                ''|*[!0-9,-]*) echo "NEXUS_PIN invalid-online-cpus=$online" > /dev/kmsg ;;
+                ''|*[!0-9,-]*) echo "NEXUS_PIN invalid-online-cpus=$online" >> /data/nexus-collector-kmsg.log ;;
                 *)
                     for cg in system foreground top-app; do
                         f=/dev/cpuset/$cg/cpus
                         if [ -w "$f" ]; then
                             before=$(cat "$f" 2>/dev/null)
                             if echo "$online" > "$f" 2>/dev/null; then
-                                echo "NEXUS_PIN cpuset=$cg before=$before after=$(cat "$f" 2>/dev/null) online=$online" > /dev/kmsg
+                                echo "NEXUS_PIN cpuset=$cg before=$before after=$(cat "$f" 2>/dev/null) online=$online" >> /data/nexus-collector-kmsg.log
                             else
-                                echo "NEXUS_PIN cpuset=$cg write-failed online=$online" > /dev/kmsg
+                                echo "NEXUS_PIN cpuset=$cg write-failed online=$online" >> /data/nexus-collector-kmsg.log
                             fi
                         fi
                     done ;;
@@ -2017,15 +2106,15 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
             [ -e "$status_file" ] || continue
             echo detect > "$status_file" 2>/dev/null
         done
-        echo "<6>NEXUS_DIARY_DETECT $(cat /sys/class/drm/card0-Virtual-1/status 2>&1)" > /dev/kmsg 2>/dev/null
+        echo "<6>NEXUS_DIARY_DETECT $(cat /sys/class/drm/card0-Virtual-1/status 2>&1)" >> /data/nexus-collector-kmsg.log 2>/dev/null
         if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
-            mount -t debugfs debugfs /sys/kernel/debug > /dev/kmsg 2>&1
+            mount -t debugfs debugfs /sys/kernel/debug >> /data/nexus-collector-kmsg.log 2>&1
         fi
-        echo "<6>NEXUS_DIARY_DRM_CLIENTS tick=$i mounted=$(grep -c debugfs /proc/mounts 2>/dev/null)" > /dev/kmsg 2>/dev/null
-        ls /sys/kernel/debug/dri 2>&1 | sed 's/^/<6>NEXUS_DIARY_DRI /' > /dev/kmsg 2>/dev/null
-        sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients > /dev/kmsg 2>&1
+        echo "<6>NEXUS_DIARY_DRM_CLIENTS tick=$i mounted=$(grep -c debugfs /proc/mounts 2>/dev/null)" >> /data/nexus-collector-kmsg.log 2>/dev/null
+        ls /sys/kernel/debug/dri 2>&1 | sed 's/^/<6>NEXUS_DIARY_DRI /' >> /data/nexus-collector-kmsg.log 2>/dev/null
+        sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients >> /data/nexus-collector-kmsg.log 2>&1
         timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > "/data/nexus-master-matrix-diary-$i.tmp" 2>&1
-        sed 's/^/<6>/' "/data/nexus-master-matrix-diary-$i.tmp" > /dev/kmsg 2>/dev/null
+        sed 's/^/<6>/' "/data/nexus-master-matrix-diary-$i.tmp" >> /data/nexus-collector-kmsg.log 2>/dev/null
         rm -f "/data/nexus-master-matrix-diary-$i.tmp"
     fi
     # Why did that process die? Three independent senders are possible: the
@@ -2041,7 +2130,7 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
     if [ -s /data/nexus-events.kills ]; then
         if ! cmp -s /data/nexus-events.kills /data/nexus-kills.last; then
             cp /data/nexus-events.kills /data/nexus-kills.last
-            cut -c1-150 /data/nexus-events.kills | tail -6 | sed 's/^/NEXUS_KILL /' > /dev/kmsg
+            cut -c1-150 /data/nexus-events.kills | tail -6 | sed 's/^/NEXUS_KILL /' >> /data/nexus-collector-kmsg.log
             # A launcher crash does not kill system_server, so the death-side
             # drain above can never run for it. Capture the framework's own
             # AndroidRuntime dump at the moment the event buffer records the
@@ -2052,7 +2141,7 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
                 touch /data/nexus-app-exception.done
                 timeout 15 logcat -d -v brief -s AndroidRuntime 2>/dev/null \
                     | grep -A46 -E 'FATAL EXCEPTION' | cut -c1-190 | head -52 \
-                    | sed 's/^/NEXUS_APP_EXCEPTION /' > /dev/kmsg
+                    | sed 's/^/NEXUS_APP_EXCEPTION /' >> /data/nexus-collector-kmsg.log
             fi
         fi
     fi
@@ -2068,7 +2157,7 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
           > /data/nexus-dmesg.kills 2>/dev/null || true
       if [ -s /data/nexus-dmesg.kills ] && ! cmp -s /data/nexus-dmesg.kills /data/nexus-dmesg.last; then
           cp /data/nexus-dmesg.kills /data/nexus-dmesg.last
-          cut -c1-150 /data/nexus-dmesg.kills | tail -4 | sed 's/^/NEXUS_OOM /' > /dev/kmsg
+          cut -c1-150 /data/nexus-dmesg.kills | tail -4 | sed 's/^/NEXUS_OOM /' >> /data/nexus-collector-kmsg.log
       fi
     fi
     # The crash buffer was drained on every tick, and measured guest time says
@@ -2094,7 +2183,7 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
     # Each fatal line reaches the console once: the mirror is a signal, not a
     # stream, and repeated lines eat the harness's small report budget.
     comm -13 /data/nexus-fatal.sorted /data/nexus-fatal.new > /data/nexus-fresh
-    sed 's/^/NEXUS_FATAL /' /data/nexus-fresh > /dev/kmsg
+    sed 's/^/NEXUS_FATAL /' /data/nexus-fresh >> /data/nexus-collector-kmsg.log
     # The faulting frame is what makes a crash actionable. debuggerd sends the
     # same dump to the tombstone file and to the crash buffer; the file is
     # preferred, and the buffer is the fallback because on this image the
@@ -2103,12 +2192,12 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
         t=$(ls -t /data/tombstones/tombstone_* 2>/dev/null | head -1)
         if [ -n "$t" ]; then
             touch /data/nexus-trace.done
-            echo "NEXUS_TRACE source=file" > /dev/kmsg
+            echo "NEXUS_TRACE source=file" >> /data/nexus-collector-kmsg.log
             grep -E '^(Cmdline|pid:|signal |Abort message|backtrace| *cause:| *#[0-9])' "$t" \
-                | cut -c1-170 | head -45 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
+                | cut -c1-170 | head -45 | sed 's/^/NEXUS_TRACE /' >> /data/nexus-collector-kmsg.log
         elif grep -q 'F DEBUG' /data/nexus-crash.buf; then
             touch /data/nexus-trace.done
-            echo "NEXUS_TRACE source=crash-buffer" > /dev/kmsg
+            echo "NEXUS_TRACE source=crash-buffer" >> /data/nexus-collector-kmsg.log
             # `logcat -v brief` prefixes each line with level and tag, so the
             # frames are matched anywhere in the line rather than at its start.
             # head, not tail: the Abort message and the faulting frames are the
@@ -2116,12 +2205,12 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
             # message is logged before the dump, so a tail drops the cause.
             sed 's/^F DEBUG   : //' /data/nexus-crash.buf \
                 | grep -E '^(Cmdline|pid:|signal |Abort message|backtrace| *cause:| *#[0-9])' \
-                | cut -c1-170 | head -24 | sed 's/^/NEXUS_TRACE /' > /dev/kmsg
+                | cut -c1-170 | head -24 | sed 's/^/NEXUS_TRACE /' >> /data/nexus-collector-kmsg.log
             # Whatever the crashing process said about itself, in the main
             # buffer, just before the dump.
             timeout 15 logcat -d -v brief -s AndroidRuntime SystemServer ActivityManager \
                 2>/dev/null | grep -E 'FATAL EXCEPTION|Aborted|Shutting down|Recovering|crash' \
-                | cut -c1-165 | tail -12 | sed 's/^/NEXUS_CRASHLOG /' > /dev/kmsg || true
+                | cut -c1-165 | tail -12 | sed 's/^/NEXUS_CRASHLOG /' >> /data/nexus-collector-kmsg.log || true
         fi
     fi
     cat /data/nexus-fatal.new >> /data/nexus-fatal.old
@@ -2136,19 +2225,19 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
         # unlike the crash buffer it is proof the boot got that far.
         if [ -S /dev/socket/zygote ]; then
             touch /data/nexus-sysserver.done
-            echo NEXUS_SYSSERVER began > /dev/kmsg
+            echo NEXUS_SYSSERVER began >> /data/nexus-collector-kmsg.log
             grep -E '^(MemTotal|MemFree|MemAvailable|CmaFree)' /proc/meminfo \
-                | sed 's/^/NEXUS_MEMORY /' > /dev/kmsg
+                | sed 's/^/NEXUS_MEMORY /' >> /data/nexus-collector-kmsg.log
             # logd's buffers are read to disk here, once, so the framework's own
             # account of the boot exists somewhere readable; the diary's file
             # only holds stdout and cannot see a message the process never
             # printed. Reading it costs one drain at a moment that matters.
             timeout 45 logcat -d -v epoch 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver.log || true
             total=$(wc -l < /data/nexus-sysserver.log)
-            echo "NEXUS_SYSSERVER lines=$total" > /dev/kmsg
+            echo "NEXUS_SYSSERVER lines=$total" >> /data/nexus-collector-kmsg.log
             grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote' \
                 /data/nexus-sysserver.log | cut -c1-150 | head -30 \
-                | sed 's/^/NEXUS_SYSSERVER /' > /dev/kmsg
+                | sed 's/^/NEXUS_SYSSERVER /' >> /data/nexus-collector-kmsg.log
         fi
     fi
     # system_server starts after the first drain, so a second one, well after
@@ -2159,7 +2248,7 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
             && [ "$i" -ge 8 ]; then
         touch /data/nexus-sysserver2.done
         timeout 45 logcat -d -v epoch -t 8000 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver2.log || true
-        echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" > /dev/kmsg
+        echo "NEXUS_SYSSERVER2 lines=$(wc -l < /data/nexus-sysserver2.log)" >> /data/nexus-collector-kmsg.log
         # RenderEngine's 'EGL information' line is the gralloc-ready marker the
         # boot verifier greps for in the serial; the SwiftShader, gralloc and
         # hwcomposer tags are the same story for the display pipeline. They
@@ -2167,12 +2256,12 @@ $(cat /proc/$sp/task/$tid/wchan 2>/dev/null)"
         # system_server dexopt lines crowd the early graphics lines out.
         grep -iE 'RenderEngine|EGL information|SwiftShader|gralloc|hwcomposer|hwc-drm|allocator|GbmGralloc' \
             /data/nexus-sysserver2.log | cut -c1-150 | tail -30 \
-            | sed 's/^/NEXUS_GFXLOG /' > /dev/kmsg
+            | sed 's/^/NEXUS_GFXLOG /' >> /data/nexus-collector-kmsg.log
         grep -iE 'system_server|SystemServer|dex2oat|FATAL|Zygote|ActivityManager' \
             /data/nexus-sysserver2.log | cut -c1-150 | tail -30 \
-            | sed 's/^/NEXUS_SYSSERVER2 /' > /dev/kmsg
+            | sed 's/^/NEXUS_SYSSERVER2 /' >> /data/nexus-collector-kmsg.log
         echo "NEXUS_LOGSPAN first=$(head -1 /data/nexus-sysserver2.log | cut -c1-19) \
-last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
+last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" >> /data/nexus-collector-kmsg.log
     fi
     # Ask ART itself where the framework is. `kill -3` makes the target dump
     # every thread's Java stack to its own log (/data/anr/traces.txt on this
@@ -2214,24 +2303,24 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
                     sleep 1
                     n=$((n+1))
                 done
-                echo "NEXUS_USTACK when=$when pid=$sp_dump bytes=$(wc -c < /data/anr/traces.txt 2>/dev/null) wait=$n" > /dev/kmsg
+                echo "NEXUS_USTACK when=$when pid=$sp_dump bytes=$(wc -c < /data/anr/traces.txt 2>/dev/null) wait=$n" >> /data/nexus-collector-kmsg.log
                 cp /data/anr/traces.txt /data/nexus-ustack-$when.txt 2>/dev/null || true
                 # The "main" thread is the one that runs startOtherServices and
                 # finishBooting, so its frames are the whole question. ART writes
                 # it as: "main" prio=5 tid=1 <state> then at/  - frames.
                 awk '/^"main"/{f=1} f{print; c++} c>28{exit}' \
                     /data/nexus-ustack-$when.txt 2>/dev/null \
-                    | cut -c1-150 | sed "s/^/NEXUS_UMAIN$when /" > /dev/kmsg
+                    | cut -c1-150 | sed "s/^/NEXUS_UMAIN$when /" >> /data/nexus-collector-kmsg.log
                 # Every distinct Java frame the process is sitting in, so a
                 # blocked service is visible even when it is not main.
                 grep -hoE 'at (android|com|java)\.[A-Za-z0-9_.$]+\.[A-Za-z0-9_$]+' \
                     /data/nexus-ustack-$when.txt 2>/dev/null | sort | uniq -c | sort -rn \
-                    | head -12 | cut -c1-140 | sed "s/^/NEXUS_WHERE$when /" > /dev/kmsg
+                    | head -12 | cut -c1-140 | sed "s/^/NEXUS_WHERE$when /" >> /data/nexus-collector-kmsg.log
                 # Native frames matter too: a thread parked in a binder ioctl is
                 # waiting on another process, not spinning.
                 grep -hE 'native: #0[0-4] ' /data/nexus-ustack-$when.txt 2>/dev/null \
                     | cut -c1-140 | sort | uniq -c | sort -rn | head -8 \
-                    | sed "s/^/NEXUS_UNATIVE$when /" > /dev/kmsg
+                    | sed "s/^/NEXUS_UNATIVE$when /" >> /data/nexus-collector-kmsg.log
             fi
         done
     fi
@@ -2242,7 +2331,7 @@ last=$(tail -1 /data/nexus-sysserver2.log | cut -c1-19)" > /dev/kmsg
         touch /data/nexus-sysserver3.done
         timeout 45 logcat -d -v epoch -t 8000 2>&1 | grep -v 'NEXUS_' > /data/nexus-sysserver3.log || true
         echo "NEXUS_SYSSERVER3 lines=$(wc -l < /data/nexus-sysserver3.log) \
-retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
+retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" >> /data/nexus-collector-kmsg.log
         # Who is holding the locks the boot is waiting on. The framework does not
         # name the monitor it is blocked on until it is already dead, but ART
         # logs every long contention with the owning thread and frame, and that
@@ -2251,28 +2340,28 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         grep -hE 'Long monitor contention with owner' /data/nexus-sysserver3.log \
             2>/dev/null | sed 's/.*owner \([^(]*([0-9]*)\) at /owner=\1 at /' \
             | sort | uniq -c | sort -rn | head -8 | cut -c1-170 \
-            | sed 's/^/NEXUS_SS_MONITOR /' > /dev/kmsg
+            | sed 's/^/NEXUS_SS_MONITOR /' >> /data/nexus-collector-kmsg.log
         awk '{print $5}' /data/nexus-sysserver3.log | sort | uniq -c | sort -rn \
-            | head -8 | sed 's/^/NEXUS_BUSY /' > /dev/kmsg
+            | head -8 | sed 's/^/NEXUS_BUSY /' >> /data/nexus-collector-kmsg.log
         # Why system_server died, if it did: zygote kills itself with SIGKILL
         # when its child dies, and init then restarts the whole framework, so
         # this one line names the cause of an otherwise silent restart loop.
         grep -hE 'Zygote failed to write|Exit zygote because|WATCHDOG KILLING|Blocked in|Watchdog:     at|FATAL EXCEPTION|Process .* has died' \
             /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log \
-            | cut -c1-165 | head -26 | sed 's/^/NEXUS_DEATH /' > /dev/kmsg
+            | cut -c1-165 | head -26 | sed 's/^/NEXUS_DEATH /' >> /data/nexus-collector-kmsg.log
         grep -E 'SystemServerTiming|PackageManager' /data/nexus-sysserver3.log \
-            | cut -c1-140 | tail -14 | sed 's/^/NEXUS_SYSSERVER3 /' > /dev/kmsg
+            | cut -c1-140 | tail -14 | sed 's/^/NEXUS_SYSSERVER3 /' >> /data/nexus-collector-kmsg.log
         # Why an app that mattered died, in full. The previous drain emitted only
         # the `FATAL EXCEPTION` header line, which names the failure without
         # naming the cause; the frames that follow it are the whole answer.
         grep -A14 -E 'FATAL EXCEPTION' /data/nexus-sysserver3.log \
-            | cut -c1-190 | head -60 | sed 's/^/NEXUS_EXCEPTION /' > /dev/kmsg
+            | cut -c1-190 | head -60 | sed 's/^/NEXUS_EXCEPTION /' >> /data/nexus-collector-kmsg.log
         grep -E 'Displayed |Starting phase 1000' /data/nexus-sysserver3.log \
-            | cut -c1-170 | head -8 | sed 's/^/NEXUS_MILESTONE /' > /dev/kmsg
+            | cut -c1-170 | head -8 | sed 's/^/NEXUS_MILESTONE /' >> /data/nexus-collector-kmsg.log
         # A `verify` filter never creates a compiler thread, so the crash means
         # some caller passes its own filter. installd logs the real command line.
         grep -oE -- '--compiler-filter=[a-z-]+' /data/nexus-sysserver3.log | sort -u \
-            | sed 's/^/NEXUS_DEXOPT_FILTER /' > /dev/kmsg
+            | sed 's/^/NEXUS_DEXOPT_FILTER /' >> /data/nexus-collector-kmsg.log
         # NEXUS_BUSY counts log tags, which says who is logging but not who is
         # running. The watchdog kills system_server after 60 s of a blocked
         # thread, so the question behind every restart is simply what is using
@@ -2285,13 +2374,13 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         grep -hoE "Could not find '[^']*'" /data/nexus-sysserver.log \
             /data/nexus-sysserver2.log /data/nexus-sysserver3.log 2>/dev/null \
             | sed "s/Could not find '//;s/'$//" | sort | uniq -c | sort -rn \
-            | head -10 | sed 's/^/NEXUS_UNSERVICED /' > /dev/kmsg
+            | head -10 | sed 's/^/NEXUS_UNSERVICED /' >> /data/nexus-collector-kmsg.log
         # A service that starts and exits on its own is the other half of the
         # same problem, and init records it verbatim.
         grep -hoE "Service '[^']*' .pid [0-9]+. exited with status [0-9]+" \
             /data/nexus-sysserver.log 2>/dev/null \
             | sed 's/ (pid [0-9]*)//' | sort | uniq -c | sort -rn | head -8 \
-            | sed 's/^/NEXUS_EXITED /' > /dev/kmsg
+            | sed 's/^/NEXUS_EXITED /' >> /data/nexus-collector-kmsg.log
         # The complete inventory of HALs nobody serves, taken from the one
         # source that knows: hwservicemanager's own answers to init's
         # ctl.interface_start. Every entry here is a blocking lookup waiting to
@@ -2299,20 +2388,20 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         # than a truncated count -- this is the sweep the fix works from.
         cat /data/nexus-sysserver.log /data/nexus-sysserver2.log 2>/dev/null \
             | grep -hoE "Could not find '[^']*'" | sed "s/Could not find '//;s/'$//" \
-            | sort -u | sed 's/^/NEXUS_DEAD_HAL /' > /dev/kmsg
+            | sort -u | sed 's/^/NEXUS_DEAD_HAL /' >> /data/nexus-collector-kmsg.log
         # A service that init started and that then exited is the same failure
         # seen from init's side, and it names the binary that cannot run here.
         cat /data/nexus-sysserver.log /data/nexus-sysserver2.log 2>/dev/null \
             | grep -hoE "Service '[^']*' \(pid [0-9]+\) exited with status [0-9]+" \
             | sed -E "s/Service '([^']*)'.*/\1/" | sort -u \
-            | sed 's/^/NEXUS_DEAD_SERVICE /' > /dev/kmsg
-        echo NEXUS_PS_BEGIN > /dev/kmsg
+            | sed 's/^/NEXUS_DEAD_SERVICE /' >> /data/nexus-collector-kmsg.log
+        echo NEXUS_PS_BEGIN >> /data/nexus-collector-kmsg.log
         ps -A -o pid,ppid,stat,pcpu,args 2>/dev/null | sort -k4 -rn | head -12 \
-            | cut -c1-150 | sed 's/^/NEXUS_PS /' > /dev/kmsg
+            | cut -c1-150 | sed 's/^/NEXUS_PS /' >> /data/nexus-collector-kmsg.log
         # Which thread holds realtime priority: the kernel logs only "RT
         # throttling activated" and names no task. Scheduling class and rt
         # priority per process, then per-thread CPU, identify the spinner.
-        echo "NEXUS_RT runtime_us=$(cat /proc/sys/kernel/sched_rt_runtime_us 2>/dev/null) period_us=$(cat /proc/sys/kernel/sched_rt_period_us 2>/dev/null)" > /dev/kmsg
+        echo "NEXUS_RT runtime_us=$(cat /proc/sys/kernel/sched_rt_runtime_us 2>/dev/null) period_us=$(cat /proc/sys/kernel/sched_rt_period_us 2>/dev/null)" >> /data/nexus-collector-kmsg.log
         # Every thread whose policy is not SCHED_OTHER (0), read from its own
         # stat: field 40 is rt_priority and field 41 the policy. Fields after
         # the parenthesised comm start at field 3, so field n is ${n-2}.
@@ -2322,15 +2411,15 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
             tpol_rest=${tline##*) }
             set -- $tpol_rest
             if [ "${39:-0}" != 0 ] 2>/dev/null; then
-                echo "NEXUS_RT_THREAD tid=$(echo "$tstat" | cut -d/ -f5) comm=$tcomm policy=${39} rtprio=${38}" > /dev/kmsg
+                echo "NEXUS_RT_THREAD tid=$(echo "$tstat" | cut -d/ -f5) comm=$tcomm policy=${39} rtprio=${38}" >> /data/nexus-collector-kmsg.log
             fi
         done
-        cat /proc/interrupts 2>/dev/null | sed 's/^/NEXUS_IRQ_A /' > /dev/kmsg
-        cat /proc/softirqs 2>/dev/null | sed 's/^/NEXUS_SIRQ_A /' > /dev/kmsg
+        cat /proc/interrupts 2>/dev/null | sed 's/^/NEXUS_IRQ_A /' >> /data/nexus-collector-kmsg.log
+        cat /proc/softirqs 2>/dev/null | sed 's/^/NEXUS_SIRQ_A /' >> /data/nexus-collector-kmsg.log
         sleep 5
-        cat /proc/interrupts 2>/dev/null | sed 's/^/NEXUS_IRQ_B /' > /dev/kmsg
-        cat /proc/softirqs 2>/dev/null | sed 's/^/NEXUS_SIRQ_B /' > /dev/kmsg
-        top -H -b -n 2 -d 3 -m 12 2>/dev/null | tail -n 16 | cut -c1-150 | sed 's/^/NEXUS_TOP_H /' > /dev/kmsg
+        cat /proc/interrupts 2>/dev/null | sed 's/^/NEXUS_IRQ_B /' >> /data/nexus-collector-kmsg.log
+        cat /proc/softirqs 2>/dev/null | sed 's/^/NEXUS_SIRQ_B /' >> /data/nexus-collector-kmsg.log
+        top -H -b -n 2 -d 3 -m 12 2>/dev/null | tail -n 16 | cut -c1-150 | sed 's/^/NEXUS_TOP_H /' >> /data/nexus-collector-kmsg.log
         # Route B: the watchdog's dump and the main buffer are kept on /data,
         # where the disposable snapshot can be read after the VM stops. The
         # full text never goes to serial: the engine fails a run past its
@@ -2338,8 +2427,8 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         cat /data/anr/traces.txt 2>/dev/null > /data/nexus-ps-traces.txt || true
         logcat -d -b main -t 5000 2>/dev/null > /data/nexus-ps-main.txt || true
         grep -hE 'WATCHDOG|Blocked in' /data/nexus-ps-main.txt /data/nexus-ps-traces.txt 2>/dev/null \
-            | cut -c1-170 | head -12 | sed 's/^/NEXUS_PS_WD /' > /dev/kmsg
-        echo NEXUS_PS_END > /dev/kmsg
+            | cut -c1-170 | head -12 | sed 's/^/NEXUS_PS_WD /' >> /data/nexus-collector-kmsg.log
+        echo NEXUS_PS_END >> /data/nexus-collector-kmsg.log
         # The watchdog's own dump names every thread and where it is blocked,
         # but it goes to DropBox and /data/anr, and on this image DropBox starts
         # yet never commits the entry, so /data/anr/traces.txt is never written.
@@ -2348,14 +2437,14 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
         grep -E 'WATCHDOG KILLING|Blocked in|Watchdog:     at ' \
             /data/nexus-sysserver.log /data/nexus-sysserver2.log /data/nexus-sysserver3.log \
             2>/dev/null > /data/nexus-watchdog.log || true
-        echo "NEXUS_WATCHDOG lines=$(wc -l < /data/nexus-watchdog.log 2>/dev/null || echo 0)" > /dev/kmsg
+        echo "NEXUS_WATCHDOG lines=$(wc -l < /data/nexus-watchdog.log 2>/dev/null || echo 0)" >> /data/nexus-collector-kmsg.log
         # The thread names the watchdog reports for are the ones that matter:
         # main, android.fg, android.ui, and the AMS/WMS handlers.
         grep -E 'Blocked in .*(main|android\.fg|android\.ui|ActivityManager|WindowManager)' \
             /data/nexus-watchdog.log 2>/dev/null | cut -c1-190 | tail -6 \
-            | sed 's/^/NEXUS_BLOCKED /' > /dev/kmsg
+            | sed 's/^/NEXUS_BLOCKED /' >> /data/nexus-collector-kmsg.log
         grep -E 'Watchdog:     at ' /data/nexus-watchdog.log 2>/dev/null \
-            | cut -c1-150 | head -22 | sed 's/^/NEXUS_STACK /' > /dev/kmsg
+            | cut -c1-150 | head -22 | sed 's/^/NEXUS_STACK /' >> /data/nexus-collector-kmsg.log
         # A live stack of every thread in the framework is stronger evidence
         # than a Watchdog frame when the framework is alive but stuck, so it is
         # taken once, from the kernel, which cannot itself block on the JVM.
@@ -2368,12 +2457,12 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" > /dev/kmsg
                 case "$comm" in
                     main|android.fg|android.ui|Binder*|Watchdog*|ActivityManager*|WindowManager*)
                         wchan=$(cat $t/wchan 2>/dev/null)
-                        echo "NEXUS_TSTACK $comm state=$state wchan=$wchan" > /dev/kmsg ;;
+                        echo "NEXUS_TSTACK $comm state=$state wchan=$wchan" >> /data/nexus-collector-kmsg.log ;;
                 esac
             done
         fi
         echo "NEXUS_PROCS total=$(ls /proc | grep -c '^[0-9]') \
-running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
+running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" >> /data/nexus-collector-kmsg.log
     fi
     # A native crash in system_server prints its backtrace to the crash buffer
     # and never to /data (tombstones are not written on this image), so the
@@ -2386,11 +2475,11 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
         if grep -qE 'Fatal signal|SIGSEGV|SIGABRT' /data/nexus-crash.buf; then
             grep -E 'Fatal signal|signal [0-9]+|backtrace:|#0[0-9]|pid: [0-9]+, tid: [0-9]+' \
                 /data/nexus-crash.buf | cut -c1-190 | head -45 \
-                | sed 's/^/NEXUS_CRASH_FRAME /' > /dev/kmsg
+                | sed 's/^/NEXUS_CRASH_FRAME /' >> /data/nexus-collector-kmsg.log
             # The signal line names the thread and the fault; the frames name the
             # code. Both are needed to tell a stale null handle from a bad ABI.
             grep -E 'Fatal signal' /data/nexus-crash.buf | cut -c1-190 \
-                | sed 's/^/NEXUS_CRASH_SIGNAL /' > /dev/kmsg
+                | sed 's/^/NEXUS_CRASH_SIGNAL /' >> /data/nexus-collector-kmsg.log
             touch /data/nexus-crash.done
         fi
     fi
@@ -2399,7 +2488,7 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             booted=1
             echo NEXUS_HOME_READY
             echo NEXUS_HOME_READY >/dev/kmsg
-            echo "<6>NEXUS_FRESH_BOOT_COMPLETED boot_id=$boot_id sys.boot_completed=1 system_server=$(pidof system_server)" > /dev/kmsg
+            echo "<6>NEXUS_FRESH_BOOT_COMPLETED boot_id=$boot_id sys.boot_completed=1 system_server=$(pidof system_server)" >> /data/nexus-collector-kmsg.log
             # Read-only setting observation is independent of user unlock and
             # does not change the setting or the desktop acceptance criteria.
             (
@@ -2486,12 +2575,12 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
         if [ -n "$sp_now" ]; then
             if [ -z "$ss_seen" ]; then
                 ss_seen=$sp_now
-                echo "NEXUS_SS_SEEN pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+                echo "NEXUS_SS_SEEN pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log
             fi
         elif [ -n "$ss_seen" ]; then
             # It was here and it is not now. Read the buffers once, so the reason
             # is captured before the next restart overwrites it.
-            echo "NEXUS_SS_DIED pid=$ss_seen uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            echo "NEXUS_SS_DIED pid=$ss_seen uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log
             # A dead framework answers its own cause before zigote is consulted:
             # DropBox is where a Watchdog or an uncaught exception leaves a file,
             # and `anr` is where a blocked-thread dump lands. Both are cheap to
@@ -2499,11 +2588,11 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" > /dev/kmsg
             # recycled by the restart cascade.
             for d in /data/system/dropbox /data/anr /data/tombstones; do
                 echo "NEXUS_DEATH_DIR $d files=$(ls $d 2>/dev/null | wc -l) \
-newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
+newest=$(ls -t $d 2>/dev/null | head -1)" >> /data/nexus-collector-kmsg.log
             done
             grep -hoE '(Watchdog|WATCHDOG KILLING|Blocked in [^ ]+|FATAL EXCEPTION|SystemServer.*exit)' \
                 /data/system/dropbox/* /data/anr/* 2>/dev/null \
-                | sort -u | cut -c1-150 | head -12 | sed 's/^/NEXUS_DEATH_CAUSE /' > /dev/kmsg
+                | sort -u | cut -c1-150 | head -12 | sed 's/^/NEXUS_DEATH_CAUSE /' >> /data/nexus-collector-kmsg.log
             # The watchdog's own dump names the blocked thread and the frame it
             # is stuck in; DropBox never commits it on this image, but the same
             # text is written to /data/anr and to logcat. Both are read here,
@@ -2511,20 +2600,20 @@ newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
             # and "this call never returns".
             timeout 20 logcat -d -v brief -t 6000 2>/dev/null \
                 | grep -A14 'WATCHDOG KILLING' | cut -c1-190 | head -20 \
-                | sed 's/^/NEXUS_WATCHDOG_FRAME /' > /dev/kmsg
+                | sed 's/^/NEXUS_WATCHDOG_FRAME /' >> /data/nexus-collector-kmsg.log
             anr=$(ls -t /data/anr/anr_* 2>/dev/null | head -1)
             if [ -n "$anr" ]; then
-                echo "NEXUS_ANR_FILE ${anr} lines=$(wc -l < $anr)" > /dev/kmsg
-                head -6 "$anr" | cut -c1-170 | sed 's/^/NEXUS_ANR /' > /dev/kmsg
+                echo "NEXUS_ANR_FILE ${anr} lines=$(wc -l < $anr)" >> /data/nexus-collector-kmsg.log
+                head -6 "$anr" | cut -c1-170 | sed 's/^/NEXUS_ANR /' >> /data/nexus-collector-kmsg.log
                 # The blocked thread's stack, from its name to the first blank
                 # line, is the whole answer.
                 sed -n '/^"main"/,/^$/p' "$anr" | cut -c1-170 | head -26 \
-                    | sed 's/^/NEXUS_ANR_MAIN /' > /dev/kmsg
+                    | sed 's/^/NEXUS_ANR_MAIN /' >> /data/nexus-collector-kmsg.log
             fi
             timeout 20 logcat -b crash -d -v brief 2>/dev/null > /data/nexus-crash2.buf || true
             grep -E 'Fatal signal|Abort message|backtrace:|#0[0-9]|pid: [0-9]+, tid: [0-9]+' \
                 /data/nexus-crash2.buf | cut -c1-190 | head -40 \
-                | sed 's/^/NEXUS_SS_CRASH /' > /dev/kmsg
+                | sed 's/^/NEXUS_SS_CRASH /' >> /data/nexus-collector-kmsg.log
             # Zygote's own account of the death, and the line that explains the
             # SIGKILL on it: Init.kt's zygote child-death path logs
             # `Exit zygote because system server (pid N) has terminated
@@ -2532,7 +2621,7 @@ newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
             # only, so without this grep the kill looks unexplained.
             timeout 25 logcat -d -v brief -t 6000 2>/dev/null \
                 | grep -E 'FATAL|Fatal signal|WATCHDOG|Abort message|SystemServer|died|has terminated|Exit zygote|Sending signal' \
-                | cut -c1-190 | tail -25 | sed 's/^/NEXUS_SS_LAST /' > /dev/kmsg
+                | cut -c1-190 | tail -25 | sed 's/^/NEXUS_SS_LAST /' >> /data/nexus-collector-kmsg.log
             # WatchdogDiagnostics writes the annotated frames to logcat's
             # system buffer one line at a time. The generic -A14 capture above
             # mixes unrelated tags and cuts off the actual stack. Filter by the
@@ -2544,16 +2633,16 @@ newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
                  capture {print; count++} \
                  capture && (/\*\*\* GOODBYE/ || count>=65){capture=0}' \
                 /data/nexus-watchdog-system.log \
-                | cut -c1-220 | sed 's/^/NEXUS_WATCHDOG_MAIN /' > /dev/kmsg
+                | cut -c1-220 | sed 's/^/NEXUS_WATCHDOG_MAIN /' >> /data/nexus-collector-kmsg.log
             # Android 11 creates multiple anr_* files: the newest can be only
             # waiting channels, so look in every recent file for a Java main.
             # A missing stack remains missing evidence, not a guessed blocker.
             for trace in $(ls -t /data/anr/anr_* 2>/dev/null | head -8); do
                 if grep -q '^"main"' "$trace"; then
-                    echo "NEXUS_WATCHDOG_ANR_SOURCE $trace" > /dev/kmsg
+                    echo "NEXUS_WATCHDOG_ANR_SOURCE $trace" >> /data/nexus-collector-kmsg.log
                     awk '/^"main"/{capture=1; count=0} capture {print; count++} \
                          capture && (count>=45 || /^$/){exit}' "$trace" \
-                        | cut -c1-220 | sed 's/^/NEXUS_WATCHDOG_ANR_MAIN /' > /dev/kmsg
+                        | cut -c1-220 | sed 's/^/NEXUS_WATCHDOG_ANR_MAIN /' >> /data/nexus-collector-kmsg.log
                     break
                 fi
             done
@@ -2572,14 +2661,14 @@ newest=$(ls -t $d 2>/dev/null | head -1)" > /dev/kmsg
         if [ -n "$zy_seen" ] && [ "$zy_now" != "$zy_seen" ]; then
             echo "NEXUS_ZYGOTE_DIED pid=$zy_seen now=${zy_now:-none} \
 sysserver=$(pidof system_server 2>/dev/null | cut -d' ' -f1) \
-uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log
             timeout 25 logcat -d -v brief -t 8000 2>/dev/null \
                 | grep -E 'Zygote|zygote' \
                 | grep -vE 'Could not find' | cut -c1-190 | tail -18 \
-                | sed 's/^/NEXUS_ZYGOTE_LAST /' > /dev/kmsg
+                | sed 's/^/NEXUS_ZYGOTE_LAST /' >> /data/nexus-collector-kmsg.log
             timeout 20 logcat -b crash -d -v brief 2>/dev/null \
                 | grep -E 'Fatal signal|Abort message' | cut -c1-190 | tail -6 \
-                | sed 's/^/NEXUS_ZYGOTE_CRASH /' > /dev/kmsg
+                | sed 's/^/NEXUS_ZYGOTE_CRASH /' >> /data/nexus-collector-kmsg.log
         fi
         [ -n "$zy_now" ] && zy_seen=$zy_now
         # Two bounded mid-boot snapshots of the DRM clients table and the
@@ -2593,10 +2682,10 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
             if [ ! -d /sys/kernel/debug/dri/0 ]; then
                 mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
             fi
-            echo "<6>NEXUS_DIARY_DRM_CLIENTS tick=$i" > /dev/kmsg 2>/dev/null
-            sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients > /dev/kmsg 2>/dev/null
+            echo "<6>NEXUS_DIARY_DRM_CLIENTS tick=$i" >> /data/nexus-collector-kmsg.log 2>/dev/null
+            sed 's/^/<6>/' /sys/kernel/debug/dri/0/clients >> /data/nexus-collector-kmsg.log 2>/dev/null
             timeout 15 /vendor/bin/nexus-drm-probe --master-matrix > "/data/nexus-master-matrix-diary-$i.tmp" 2>&1
-            sed 's/^/<6>/' "/data/nexus-master-matrix-diary-$i.tmp" > /dev/kmsg 2>/dev/null
+            sed 's/^/<6>/' "/data/nexus-master-matrix-diary-$i.tmp" >> /data/nexus-collector-kmsg.log 2>/dev/null
             rm -f "/data/nexus-master-matrix-diary-$i.tmp"
         fi
         # The JIT-keep shim logs under its own tag, which none of the greps in
@@ -2617,12 +2706,12 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
                 jk_lib=no
                 if [ -r /system/lib64/libnexus_jit_keep.so ]; then jk_lib=yes; fi
                 jk_log=$(timeout 10 logcat -d -t 300 2>/dev/null | wc -l)
-                echo "NEXUS_JITKEEP_PROBE tick=$i staged=$jk_lib logcat_lines=$jk_log" > /dev/kmsg
+                echo "NEXUS_JITKEEP_PROBE tick=$i staged=$jk_lib logcat_lines=$jk_log" >> /data/nexus-collector-kmsg.log
                 for jk_name in surfaceflinger zygote64 droid.launcher3; do
                     for jk_pid in $(pidof $jk_name); do
                         jk_env=$(grep -a -o 'LD_PRELOAD=[^[:cntrl:]]*' /proc/$jk_pid/environ 2>/dev/null | head -1 | cut -c1-200)
                         jk_maps=$(grep -c nexus_jit_keep /proc/$jk_pid/maps 2>/dev/null || true)
-                        echo "NEXUS_JITKEEP_PROBE tick=$i proc=$jk_name pid=$jk_pid maps=$jk_maps env=[$jk_env]" > /dev/kmsg
+                        echo "NEXUS_JITKEEP_PROBE tick=$i proc=$jk_name pid=$jk_pid maps=$jk_maps env=[$jk_env]" >> /data/nexus-collector-kmsg.log
                     done
                 done
                 ;;
@@ -2638,13 +2727,13 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
         # sixth tick with tighter tails; the cheap step line stays on
         # every third tick.
         if [ -n "$sp_now" ] && [ $((i % 3)) -eq 0 ]; then
-            echo "NEXUS_SS_ALIVE pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+            echo "NEXUS_SS_ALIVE pid=$sp_now uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log
             # `-t 400` over the main buffer is a small fraction of a tick and
             # names the phase startOtherServices reached.
             timeout 15 logcat -d -v brief -t 400 2>/dev/null \
                 | grep -oE 'SystemServerTiming\([^)]*\): [A-Za-z_0-9]+' \
                 | sed 's/.*: //' | tail -6 | tr '\n' ' ' \
-                | sed 's/^/NEXUS_SS_STEP /' > /dev/kmsg
+                | sed 's/^/NEXUS_SS_STEP /' >> /data/nexus-collector-kmsg.log
         fi
         if [ -n "$sp_now" ] && [ $((i % 6)) -eq 0 ]; then
             # A full `logcat -d` costs about 35 s of guest time under this load,
@@ -2655,19 +2744,19 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
             # grow the cost.
             timeout 20 logcat -d -v brief -t 1200 2>/dev/null \
                 | grep -E 'SystemServerTiming|Start[A-Z][A-Za-z]+(Service|Manager)|Watchdog|Blocked in|SystemServer: ' \
-                | cut -c1-150 | tail -12 | sed 's/^/NEXUS_SS_PHASE /' > /dev/kmsg
+                | cut -c1-150 | tail -12 | sed 's/^/NEXUS_SS_PHASE /' >> /data/nexus-collector-kmsg.log
             # A watchdog warning names the one subsystem that blocks the
             # framework, and it is cheap to ask for by name. WAITED_HALF means
             # half of the (multiplied) timeout has already gone by, so this line
             # arrives before the kill, while a stack can still be taken.
             timeout 20 logcat -d -v brief -t 1200 2>/dev/null \
                 | grep -E 'WAITED_HALF|Watchdog.*(Blocked|blocked)|Watchdog: ' \
-                | cut -c1-190 | tail -10 | sed 's/^/NEXUS_WATCHDOG /' > /dev/kmsg
+                | cut -c1-190 | tail -10 | sed 's/^/NEXUS_WATCHDOG /' >> /data/nexus-collector-kmsg.log
             # PackageManager is where a privileged-permission abort happens; its
             # last words are worth their own line, before the abort.
             timeout 20 logcat -d -v brief -t 1200 2>/dev/null \
                 | grep -E 'PackageManager|privapp|Priv-app|permission' \
-                | cut -c1-150 | tail -8 | sed 's/^/NEXUS_SS_PKG /' > /dev/kmsg
+                | cut -c1-150 | tail -8 | sed 's/^/NEXUS_SS_PKG /' >> /data/nexus-collector-kmsg.log
             # RenderEngine's GL report is the gralloc-ready evidence the
             # checkpoint greps the serial for. Its line is printed once at
             # SurfaceFlinger start, so the big tail-window dumps scroll it
@@ -2676,7 +2765,7 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
             # report lines, which survives the load.
             timeout 15 logcat -d -v brief -s RenderEngine:V EGL-SW:V SwiftShader:V 2>/dev/null \
                 | grep -aiE 'OpenGL ES informations|EGL information|SwiftShader' \
-                | cut -c1-160 | tail -4 | sed 's/^/NEXUS_RENGINE /' > /dev/kmsg
+                | cut -c1-160 | tail -4 | sed 's/^/NEXUS_RENGINE /' >> /data/nexus-collector-kmsg.log
             # The harness stops the guest the moment the serial shows the
             # launcher displaying, which is what freezes the scanout on a
             # drawn desktop instead of a post-churn black screen. The
@@ -2685,7 +2774,7 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
             # the same cheap pattern as the RenderEngine scan above.
             timeout 12 logcat -d -v brief -s ActivityTaskManager:V 2>/dev/null \
                 | grep -m1 'Displayed com.android.launcher3' \
-                | cut -c1-160 | sed 's/^/NEXUS_LAUNCHER_DISPLAYED /' > /dev/kmsg
+                | cut -c1-160 | sed 's/^/NEXUS_LAUNCHER_DISPLAYED /' >> /data/nexus-collector-kmsg.log
         fi
         continue
     fi
@@ -2693,17 +2782,17 @@ uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
     # timeline is the answer to "how far did it get", so it is captured whole.
     for p in ro.hardware.hwcomposer ro.hardware.gralloc ro.hardware.egl \
              ro.build.display.id ro.product.brand ro.custom.version ro.product.cpu.abilist; do
-        echo "NEXUS_PROPERTY $p=$(getprop $p)" >/dev/kmsg
+        echo "NEXUS_PROPERTY $p=$(getprop $p)" >> /data/nexus-collector-kmsg.log
     done
     for nexus_rc in /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc /vendor/etc/init/android.hardware.graphics.composer@2.1-service.rc /system/etc/init/surfaceflinger.rc; do
       if [ -f "$nexus_rc" ]; then
-        echo "<6>NEXUS_RC_PRELOAD rc=$nexus_rc preload=$(grep -c LD_PRELOAD "$nexus_rc" 2>/dev/null) windowed=$(grep -c NEXUS_GUARD_MODE "$nexus_rc" 2>/dev/null)" >/dev/kmsg
+        echo "<6>NEXUS_RC_PRELOAD rc=$nexus_rc preload=$(grep -c LD_PRELOAD "$nexus_rc" 2>/dev/null) windowed=$(grep -c NEXUS_GUARD_MODE "$nexus_rc" 2>/dev/null)" >> /data/nexus-collector-kmsg.log
       else
-        echo "<6>NEXUS_RC_PRELOAD rc=$nexus_rc absent" >/dev/kmsg
+        echo "<6>NEXUS_RC_PRELOAD rc=$nexus_rc absent" >> /data/nexus-collector-kmsg.log
       fi
     done
     ls -lZ /dev/dri /dev/input /dev/binder /dev/hwbinder /dev/vndbinder /dev/ashmem
-    echo "NEXUS_SAMPLE $i" >/dev/kmsg
+    echo "NEXUS_SAMPLE $i" >> /data/nexus-collector-kmsg.log
     timeout 20 logcat -d -v brief 'SystemServer:*' 'ActivityManager:*' \
         'ActivityTaskManager:*' 'WindowManager:*' 'PackageManager:*' 'Launcher3:*' \
         'Zygote:*' 'SurfaceFlinger:*' 'Composer:*' 'RenderEngine:*' 'EGL-SW:*' '*:F' '*:E' 2>&1 | tail -400

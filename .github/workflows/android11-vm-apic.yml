@@ -259,6 +259,8 @@ jobs:
           NEXUS_NO_ANIMATION_DIAGNOSTIC: ${{ inputs.no_animation_diagnostic && '1' || '0' }}
           NEXUS_WATCHDOG_STACK_DIAGNOSTIC: ${{ inputs.watchdog_stack_diagnostic && '1' || '0' }}
           NEXUS_COLLECT_DATA: ${{ inputs.collect_data && '1' || '0' }}
+          # Armed only on data-collection boots (see the task sampler in stage_drm_vendor.py).
+          NEXUS_TASK_SAMPLER: ${{ inputs.collect_data && '1' || '0' }}
           NEXUS_LIVE_WINDOW: ${{ inputs.window && '1' || '0' }}
           NEXUS_RETAIN_SCANOUT_DIAGNOSTIC: ${{ inputs.retain_scanout_diagnostic && '1' || '0' }}
           # The observe window. The harness stops the moment the guest reaches
@@ -273,8 +275,8 @@ jobs:
           # not finish; a longer run is a diagnostic.
           NEXUS_LIVE_SETTLE: ${{ inputs.run_seconds || '600' }}
           NEXUS_COW_IN: ${{ inputs.cow_in && 'resume-overlay/waydroid-handoff.cow' || '' }}
-          # Guest kernel symbol table (same kernel as the boot). The engine maps a
-          # deadline-exceeded RIP to a function name; a missing file only drops the name.
+          # Guest kernel symbol table (same kernel as the boot). The engine does not
+          # read it; the symbolize step after this one does, with scripts/symbolize_rip.py.
           NEXUS_KERNEL_SYSTEM_MAP: apic-kernel/System.map
           # The engine's own Android deadline is a separate stopwatch, and it
           # is the one that actually stops the guest: at 600 s it ended runs
@@ -335,6 +337,15 @@ jobs:
               print('::notice::APIC_HANDOFF_FACTS=' +
                     text.replace('%', '%25').replace('\n', '%0A'), flush=True)
           PY
+      - name: Symbolize deadline-exceeded guest RIPs
+        if: always()
+        shell: bash
+        run: |
+          # The engine prints the guest RIP of each vCPU that missed its deadline.
+          # Map each RIP through the booted kernel's System.map. The script never
+          # fails the job: a missing map or log only drops the names.
+          shopt -s nullglob
+          python3 scripts/symbolize_rip.py --notice apic-kernel/System.map waydroid-rip-symbols.txt waydroid-*.stderr waydroid-*.stdout waydroid-*.log
       - name: Refuse to boot Android on a non-Android kernel
         shell: bash
         run: |
@@ -448,6 +459,7 @@ jobs:
             waydroid-*.json
             waydroid-*.ppm
             waydroid-*.status
+            waydroid-rip-symbols.txt
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@v4

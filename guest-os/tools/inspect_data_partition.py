@@ -17,6 +17,7 @@ text that is also emitted as GZ_INSPECT_<n> notices), files/ (copied evidence).
 """
 import argparse
 import base64
+import collections
 import gzip
 import hashlib
 import json
@@ -227,6 +228,118 @@ def anr_key_lines(name, lines):
     return out
 
 
+SAMPLER_FILE = 'nexus-task-sampler.log'
+COLLECTOR_KMSG_FILE = 'nexus-collector-kmsg.log'
+BUSY_WINDOW = 0.95
+
+
+def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
+    """Summarize the raw counters written by the task sampler (stage_drm_vendor.py).
+
+    Per CPU: the busy fraction between samples, runs of nearly full busy, and
+    samples whose counters did not advance at all (a CPU that stopped running).
+    Per task: CPU time between full snapshots, and the tasks most often seen in
+    R or D state. For the first busy window, the top consumers in that window.
+    """
+    header = []
+    cpu_samples = {}
+    full_marks = []
+    full_set = set()
+    full_times = {}
+    states = collections.Counter()
+    self_pid = None
+    for line in text.splitlines():
+        if line.startswith('NEXUS_TASK_SAMPLER_'):
+            header.append(line[:160])
+        elif line.startswith('SELF '):
+            fields = line.split()
+            self_pid = fields[1] if len(fields) > 1 else None
+        elif line.startswith('C '):
+            parts = line.split()
+            if len(parts) < 10:
+                continue
+            values = [int(v) for v in parts[3:11] if v.isdigit()]
+            if len(values) < 8:
+                continue
+            idle = values[3] + values[4]
+            cpu_samples.setdefault(parts[2], {})[float(parts[1])] = (sum(values), idle)
+        elif line.startswith('F '):
+            try:
+                value = float(line.split()[1])
+                full_marks.append(value)
+                full_set.add(value)
+            except (IndexError, ValueError):
+                pass
+        elif line.startswith('T '):
+            parts = line.split(' ', 9)
+            if len(parts) < 9:
+                continue
+            try:
+                uptime, pid, tid = float(parts[1]), parts[2], parts[3]
+                ticks = int(parts[5]) + int(parts[6])
+            except ValueError:
+                continue
+            if pid == self_pid:
+                continue
+            comm = parts[9] if len(parts) > 9 else '?'
+            if parts[4] in ('R', 'D'):
+                states[(comm, tid, pid, parts[4])] += 1
+            if uptime in full_set:
+                full_times.setdefault(tid, {})[uptime] = (ticks, comm, pid)
+    out = list(header)
+    if not cpu_samples:
+        out.append('no per-CPU samples; the sampler did not run or its file is empty')
+        return out
+    out.append(f'self_pid={self_pid} full_snapshots={len(full_set)}')
+    windows_by_cpu = {}
+    for cpu in sorted(cpu_samples):
+        series = sorted(cpu_samples[cpu].items())
+        busy, frozen, runs, run = [], 0, [], []
+        for (t0, (tot0, idle0)), (t1, (tot1, idle1)) in zip(series, series[1:]):
+            dt = tot1 - tot0
+            if dt <= 0:
+                frozen += 1
+                if run:
+                    runs.append(run); run = []
+                continue
+            fraction = 1 - (idle1 - idle0) / dt
+            busy.append(fraction)
+            if fraction >= BUSY_WINDOW:
+                run.append((t0, t1))
+            elif run:
+                runs.append(run); run = []
+        if run:
+            runs.append(run)
+        overall = sum(busy) / len(busy) if busy else float('nan')
+        out.append(f'cpu={cpu} samples={len(series)} mean_busy={overall:.2f} '
+                   f'frozen_intervals={frozen} busy_runs={len(runs)}')
+        windows_by_cpu[cpu] = runs
+    shown = 0
+    for cpu, runs in windows_by_cpu.items():
+        for run in runs[:windows_shown]:
+            start, end = run[0][0], run[-1][1]
+            out.append(f'busy_window cpu={cpu} uptime={start:.2f}-{end:.2f}')
+            shown += 1
+            if shown >= windows_shown * 2:
+                break
+        if shown >= windows_shown * 2:
+            break
+    # Top consumers over the whole run, from the first and last full snapshots.
+    deltas = []
+    for tid, marks in full_times.items():
+        if len(marks) < 2:
+            continue
+        keys = sorted(marks)
+        first, last = marks[keys[0]], marks[keys[-1]]
+        deltas.append((last[0] - first[0], last[1], tid, last[2]))
+    deltas.sort(reverse=True)
+    for delta, comm, tid, pid in deltas[:tasks_shown]:
+        out.append(f'top_cpu_run ticks={delta} comm={comm} pid={pid} tid={tid}')
+    for (comm, tid, pid, state), count in sorted(states.items(), key=lambda kv: -kv[1])[:tasks_shown]:
+        out.append(f'seen_{state} count={count} comm={comm} pid={pid} tid={tid}')
+    return out
+
+
 def inspect(raw, out_dir):
     out_dir = Path(out_dir)
     files_dir = out_dir / 'files'
@@ -288,7 +401,13 @@ def inspect(raw, out_dir):
                 # The guest's own logs end where the guest ended: the tail says
                 # the last thing it did, and the matches say what it saw.
                 name = entry['name']
-                if name in FULL_NEXUS:
+                if name == SAMPLER_FILE:
+                    nexus_full.extend(f'KEY sampler {l[:200]}'
+                                      for l in task_sampler_lines(data.decode(errors='replace')))
+                elif name == COLLECTOR_KMSG_FILE:
+                    # Collector writes are kept on /data; the last lines say what ran last.
+                    nexus_full.extend(f'KEY collector-kmsg TAIL: {l[:200]}' for l in lines[-40:])
+                elif name in FULL_NEXUS:
                     nexus_full.extend(f'KEY nexus {name}: {l[:200]}' for l in lines[:FULL_NEXUS[name]])
                 elif name in WATCH_NEXUS:
                     matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:30]

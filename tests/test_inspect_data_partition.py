@@ -306,3 +306,63 @@ class InspectorTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def sampler_text():
+    """Synthetic sampler output: CPU1 stops counting for two samples; CPU0 is busy."""
+    lines = ['NEXUS_TASK_SAMPLER_BEGIN uptime=100.00',
+             'SELF 900 (sh) R 899 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 20 0 1 0 1 1 1 -1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0',
+             'NEXUS_TASK_SAMPLER_DELAY mode=spin n=1 uptime=102.00']
+    def cpu(t, name, user, idle):
+        return f'C {t:.2f} {name} {user} 0 0 {idle} 0 0 0 0 0'
+    # Six samples, one every two seconds. CPU0 busy in samples 2-4 and CPU1
+    # stops entirely in samples 3-4 (counters do not move).
+    cpu0 = [(1000, 9000), (1100, 9000), (1200, 9000), (1300, 9000), (1400, 9000), (1500, 9000)]
+    cpu1 = [(1000, 9000), (1010, 9010), (1010, 9010), (1010, 9010), (1020, 9020), (1030, 9030)]
+    for i in range(6):
+        t = 100.0 + 2.0 * i
+        lines.append(cpu(t, 'cpu0', cpu0[i][0], cpu0[i][1]))
+        lines.append(cpu(t, 'cpu1', cpu1[i][0], cpu1[i][1]))
+        lines.append(f'I {t:.2f} LOC:      10      11   Local timer interrupts')
+    # Full snapshots at uptime 100 and 110; the busy task gains 500 ticks between them.
+    lines.append('F 100.00')
+    lines.append('T 100.00 1 1 S 5 5 0 - init')
+    lines.append('T 100.00 777 777 S 10 0 1 - RenderThread')
+    lines.append('F 110.00')
+    lines.append('T 110.00 1 1 S 6 5 0 - init')
+    lines.append('T 110.00 777 777 S 400 110 0 - RenderThread')
+    lines.append('T 110.00 900 900 R 1 0 1 0 sh')
+    lines.append('T 104.00 777 777 R 500 0 0 0 RenderThread')
+    lines.append('T 106.00 777 777 D 510 0 0 futex_wait RenderThread')
+    lines.append('NEXUS_TASK_SAMPLER_END n=6 uptime=112.00 mode=spin')
+    return '\n'.join(lines) + '\n'
+
+
+class TaskSamplerSummaryTest(unittest.TestCase):
+    def test_summary_names_frozen_cpu_busy_window_and_culprit(self):
+        out = idp.task_sampler_lines(sampler_text())
+        text = '\n'.join(out)
+        self.assertIn('NEXUS_TASK_SAMPLER_DELAY mode=spin', text)
+        self.assertIn('cpu=cpu1 samples=6 mean_busy=', text)
+        cpu1 = next(l for l in out if l.startswith('cpu=cpu1'))
+        self.assertIn('frozen_intervals=2', cpu1)
+        cpu0 = next(l for l in out if l.startswith('cpu=cpu0'))
+        self.assertIn('frozen_intervals=0', cpu0)
+        self.assertTrue(any(l.startswith('busy_window cpu=cpu0') for l in out))
+        self.assertIn('top_cpu_run ticks=500 comm=RenderThread pid=777 tid=777', out)
+        self.assertTrue(any(l.startswith('seen_R') and 'comm=RenderThread' in l for l in out))
+        self.assertTrue(any(l.startswith('seen_D') and 'comm=RenderThread' in l for l in out))
+
+    def test_self_and_empty_inputs_are_reported_not_guessed(self):
+        out = idp.task_sampler_lines('NEXUS_TASK_SAMPLER_SKIPPED flag_absent\n')
+        self.assertEqual(out[0], 'NEXUS_TASK_SAMPLER_SKIPPED flag_absent')
+        self.assertIn('no per-CPU samples', out[-1])
+        out = idp.task_sampler_lines(sampler_text())
+        self.assertIn('self_pid=900', out[3] if len(out) > 3 else '\n'.join(out))
+        self.assertFalse(any('comm=sh ' in l for l in out), out)
+
+    def test_root_sampler_and_collector_files_reach_key_text(self):
+        self.assertEqual(idp.SAMPLER_FILE, 'nexus-task-sampler.log')
+        self.assertEqual(idp.COLLECTOR_KMSG_FILE, 'nexus-collector-kmsg.log')
+        self.assertIn('nexus-task-sampler.log', idp.SAMPLER_FILE)
+

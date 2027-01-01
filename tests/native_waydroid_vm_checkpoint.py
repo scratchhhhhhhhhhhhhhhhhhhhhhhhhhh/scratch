@@ -708,6 +708,9 @@ def main():
     if no_animation not in ('0', '1') or (no_animation == '1' and focus_draw != '1'):
         raise ValueError('Animation diagnostic requires focus draw diagnostic')
     watchdog_stack = os.environ.get('NEXUS_WATCHDOG_STACK_DIAGNOSTIC', '0')
+    # The task sampler is armed with the data-collection boots only: its delay
+    # fallback can busy-wait, which cert runs must never carry.
+    task_sampler = os.environ.get('NEXUS_TASK_SAMPLER', '0')
     if watchdog_stack not in ('0', '1'):
         raise ValueError('Invalid watchdog stack diagnostic')
     emit('WAYDROID_DRM_OWNER_REQUEST', 'diagnostic_not_certifiable' if drm_owner else 'standard')
@@ -734,6 +737,7 @@ def main():
             if focus_draw == '1': command[4] += ' nexus.focus_draw_diagnostic=1'
             if no_animation == '1': command[4] += ' nexus.no_animation_diagnostic=1'
             if watchdog_stack == '1': command[4] += ' nexus.watchdog_stack_diagnostic=1'
+            if task_sampler == '1': command[4] += ' nexus.task_sampler=1'
             command+=['--gpu-probe',f'--framebuffer={prefix}.ppm']
             # A live player already installs its own virtio-input device; the
             # scripted probe backend cannot be combined with it.
