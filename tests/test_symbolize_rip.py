@@ -83,5 +83,44 @@ class SymbolizeTest(unittest.TestCase):
         self.assertIn('%0A', notice[0])
 
 
+class StackWordTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.dir.name)
+        self.map = self.root / 'System.map'
+        self.map.write_text(SYSTEM_MAP)
+        self.symbols = sr.load_system_map(self.map)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_stack_words_are_named_and_deduplicated_across_files(self):
+        stderr = self.root / 'waydroid-a.stderr'
+        copy = self.root / 'waydroid-b.log'
+        rows = ['LAPIC_STACK cpu=0 slot=0 rsp=0xffff0000 value=0x1',
+                'LAPIC_STACK cpu=0 slot=1 rsp=0xffff0000 value=0xffffffff81029185',
+                'LAPIC_STACK cpu=0 slot=2 rsp=0xffff0000 value=0xffffffff81050010',
+                'LAPIC_STACK cpu=0 slot=3 rsp=0xffff0000 untranslated']
+        stderr.write_text('\n'.join(rows) + '\n')
+        copy.write_text('\n'.join(rows[1:3]) + '\n')
+        words, missing = sr.collect_stack([stderr, copy])
+        self.assertEqual(words[0][1], 0xffffffff81029185)
+        self.assertEqual(missing[0], 1)
+        out = sr.stack_lines(words, missing, self.symbols)
+        self.assertIn('STACK cpu=0 words=3 untranslated=1 kernel_text=2', out)
+        self.assertIn('STACK_TEXT cpu=0 slot=1 value=0xffffffff81029185 symbol=fake_console_write+0x85', out)
+        self.assertIn('STACK_TEXT cpu=0 slot=2 value=0xffffffff81050010 symbol=later_function+0x10', out)
+        self.assertFalse(any('value=0x1 ' in line for line in out))
+
+    def test_stack_section_is_empty_without_stack_lines(self):
+        plain = self.root / 'plain.stderr'
+        plain.write_text('LAPIC CPU0 run deadline exceeded; RIP=0xffffffff81029185 flags=0x13\n')
+        words, missing = sr.collect_stack([plain])
+        self.assertEqual(sr.stack_lines(words, missing, self.symbols), [])
+        report = sr.report(sr.collect([plain]), self.symbols, 'present', words, missing)
+        self.assertTrue(any(line.startswith('RIP cpu=0') for line in report))
+        self.assertFalse(any(line.startswith('STACK') for line in report))
+
+
 if __name__ == '__main__':
     unittest.main()

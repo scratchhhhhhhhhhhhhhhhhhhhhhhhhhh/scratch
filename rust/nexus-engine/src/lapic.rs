@@ -1,12 +1,12 @@
 //! Edge-triggered local APIC interrupt arbitration. Includes a 100 MHz virtual bus timer; no level-source EOI yet.
 //! Device state is independent of WHP; acknowledge only after CPU injection succeeds.
-pub struct LocalApic {id:u8,svr:u32,tpr:u8,ldr:u8,irr:[u32;8],isr:[u32;8],irr_level:[u32;8],isr_level:[u32;8],other_lvt:[u32;5],timer_lvt:u32,timer_initial:u32,timer_current:u32,timer_divide:u32,timer_fraction:u64,timer_expirations:u64,timer_coalesced:u64,timer_coalesced_batch:u64,timer_coalesced_pending:u64,timer_coalesced_service:u64,timer_epoch:u64,service_proof:Option<u64>}
+pub struct LocalApic {id:u8,svr:u32,tpr:u8,ldr:u8,irr:[u32;8],isr:[u32;8],irr_level:[u32;8],isr_level:[u32;8],other_lvt:[u32;5],timer_lvt:u32,timer_initial:u32,timer_current:u32,timer_divide:u32,timer_fraction:u64,timer_expirations:u64,timer_coalesced:u64,timer_coalesced_batch:u64,timer_coalesced_pending:u64,timer_coalesced_service:u64,timer_epoch:u64,service_proof:Option<u64>,vector_injections:[u64;256],tmict_writes:u64,tmict_min:u32}
 fn highest(bits:&[u32;8])->Option<u8> {
     for i in (0..8).rev() {if bits[i]!=0 {return Some((i*32+31-bits[i].leading_zeros() as usize) as u8);}}
     None
 }
 impl LocalApic {
-    pub fn new(id:u8)->Self {Self{id,svr:255,tpr:0,ldr:0,irr:[0;8],isr:[0;8],irr_level:[0;8],isr_level:[0;8],other_lvt:[1<<16;5],timer_lvt:1<<16,timer_initial:0,timer_current:0,timer_divide:0,timer_fraction:0,timer_expirations:0,timer_coalesced:0,timer_coalesced_batch:0,timer_coalesced_pending:0,timer_coalesced_service:0,timer_epoch:0,service_proof:None}}
+    pub fn new(id:u8)->Self {Self{id,svr:255,tpr:0,ldr:0,irr:[0;8],isr:[0;8],irr_level:[0;8],isr_level:[0;8],other_lvt:[1<<16;5],timer_lvt:1<<16,timer_initial:0,timer_current:0,timer_divide:0,timer_fraction:0,timer_expirations:0,timer_coalesced:0,timer_coalesced_batch:0,timer_coalesced_pending:0,timer_coalesced_service:0,timer_epoch:0,service_proof:None,vector_injections:[0;256],tmict_writes:0,tmict_min:u32::MAX}}
     /// CR8 aliases TPR[7:4]; native CR8 writes must preserve TPR[3:0].
     pub fn set_cr8(&mut self,value:u64)->Result<(),String> {
         if value>15 {return Err("CR8 priority must be 0..15".into());}
@@ -62,6 +62,12 @@ impl LocalApic {
         self.isr[usize::from(vector/32)]&(1u32<<(vector%32))!=0
     }
     fn invalidate_timer_proof(&mut self) {self.timer_epoch=self.timer_epoch.saturating_add(1);}
+    /// Interrupts delivered per vector, counted at acknowledge (the injection).
+    pub fn vector_injection_counts(&self)->&[u64;256] {&self.vector_injections}
+    /// Writes to the initial-count register: one per guest (re-)arm.
+    pub fn tmict_write_count(&self)->u64 {self.tmict_writes}
+    /// Smallest non-zero initial count the guest has written; u32::MAX if none.
+    pub fn tmict_min_written(&self)->u32 {self.tmict_min}
     fn ppr(&self)->u8 {
         let service=highest(&self.isr).map_or(0,|v|v&0xf0);
         if self.tpr&0xf0>=service {self.tpr} else {service}
@@ -83,6 +89,7 @@ impl LocalApic {
     pub fn acknowledge(&mut self,vector:u8)->Result<(),String> {
         if self.pending()!=Some(vector) {return Err("APIC acknowledge without deliverable vector".into());}
         self.invalidate_timer_proof();
+        self.vector_injections[usize::from(vector)]+=1;
         self.irr[usize::from(vector/32)]&=!(1u32<<(vector%32));
         let index=usize::from(vector/32);let bit=1u32<<(vector%32);
         self.isr[index]|=bit;self.isr_level[index]=(self.isr_level[index]&!bit)|(self.irr_level[index]&bit);self.irr_level[index]&=!bit;Ok(())
@@ -109,7 +116,7 @@ impl LocalApic {
             0x280=>Ok(()), // no local APIC error source is generated
             0x330..=0x370 if offset%16==0&&value&!0x1a7ff==0=>{self.other_lvt[((offset-0x330)/16) as usize]=value;Ok(())},
             0x320 if value&!0x300ff==0&&value&(1<<18)==0&&((value&0xff)>=16||value&(1<<16)!=0)=>{self.invalidate_timer_proof();self.timer_lvt=value;Ok(())},
-            0x380=>{self.invalidate_timer_proof();self.timer_initial=value;self.timer_current=value;self.timer_fraction=0;Ok(())},
+            0x380=>{self.invalidate_timer_proof();self.tmict_writes=self.tmict_writes.saturating_add(1);if value!=0&&value<self.tmict_min {self.tmict_min=value;}self.timer_initial=value;self.timer_current=value;self.timer_fraction=0;Ok(())},
             0x3e0 if value&!0xb==0=>{self.invalidate_timer_proof();self.timer_divide=value;self.timer_fraction=0;Ok(())},
             0x80=>{self.tpr=value as u8;Ok(())},
             0xb0=>{self.eoi();Ok(())},
@@ -168,6 +175,13 @@ mod tests {
         a.request_edge(0x41).unwrap();a.eoi();assert!(!a.in_service_level(0x41));
         a.acknowledge(0x41).unwrap();assert!(!a.in_service_level(0x41));
         assert!(a.request_level(15).is_err());
+    }
+    #[test] fn vector_and_rearm_counters_count_deliveries_and_writes() {
+        let mut a=LocalApic::new(0);a.write(0xf0,0x1ff).unwrap();a.write(0x320,0x200ec).unwrap();
+        a.write(0x380,1000).unwrap();a.write(0x380,40).unwrap();a.write(0x380,0).unwrap();
+        assert_eq!(a.tmict_write_count(),3);assert_eq!(a.tmict_min_written(),40);
+        a.request_edge(0xec).unwrap();a.acknowledge(0xec).unwrap();
+        assert_eq!(a.vector_injection_counts()[0xec],1);assert_eq!(a.vector_injection_counts()[0x30],0);
     }
     #[test] fn timer_countdown_periodic_masking_and_reprogramming() {
         let mut a=LocalApic::new(0);a.write(0xf0,0x1ff).unwrap();

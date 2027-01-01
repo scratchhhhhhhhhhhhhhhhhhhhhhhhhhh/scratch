@@ -3,6 +3,10 @@
 
 The engine prints, per stalled vCPU:
     LAPIC CPU<n> run deadline exceeded; RIP=0x<rip> flags=0x<flags>
+Before that line the engine prints 64 stack words per stalled vCPU:
+    LAPIC_STACK cpu=<n> slot=<k> rsp=0x<rsp> value=0x<qword>   (or ... untranslated)
+Kernel-text values are named as nearest preceding symbol; a data pointer that
+happens to fall in text can be named too, so read the offset with that in mind.
 The engine does not read any symbol table. This script maps each RIP through the
 guest kernel's System.map (same build as the booted kernel) and reports the
 function and offset. RIPs below the kernel text range are reported as user/unmapped.
@@ -19,6 +23,8 @@ import re
 import sys
 
 DEADLINE = re.compile(r'LAPIC CPU(\d+) run deadline exceeded; RIP=0x([0-9a-fA-F]+)')
+STACK_WORD = re.compile(r'LAPIC_STACK cpu=(\d+) slot=(\d+) rsp=0x[0-9a-fA-F]+ value=0x([0-9a-fA-F]+)')
+STACK_UNTRANSLATED = re.compile(r'LAPIC_STACK cpu=(\d+) slot=(\d+) rsp=0x[0-9a-fA-F]+ untranslated')
 KERNEL_TEXT_MIN = 0xFFFFFFFF80000000
 NOTICE_LIMIT = 3000
 
@@ -70,11 +76,46 @@ def collect(paths):
     return counts
 
 
-def report(counts, symbols, map_state):
+def collect_stack(paths):
+    """Per CPU: {slot: value} for the stack words, and the count of untranslated slots.
+
+    Files can repeat the same words (stderr and a copy); the slot key dedupes them."""
+    words = collections.defaultdict(dict)
+    untranslated = collections.Counter()
+    for path in paths:
+        try:
+            text = pathlib.Path(path).read_text(errors='replace')
+        except OSError:
+            continue
+        for match in STACK_WORD.finditer(text):
+            words[int(match.group(1))][int(match.group(2))] = int(match.group(3), 16)
+        for match in STACK_UNTRANSLATED.finditer(text):
+            untranslated[(int(match.group(1)), int(match.group(2)))] = 1
+    missing = collections.Counter()
+    for (cpu, slot) in untranslated:
+        if slot not in words.get(cpu, {}):
+            missing[cpu] += 1
+    return words, missing
+
+
+def stack_lines(words, missing, symbols):
+    lines = []
+    for cpu in sorted(set(words) | set(missing)):
+        slots = words.get(cpu, {})
+        text = sorted((slot, value) for slot, value in slots.items() if value >= KERNEL_TEXT_MIN)
+        lines.append(f'STACK cpu={cpu} words={len(slots)} untranslated={missing.get(cpu, 0)} kernel_text={len(text)}')
+        for slot, value in text:
+            lines.append(f'STACK_TEXT cpu={cpu} slot={slot} value=0x{value:x} symbol={symbolize(value, symbols)}')
+    return lines
+
+
+def report(counts, symbols, map_state, words=None, missing=None):
     total = sum(counts.values())
     lines = [f'DEADLINE_EVENTS total={total} unique={len(counts)} system_map={map_state}']
     for (cpu, rip), count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
         lines.append(f'RIP cpu={cpu} rip=0x{rip:x} count={count} symbol={symbolize(rip, symbols)}')
+    if words or missing:
+        lines.extend(stack_lines(words, missing or {}, symbols))
     return lines
 
 
@@ -91,7 +132,8 @@ def main(argv):
     system_map, out_text, files = args[0], args[1], args[2:]
     symbols = load_system_map(system_map)
     map_state = 'present' if symbols else 'missing'
-    lines = report(collect(files), symbols, map_state)
+    words, missing = collect_stack(files)
+    lines = report(collect(files), symbols, map_state, words, missing)
     body = '\n'.join(lines) + '\n'
     try:
         pathlib.Path(out_text).write_text(body)

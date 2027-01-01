@@ -327,6 +327,63 @@ fn inject_dma_fault(failure:crate::kernel::DmaFailure,index:u32,count:u32,starte
     }
 }
 type ApicObserver<'a>=Option<&'a mut dyn FnMut(&mut ApicState)->Result<bool,String>>;
+/// Reads one little-endian qword at a guest-physical address inside the RAM slice.
+fn guest_qword(ram:&[u8],gpa:u64)->Option<u64> {
+    let at=usize::try_from(gpa).ok()?;
+    let end=at.checked_add(8)?;
+    let bytes=ram.get(at..end)?;
+    Some(u64::from_le_bytes(bytes.try_into().ok()?))
+}
+
+/// Four-level x86-64 page walk (no LA57) from CR3. Returns None when a level is
+/// not present or a table lies outside guest RAM. Diagnostic use only.
+fn guest_virtual_to_physical(ram:&[u8],cr3:u64,va:u64)->Option<u64> {
+    const FRAME:u64=0x000f_ffff_ffff_f000;
+    let mut table=cr3&FRAME;
+    for shift in [39u32,30,21,12] {
+        let entry=guest_qword(ram,table.checked_add(((va>>shift)&0x1ff)*8)?)?;
+        if entry&1==0 {return None;}
+        if shift==12 {return Some((entry&FRAME)|(va&0xfff));}
+        if shift<39&&entry&(1<<7)!=0 {
+            let mask=(1u64<<shift)-1;
+            return Some((entry&FRAME&!mask)|(va&mask));
+        }
+        table=entry&FRAME;
+    }
+    None
+}
+
+/// Prints 64 qwords at RSP (one line each) for the deadline report. The DMA gate
+/// is only tried, never waited on, so a stalled writer cannot hang the report.
+fn dump_guest_stack(cpu:u32,rsp:u64,cr3:u64,ram:*const u8,bytes:usize,gate:&RamGate) {
+    let guard=match gate.try_read() {
+        Ok(guard)=>guard,
+        Err(_)=>{eprintln!("LAPIC_STACK cpu={cpu} skipped=ram_gate_busy");return;},
+    };
+    let ram=unsafe {std::slice::from_raw_parts(ram,bytes)};
+    for slot in 0..64u64 {
+        let va=rsp.wrapping_add(slot*8);
+        match guest_virtual_to_physical(ram,cr3,va).and_then(|gpa|guest_qword(ram,gpa)) {
+            Some(value)=>eprintln!("LAPIC_STACK cpu={cpu} slot={slot} rsp=0x{rsp:x} value=0x{value:x}"),
+            None=>eprintln!("LAPIC_STACK cpu={cpu} slot={slot} rsp=0x{rsp:x} untranslated"),
+        }
+    }
+    drop(guard);
+}
+
+/// Interrupt deliveries per vector across all vCPUs (top four), each vCPU's
+/// initial-count re-arms, and the smallest non-zero initial count written.
+fn apic_vector_summary(cpus:&[crate::lapic::LocalApic])->String {
+    let mut totals=[0u64;256];
+    for cpu in cpus {for (vector,count) in cpu.vector_injection_counts().iter().enumerate() {totals[vector]+=*count;}}
+    let mut ranked:Vec<(u64,usize)>=totals.iter().enumerate().filter(|(_,count)|**count>0).map(|(vector,count)|(*count,vector)).collect();
+    ranked.sort_by_key(|&(count,vector)|std::cmp::Reverse((count,vector)));
+    let top:Vec<String>=ranked.iter().take(4).map(|(count,vector)|format!("0x{vector:x}:{count}")).collect();
+    let rearms:Vec<String>=cpus.iter().map(|cpu|cpu.tmict_write_count().to_string()).collect();
+    let minimums:Vec<String>=cpus.iter().map(|cpu|cpu.tmict_min_written().to_string()).collect();
+    format!("vectors_top={} tmict_writes={} tmict_min={}",top.join(","),rearms.join(","),minimums.join(","))
+}
+
 fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut observe:ApicObserver<'_>,reset:Option<&std::sync::mpsc::Receiver<StartupEvent>>,android:bool)->Result<(u32,u64),String> {
     let (ram,bytes)=memory;
     let callbacks=Box::new(EmulatorCallbacks{size:std::mem::size_of::<EmulatorCallbacks>() as u32,reserved:0,io:apic_io,memory:apic_memory,get:apic_get,set:apic_set,translate:apic_translate});
@@ -355,9 +412,16 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
             }
         }
         if std::time::Instant::now()>=deadline {
-            let names=[0x10,0x11];let mut state=[Register::scalar(0);2];
-            unsafe {WHvGetVirtualProcessorRegisters(ctx.partition,index,names.as_ptr(),2,state.as_mut_ptr());}
-            return Err(format!("LAPIC CPU{index} run deadline exceeded; RIP=0x{:x} flags=0x{:x}",u64::from_le_bytes(state[0].0[..8].try_into().unwrap()),u64::from_le_bytes(state[1].0[..8].try_into().unwrap())));
+            // RIP, RFLAGS, RSP and CR3 of the stalled vCPU. The stack words are
+            // printed before the error so the symbolizer can name the callers.
+            let names=[0x10,0x11,4,0x1e];let mut state=[Register::scalar(0);4];
+            unsafe {WHvGetVirtualProcessorRegisters(ctx.partition,index,names.as_ptr(),4,state.as_mut_ptr());}
+            let rip=u64::from_le_bytes(state[0].0[..8].try_into().unwrap());
+            let flags=u64::from_le_bytes(state[1].0[..8].try_into().unwrap());
+            let rsp=u64::from_le_bytes(state[2].0[..8].try_into().unwrap());
+            let cr3=u64::from_le_bytes(state[3].0[..8].try_into().unwrap());
+            dump_guest_stack(index,rsp,cr3,ram as *const u8,bytes,&ctx.ram_gate);
+            return Err(format!("LAPIC CPU{index} run deadline exceeded; RIP=0x{rip:x} flags=0x{flags:x} RSP=0x{rsp:x} CR3=0x{cr3:x}"));
         }
         {
         let mut fabric=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
@@ -1362,7 +1426,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         }
         if let Some(gpu)=&state.gpu {eprintln!("NATIVE_GPU_SNAPSHOT accesses={} completions={} scanout_commits={} {}",gpu.accesses,gpu.completions,gpu.scanout_commits,gpu.device.diagnostic());}
     }
-    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_active_coalesced={} pit_pulses={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.coalesced_active,state.pit.pulses,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending()))?;trace.halt_waits=waits;
+    let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_active_coalesced={} pit_pulses={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?} timer_injections={} {}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.coalesced_active,state.pit.pulses,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending(),state.timer_injections,apic_vector_summary(&state)))?;trace.halt_waits=waits;
     if android_init {
         if android_observe {return Err("Android APIC observation ended; no Home success claimed".into());}
         if trace.android_init_second_stage_ms.is_none()||expired||reason!=0||state.io_accesses==0||state.injections==0 {return Err(format!("APIC Android init checkpoint incomplete reason=0x{reason:x} expired={expired} io_mmio={} injections={}",state.io_accesses,state.injections));}
@@ -1494,5 +1558,24 @@ fn ap_worker(handle:usize,index:u32,ram:usize,bytes:usize,rx:std::sync::mpsc::Re
             }
             StartupEvent::Sipi(_)=>{}, // SIPIs outside wait-for-SIPI are ignored
         }
+    }
+}
+
+
+#[cfg(test)]
+mod stack_walk_tests {
+    use super::*;
+    fn put(ram:&mut [u8],at:u64,value:u64) {let at=at as usize;ram[at..at+8].copy_from_slice(&value.to_le_bytes());}
+    #[test] fn walks_four_level_tables_and_two_megabyte_pages() {
+        let mut ram=vec![0u8;0x900000];
+        put(&mut ram,0x1000,0x2000|1);
+        put(&mut ram,0x2000,0x3000|1);
+        put(&mut ram,0x3000+2*8,0x4000|1);
+        put(&mut ram,0x4000+8,0x5000|1);
+        put(&mut ram,0x3000+3*8,0x800000|1|(1<<7));
+        assert_eq!(guest_virtual_to_physical(&ram,0x1000,0x401234),Some(0x5234));
+        assert_eq!(guest_virtual_to_physical(&ram,0x1000,0x601234),Some(0x801234));
+        assert_eq!(guest_virtual_to_physical(&ram,0x1000,0x800000),None);
+        assert_eq!(guest_qword(&ram,0x8fffff),None);
     }
 }
