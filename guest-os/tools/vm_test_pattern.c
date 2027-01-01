@@ -97,6 +97,22 @@ static void mark_fb_inventory(void) {
     mark("proc_fb_empty");
 }
 
+static void timer_ticks(int count) {
+    for (int i = 0; i < count; i++) {
+        struct timespec before, after, want = {1, 0};
+        clock_gettime(CLOCK_MONOTONIC, &before);
+        nanosleep(&want, NULL);
+        clock_gettime(CLOCK_MONOTONIC, &after);
+        long slept_ms = (long)(after.tv_sec - before.tv_sec) * 1000L
+                        + (after.tv_nsec - before.tv_nsec) / 1000000L;
+        char line[120];
+        snprintf(line, sizeof line, "timer_tick i=%d slept_ms=%ld mono_s=%ld",
+                 i, slept_ms, (long)after.tv_sec);
+        mark(line);
+    }
+    mark("timer_ticks_done");
+}
+
 int main(void) {
     /* PID 1 must not exit. Mount devtmpfs so /dev/fb0 exists; ignore EBUSY. */
     mkdir("/dev", 0755);
@@ -138,6 +154,9 @@ int main(void) {
         }
         close(fd);
     }
+    /* Timer check (tracing only): 20 one-second sleeps, each marked with the
+     * measured elapsed time. A stalled timer shows as a long or missing tick. */
+    timer_ticks(20);
     for (;;) pause();
 }
 #endif

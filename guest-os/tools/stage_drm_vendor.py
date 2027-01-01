@@ -953,7 +953,7 @@ esac
 echo "<6>NEXUS_DIAG_STAGE boot_id_ok uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
 rm -f /data/nexus-current-boot.id || exit 1
 echo "<6>NEXUS_DIAG_STAGE cleanup_1_rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
-rm -f /data/nexus-postboot-settings.log /data/nexus-logcat-tail.log /data/nexus-logcat-tail.meta /data/nexus-logcat-tail.tmp /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log
+rm -f /data/nexus-postboot-settings.log /data/nexus-logcat-tail.log /data/nexus-logcat-tail.meta /data/nexus-logcat-tail.tmp /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log /data/nexus-sf-timeline.log /data/nexus-guard-logcat.log /data/nexus-guard-logcat.tmp
 rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
   /data/nexus-home-trigger.log /data/nexus-early-home.log /data/nexus-wake-request.log /data/nexus-input-diag.log \
   /data/nexus-sysserver.done /data/nexus-sysserver2.done /data/nexus-sysserver3.done \
@@ -1080,6 +1080,80 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
   done
   echo "NEXUS_SERVER_LIFECYCLE_END uptime=$(cut -d' ' -f1 /proc/uptime)"
 ) > /data/nexus-server-lifecycle.log 2>&1 &
+# SF/composer timeline (tracing only). Event lines are written on change and a
+# heartbeat every 12 ticks; every field carries boot uptime and epoch so the
+# composer's DRM probe (the guard's t_boot/t_epoch), SurfaceFlinger's publish to
+# servicemanager, and a system_server main thread that stops using CPU can be
+# ordered against each other. Every external command is bounded by timeout.
+# The serial console stops early, so this /data file is the record.
+(
+  boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+  echo "NEXUS_SF_TL_BEGIN boot_id=$boot_id uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)"
+  prev_key=none
+  prev_utime=-1
+  idle=0
+  sf_restarts=0
+  prev_sf_pid=
+  gseen=0
+  n=0
+  while [ "$n" -lt 900 ]; do
+    up=$(cut -d' ' -f1 /proc/uptime)
+    ep=$(date +%s)
+    sf_pid=$(timeout 3 pidof surfaceflinger 2>/dev/null)
+    sf_svc=$(getprop init.svc.surfaceflinger 2>/dev/null)
+    composer_pid=$(timeout 3 pidof android.hardware.graphics.composer 2>/dev/null)
+    pub=$(timeout 4 service check SurfaceFlinger 2>&1 | head -1 | cut -c1-60)
+    ss_pid=$(timeout 3 pidof system_server 2>/dev/null)
+    ss_state=none
+    ss_utime=-1
+    ss_wchan=none
+    if [ -n "$ss_pid" ] && [ -r "/proc/$ss_pid/task/$ss_pid/stat" ]; then
+      set -- $(cut -d' ' -f3,14 "/proc/$ss_pid/task/$ss_pid/stat" 2>/dev/null)
+      ss_state=${1:-none}
+      ss_utime=${2:--1}
+      ss_wchan=$(cat "/proc/$ss_pid/task/$ss_pid/wchan" 2>/dev/null)
+      [ -n "$ss_wchan" ] || ss_wchan=none
+    fi
+    if [ -n "$prev_sf_pid" ] && [ -n "$sf_pid" ] && [ "$sf_pid" != "$prev_sf_pid" ]; then
+      sf_restarts=$((sf_restarts + 1))
+    fi
+    if [ -n "$sf_pid" ]; then prev_sf_pid=$sf_pid; fi
+    # system_server main thread: utime frozen while in state S means it is blocked.
+    if [ "$ss_state" = S ] && [ "$ss_utime" = "$prev_utime" ]; then
+      idle=$((idle + 1))
+    else
+      if [ "$idle" -ge 3 ]; then
+        echo "NEXUS_SF_TL_SS_IDLE_END uptime=$up epoch=$ep idle_ticks=$idle ss_pid=${ss_pid:-none}"
+      fi
+      idle=0
+    fi
+    prev_utime=$ss_utime
+    if [ "$idle" = 3 ]; then
+      echo "NEXUS_SF_TL_SS_IDLE_BEGIN uptime=$up epoch=$ep ss_pid=${ss_pid:-none} wchan=$ss_wchan"
+    fi
+    key="$sf_pid|$sf_svc|$pub|$composer_pid|$ss_pid"
+    if [ "$key" != "$prev_key" ]; then
+      echo "NEXUS_SF_TL_EVENT uptime=$up epoch=$ep sf_pid=${sf_pid:-none} sf_svc=${sf_svc:-none} sf_restarts=$sf_restarts publish=[$pub] composer_pid=${composer_pid:-none} ss_pid=${ss_pid:-none} ss_state=$ss_state ss_wchan=$ss_wchan"
+      prev_key=$key
+    fi
+    if [ $((n % 12)) -eq 0 ]; then
+      loc=$(grep 'LOC:' /proc/interrupts 2>/dev/null | head -1 | tr -s ' ' | cut -c1-90)
+      echo "NEXUS_SF_TL_HEARTBEAT n=$n uptime=$up epoch=$ep sf_pid=${sf_pid:-none} publish=[$pub] ss_state=$ss_state ss_utime=$ss_utime idle=$idle loc=[$loc]"
+    fi
+    # Guard lines (composer DRM probe and errno) with their own stamps.
+    timeout 5 logcat -b main -d -v epoch -s 'NexusGrallocGuard:V' 'SurfaceFlinger:V' 'hwc*:V' 'servicemanager:V' > /data/nexus-guard-logcat.tmp 2>&1
+    gtotal=$(wc -l < /data/nexus-guard-logcat.tmp 2>/dev/null)
+    gtotal=${gtotal:-0}
+    if [ "$gtotal" -lt "$gseen" ]; then gseen=0; fi
+    if [ "$gtotal" -gt "$gseen" ]; then
+      tail -n $((gtotal - gseen)) /data/nexus-guard-logcat.tmp >> /data/nexus-guard-logcat.log
+      gseen=$gtotal
+    fi
+    n=$((n + 1))
+    sleep 5
+  done
+  echo "NEXUS_SF_TL_END uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s) sf_restarts=$sf_restarts"
+) > /data/nexus-sf-timeline.log 2>&1 &
 # Disposable diagnostic: SIGQUIT is invasive and samples a moment in time, not
 # necessarily the watchdog-kill instant. Watch only newly arriving log records;
 # the half-timeout leaves time for bounded repeated samples of the same PID.
@@ -1098,7 +1172,7 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
   traces_size=''
   traces_seen=0
   while [ "$tick" -lt 400 ]; do
-    logcat -b main -d -v epoch -t 2000 > /data/nexus-watchdog-dump.tmp 2>&1
+    timeout 10 logcat -b main -d -v epoch -t 2000 > /data/nexus-watchdog-dump.tmp 2>&1
     grep -i watchdog /data/nexus-watchdog-dump.tmp > /data/nexus-watchdog-match.tmp
     total=$(wc -l < /data/nexus-watchdog-match.tmp)
     if [ "$total" -gt "$seen" ]; then
@@ -1108,6 +1182,11 @@ echo 1 > /proc/sys/kernel/print-fatal-signals 2>/dev/null || echo NEXUS_FATAL_SI
     # Heartbeat: shows whether logcat returns any main-buffer data at all.
     if [ $((tick % 6)) -eq 0 ]; then
       echo "<6>NEXUS_WD_TICK tick=$tick main_lines=$(wc -l < /data/nexus-watchdog-dump.tmp) watchdog_lines=$total" > /dev/kmsg 2>&1
+    fi
+    # Liveness on /data: the serial is gone long before a Watchdog kill, so the
+    # file must show the loop still turning. Written directly, not via the pipe.
+    if [ $((tick % 6)) -eq 0 ]; then
+      echo "NEXUS_WD_ALIVE tick=$tick uptime=$(cut -d' ' -f1 /proc/uptime) epoch=$(date +%s)" >> /data/nexus-watchdog-trigger.log
     fi
     # Watchdog kills write /data/anr/traces.txt; mirror its headers and the
     # blocked-thread lines when the file changes (bounded to 4 looks).

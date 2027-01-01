@@ -1371,4 +1371,43 @@ getevent() { /bin/sleep 0.3; }
         self.assertIn(b'/dev/input/* 0666 system input',m.UEVENTD)
         self.assertIn(b'grants every app access to raw input',m.UEVENTD)
 
+    def test_sf_timeline_collector_is_timestamped_bounded_and_self_scheduled(self):
+        script = m.DIAG_SH.decode()
+        self.assertIn('/data/nexus-sf-timeline.log', script)
+        self.assertIn('NEXUS_SF_TL_EVENT', script)
+        self.assertIn('NEXUS_SF_TL_SS_IDLE_BEGIN', script)
+        self.assertIn('NEXUS_SF_TL_HEARTBEAT', script)
+        self.assertIn('/proc/$ss_pid/task/$ss_pid/wchan', script)
+        # Every external call in the loop is bounded, so one hung binder call
+        # cannot wedge the collector.
+        block = script[script.index('NEXUS_SF_TL_BEGIN'):script.index('NEXUS_SF_TL_END')]
+        for call in ('pidof surfaceflinger', 'pidof system_server', 'service check SurfaceFlinger',
+                     'pidof android.hardware.graphics.composer'):
+            self.assertIn('timeout ', block)
+            self.assertIn(call, block)
+        self.assertIn('timeout 5 logcat -b main -d -v epoch', block)
+        self.assertIn('/data/nexus-guard-logcat.log', block)
+
+    def test_watchdog_trigger_loop_is_bounded_and_writes_liveness_to_data(self):
+        script = m.DIAG_SH.decode()
+        self.assertIn('timeout 10 logcat -b main -d -v epoch -t 2000', script)
+        self.assertIn('logcat -b main -d -v epoch -t 2000', script)
+        self.assertIn('NEXUS_WD_ALIVE tick=$tick', script)
+        self.assertIn('>> /data/nexus-watchdog-trigger.log', script)
+
+    def test_guard_lines_carry_boot_and_epoch_stamps_and_keep_errno(self):
+        guard = Path(__file__).resolve().parents[1] / 'guest-os/tools/gralloc_master_guard.c'
+        text = guard.read_text()
+        self.assertIn('CLOCK_BOOTTIME', text)
+        self.assertIn('t_boot=%ld.%03ld t_epoch=%ld.%03ld', text)
+        self.assertIn('int saved = errno;', text)
+        self.assertIn('errno = saved;', text)
+        self.assertIn('#define LOG(...) guard_log(__VA_ARGS__)', text)
+
+    def test_test_pattern_pid1_marks_one_second_timer_ticks(self):
+        src = (Path(__file__).resolve().parents[1] / 'guest-os/tools/vm_test_pattern.c').read_text()
+        self.assertIn('timer_ticks(20);', src)
+        self.assertIn('timer_tick i=%d slept_ms=%ld', src)
+        self.assertIn('mark("timer_ticks_done");', src)
+
 if __name__=='__main__': unittest.main()

@@ -25,10 +25,35 @@
 #include <limits.h>
 #ifdef __ANDROID__
 #include <android/log.h>
-#define LOG(...) __android_log_print(ANDROID_LOG_WARN, "NexusGrallocGuard", __VA_ARGS__)
-#else
-#define LOG(...) do { fprintf(stderr, "NexusGrallocGuard: "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #endif
+
+/* Every guard line carries its own timestamps, appended after the message so
+ * leading-text parsers still match: t_boot is CLOCK_BOOTTIME (the same clock
+ * as /proc/uptime), t_epoch is the wall clock. The composer's DRM auth failure
+ * must be orderable against SurfaceFlinger's publish and system_server's block,
+ * and logcat -v brief drops the time. errno is preserved for the callers. */
+static void guard_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void guard_log(const char *fmt, ...) {
+    int saved = errno;
+    char msg[768];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    struct timespec boot, real;
+    clock_gettime(CLOCK_BOOTTIME, &boot);
+    clock_gettime(CLOCK_REALTIME, &real);
+    char line[1024];
+    snprintf(line, sizeof line, "%s t_boot=%ld.%03ld t_epoch=%ld.%03ld", msg,
+             (long)boot.tv_sec, boot.tv_nsec / 1000000L, (long)real.tv_sec, real.tv_nsec / 1000000L);
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_WARN, "NexusGrallocGuard", "%s", line);
+#else
+    fprintf(stderr, "NexusGrallocGuard: %s\n", line);
+#endif
+    errno = saved;
+}
+#define LOG(...) guard_log(__VA_ARGS__)
 
 /* The gralloc.gbm.device property is global, but the composer must keep its
  * GBM device on the primary node: it imports surfaceflinger's render-node

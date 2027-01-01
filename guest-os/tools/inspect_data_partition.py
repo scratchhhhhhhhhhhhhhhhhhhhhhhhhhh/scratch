@@ -36,13 +36,17 @@ EXT4_MAGIC = 0xEF53
 MAX_PARTITION = 2 * 1024**3
 MAX_FILE = 64 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
-KEY_LIMIT = 80 * 1024
+KEY_LIMIT = 160 * 1024
 NOTICE_CHUNK = 3800
 NOTICE_LIMIT = 10
 # Order matters: the Watchdog's own dump is the most valuable thing here.
 # /data root and /local/tmp hold the guest's own nexus-* files (written by the
 # boot scripts straight to disk, so they survive a dead serial console).
 ROOT_TARGETS = ('/', '/local/tmp')
+# Timeline and trigger files are read in full (line caps below) and come first in
+# the key text: they order the composer probe, SurfaceFlinger publish, and the
+# system_server block. The gzip in the annotations keeps the larger key affordable.
+FULL_NEXUS = {'nexus-sf-timeline.log': 200, 'nexus-guard-logcat.log': 160, 'nexus-watchdog-trigger.log': 120}
 TARGETS = ('/', '/local/tmp', '/anr', '/system/dropbox', '/tombstones', '/misc/logd')
 ANR_PATTERN = re.compile(r'WATCHDOG|Blocked in|^"main"|Watchdog|ANR in|am_anr')
 # The guest's Watchdog-related logs are read in full; the rest only as tails,
@@ -244,6 +248,7 @@ def inspect(raw, out_dir):
     report['root'] = sorted(e['name'] for e in root)
     body.append('ROOT ' + ' '.join(report['root']))
     key = []
+    nexus_full = []
     nexus_watch = []
     nexus_rest = []
     anr_files = []
@@ -283,7 +288,9 @@ def inspect(raw, out_dir):
                 # The guest's own logs end where the guest ended: the tail says
                 # the last thing it did, and the matches say what it saw.
                 name = entry['name']
-                if name in WATCH_NEXUS:
+                if name in FULL_NEXUS:
+                    nexus_full.extend(f'KEY nexus {name}: {l[:200]}' for l in lines[:FULL_NEXUS[name]])
+                elif name in WATCH_NEXUS:
                     matches = [l[:170] for l in lines if NEXUS_PATTERN.search(l)][:30]
                     nexus_watch.extend(f'KEY nexus {name}: {l[:170]}' for l in lines[:5])
                     nexus_watch.extend(f'KEY nexus {name} MATCH: {l}' for l in matches)
@@ -301,6 +308,7 @@ def inspect(raw, out_dir):
                 key.extend(f'KEY tomb {entry["name"]}: {l[:170]}' for l in lines[:40])
     # Watchdog-specific guest logs come first (small, fixed size); then the
     # newest ANR dumps, since the last Watchdog dump names the state the run ended in.
+    key.extend(nexus_full)
     key.extend(nexus_watch)
     for name, lines in reversed(anr_files[-4:]):
         key.extend(anr_key_lines(name, lines))
