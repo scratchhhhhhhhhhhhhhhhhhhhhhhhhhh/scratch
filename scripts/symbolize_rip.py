@@ -25,6 +25,8 @@ import sys
 DEADLINE = re.compile(r'LAPIC CPU(\d+) run deadline exceeded; RIP=0x([0-9a-fA-F]+)')
 STACK_WORD = re.compile(r'LAPIC_STACK cpu=(\d+) slot=(\d+) rsp=0x[0-9a-fA-F]+ value=0x([0-9a-fA-F]+)')
 STACK_UNTRANSLATED = re.compile(r'LAPIC_STACK cpu=(\d+) slot=(\d+) rsp=0x[0-9a-fA-F]+ untranslated')
+LAST_EXIT = re.compile(r'VCPU_LAST_EXIT cpu=\d+ .*')
+STACK_SUMMARY = re.compile(r'LAPIC_STACK_SUMMARY cpu=\d+ .*')
 KERNEL_TEXT_MIN = 0xFFFFFFFF80000000
 NOTICE_LIMIT = 3000
 
@@ -109,14 +111,31 @@ def stack_lines(words, missing, symbols):
     return lines
 
 
-def report(counts, symbols, map_state, words=None, missing=None):
+def report(counts, symbols, map_state, words=None, missing=None, summaries=()):
     total = sum(counts.values())
-    lines = [f'DEADLINE_EVENTS total={total} unique={len(counts)} system_map={map_state}']
+    lines = list(summaries)
+    lines.append(f'DEADLINE_EVENTS total={total} unique={len(counts)} system_map={map_state}')
     for (cpu, rip), count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
         lines.append(f'RIP cpu={cpu} rip=0x{rip:x} count={count} symbol={symbolize(rip, symbols)}')
     if words or missing:
         lines.extend(stack_lines(words, missing or {}, symbols))
     return lines
+
+
+def summary_lines(paths):
+    """Last-exit line per vCPU and the stack summary, first in the report so the
+    notice cap cannot cut them. Duplicates (stderr and a copy) are dropped."""
+    seen = []
+    for path in paths:
+        try:
+            text = pathlib.Path(path).read_text(errors='replace')
+        except OSError:
+            continue
+        for pattern in (LAST_EXIT, STACK_SUMMARY):
+            for match in pattern.finditer(text):
+                if match.group(0) not in seen:
+                    seen.append(match.group(0))
+    return seen
 
 
 def escape(text):
@@ -133,7 +152,7 @@ def main(argv):
     symbols = load_system_map(system_map)
     map_state = 'present' if symbols else 'missing'
     words, missing = collect_stack(files)
-    lines = report(collect(files), symbols, map_state, words, missing)
+    lines = report(collect(files), symbols, map_state, words, missing, summary_lines(files))
     body = '\n'.join(lines) + '\n'
     try:
         pathlib.Path(out_text).write_text(body)

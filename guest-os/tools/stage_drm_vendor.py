@@ -564,7 +564,7 @@ while [ "$n" -lt 2000 ]; do
 done
 echo "NEXUS_TASK_SAMPLER_END n=$n uptime=$v mode=$mode"
 '''
-SAMPLER_RC = b'''service nexus-task-sampler /system/bin/sh /bin/nexus-task-sampler.sh
+SAMPLER_RC = b'''service nexus-task-sampler /system/bin/sh /vendor/bin/nexus-task-sampler.sh
     class late_start
     user root
     group root system log graphics input

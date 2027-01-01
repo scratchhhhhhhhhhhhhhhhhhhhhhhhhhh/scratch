@@ -1482,6 +1482,9 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
         self.assertIn('on early-init\n    start nexus-task-sampler', self.src)
         self.assertIn('/etc/init/nexus-task-sampler.rc', self.src)
         self.assertIn('/bin/nexus-task-sampler.sh', self.src)
+        # install('/bin/...') lands in /vendor/bin on the device (DIAG_RC does the same);
+        # the service must exec that device path or init exits it with status 127.
+        self.assertIn('service nexus-task-sampler /system/bin/sh /vendor/bin/nexus-task-sampler.sh', self.src)
         diag = self.src[self.src.index("DIAG_SH = b'''"):self.src.index("SAMPLER_SH = b'''")]
         self.assertNotIn('nexus-task-sampler.log', diag)
         self.assertNotIn('NEXUS_TASK_SAMPLER', diag)

@@ -124,3 +124,31 @@ class StackWordTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LastExitSummaryTest(unittest.TestCase):
+    """The four-vCPU last-exit lines and the stack summary lead the report, so
+    the notice cap cannot cut them off behind the RIP lines."""
+
+    def test_last_exit_and_stack_summary_lead_and_are_deduplicated(self):
+        text = '\n'.join([
+            'LAPIC CPU0 run deadline exceeded; RIP=0xffffffff814cbbe3 flags=0x246 RSP=0xffffffff81a03eb8 CR3=0x2a3d005 last_exit_reason=0x2001',
+            'VCPU_LAST_EXIT cpu=0 reason=0x2001 rip=0xffffffff814cbbe3 rflags=0x246',
+            'VCPU_LAST_EXIT cpu=1 reason=0x2001 rip=0xffffffff810632c4 rflags=0x202',
+            'LAPIC_STACK_SUMMARY cpu=0 translated=64/64 rsp=0xffffffff81a03eb8',
+            'LAPIC_STACK cpu=0 slot=0 rsp=0xffffffff81a03eb8 value=0xffffffff814cbcbd',
+        ]) + '\n'
+        with tempfile.TemporaryDirectory() as d:
+            a = pathlib.Path(d) / 'a.log'
+            b = pathlib.Path(d) / 'b.log'
+            a.write_text(text)
+            b.write_text(text)
+            summaries = sr.summary_lines([a, b])
+        self.assertEqual(summaries, [
+            'VCPU_LAST_EXIT cpu=0 reason=0x2001 rip=0xffffffff814cbbe3 rflags=0x246',
+            'VCPU_LAST_EXIT cpu=1 reason=0x2001 rip=0xffffffff810632c4 rflags=0x202',
+            'LAPIC_STACK_SUMMARY cpu=0 translated=64/64 rsp=0xffffffff81a03eb8',
+        ])
+        lines = sr.report({}, [], 'missing', None, None, summaries)
+        self.assertTrue(lines[0].startswith('VCPU_LAST_EXIT cpu=0'))
+        self.assertTrue(lines[-1].startswith('DEADLINE_EVENTS'))
