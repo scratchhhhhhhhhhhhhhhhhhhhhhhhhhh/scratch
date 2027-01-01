@@ -147,16 +147,35 @@ def is_ext4(raw):
     return len(magic) == 2 and struct.unpack('<H', magic)[0] == EXT4_MAGIC
 
 
-def run_debugfs(raw, command):
+# A VM killed mid-write leaves bitmap checksums that do not match. Plain debugfs
+# then refuses the whole image ("Filesystem not open"), and the evidence is lost
+# even though most of the data is intact. `-c` (catastrophic) reads past those
+# checksums; it is still read-only. Every call falls back to it on these markers.
+CHECKSUM_MARKERS = ('checksum does not match', 'Filesystem not open')
+# Commands that needed the catastrophic fallback in this run, for the report.
+DEBUGFS_FALLBACKS = []
+
+
+def _debugfs_once(raw, command, catastrophic):
     exe = debugfs_path()
+    argv = [exe] + (['-c'] if catastrophic else []) + ['-R', command, str(raw)]
     try:
-        done = subprocess.run([exe, '-R', command, str(raw)],
-                              capture_output=True, timeout=300)
+        done = subprocess.run(argv, capture_output=True, timeout=300)
     except FileNotFoundError as exc:
         raise ToolMissing('debugfs not installed (e2fsprogs)') from exc
     except subprocess.TimeoutExpired:
         return 124, b'', 'debugfs timed out'
     return done.returncode, done.stdout, done.stderr.decode(errors='replace')
+
+
+def run_debugfs(raw, command):
+    code, out, err = _debugfs_once(raw, command, catastrophic=False)
+    if not any(marker in err for marker in CHECKSUM_MARKERS):
+        return code, out, err
+    code, out, fallback_err = _debugfs_once(raw, command, catastrophic=True)
+    DEBUGFS_FALLBACKS.append(command)
+    # Keep the first refusal: it is the evidence that the fallback was needed.
+    return code, out, f'{fallback_err} [plain debugfs: {err.strip()[:200]!r}]'
 
 
 def parse_ls(text):
@@ -473,6 +492,7 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
 
 
 def inspect(raw, out_dir):
+    DEBUGFS_FALLBACKS.clear()
     out_dir = Path(out_dir)
     files_dir = out_dir / 'files'
     report = {'status': 'failed', 'ext4': False, 'root': [], 'targets': {},
@@ -588,6 +608,8 @@ def inspect(raw, out_dir):
 
 def build_text(report, body):
     lines = ['INSPECTOR_BEGIN ext4=' + str(report['ext4']).lower()] + body
+    if DEBUGFS_FALLBACKS:
+        lines.append(f"DEBUGFS_MODE catastrophic calls={len(DEBUGFS_FALLBACKS)} first={DEBUGFS_FALLBACKS[0]!r}")
     if not any(l.startswith('INSPECTOR_END') for l in body):
         lines.append(f"INSPECTOR_END status={report['status']} errors={len(report['errors'])}")
     lines.extend("ERROR " + err[:400] for err in report["errors"])

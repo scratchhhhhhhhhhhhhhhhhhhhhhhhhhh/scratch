@@ -418,5 +418,58 @@ class SoftirqPid1SyscallTest(unittest.TestCase):
         self.assertFalse(any(l.startswith('run softirq') for l in out))
 
 
+
+
+FAKE_CHECKSUM_DEBUGFS = r'''#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+cmd = args[args.index('-R') + 1]
+if '-c' not in args:
+    sys.stderr.write('debugfs 1.47.0\n' 'data.raw: Block bitmap checksum does not match bitmap while reading allocation bitmaps\n' 'ls: Filesystem not open\n')
+    sys.exit(0)
+if cmd == 'ls -p /':
+    sys.stdout.write('/2/40755/0/0/./4096/\n/2/40755/0/0/anr/4096/\n')
+elif cmd == 'ls -p /anr':
+    sys.stdout.write('/12/100644/0/0/traces.txt/3/\n')
+else:
+    sys.stderr.write('ls: File not found by ext2_lookup\n')
+'''
+
+
+class CatastrophicFallbackTest(unittest.TestCase):
+    """A checksum-damaged image is read with debugfs -c, and the report says so."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = Path(self.tmp.name) / 'debugfs'
+        self.fake.write_text(FAKE_CHECKSUM_DEBUGFS)
+        self.fake.chmod(0o755)
+        self.orig = idp.debugfs_path
+        idp.debugfs_path = lambda: str(self.fake)
+        self.addCleanup(setattr, idp, 'debugfs_path', self.orig)
+        idp.DEBUGFS_FALLBACKS.clear()
+
+    def test_plain_refusal_falls_back_to_catastrophic_listing(self):
+        raw = Path(self.tmp.name) / 'data.raw'
+        raw.write_bytes(b'\0' * 2048)
+        code, out, err = idp.run_debugfs(raw, 'ls -p /')
+        self.assertEqual(code, 0)
+        self.assertIn('anr', out.decode())
+        self.assertIn('plain debugfs', err)
+        self.assertEqual(idp.DEBUGFS_FALLBACKS, ['ls -p /'])
+
+    def test_clean_image_never_uses_the_fallback(self):
+        clean = Path(self.tmp.name) / 'clean.fake'
+        clean.write_text('#!/bin/sh\necho "/2/40755/0/0/anr/4096/"\n')
+        clean.chmod(0o755)
+        idp.debugfs_path = lambda: str(clean)
+        raw = Path(self.tmp.name) / 'data.raw'
+        raw.write_bytes(b'\0' * 2048)
+        code, out, err = idp.run_debugfs(raw, 'ls -p /')
+        self.assertEqual(err, '')
+        self.assertEqual(idp.DEBUGFS_FALLBACKS, [])
+
+
 if __name__ == '__main__':
     unittest.main()

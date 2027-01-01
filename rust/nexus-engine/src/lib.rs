@@ -37,6 +37,7 @@ pub mod boot;
 pub mod io;
 pub mod i8042;
 pub mod whp;
+pub mod clock_trace;
 
 #[cfg(all(windows,not(target_arch="x86_64")))]
 compile_error!("The direct WHP engine currently supports Windows x64 only");
