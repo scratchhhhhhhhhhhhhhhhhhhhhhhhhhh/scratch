@@ -389,9 +389,11 @@ class SoftirqPid1SyscallTest(unittest.TestCase):
     def test_softirq_deltas_name_the_storm_per_cpu_in_each_window(self):
         out = idp.task_sampler_lines(sampler_text_with_softirq())
         self.assertIn("window uptime=100.00-110.00 softirq name=TIMER per_cpu_delta=[50, 5] total=55", out)
-        self.assertIn("run softirq name=TIMER per_cpu_delta=[50, 5] total=55", out)
+        self.assertTrue(any(l.startswith('run softirq name=TIMER first_uptime=100.00 first=[1000, 2000] '
+                                          'last_uptime=110.00 last=[1050, 2005] growth=[50, 5]') for l in out), out)
         self.assertFalse(any('name=CPU0' in l for l in out), out)
-        self.assertFalse(any('name=NET_RX' in l and 'total=0' in l for l in out), out)
+        # A flat counter is still reported with its absolute values.
+        self.assertTrue(any('name=NET_RX' in l and 'growth=[0, 0]' in l for l in out), out)
 
     def test_pid1_wchan_and_r_task_syscalls_are_summarised(self):
         out = idp.task_sampler_lines(sampler_text_with_softirq())
@@ -401,6 +403,14 @@ class SoftirqPid1SyscallTest(unittest.TestCase):
         self.assertIn('window uptime=100.00-110.00 pid1 state=S wchan=futex_wait sc=- count=2', out)
         self.assertIn('window uptime=100.00-110.00 r_task_syscall=1 count=2', out)
         self.assertTrue(any(l.startswith('RAW P1 ') for l in out) or any(l.startswith('RAW Y ') for l in out), out)
+
+    def test_single_snapshot_still_reports_absolute_softirq_counts(self):
+        text = sampler_text().replace('NEXUS_TASK_SAMPLER_END', 'XEND')
+        text = text + 'S 100.00 CPU0 CPU1\nS 100.00 TIMER: 700000 900000\nS 100.00 RCU: 5 6\nNEXUS_TASK_SAMPLER_END n=1\n'
+        out = idp.task_sampler_lines(text)
+        self.assertTrue(any(l.startswith('run softirq name=TIMER first_uptime=100.00 first=[700000, 900000] '
+                                          'last_uptime=100.00 last=[700000, 900000] growth=[0, 0]') for l in out), out)
+        self.assertTrue(any('name=RCU' in l for l in out))
 
     def test_sampler_without_softirq_or_pid1_rows_still_summarises(self):
         out = idp.task_sampler_lines(sampler_text())

@@ -257,20 +257,25 @@ def softirq_window_lines(softirq, start, end, names_shown=4):
 
 
 def softirq_run_lines(softirq, names_shown=6):
-    """Softirq growth over the whole sampler run, per CPU, largest first."""
-    grown = []
+    """Softirq counters over the whole sampler run: absolute first and last values
+    per CPU (the counters are cumulative since boot, so a single snapshot still
+    shows which softirq dominates), and the growth between them."""
+    rows = []
     for name, samples in softirq.items():
         times = sorted(samples)
-        if len(times) < 2:
+        if not times:
             continue
         first, last = samples[times[0]], samples[times[-1]]
-        if len(first) == len(last):
-            delta = [b - a for a, b in zip(first, last)]
-            if sum(delta) > 0:
-                grown.append((sum(delta), name, delta))
-    grown.sort(reverse=True)
-    return [f'run softirq name={name} per_cpu_delta={delta} total={total}'
-            for total, name, delta in grown[:names_shown]]
+        if len(first) != len(last):
+            continue
+        delta = [b - a for a, b in zip(first, last)]
+        rows.append((sum(last), name, times[0], first, times[-1], last, delta))
+    rows.sort(reverse=True)
+    out = []
+    for total, name, t0, first, t1, last, delta in rows[:names_shown]:
+        out.append(f'run softirq name={name} first_uptime={t0:.2f} first={first} '
+                   f'last_uptime={t1:.2f} last={last} growth={delta}')
+    return out
 
 
 def pid1_window_lines(pid1, start, end, shown=3):
