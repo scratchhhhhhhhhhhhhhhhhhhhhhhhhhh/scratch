@@ -352,6 +352,10 @@ class TaskSamplerSummaryTest(unittest.TestCase):
         self.assertIn('top_cpu_run ticks=500 comm=RenderThread pid=777 tid=777', out)
         self.assertTrue(any(l.startswith('seen_R') and 'comm=RenderThread' in l for l in out))
         self.assertTrue(any(l.startswith('seen_D') and 'comm=RenderThread' in l for l in out))
+        self.assertTrue(any(l.startswith('window uptime=100.00-110.00') and 'runnable comm=RenderThread' in l for l in out), out)
+        self.assertTrue(any('cpu_ticks comm=RenderThread pid=777 tid=777 delta=500' in l for l in out), out)
+        self.assertTrue(any(l.startswith('RAW window 100.00-110.00') for l in out))
+        self.assertTrue(any(l.startswith('RAW C 100.00 cpu0') for l in out))
 
     def test_self_and_empty_inputs_are_reported_not_guessed(self):
         out = idp.task_sampler_lines('NEXUS_TASK_SAMPLER_SKIPPED flag_absent\n')

@@ -247,6 +247,8 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     full_set = set()
     full_times = {}
     states = collections.Counter()
+    t_rows = []
+    raw = []
     self_pid = None
     for line in text.splitlines():
         if line.startswith('NEXUS_TASK_SAMPLER_'):
@@ -254,7 +256,10 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
         elif line.startswith('SELF '):
             fields = line.split()
             self_pid = fields[1] if len(fields) > 1 else None
-        elif line.startswith('C '):
+        elif line.startswith('C ') or line.startswith('I '):
+            raw.append((float(line.split()[1]), line))
+            if line.startswith('I '):
+                continue
             parts = line.split()
             if len(parts) < 10:
                 continue
@@ -282,8 +287,10 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
             if pid == self_pid:
                 continue
             comm = parts[9] if len(parts) > 9 else '?'
+            t_rows.append((uptime, tid, pid, comm, parts[4], ticks))
             if parts[4] in ('R', 'D'):
                 states[(comm, tid, pid, parts[4])] += 1
+                raw.append((uptime, line))
             if uptime in full_set:
                 full_times.setdefault(tid, {})[uptime] = (ticks, comm, pid)
     out = list(header)
@@ -324,6 +331,30 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
                 break
         if shown >= windows_shown * 2:
             break
+    # The earliest busy windows across CPUs: who was runnable, and who used CPU
+    # time, inside the window. Raw counter lines for the first one are kept so the
+    # summary can be read without the data partition.
+    ordered = sorted(((run[0][0], run[-1][1], cpu) for cpu, runs in windows_by_cpu.items() for run in runs))
+    for start, end, cpu in ordered[:2]:
+        inside = [row for row in t_rows if start <= row[0] <= end]
+        rd = collections.Counter((row[3], row[1], row[2]) for row in inside if row[4] in ('R', 'D'))
+        for (comm, tid, pid), count in rd.most_common(5):
+            out.append(f'window uptime={start:.2f}-{end:.2f} first_busy_cpu={cpu} runnable comm={comm} pid={pid} tid={tid} count={count}')
+        first_seen, last_seen = {}, {}
+        for row in inside:
+            first_seen.setdefault(row[1], row[5])
+            last_seen[row[1]] = (row[5], row[3], row[2])
+        growth = sorted(((last_seen[tid][0] - first_seen[tid], tid) for tid in last_seen), reverse=True)
+        for delta, tid in growth[:5]:
+            if delta <= 0:
+                break
+            _, comm, pid = last_seen[tid]
+            out.append(f'window uptime={start:.2f}-{end:.2f} cpu_ticks comm={comm} pid={pid} tid={tid} delta={delta}')
+    if ordered:
+        start, end, _ = ordered[0]
+        out.append(f'RAW window {start:.2f}-{end:.2f} (C/I and runnable task lines):')
+        shown = [line for uptime, line in raw if start <= uptime <= end]
+        out.extend(f'RAW {line[:150]}' for line in shown[:60])
     # Top consumers over the whole run, from the first and last full snapshots.
     deltas = []
     for tid, marks in full_times.items():
