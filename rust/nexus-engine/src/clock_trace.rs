@@ -1,6 +1,8 @@
 //! Per-vCPU comparison of guest TSC against host monotonic time, sampled at
 //! each LAPIC timer re-arm (TMICT write) and each timer delivery (vector 0xec).
 //! Diagnostics only: nothing here changes guest-visible state.
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 /// Samples kept per vCPU for the recent-window view. Whole-run figures use
@@ -30,9 +32,18 @@ pub fn rate_khz(tsc0: u64, ns0: u64, tsc1: u64, ns1: u64) -> Option<f64> {
     Some((tsc1 - tsc0) as f64 / (ns1 - ns0) as f64 * 1e6)
 }
 
+/// Host time origin shared by every vCPU, so host_ns values compare across CPUs.
+fn epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+fn host_ns_now() -> u64 {
+    Instant::now().duration_since(epoch()).as_nanos().min(u128::from(u64::MAX)) as u64
+}
+
 pub struct ClockTrace {
     cpu: u32,
-    epoch: Instant,
     ring: Vec<Sample>,
     next: usize,
     tmict: u64,
@@ -46,7 +57,6 @@ impl ClockTrace {
     pub fn new(cpu: u32) -> Self {
         Self {
             cpu,
-            epoch: Instant::now(),
             ring: Vec::with_capacity(RING),
             next: 0,
             tmict: 0,
@@ -60,7 +70,7 @@ impl ClockTrace {
     /// `tsc` is `None` when WHP refused the TSC read; the sample is still
     /// counted so a refusal shows up as a gap rather than a silent omission.
     pub fn record(&mut self, kind: Kind, tsc: Option<u64>, value: u32) {
-        let host_ns = self.epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+        let host_ns = host_ns_now();
         match kind {
             Kind::Tmict => self.tmict += 1,
             Kind::Timer => self.timer += 1,
@@ -150,14 +160,32 @@ impl ClockTrace {
     }
 }
 
-/// Printed once per vCPU when its run loop ends, normal or deadline.
-impl Drop for ClockTrace {
-    fn drop(&mut self) {
-        eprintln!("{}", self.summary());
-        for line in self.tail(8) {
-            eprintln!("{line}");
-        }
+/// One trace per vCPU for the whole run. The run loop is re-entered every few
+/// seconds, so a trace owned by one call would restart its counts each time.
+static REGISTRY: OnceLock<Mutex<BTreeMap<u32, ClockTrace>>> = OnceLock::new();
+
+fn registry() -> &'static Mutex<BTreeMap<u32, ClockTrace>> {
+    REGISTRY.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Records one sample for `cpu` in the run-wide trace.
+pub fn record_sample(cpu: u32, kind: Kind, tsc: Option<u64>, value: u32) {
+    if let Ok(mut map) = registry().lock() {
+        map.entry(cpu).or_insert_with(|| ClockTrace::new(cpu)).record(kind, tsc, value);
     }
+}
+
+/// Summary and the last samples for every vCPU, for the end-of-run report.
+pub fn report_all() -> Vec<String> {
+    let Ok(map) = registry().lock() else {
+        return vec!["CLOCK_TRACE unavailable=lock_poisoned".to_string()];
+    };
+    let mut lines = Vec::new();
+    for trace in map.values() {
+        lines.push(trace.summary());
+        lines.extend(trace.tail(8));
+    }
+    lines
 }
 
 /// Names HRESULTs in the user-mode hypervisor facility (0x035) that WHP reports.

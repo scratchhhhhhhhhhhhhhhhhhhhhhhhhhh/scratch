@@ -147,7 +147,7 @@ struct StopApic(ApicFabric);
 impl Drop for StopApic {fn drop(&mut self) {
     let mut state=self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);state.stop=true;
 }}
-struct ApicContext {ram_gate:RamGate,timer_clock:std::time::Instant,partition:*mut c_void,index:u32,ram:*mut u8,bytes:usize,icr_high:u32,power_msr:crate::power_msr::PowerMsrs,lapics:ApicFabric,error:Option<String>,trace:crate::clock_trace::ClockTrace}
+struct ApicContext {ram_gate:RamGate,timer_clock:std::time::Instant,partition:*mut c_void,index:u32,ram:*mut u8,bytes:usize,icr_high:u32,power_msr:crate::power_msr::PowerMsrs,lapics:ApicFabric,error:Option<String>}
 fn sync_cr8(c:&ApicContext,local:&mut crate::lapic::LocalApic)->Result<(),String> {
     let name=0x20;let mut value=Register::scalar(0);
     unsafe {check(WHvGetVirtualProcessorRegisters(c.partition,c.index,&name,1,&mut value),"APIC read CR8")?;}
@@ -261,7 +261,7 @@ extern "system" fn apic_memory(ctx:*mut c_void,access:*mut EmulatorMemory)->i32 
         if offset==0x80 {let mut state=c.lapics.lock().map_err(|_|"LAPIC lock poisoned")?;sync_cr8(c,&mut state[c.index as usize])?;}
         if offset==0x380&&a.direction!=0 {
             let value=u32::from_le_bytes(a.data[..4].try_into().unwrap());
-            c.trace.record(crate::clock_trace::Kind::Tmict,read_guest_tsc(c.partition,c.index).ok(),value);
+            crate::clock_trace::record_sample(c.index,crate::clock_trace::Kind::Tmict,read_guest_tsc(c.partition,c.index).ok(),value);
         }
         if a.direction==0 {
             let value=c.lapics.lock().map_err(|_|"LAPIC lock poisoned")?[c.index as usize].read(offset)?;
@@ -396,7 +396,7 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
     if emulator.is_null() {return Err("APIC emulator returned null handle".into());}
     let emulator=Emulator{handle:emulator,_callbacks:callbacks};
     let ram_gate=lapics.lock().map_err(|_|"LAPIC lock poisoned")?.ram_gate.clone();
-    let mut ctx=ApicContext{ram_gate,timer_clock:std::time::Instant::now(),partition:handle as *mut c_void,index,ram:ram as *mut u8,bytes,icr_high:0,power_msr:crate::power_msr::PowerMsrs::default(),lapics,error:None,trace:crate::clock_trace::ClockTrace::new(index)};
+    let mut ctx=ApicContext{ram_gate,timer_clock:std::time::Instant::now(),partition:handle as *mut c_void,index,ram:ram as *mut u8,bytes,icr_high:0,power_msr:crate::power_msr::PowerMsrs::default(),lapics,error:None};
     let os=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.os;
     let count=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?.len() as u32;
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(crate::timing::apic_run_deadline_seconds(os,android));
@@ -556,7 +556,7 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
                 let name=0x80000000;let value=Register::scalar(1|(u64::from(vector)<<16));
                 unsafe {check(WHvSetVirtualProcessorRegisters(ctx.partition,index,&name,1,&value),"LAPIC fixed interrupt injection")?;}
                 let timer=local.read(0x320)? as u8==vector&&local.read(0x380)?!=0;
-                local.acknowledge(vector)?;halted=false;fabric.injections+=1;if timer {fabric.timer_injections+=1;ctx.trace.record(crate::clock_trace::Kind::Timer,read_guest_tsc(ctx.partition,index).ok(),u32::from(vector));}
+                local.acknowledge(vector)?;halted=false;fabric.injections+=1;if timer {fabric.timer_injections+=1;crate::clock_trace::record_sample(index,crate::clock_trace::Kind::Timer,read_guest_tsc(ctx.partition,index).ok(),u32::from(vector));}
                 if index==0&&vector==fabric.io.redirection_entry(2).unwrap_or(0) as u8 {fabric.pit.injected+=1;}
             } else {
                 // Ask WHP to exit immediately when IF / interrupt shadow
@@ -1265,6 +1265,19 @@ fn smp_cycle()->Result<u64,String> {
     Ok(ap_halts)
 }
 
+/// What the guest is told about its clocks (CPUID 0x15 and 0x40000010), to
+/// compare with the TSC the guest actually observes.
+fn cpuid_advertisement(hz:u64)->String {
+    match (crate::tsc::frequency_leaf(hz),crate::tsc::hypervisor_frequency_leaves(hz)) {
+        (Ok(leaf),Ok(leaves))=>{
+            let hv=leaves.iter().find(|l|l.function==0x40000010).map(|l|(l.eax,l.ebx)).unwrap_or((0,0));
+            let khz15=u64::from(leaf.ecx)*u64::from(leaf.ebx)/u64::from(leaf.eax.max(1))/1000;
+            format!("CPUID_ADV hz={hz} tsc_early_khz={} leaf15_eax={} leaf15_ebx={} leaf15_ecx={} leaf15_khz={khz15} leaf40000010_eax_khz={} leaf40000010_ebx={}",hz/1000,leaf.eax,leaf.ebx,leaf.ecx,hv.0,hv.1)
+        }
+        _=>format!("CPUID_ADV hz={hz} unavailable"),
+    }
+}
+
 /// Guest TSC of one vCPU, or the HRESULT WHP returned for the read.
 fn read_guest_tsc(handle:*mut c_void,cpu:u32)->Result<u64,u32> {
     let name=0x2000u32;let mut value=Register::scalar(0);
@@ -1286,15 +1299,6 @@ fn trace_tsc_registers(handle:*mut c_void,cpu:u32,epoch:std::time::Instant,phase
 
 struct ApicDevices {android_init:bool,android_observe:bool,disk:Option<crate::overlay::Overlay>,bridge:bool,dma_failure:Option<crate::kernel::DmaFailure>,gpu:bool,input:bool,player:Option<std::sync::Arc<crate::player::Session>>,surface:Option<(usize,usize)>,shared:Option<crate::virtio_gpu::SharedScanout>}
 fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io::Write,trace:&mut crate::timing::BootTrace,start:std::time::Instant,devices:ApicDevices)->Result<(),String> {
-    // What the guest is told about its clocks, to compare with the TSC it observes.
-    match (crate::tsc::frequency_leaf(partition.1),crate::tsc::hypervisor_frequency_leaves(partition.1)) {
-        (Ok(leaf),Ok(leaves))=>{
-            let hv=leaves.iter().find(|l|l.function==0x40000010).map(|l|(l.eax,l.ebx)).unwrap_or((0,0));
-            let khz15=u64::from(leaf.ecx)*u64::from(leaf.ebx)/u64::from(leaf.eax.max(1))/1000;
-            eprintln!("CPUID_ADV hz={} tsc_early_khz={} leaf15_eax={} leaf15_ebx={} leaf15_ecx={} leaf15_khz={} leaf40000010_eax_khz={} leaf40000010_ebx={}",partition.1,partition.1/1000,leaf.eax,leaf.ebx,leaf.ecx,khz15,hv.0,hv.1);
-        }
-        _=>eprintln!("CPUID_ADV hz={} unavailable",partition.1),
-    }
     let ApicDevices{android_init,android_observe,disk:backend,bridge:bridge_probe,dma_failure,gpu,input,player,surface,shared}=devices;
     let mut io=crate::ioapic::IoApic::new();io.write(0,0)?;io.write(0x10,u32::from(crate::firmware::IOAPIC_ID)<<24)?;
     let fabric=std::sync::Arc::new(std::sync::Mutex::new(ApicState{software_tsc:partition.4,tsc_adjust:vec![crate::tsc::Adjust::default();partition.2 as usize],dma_failure:None,started_aps:Vec::new(),ram_gate:std::sync::Arc::new(std::sync::RwLock::new(())),dma_rendezvous:0,disk:None,gpu:None,input:None,os:true,stop:false,timer_window_active:false,startup_routes:Vec::new(),injections:0,timer_injections:0,io_accesses:0,platform:crate::platform::EarlyPlatform::default(),pit:crate::platform::PitRouter::default(),epoch:std::time::Instant::now(),cpus:(0..partition.2).map(|id|crate::lapic::LocalApic::new(id as u8)).collect(),io}));
@@ -1446,6 +1450,8 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         }
         if let Some(gpu)=&state.gpu {eprintln!("NATIVE_GPU_SNAPSHOT accesses={} completions={} scanout_commits={} {}",gpu.accesses,gpu.completions,gpu.scanout_commits,gpu.device.diagnostic());}
     }
+    for line in crate::clock_trace::report_all() {eprintln!("{line}");}
+    eprintln!("{}",cpuid_advertisement(partition.1));
     let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_active_coalesced={} pit_pulses={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?} timer_injections={} {}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.coalesced_active,state.pit.pulses,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending(),state.timer_injections,apic_vector_summary(&state)))?;trace.halt_waits=waits;
     if android_init {
         if android_observe {return Err("Android APIC observation ended; no Home success claimed".into());}
