@@ -692,7 +692,7 @@ getevent() { /bin/sleep 0.3; }
                 result=m.stage(source,binary,root/'derived.img',root/'manifest.json',original,m.sha(binary))
                 # 11 prior stages plus the SwiftShader ini at / (the /system
                 # alias is skipped: this minimal tree has no /system dir).
-                self.assertEqual(len(result['files']),12)
+                self.assertEqual(len(result['files']),14)  # +sampler rc and script
                 self.assertEqual(m.sha(source),original)
                 with self.assertRaises(FileExistsError): m.stage(source,binary,root/'derived.img',root/'manifest2.json',original,m.sha(binary))
             finally: os.environ['PATH']=old
@@ -1418,8 +1418,9 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.src = (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text(encoding='utf-8')
-        start = cls.src.index('# Task and CPU sampler')
-        end = cls.src.index(') > /data/nexus-task-sampler.log 2>&1 &', start)
+        # The sampler is its own script (SAMPLER_SH), started by init at early-init.
+        start = cls.src.index("SAMPLER_SH = b'''")
+        end = cls.src.index("\n'''\n", start)
         cls.sampler = cls.src[start:end]
 
     def test_sampler_is_gated_on_the_harness_flag(self):
@@ -1466,7 +1467,7 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
         import shutil, subprocess, tempfile
         sh = shutil.which('dash') or shutil.which('sh')
         self.assertIsNotNone(sh)
-        body = '#!/bin/sh\n' + self.sampler + ')\n'
+        body = self.sampler.split("b'''", 1)[1]
         with tempfile.NamedTemporaryFile('w', suffix='.sh', delete=False) as f:
             f.write(body)
         try:
@@ -1475,14 +1476,28 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
             os.unlink(f.name)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_sampler_starts_before_the_first_console_write_of_the_script(self):
-        first_console = self.src.index('echo "<6>NEXUS_DIAG_STAGE boot_id_ok')
-        self.assertLess(self.src.index('# Task and CPU sampler'), first_console)
+    def test_sampler_arms_at_early_init_not_after_the_boot_id_check(self):
+        # PID 1 start: the sampler is a separate service started by early-init, so
+        # it cannot be gated on the boot-ID check or on post-fs-data.
+        self.assertIn('on early-init\n    start nexus-task-sampler', self.src)
+        self.assertIn('/etc/init/nexus-task-sampler.rc', self.src)
+        self.assertIn('/bin/nexus-task-sampler.sh', self.src)
+        diag = self.src[self.src.index("DIAG_SH = b'''"):self.src.index("SAMPLER_SH = b'''")]
+        self.assertNotIn('nexus-task-sampler.log', diag)
+        self.assertNotIn('NEXUS_TASK_SAMPLER', diag)
+
+    def test_sampler_buffers_until_data_is_mounted_then_migrates(self):
+        self.assertIn('data_mounted()', self.sampler)
+        self.assertIn('migrate_to_data', self.sampler)
+        self.assertIn('/proc/mounts', self.sampler)
+        self.assertIn('/data/nexus-task-sampler.log', self.sampler)
 
     def test_every_remaining_console_write_is_a_stage_marker_or_a_harness_gate(self):
-        allowed = ('NEXUS_GRALLOC_WAIT', 'NEXUS_BOOT_COMPLETED', 'NEXUS_USER0_UNLOCKED_STATE',
-                   'NEXUS_LAUNCHER_INPUT_CAPTURE', 'NEXUS_EARLY_HOME_REQUESTS_DONE', 'LAUNCHER_STREAM',
-                   'RUN_ENDED_LAUNCHER_DISPLAYED', 'android_home_ready', 'NEXUS_DIAG_', 'NEXUS_RC_EARLY',
+        # Console = gated tokens and stage markers only (the 26). Diagnostic
+        # dumps and waits (gralloc wait, RC_EARLY, launcher stream) are /data.
+        allowed = ('NEXUS_BOOT_COMPLETED', 'NEXUS_USER0_UNLOCKED_STATE',
+                   'NEXUS_LAUNCHER_INPUT_CAPTURE', 'NEXUS_EARLY_HOME_REQUESTS_DONE',
+                   'RUN_ENDED_LAUNCHER_DISPLAYED', 'android_home_ready', 'NEXUS_DIAG_',
                    'NEXUS_HOME_READY', 'NEXUS_FRESH_BOOT_COMPLETED')
         lines = [l for l in self.src.split('\n') if '/dev/kmsg' in l]
         self.assertTrue(lines)

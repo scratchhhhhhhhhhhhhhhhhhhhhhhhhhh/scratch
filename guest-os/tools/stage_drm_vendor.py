@@ -308,20 +308,20 @@ while [ "$count" -lt 600 ]; do
         composer_pid=$(pidof android.hardware.graphics.composer@2.1-service 2>/dev/null | cut -d' ' -f1)
         if [ -n "$composer_pid" ] && tail -n +2 /sys/kernel/debug/dri/0/clients 2>/dev/null | awk -v pid="$composer_pid" '$2 == pid && $5 == "y" {found=1} END {exit !found}'; then
             echo "NEXUS_GRALLOC_WAIT_COMPOSER_MASTER pid=$composer_pid wait=$count uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
-            echo "<6>NEXUS_GRALLOC_WAIT_COMPOSER_MASTER pid=$composer_pid wait=$count" > /dev/kmsg 2>/dev/null
+            echo "NEXUS_GRALLOC_WAIT_COMPOSER_MASTER pid=$composer_pid wait=$count" >> /data/nexus-gralloc-wait.log 2>/dev/null
             exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
         fi
     elif [ -f /data/local/tmp/nexus-composer-card-ready ]; then
         sleep 5
         echo "NEXUS_GRALLOC_WAIT_FD_MARKER grace uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/local/tmp/nexus-primary-order.log
-        echo "<6>NEXUS_GRALLOC_WAIT_FD_MARKER grace" > /dev/kmsg 2>/dev/null
+        echo "NEXUS_GRALLOC_WAIT_FD_MARKER grace" >> /data/nexus-gralloc-wait.log 2>/dev/null
         exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
     fi
     sleep 1
     count=$((count + 1))
 done
 echo "NEXUS_GRALLOC_WAIT_TIMEOUT uptime=$(cut -d' ' -f1 /proc/uptime) starting-anyway" >> /data/local/tmp/nexus-primary-order.log
-echo "<6>NEXUS_GRALLOC_WAIT_TIMEOUT starting-anyway" > /dev/kmsg 2>/dev/null
+echo "NEXUS_GRALLOC_WAIT_TIMEOUT starting-anyway" >> /data/nexus-gralloc-wait.log 2>/dev/null
 exec /vendor/bin/hw/android.hardware.graphics.allocator@2.0-service
 '''
 
@@ -432,6 +432,147 @@ for service in display power; do
     timeout 12 dumpsys "$service" 2>&1
     echo "NEXUS_WAKE_SERVICE_END $service rc=$?"
 done
+'''
+SAMPLER_SH = b'''#!/system/bin/sh
+# Task and CPU sampler, started by init at early-init (PID 1 start plus one
+# property trigger), not from post-fs-data and not after the boot-ID check. The
+# freeze lands near 50 s of guest uptime, so samples taken after the first
+# collectors are the least useful ones. Armed only by nexus.task_sampler=1 from
+# the harness. It forks nothing after setup: /proc is read with redirections,
+# globs, read, case and arithmetic, and it writes no console line. Output goes
+# to a devtmpfs buffer until /data is mounted, then the buffer is copied to
+# /data and stdout is redirected there. Lines: SELF (this sampler's own stat
+# line), C (per-CPU /proc/stat counters, every sample), I (LOC interrupt row),
+# F (start of a full task snapshot, every 20 samples), T (task: uptime pid tid
+# state utime stime processor wchan comm; full snapshots list every task, other
+# samples list only R and D tasks), Y (syscall number or "running" for each R
+# task; -1 means not in a syscall), S (one line per /proc/softirqs row, every
+# sample, for per-CPU deltas on the host), P1 (PID 1 state, wchan and syscall,
+# every sample). Delay: read -t 2 on a FIFO nobody writes; if that returns at
+# once (no read -t in this shell) it falls back to a bounded busy wait and says
+# so in the log.
+buf=/dev/nexus-task-sampler.buf
+migrated=0
+exec >"$buf" 2>&1
+data_mounted() {
+  while read -r _dev mount_point _rest; do
+    if [ "$mount_point" = /data ]; then return 0; fi
+  done < /proc/mounts
+  return 1
+}
+migrate_to_data() {
+  exec 8<"$buf"
+  exec >>/data/nexus-task-sampler.log 2>&1
+  while read -r line <&8; do echo "$line"; done
+  exec 8<&-
+  migrated=1
+}
+read -r cmdline < /proc/cmdline
+case "$cmdline" in
+  *nexus.task_sampler=1*) ;;
+  *) echo "NEXUS_TASK_SAMPLER_SKIPPED flag_absent"; exit 0;;
+esac
+read -r u junk < /proc/uptime
+echo "NEXUS_TASK_SAMPLER_BEGIN uptime=$u"
+read -r self < /proc/self/stat
+echo "SELF $self"
+fifo=/dev/nexus-task-sampler.fifo
+rm -f "$fifo"
+mkfifo "$fifo"
+exec 9<>"$fifo"
+mode=timed
+n=0
+while [ "$n" -lt 2000 ]; do
+  n=$((n + 1))
+  if [ "$migrated" = 0 ] && data_mounted; then migrate_to_data; fi
+  read -r u junk < /proc/uptime
+  f=${u#*.}
+  t0=$(( ${u%%.*} * 100 + 1$f - 100 ))
+  while read -r l; do
+    case "$l" in cpu[0-9]*) echo "C $u $l";; esac
+  done < /proc/stat
+  while read -r l; do
+    case "$l" in *LOC:*) echo "I $u $l";; esac
+  done < /proc/interrupts
+  while read -r l; do
+    echo "S $u $l"
+  done < /proc/softirqs
+  if read -r p1stat 2>/dev/null < /proc/1/stat; then
+    p1rest=${p1stat##*") "}
+    set -f
+    set -- $p1rest
+    set +f
+    p1state=$1
+  else
+    p1state=-
+  fi
+  read -r p1wchan 2>/dev/null < /proc/1/wchan || p1wchan=-
+  read -r p1sc 2>/dev/null < /proc/1/syscall || p1sc=-
+  p1sc=${p1sc%% *}
+  echo "P1 $u state=$p1state wchan=${p1wchan:--} sc=$p1sc"
+  full=0
+  if [ $((n % 20)) -eq 1 ]; then
+    full=1
+    echo "F $u"
+  fi
+  for s in /proc/[0-9]*/task/[0-9]*/stat; do
+    read -r st 2>/dev/null < "$s" || continue
+    rest=${st##*") "}
+    comm=${st#*"("}
+    comm=${comm%") "*}
+    set -f
+    set -- $rest
+    set +f
+    state=$1
+    ut=${12}
+    stt=${13}
+    cpu=${37}
+    if [ "$full" = 1 ] || [ "$state" = R ] || [ "$state" = D ]; then
+      p=${s#/proc/}
+      p=${p%%/*}
+      t=${s%/stat}
+      t=${t##*/}
+      w=-
+      if [ "$state" = R ] || [ "$state" = D ]; then
+        read -r w 2>/dev/null < "${s%/stat}/wchan" || w=-
+      fi
+      w=${w:--}
+      echo "T $u $p $t $state $ut $stt $cpu $w $comm"
+      if [ "$state" = R ]; then
+        sc=-
+        read -r sc 2>/dev/null < "${s%/stat}/syscall" || sc=-
+        sc=${sc%% *}
+        echo "Y $u $p $t $sc $comm"
+      fi
+    fi
+  done
+  if [ "$mode" = timed ]; then
+    read -t 2 junk <&9
+  fi
+  read -r v junk < /proc/uptime
+  g=${v#*.}
+  c=$(( ${v%%.*} * 100 + 1$g - 100 ))
+  if [ "$mode" = timed ] && [ $((c - t0)) -lt 150 ]; then
+    mode=spin
+    echo "NEXUS_TASK_SAMPLER_DELAY mode=spin n=$n uptime=$v"
+  fi
+  while [ "$mode" = spin ] && [ $((c - t0)) -lt 200 ]; do
+    read -r v junk < /proc/uptime
+    g=${v#*.}
+    c=$(( ${v%%.*} * 100 + 1$g - 100 ))
+  done
+done
+echo "NEXUS_TASK_SAMPLER_END n=$n uptime=$v mode=$mode"
+'''
+SAMPLER_RC = b'''service nexus-task-sampler /system/bin/sh /bin/nexus-task-sampler.sh
+    class late_start
+    user root
+    group root system log graphics input
+    disabled
+    oneshot
+
+on early-init
+    start nexus-task-sampler
 '''
 HOME_DIAG_SH = b'''#!/system/bin/sh
 exec >/data/nexus-home-trigger.log 2>&1
@@ -950,119 +1091,6 @@ case "$boot_id" in
   ????????-????-????-????-????????????) ;;
   *) echo '<3>NEXUS_DIAG_BOOT_ID_INVALID' > /dev/kmsg; exit 1;;
 esac
-# Task and CPU sampler (trace only; armed by nexus.task_sampler=1 from the
-# harness). The collectors before it each forked a child per step, and the
-# steps that stopped were the ones that forked or wrote the console. This one
-# forks nothing after setup: /proc is read with redirections, globs, read,
-# case and arithmetic, and it writes no console line. It starts before the
-# first console write of this script so it also sees the onset. Raw counters go
-# to /data; the host computes deltas. Lines: SELF (this sampler's own stat line),
-# C (per-CPU /proc/stat counters, every sample), I (LOC interrupt row), F (start
-# of a full task snapshot, every 20 samples), T (task: uptime pid tid state utime
-# stime processor wchan comm; full snapshots list every task, other samples list
-# only R and D tasks), Y (syscall number or "running" for each R task; -1 means
-# not in a syscall), S (one line per /proc/softirqs row, every sample, for
-# per-CPU deltas on the host), P1 (PID 1 state, wchan and syscall, every sample).
-# Delay: read -t 2 on a FIFO nobody writes; if that returns
-# at once (no read -t in this shell) it falls back to a bounded busy wait and
-# says so in the log.
-(
-  read -r cmdline < /proc/cmdline
-  case "$cmdline" in
-    *nexus.task_sampler=1*) ;;
-    *) echo "NEXUS_TASK_SAMPLER_SKIPPED flag_absent"; exit 0;;
-  esac
-  read -r u junk < /proc/uptime
-  echo "NEXUS_TASK_SAMPLER_BEGIN uptime=$u"
-  read -r self < /proc/self/stat
-  echo "SELF $self"
-  fifo=/dev/nexus-task-sampler.fifo
-  rm -f "$fifo"
-  mkfifo "$fifo"
-  exec 9<>"$fifo"
-  mode=timed
-  n=0
-  while [ "$n" -lt 2000 ]; do
-    n=$((n + 1))
-    read -r u junk < /proc/uptime
-    f=${u#*.}
-    t0=$(( ${u%%.*} * 100 + 1$f - 100 ))
-    while read -r l; do
-      case "$l" in cpu[0-9]*) echo "C $u $l";; esac
-    done < /proc/stat
-    while read -r l; do
-      case "$l" in *LOC:*) echo "I $u $l";; esac
-    done < /proc/interrupts
-    while read -r l; do
-      echo "S $u $l"
-    done < /proc/softirqs
-    if read -r p1stat 2>/dev/null < /proc/1/stat; then
-      p1rest=${p1stat##*") "}
-      set -f
-      set -- $p1rest
-      set +f
-      p1state=$1
-    else
-      p1state=-
-    fi
-    read -r p1wchan 2>/dev/null < /proc/1/wchan || p1wchan=-
-    read -r p1sc 2>/dev/null < /proc/1/syscall || p1sc=-
-    p1sc=${p1sc%% *}
-    echo "P1 $u state=$p1state wchan=${p1wchan:--} sc=$p1sc"
-    full=0
-    if [ $((n % 20)) -eq 1 ]; then
-      full=1
-      echo "F $u"
-    fi
-    for s in /proc/[0-9]*/task/[0-9]*/stat; do
-      read -r st 2>/dev/null < "$s" || continue
-      rest=${st##*") "}
-      comm=${st#*"("}
-      comm=${comm%") "*}
-      set -f
-      set -- $rest
-      set +f
-      state=$1
-      ut=${12}
-      stt=${13}
-      cpu=${37}
-      if [ "$full" = 1 ] || [ "$state" = R ] || [ "$state" = D ]; then
-        p=${s#/proc/}
-        p=${p%%/*}
-        t=${s%/stat}
-        t=${t##*/}
-        w=-
-        if [ "$state" = R ] || [ "$state" = D ]; then
-          read -r w 2>/dev/null < "${s%/stat}/wchan" || w=-
-        fi
-        w=${w:--}
-        echo "T $u $p $t $state $ut $stt $cpu $w $comm"
-        if [ "$state" = R ]; then
-          sc=-
-          read -r sc 2>/dev/null < "${s%/stat}/syscall" || sc=-
-          sc=${sc%% *}
-          echo "Y $u $p $t $sc $comm"
-        fi
-      fi
-    done
-    if [ "$mode" = timed ]; then
-      read -t 2 junk <&9
-    fi
-    read -r v junk < /proc/uptime
-    g=${v#*.}
-    c=$(( ${v%%.*} * 100 + 1$g - 100 ))
-    if [ "$mode" = timed ] && [ $((c - t0)) -lt 150 ]; then
-      mode=spin
-      echo "NEXUS_TASK_SAMPLER_DELAY mode=spin n=$n uptime=$v"
-    fi
-    while [ "$mode" = spin ] && [ $((c - t0)) -lt 200 ]; do
-      read -r v junk < /proc/uptime
-      g=${v#*.}
-      c=$(( ${v%%.*} * 100 + 1$g - 100 ))
-    done
-  done
-  echo "NEXUS_TASK_SAMPLER_END n=$n uptime=$v mode=$mode"
-) > /data/nexus-task-sampler.log 2>&1 &
 echo "<6>NEXUS_DIAG_STAGE boot_id_ok uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
 rm -f /data/nexus-current-boot.id || exit 1
 echo "<6>NEXUS_DIAG_STAGE cleanup_1_rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
@@ -1081,9 +1109,9 @@ echo "<6>NEXUS_DIAG_BOOT_ID=$boot_id" > /dev/kmsg
 # serial, including crashed boots.
 for nexus_rc in /vendor/etc/init/android.hardware.graphics.allocator@2.0-service.rc /vendor/etc/init/android.hardware.graphics.composer@2.1-service.rc /system/etc/init/surfaceflinger.rc; do
   if [ -f "$nexus_rc" ]; then
-    echo "<6>NEXUS_RC_EARLY rc=$nexus_rc preload=$(grep -c LD_PRELOAD "$nexus_rc" 2>/dev/null) windowed=$(grep -c NEXUS_GUARD_MODE "$nexus_rc" 2>/dev/null)" >/dev/kmsg
+    echo "NEXUS_RC_EARLY rc=$nexus_rc preload=$(grep -c LD_PRELOAD "$nexus_rc" 2>/dev/null) windowed=$(grep -c NEXUS_GUARD_MODE "$nexus_rc" 2>/dev/null)" >>/data/nexus-rc-early.log
   else
-    echo "<6>NEXUS_RC_EARLY rc=$nexus_rc absent" >/dev/kmsg
+    echo "NEXUS_RC_EARLY rc=$nexus_rc absent" >>/data/nexus-rc-early.log
   fi
 done
 LOG=/data/nexus-graphics-diag.log
@@ -1105,8 +1133,8 @@ echo NEXUS_GRAPHICS_DIAG_BEGIN
   rm -f /data/nexus-launcher-stream.tmp 2>/dev/null
   timeout 3500 logcat -v brief -s ActivityTaskManager:V 2>/dev/null |
     grep -m1 'Displayed com.android.launcher3' > /data/nexus-launcher-stream.tmp 2>/dev/null
-  sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' /data/nexus-launcher-stream.tmp > /dev/kmsg 2>/dev/null
-  echo "<6>NEXUS_LAUNCHER_STREAM_ENDED rc=$?" > /dev/kmsg 2>/dev/null
+  sed 's/^/NEXUS_LAUNCHER_STREAM /' /data/nexus-launcher-stream.tmp > /data/nexus-launcher-stream.out 2>/dev/null
+  echo "NEXUS_LAUNCHER_STREAM_ENDED rc=$?" >> /data/nexus-launcher-stream.out 2>/dev/null
   # End the run once the framework reports the launcher displayed: the
   # scanout surface freezes at the last presented frame, so the final
   # framebuffer capture shows the launcher instead of an idle-blanked
@@ -1909,8 +1937,8 @@ esac
   rm -f /data/nexus-launcher-stream.tmp 2>/dev/null
   timeout 3500 logcat -v brief -s ActivityTaskManager:V 2>/dev/null |
     grep -m1 'Displayed com.android.launcher3' > /data/nexus-launcher-stream.tmp 2>/dev/null
-  sed 's/^/<6>NEXUS_LAUNCHER_STREAM /' /data/nexus-launcher-stream.tmp > /dev/kmsg 2>/dev/null
-  echo "<6>NEXUS_LAUNCHER_STREAM_ENDED rc=$?" > /dev/kmsg 2>/dev/null
+  sed 's/^/NEXUS_LAUNCHER_STREAM /' /data/nexus-launcher-stream.tmp > /data/nexus-launcher-stream.out 2>/dev/null
+  echo "NEXUS_LAUNCHER_STREAM_ENDED rc=$?" >> /data/nexus-launcher-stream.out 2>/dev/null
   # End the run once the framework reports the launcher displayed: the
   # scanout surface freezes at the last presented frame, so the final
   # framebuffer capture shows the launcher instead of an idle-blanked
@@ -3744,6 +3772,8 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             diag_script = diag_script.replace(marker, marker + b'echo NEXUS_SF_MAP_COLLECTOR_LAUNCH\n/system/bin/sh /vendor/bin/nexus-sf-maps.sh &\n')
             install(Path(__file__).with_name('diagnostic_sf_maps.sh').read_bytes(), '/bin/nexus-sf-maps.sh', 0o755, label_script)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
+        install(SAMPLER_RC,'/etc/init/nexus-task-sampler.rc',0o644,label_rc)
+        install(SAMPLER_SH,'/bin/nexus-task-sampler.sh',0o755,label_script)
         install(diag_script,'/bin/nexus-graphics-diag.sh',0o755,label_script)
         install(HOME_DIAG_RC,'/etc/init/nexus-home-trigger.rc',0o644,label_rc)
         install(BOOT_MARKER_SH,'/bin/nexus-boot-marker.sh',0o755,label_script)

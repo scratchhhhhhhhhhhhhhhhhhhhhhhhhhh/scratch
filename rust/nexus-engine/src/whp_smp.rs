@@ -357,6 +357,37 @@ fn guest_virtual_to_physical(ram:&[u8],cr3:u64,va:u64)->Option<u64> {
     None
 }
 
+/// Last WHP exit per vCPU (reason, RIP, RFLAGS), written lock-free at each exit.
+/// A running vCPU's registers cannot be read safely, so the deadline report uses
+/// these values and labels them as the last exit, not the current state.
+const LAST_EXIT_SLOTS:usize=8;
+const ZERO_U64:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+static LAST_EXIT:[std::sync::atomic::AtomicU64;LAST_EXIT_SLOTS*3]=[ZERO_U64;LAST_EXIT_SLOTS*3];
+
+fn record_last_exit(cpu:u32,exit:&ExitContext) {
+    let slot=cpu as usize;
+    if slot>=LAST_EXIT_SLOTS {return;}
+    let rip=u64::from_le_bytes(exit.0[32..40].try_into().unwrap());
+    let flags=u64::from_le_bytes(exit.0[40..48].try_into().unwrap());
+    LAST_EXIT[slot*3].store(u64::from(exit.reason()),std::sync::atomic::Ordering::Relaxed);
+    LAST_EXIT[slot*3+1].store(rip,std::sync::atomic::Ordering::Relaxed);
+    LAST_EXIT[slot*3+2].store(flags,std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Reason of the last exit for `cpu`; 0 when the vCPU has no slot.
+fn last_exit_reason(cpu:u32)->u64 {
+    let slot=cpu as usize;
+    if slot>=LAST_EXIT_SLOTS {return 0;}
+    LAST_EXIT[slot*3].load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn last_exit_line(cpu:u32)->String {
+    let slot=cpu as usize;
+    if slot>=LAST_EXIT_SLOTS {return format!("VCPU_LAST_EXIT cpu={cpu} unavailable");}
+    let load=|i:usize|LAST_EXIT[slot*3+i].load(std::sync::atomic::Ordering::Relaxed);
+    format!("VCPU_LAST_EXIT cpu={cpu} reason=0x{:x} rip=0x{:x} rflags=0x{:x}",load(0),load(1),load(2))
+}
+
 /// Prints 64 qwords at RSP (one line each) for the deadline report. The DMA gate
 /// is only tried, never waited on, so a stalled writer cannot hang the report.
 fn dump_guest_stack(cpu:u32,rsp:u64,cr3:u64,ram:*const u8,bytes:usize,gate:&RamGate) {
@@ -365,12 +396,20 @@ fn dump_guest_stack(cpu:u32,rsp:u64,cr3:u64,ram:*const u8,bytes:usize,gate:&RamG
         Err(_)=>{eprintln!("LAPIC_STACK cpu={cpu} skipped=ram_gate_busy");return;},
     };
     let ram=unsafe {std::slice::from_raw_parts(ram,bytes)};
+    // Each word is translated on its own page, so one unmapped page cannot hide
+    // the words after it. A run of translated words ending at a page boundary is
+    // the stack top, not a walk failure: the summary states where the run ends.
+    let mut translated=0u32;let mut first_gap=None;
     for slot in 0..64u64 {
         let va=rsp.wrapping_add(slot*8);
         match guest_virtual_to_physical(ram,cr3,va).and_then(|gpa|guest_qword(ram,gpa)) {
-            Some(value)=>eprintln!("LAPIC_STACK cpu={cpu} slot={slot} rsp=0x{rsp:x} value=0x{value:x}"),
-            None=>eprintln!("LAPIC_STACK cpu={cpu} slot={slot} rsp=0x{rsp:x} untranslated"),
+            Some(value)=>{translated+=1;eprintln!("LAPIC_STACK cpu={cpu} slot={slot} rsp=0x{rsp:x} value=0x{value:x}");},
+            None=>{if first_gap.is_none(){first_gap=Some((slot,va));}eprintln!("LAPIC_STACK cpu={cpu} slot={slot} rsp=0x{rsp:x} untranslated");},
         }
+    }
+    match first_gap {
+        Some((slot,va))=>eprintln!("LAPIC_STACK_SUMMARY cpu={cpu} translated={translated}/64 first_gap_slot={slot} first_gap_va=0x{va:x} rsp=0x{rsp:x}"),
+        None=>eprintln!("LAPIC_STACK_SUMMARY cpu={cpu} translated=64/64 rsp=0x{rsp:x}"),
     }
     drop(guard);
 }
@@ -424,8 +463,9 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
             let flags=u64::from_le_bytes(state[1].0[..8].try_into().unwrap());
             let rsp=u64::from_le_bytes(state[2].0[..8].try_into().unwrap());
             let cr3=u64::from_le_bytes(state[3].0[..8].try_into().unwrap());
+            for cpu in 0..count {eprintln!("{}",last_exit_line(cpu));}
             dump_guest_stack(index,rsp,cr3,ram as *const u8,bytes,&ctx.ram_gate);
-            return Err(format!("LAPIC CPU{index} run deadline exceeded; RIP=0x{rip:x} flags=0x{flags:x} RSP=0x{rsp:x} CR3=0x{cr3:x}"));
+            return Err(format!("LAPIC CPU{index} run deadline exceeded; RIP=0x{rip:x} flags=0x{flags:x} RSP=0x{rsp:x} CR3=0x{cr3:x} last_exit_reason=0x{:x}",last_exit_reason(index)));
         }
         {
         let mut fabric=ctx.lapics.lock().map_err(|_|"LAPIC lock poisoned")?;
@@ -587,6 +627,7 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
             let _running=ctx.ram_gate.read().map_err(|_|"RAM rendezvous poisoned")?;
             unsafe {check(WHvRunVirtualProcessor(ctx.partition,index,exit.0.as_mut_ptr().cast(),224),"WHP indexed run")?;}
         }
+        record_last_exit(index,&exit);
         last_io_port=if exit.reason()==2 {crate::io::IoExit::decode(&exit.0).ok().map(|io|io.port)} else {None};
         last_exit_kind=match exit.reason() {
             2 if crate::io::IoExit::decode(&exit.0).is_ok_and(|io|(0x3f8..=0x3ff).contains(&io.port))=>0,
