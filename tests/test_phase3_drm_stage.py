@@ -1452,11 +1452,27 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
         allowed = ('NEXUS_GRALLOC_WAIT', 'NEXUS_BOOT_COMPLETED', 'NEXUS_USER0_UNLOCKED_STATE',
                    'NEXUS_LAUNCHER_INPUT_CAPTURE', 'NEXUS_EARLY_HOME_REQUESTS_DONE', 'LAUNCHER_STREAM',
                    'RUN_ENDED_LAUNCHER_DISPLAYED', 'android_home_ready', 'NEXUS_DIAG_', 'NEXUS_RC_EARLY',
-                   'NEXUS_HOME_READY')
+                   'NEXUS_HOME_READY', 'NEXUS_FRESH_BOOT_COMPLETED')
         lines = [l for l in self.src.split('\n') if '/dev/kmsg' in l]
         self.assertTrue(lines)
         stray = [l.strip()[:120] for l in lines if not any(t in l for t in allowed)]
         self.assertEqual(stray, [], 'collector console writes must go to /data')
+
+    def test_no_token_the_harness_reads_from_the_console_moves_to_data(self):
+        import re
+        harness = (Path(__file__).resolve().parents[1] / 'tests/native_waydroid_vm_checkpoint.py').read_text(encoding='utf-8')
+        gated = set(re.findall(r'NEXUS_[A-Z_0-9]+', harness)) - {
+            # Environment and command-line names, not console markers.
+            'NEXUS_ANDROID_RUN_SECONDS', 'NEXUS_COLLECT_DATA', 'NEXUS_COW_IN', 'NEXUS_CPUS', 'NEXUS_DISPLAY_PREACTIVATE',
+            'NEXUS_DRM_MODE', 'NEXUS_DRM_OWNER_DIAGNOSTIC', 'NEXUS_FOCUS_DRAW_DIAGNOSTIC', 'NEXUS_FORCE_CLIENT_DIAGNOSTIC',
+            'NEXUS_FORCE_FIRST_PRESENT', 'NEXUS_KEEP_COW', 'NEXUS_LIVE_SCANOUT_METRICS', 'NEXUS_LIVE_SCANOUT_OUTPUT',
+            'NEXUS_LIVE_SCANOUT_REQUEST', 'NEXUS_LIVE_SCANOUT_STATUS', 'NEXUS_LIVE_SETTLE', 'NEXUS_LIVE_WINDOW',
+            'NEXUS_NO_ANIMATION_DIAGNOSTIC', 'NEXUS_RAM_MIB', 'NEXUS_RETAIN_SCANOUT_DIAGNOSTIC', 'NEXUS_UNSAFE_DATA_MOUNT',
+            'NEXUS_WATCHDOG_STACK_DIAGNOSTIC'}
+        moved = [l.strip()[:140] for l in self.src.split('\n')
+                 if 'nexus-collector-kmsg' in l and any(tok in l for tok in gated)]
+        self.assertEqual(moved, [], 'a marker the harness gates on was moved off the console')
+        self.assertIn('NEXUS_FRESH_BOOT_COMPLETED', gated)
 
     def test_converted_collector_writes_land_in_the_collector_kmsg_file(self):
         self.assertIn('>> /data/nexus-collector-kmsg.log', self.src)

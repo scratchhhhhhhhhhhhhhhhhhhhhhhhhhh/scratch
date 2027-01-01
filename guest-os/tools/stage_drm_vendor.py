@@ -2488,7 +2488,7 @@ running=$(ps -A -o stat 2>/dev/null | grep -c '^[RD]')" >> /data/nexus-collector
             booted=1
             echo NEXUS_HOME_READY
             echo NEXUS_HOME_READY >/dev/kmsg
-            echo "<6>NEXUS_FRESH_BOOT_COMPLETED boot_id=$boot_id sys.boot_completed=1 system_server=$(pidof system_server)" >> /data/nexus-collector-kmsg.log
+            echo "<6>NEXUS_FRESH_BOOT_COMPLETED boot_id=$boot_id sys.boot_completed=1 system_server=$(pidof system_server)" > /dev/kmsg
             # Read-only setting observation is independent of user unlock and
             # does not change the setting or the desktop acceptance criteria.
             (
