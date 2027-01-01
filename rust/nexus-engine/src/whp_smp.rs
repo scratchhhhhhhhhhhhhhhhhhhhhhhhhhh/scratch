@@ -357,35 +357,34 @@ fn guest_virtual_to_physical(ram:&[u8],cr3:u64,va:u64)->Option<u64> {
     None
 }
 
-/// Last WHP exit per vCPU (reason, RIP, RFLAGS), written lock-free at each exit.
-/// A running vCPU's registers cannot be read safely, so the deadline report uses
-/// these values and labels them as the last exit, not the current state.
+/// Last WHP exit per vCPU (reason, RIP, RFLAGS), stored at each exit. A running
+/// vCPU's registers cannot be read safely, so the deadline report uses these
+/// values and labels them as the last exit, not the current state.
 const LAST_EXIT_SLOTS:usize=8;
-const ZERO_U64:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
-static LAST_EXIT:[std::sync::atomic::AtomicU64;LAST_EXIT_SLOTS*3]=[ZERO_U64;LAST_EXIT_SLOTS*3];
+static LAST_EXIT:std::sync::Mutex<[(u64,u64,u64);LAST_EXIT_SLOTS]>=std::sync::Mutex::new([(0,0,0);LAST_EXIT_SLOTS]);
 
 fn record_last_exit(cpu:u32,exit:&ExitContext) {
     let slot=cpu as usize;
     if slot>=LAST_EXIT_SLOTS {return;}
     let rip=u64::from_le_bytes(exit.0[32..40].try_into().unwrap());
     let flags=u64::from_le_bytes(exit.0[40..48].try_into().unwrap());
-    LAST_EXIT[slot*3].store(u64::from(exit.reason()),std::sync::atomic::Ordering::Relaxed);
-    LAST_EXIT[slot*3+1].store(rip,std::sync::atomic::Ordering::Relaxed);
-    LAST_EXIT[slot*3+2].store(flags,std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut last)=LAST_EXIT.lock() {last[slot]=(u64::from(exit.reason()),rip,flags);}
 }
 
 /// Reason of the last exit for `cpu`; 0 when the vCPU has no slot.
 fn last_exit_reason(cpu:u32)->u64 {
     let slot=cpu as usize;
     if slot>=LAST_EXIT_SLOTS {return 0;}
-    LAST_EXIT[slot*3].load(std::sync::atomic::Ordering::Relaxed)
+    LAST_EXIT.lock().map(|last|last[slot].0).unwrap_or(0)
 }
 
 fn last_exit_line(cpu:u32)->String {
     let slot=cpu as usize;
     if slot>=LAST_EXIT_SLOTS {return format!("VCPU_LAST_EXIT cpu={cpu} unavailable");}
-    let load=|i:usize|LAST_EXIT[slot*3+i].load(std::sync::atomic::Ordering::Relaxed);
-    format!("VCPU_LAST_EXIT cpu={cpu} reason=0x{:x} rip=0x{:x} rflags=0x{:x}",load(0),load(1),load(2))
+    match LAST_EXIT.lock() {
+        Ok(last)=>{let (reason,rip,flags)=last[slot];format!("VCPU_LAST_EXIT cpu={cpu} reason=0x{reason:x} rip=0x{rip:x} rflags=0x{flags:x}")},
+        Err(_)=>format!("VCPU_LAST_EXIT cpu={cpu} unavailable=lock_poisoned"),
+    }
 }
 
 /// Prints 64 qwords at RSP (one line each) for the deadline report. The DMA gate
