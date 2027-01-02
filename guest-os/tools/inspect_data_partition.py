@@ -47,7 +47,9 @@ ROOT_TARGETS = ('/', '/local/tmp')
 # Timeline and trigger files are read in full (line caps below) and come first in
 # the key text: they order the composer probe, SurfaceFlinger publish, and the
 # system_server block. The gzip in the annotations keeps the larger key affordable.
-FULL_NEXUS = {'nexus-sf-timeline.log': 200, 'nexus-guard-logcat.log': 160, 'nexus-watchdog-trigger.log': 120}
+# nexus-sf-gate.log: every TICK line (TICK carries no NEXUS_ tag, so the match
+# path would drop it).
+FULL_NEXUS = {'nexus-sf-gate.log': 200, 'nexus-guard-logcat.log': 160, 'nexus-watchdog-trigger.log': 120}
 TARGETS = ('/', '/local/tmp', '/anr', '/system/dropbox', '/tombstones', '/misc/logd')
 ANR_PATTERN = re.compile(r'WATCHDOG|Blocked in|^"main"|Watchdog|ANR in|am_anr')
 # The guest's Watchdog-related logs are read in full; the rest only as tails,

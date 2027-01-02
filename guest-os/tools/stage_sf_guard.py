@@ -11,45 +11,98 @@ import tempfile
 DEBUGFS = shutil.which('debugfs') or '/usr/sbin/debugfs'
 
 SF_WAIT_SH = b'''#!/system/bin/sh
-# The composer attaches the display pipeline late (its DRM probe and master
-# claim take ~60 s on a cold boot); surfaceflinger starting before that
-# misses the initial hotplug (boot DY3: "Ignoring VSYNC request while display
-# is disconnected" 100 ms after "Attaching pipeline", then every framework
-# boot wedged in DisplayManagerService.onBootPhase waiting on
-# setDisplayPowerMode until the Watchdog killed system_server and init swept
-# the zygote group). The DIAG pipeline watcher touches the marker the moment
-# hwc-drm-two logs "Attaching pipeline"; start SF after it. This build's
-# composer HAL logs almost nothing (boot DY16: the unfiltered logcat ring
-# carries only its HidlServiceManagement registration), so the marker line
-# may never appear even while the composer is healthy; the debugfs clients
-# table is the logging-independent proof. Poll it for a composer row with
-# master=y and start SF on that signal too. The 600 s budget starts SF
-# anyway when neither signal arrives, so a dead composer degrades to the
-# old race instead of a boot that never opens a display.
-count=0
-mounted=0
-while [ "$count" -lt 600 ]; do
-    if [ -f /data/local/tmp/nexus-pipeline-ready ]; then
-        echo "<6>NEXUS_SF_WAIT_PIPELINE_READY wait=$count" > /dev/kmsg 2>/dev/null
-        exec /system/bin/surfaceflinger
-    fi
+# SurfaceFlinger start gate. Rewritten after boot 53269579210: the previous gate
+# counted 600 iterations and forked grep (twice) and sleep in each one. Its one
+# D-state sample was a forked child still inside exec at 1317 s, and the wrapper
+# was alive at 3372 s with no outcome line, so the budget was never reached.
+# The deadline is now wall-clock uptime and the loop forks nothing.
+#
+# The display composer attaches its pipeline late (DRM probe and master claim
+# take ~60 s on a cold boot); SurfaceFlinger starting before that misses the
+# initial hotplug. The signals are the pipeline marker and a composer row with
+# master=y in the debugfs clients table (drm_clients_info prints
+# "command tgid dev master a uid magic", so master is field 4).
+#
+# Structure:
+#  - A ticker subshell writes one line a second to a FIFO. The loop blocks on
+#    that FIFO and reads /proc/uptime and a state file with builtins only.
+#  - A probe subshell reads the clients table with builtins and writes its state
+#    to /dev/nexus-sf-gate.state. drm_clients_info holds filelist_mutex while it
+#    prints, so a wedged read stays in the probe and cannot hold the gate. At the
+#    deadline the probe writes a kick line so the loop wakes even if the ticker
+#    is late.
+#  - The deadline is 60 s of uptime. Whatever the outcome, the gate then execs
+#    surfaceflinger.
+#  - /data/nexus-sf-gate.log gets every tick and the outcome. The console gets one
+#    token, NEXUS_DIAG_SF_GATE.
+fifo=/dev/nexus-sf-gate.fifo
+state=/dev/nexus-sf-gate.state
+log=/data/nexus-sf-gate.log
+deadline_s=60
+read -r up _ < /proc/uptime
+deadline=$(( ${up%.*} + deadline_s ))
+rm -f "$fifo" "$state"
+echo "NEXUS_SF_GATE_BEGIN uptime=$up deadline=$deadline" >> "$log" 2>/dev/null
+if [ ! -x /system/bin/sleep ] || ! mkfifo "$fifo" 2>/dev/null; then
+  echo "<6>NEXUS_DIAG_SF_GATE outcome=no_pacing" > /dev/kmsg 2>/dev/null
+  echo "NEXUS_SF_GATE_OUTCOME outcome=no_pacing" >> "$log" 2>/dev/null
+  exec /system/bin/surfaceflinger
+fi
+exec 9<>"$fifo"
+( while :; do echo t; /system/bin/sleep 1; done ) >&9 2>/dev/null &
+ticker=$!
+probe() {
+  mounted=0
+  n=0
+  while :; do
+    n=$(( n + 1 ))
+    read -r pu _ < /proc/uptime
     if [ "$mounted" = 0 ]; then
-        if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
-            mkdir -p /sys/kernel/debug
-            mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
-        fi
-        [ -r /sys/kernel/debug/dri/0/clients ] && mounted=1
+      if [ ! -r /sys/kernel/debug/dri/0/clients ]; then
+        mkdir -p /sys/kernel/debug 2>/dev/null
+        mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+      fi
+      if [ -r /sys/kernel/debug/dri/0/clients ]; then mounted=1; fi
     fi
+    st=absent
     if [ "$mounted" = 1 ]; then
-        if grep -E '^ *composer' /sys/kernel/debug/dri/0/clients 2>/dev/null | grep -qw y; then
-            echo "<6>NEXUS_SF_WAIT_COMPOSER_MASTER wait=$count" > /dev/kmsg 2>/dev/null
-            exec /system/bin/surfaceflinger
-        fi
+      st=no_master
+      while read -r comm tgid dev master auth uid magic; do
+        case "$comm" in
+          composer*) if [ "$master" = y ]; then st=master; fi ;;
+        esac
+      done < /sys/kernel/debug/dri/0/clients
     fi
-    sleep 1
-    count=$((count + 1))
+    echo "n=$n up=$pu state=$st" > "$state"
+    if [ "$(( ${pu%.*} ))" -ge $(( deadline + 5 )) ]; then
+      echo kick > "$fifo"
+      break
+    fi
+    /system/bin/sleep 1
+  done
+}
+( probe ) >/dev/null 2>&1 &
+probe_pid=$!
+count=0
+outcome=deadline
+while :; do
+  read -r _line <&9 || { outcome=fifo_error; break; }
+  count=$(( count + 1 ))
+  read -r up _ < /proc/uptime
+  probe_state=none
+  if [ -r "$state" ]; then read -r probe_state < "$state"; fi
+  echo "TICK n=$count up=$up probe=[$probe_state]" >> "$log" 2>/dev/null
+  case "$probe_state" in
+    *state=master) outcome=composer_master; break ;;
+  esac
+  if [ -f /data/local/tmp/nexus-pipeline-ready ]; then outcome=pipeline_ready; break; fi
+  if [ "$(( ${up%.*} ))" -ge "$deadline" ]; then break; fi
 done
-echo "<6>NEXUS_SF_WAIT_TIMEOUT starting-anyway" > /dev/kmsg 2>/dev/null
+kill "$ticker" "$probe_pid" 2>/dev/null
+exec 9<&-
+read -r up _ < /proc/uptime
+echo "NEXUS_SF_GATE_OUTCOME outcome=$outcome ticks=$count up=$up" >> "$log" 2>/dev/null
+echo "<6>NEXUS_DIAG_SF_GATE outcome=$outcome ticks=$count" > /dev/kmsg 2>/dev/null
 exec /system/bin/surfaceflinger
 '''
 

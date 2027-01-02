@@ -21,12 +21,11 @@ class TestSurfaceFlingerGuard(unittest.TestCase):
         # start must be gated by the wait wrapper instead of the direct binary.
         self.assertIn(b'service surfaceflinger /system/bin/nexus-sf-wait.sh\n', out)
         self.assertNotIn(b'service surfaceflinger /system/bin/surfaceflinger\n', out)
-        # The wrapper the rc now points at carries the marker log line and
-        # execs the real binary after the gate (600 s budget, then start
-        # anyway so a dead composer degrades instead of hanging).
-        self.assertIn(b'NEXUS_SF_WAIT_PIPELINE_READY', m.SF_WAIT_SH)
+        # The wrapper the rc now points at execs the real binary after a
+        # wall-clock gate; its one console token is on the allow-list.
+        self.assertIn(b'NEXUS_DIAG_SF_GATE', m.SF_WAIT_SH)
         self.assertIn(b'exec /system/bin/surfaceflinger', m.SF_WAIT_SH)
-        self.assertIn(b'-lt 600', m.SF_WAIT_SH)
+        self.assertIn(b'deadline_s=60', m.SF_WAIT_SH)
         # The zygote restart cascade must be gone: one SF composition crash
         # (SwiftShader Reactor JIT, boot 50996940584 tombstone_01) must be a
         # bounded SF retry, not a framework reset.
@@ -42,6 +41,42 @@ class TestSurfaceFlingerGuard(unittest.TestCase):
         no_cascade = rc.replace(b'    onrestart restart zygote\n', b'')
         with self.assertRaises(ValueError):
             m.inject(no_cascade)
+
+
+class TestSfWaitGate(unittest.TestCase):
+    """Boot 53269579210: the old gate forked grep and sleep per iteration and
+    never logged an outcome. The loop must fork nothing, and its only console
+    write must be the allow-listed token."""
+
+    def _loop(self):
+        text = m.SF_WAIT_SH.decode()
+        return text[text.index('count=0'):text.index('kill "$ticker"')]
+
+    def test_loop_forks_nothing(self):
+        loop = self._loop().replace('$((', '')  # arithmetic, not a fork
+        for cmd in ('grep', 'pidof', 'timeout', 'cat ', 'cut ', 'sed ', 'sleep', '$(', 'date'):
+            self.assertNotIn(cmd, loop, cmd)
+
+    def test_gate_is_wall_clock_bounded_and_unconditional(self):
+        text = m.SF_WAIT_SH.decode()
+        self.assertIn('-ge "$deadline"', text)
+        # The exec is the last statement: every path, including the FIFO error
+        # and the probe's kick, reaches it.
+        self.assertTrue(text.rstrip().endswith('exec /system/bin/surfaceflinger'))
+        # Two execs: the no-pacing fallback and the main exit. Both start SF.
+        self.assertEqual(text.count('exec /system/bin/surfaceflinger'), 2)
+
+    def test_only_console_write_is_the_allowlisted_token(self):
+        writes = [l for l in m.SF_WAIT_SH.decode().split('\\n') if '/dev/kmsg' in l]
+        self.assertTrue(writes)
+        for line in writes:
+            self.assertIn('NEXUS_DIAG_SF_GATE', line)
+        self.assertNotIn('NEXUS_SF_WAIT_', m.SF_WAIT_SH.decode())
+
+    def test_master_is_field_four_of_the_clients_row(self):
+        text = m.SF_WAIT_SH.decode()
+        self.assertIn('read -r comm tgid dev master auth uid magic', text)
+        self.assertIn('composer*)', text)
 
 
 if __name__ == '__main__':

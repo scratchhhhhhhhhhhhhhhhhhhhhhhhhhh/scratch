@@ -1371,22 +1371,12 @@ getevent() { /bin/sleep 0.3; }
         self.assertIn(b'/dev/input/* 0666 system input',m.UEVENTD)
         self.assertIn(b'grants every app access to raw input',m.UEVENTD)
 
-    def test_sf_timeline_collector_is_timestamped_bounded_and_self_scheduled(self):
+    def test_sf_timeline_collector_is_removed(self):
+        # The census (sampler T/Y rows over the whole run) replaces it; boot
+        # 53269579210 showed it wrote only its BEGIN line.
         script = m.DIAG_SH.decode()
-        self.assertIn('/data/nexus-sf-timeline.log', script)
-        self.assertIn('NEXUS_SF_TL_EVENT', script)
-        self.assertIn('NEXUS_SF_TL_SS_IDLE_BEGIN', script)
-        self.assertIn('NEXUS_SF_TL_HEARTBEAT', script)
-        self.assertIn('/proc/$ss_pid/task/$ss_pid/wchan', script)
-        # Every external call in the loop is bounded, so one hung binder call
-        # cannot wedge the collector.
-        block = script[script.index('NEXUS_SF_TL_BEGIN'):script.index('NEXUS_SF_TL_END')]
-        for call in ('pidof surfaceflinger', 'pidof system_server', 'service check SurfaceFlinger',
-                     'pidof android.hardware.graphics.composer'):
-            self.assertIn('timeout ', block)
-            self.assertIn(call, block)
-        self.assertIn('timeout 5 logcat -b main -d -v epoch', block)
-        self.assertIn('/data/nexus-guard-logcat.log', block)
+        self.assertNotIn('> /data/nexus-sf-timeline.log', script)
+        self.assertNotIn('NEXUS_SF_TL_', script)
 
     def test_watchdog_trigger_loop_is_bounded_and_writes_liveness_to_data(self):
         script = m.DIAG_SH.decode()
