@@ -340,6 +340,7 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     epfd_entries = []
     net_lines = []
     fdmap_lines = []
+    fdi_rows = []
     rsys = []
     for line in text.splitlines():
         if line.startswith('NEXUS_TASK_SAMPLER_'):
@@ -381,6 +382,13 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
                     pass
         elif line.startswith('FDMAP '):
             fdmap_lines.append(line)
+        elif line.startswith('FDI '):
+            parts = line.split(' ', 3)
+            if len(parts) == 4 and parts[2].startswith('fd=') and parts[2][3:].isdigit():
+                try:
+                    fdi_rows.append((float(parts[1]), parts[2][3:], parts[3]))
+                except ValueError:
+                    pass
         elif line.startswith('NETU ') or line.startswith('NETL '):
             kind, _, rest = line.partition(' ')
             _, _, rest = rest.partition(' ')
@@ -428,7 +436,8 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     out = list(header)
     if not cpu_samples:
         out.extend(pid1_epoll_lines(p1_epoll))
-        out.extend(epfd_lines(epfd_entries, socket_names(net_lines), fdmap_from_lines(fdmap_lines)))
+        out.extend(epfd_lines(epfd_entries, socket_names(net_lines), fdmap_from_lines(fdmap_lines),
+                              fdinfo_by_fd(fdi_rows)))
         out.append('no per-CPU samples; the sampler did not run or its file is empty')
         return out
     out.append(f'self_pid={self_pid} full_snapshots={len(full_set)}')
@@ -510,7 +519,8 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     for (comm, tid, pid, state), count in sorted(states.items(), key=lambda kv: -kv[1])[:tasks_shown]:
         out.append(f'seen_{state} count={count} comm={comm} pid={pid} tid={tid}')
     out.extend(pid1_epoll_lines(p1_epoll))
-    out.extend(epfd_lines(epfd_entries, socket_names(net_lines), fdmap_from_lines(fdmap_lines)))
+    out.extend(epfd_lines(epfd_entries, socket_names(net_lines), fdmap_from_lines(fdmap_lines),
+                          fdinfo_by_fd(fdi_rows)))
     return out
 
 
@@ -607,7 +617,18 @@ def socket_names(net_lines):
     return names
 
 
-def epfd_lines(entries, names, fdmap=None, shown=40):
+def fdinfo_by_fd(rows):
+    """fd -> (uptime, [fdinfo lines]) from the latest full snapshot's FDI rows."""
+    latest = {}
+    for uptime, fd, text in rows:
+        if fd not in latest or uptime > latest[fd][0]:
+            latest[fd] = (uptime, [])
+        if uptime == latest[fd][0]:
+            latest[fd][1].append(text)
+    return latest
+
+
+def epfd_lines(entries, names, fdmap=None, fdinfo=None, shown=40):
     """The registered set of each PID 1 epoll instance at the last sample that had
     one: the fd, its target (FDMAP, else the socket table by inode), and the
     registered interest. An fd that is registered for IN/PRI/OUT and stays ready
@@ -617,6 +638,7 @@ def epfd_lines(entries, names, fdmap=None, shown=40):
     fdmap = fdmap or {}
     last = max(t for t, _, _ in entries)
     latest = [(epfd, fields) for t, epfd, fields in entries if t == last]
+    fdinfo = fdinfo or {}
     out = [f'pid1 epfd uptime={last:.2f} tfd_count={len(latest)} fdmap_entries={len(fdmap)}']
     for epfd, fields in latest[:shown]:
         tfd = fields.get('tfd', '-')
@@ -624,6 +646,14 @@ def epfd_lines(entries, names, fdmap=None, shown=40):
         target = fdmap.get(tfd) or names.get(ino, '-')
         out.append(f"pid1 epfd={epfd} tfd={tfd} interest={interest_names(fields.get('events', ''))} "
                    f"events={fields.get('events', '-')} ino={ino} target={target}")
+        # The fd's own fdinfo type lines (eventfd-count, sigmask, clockid, ...),
+        # from the latest full snapshot, so the type is named even without FDMAP.
+        if tfd in fdinfo:
+            when, lines = fdinfo[tfd]
+            body = '; '.join(l.replace('\t', ' ').strip() for l in lines[:6])
+            out.append(f'pid1 fdinfo fd={tfd} uptime={when:.2f} {body[:300]}')
+        else:
+            out.append(f'pid1 fdinfo fd={tfd} none in the latest full snapshot')
     return out
 
 

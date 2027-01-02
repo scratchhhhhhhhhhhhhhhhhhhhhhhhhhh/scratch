@@ -523,6 +523,24 @@ class PidOneEpollTest(unittest.TestCase):
         out = idp.epfd_lines([(67.0, '4', {'tfd': '7', 'events': '1', 'ino': '900'})], {'900': 'unix path=/x'}, {})
         self.assertIn('pid1 epfd=4 tfd=7 interest=IN events=1 ino=900 target=unix path=/x', out)
 
+    def test_fdinfo_type_lines_are_printed_beside_each_registered_tfd(self):
+        text = '\n'.join([
+            'EPFD 67.0 fds=4',
+            'E 67.5 fd=4 tfd:        6 events:       19 data:     7f6a00000005  pos:0 ino:6 sdev:b',
+            'FDI 67.0 fd=6 pos:\t0',
+            'FDI 67.0 fd=6 eventfd-count:\t4',
+            'FDI 67.5 fd=6 pos:\t0',
+            'FDI 67.5 fd=6 eventfd-count:\t9',
+            'FDI 67.5 fd=6 flags:\t02000002',
+        ]) + '\n'
+        out = idp.task_sampler_lines(text)
+        self.assertIn('pid1 fdinfo fd=6 uptime=67.50 pos: 0; eventfd-count: 9; flags: 02000002', out)
+
+    def test_tfd_without_fdinfo_row_says_so(self):
+        text = 'EPFD 67.0 fds=4\nE 67.5 fd=4 tfd:        9 events:        1 data:  0 pos:0 ino:4 sdev:b\n'
+        out = idp.task_sampler_lines(text)
+        self.assertIn('pid1 fdinfo fd=9 none in the latest full snapshot', out)
+
     def test_no_epoll_lines_is_reported_not_guessed(self):
         out = idp.task_sampler_lines(sampler_text())
         self.assertIn('pid1 epfd no tfd entries sampled', out)
