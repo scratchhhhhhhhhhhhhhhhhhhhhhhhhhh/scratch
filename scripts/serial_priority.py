@@ -8,6 +8,12 @@ them. Output is evidence of the recorded lines only, not a root cause.
 
     serial_priority.py [--notice] [--limit N] FILE...
 
+Known probe output is still flagged: guest/guest-os/tools/vm_init.c runs four
+NEXUS_CHILD_CASE children that exec /system/bin/init directly (init-default,
+init-64mib, init-noarg, init-late). Each one segfaults in linker64 at the same
+offset (+0xb0ab4, fault address 0x86), so four FATAL lines named "init[N]" are
+that probe, not a service fault.
+
 Each matching line prints as `SERIAL_PRIORITY <uptime> <kind> <text>`, in
 serial order, with kind FATAL (kernel fatal signal or fault) or SERVICE (init
 service exit, signal, or restart). With --notice, lines go out as annotations,
