@@ -343,7 +343,7 @@ class StageTests(unittest.TestCase):
         # connection, so the marker fires on the HAL process, not an fd.
         self.assertIn(b'service check SurfaceFlinger', script)
         self.assertIn(b'touch /data/local/tmp/nexus-pipeline-ready', script)
-        self.assertIn(b'NEXUS_FIRST_PRESENT_MARKER_TOUCHED', script)
+        self.assertIn(b'NEXUS_FIRST_PRESENT_MARKER_WITHHELD', script)
         self.assertIn(b'service call SurfaceFlinger 1008 i32 1', script)
         self.assertIn(b'NEXUS_FIRST_PRESENT_CALL$attempt', script)
         self.assertIn(b'NEXUS_FIRST_PRESENT_END', script)
@@ -435,7 +435,7 @@ class StageTests(unittest.TestCase):
         self.assertIn(b'NEXUS_STAYON_APPLIED', script)
         self.assertIn(b'NEXUS_HWC_TRACE', script)
         self.assertIn(b'NEXUS_LAUNCHER_STREAM', script)
-        self.assertIn(b'NEXUS_BRINGUP_MARKER_TOUCHED', script)
+        self.assertIn(b'NEXUS_BRINGUP_MARKER_WITHHELD', script)
 
     def test_insecure_rendering_experiment_is_explicit_and_isolated(self):
         properties, rules = m.requested_rendering_experiment(m.PROPERTIES, m.UEVENTD)
@@ -1402,7 +1402,9 @@ getevent() { /bin/sleep 0.3; }
         self.assertEqual(text.count('NEXUS_PERM_DUMP n='), 2)
         self.assertEqual(text.count('ls -lZ /dev/dri'), 2)
         self.assertEqual(text.count('cat /sys/kernel/debug/dri/0/clients'), 2)
-        self.assertLessEqual(text.count('\n'), 11)
+        # Fifteen lines: the two snapshots plus the debugfs mount rc and the
+        # /sys/kernel/debug listing that settle whether the clients node is missing.
+        self.assertLessEqual(text.count('\n'), 16)
         self.assertIn("install(PERM_DUMP_RC,'/etc/init/nexus-perm-dump.rc'", (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text())
 
     def test_watchdog_trigger_loop_is_bounded_and_writes_liveness_to_data(self):

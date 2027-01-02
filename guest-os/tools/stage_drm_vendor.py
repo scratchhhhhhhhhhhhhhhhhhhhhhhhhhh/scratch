@@ -414,16 +414,21 @@ on post-fs-data
 '''
 PERM_DUMP_SH = b'''#!/system/bin/sh
 log=/data/nexus-perm-dump.log
-mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+mount -t debugfs debugfs /sys/kernel/debug >> $log 2>&1
+echo "NEXUS_PERM_DUMP_MOUNT rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)" >> $log
 sleep 30
 echo "NEXUS_PERM_DUMP n=1 uptime=$(cut -d' ' -f1 /proc/uptime)" >> $log
 ls -lZ /dev/dri >> $log 2>&1
+ls -l /sys/kernel/debug >> $log 2>&1
+ls -l /sys/kernel/debug/dri >> $log 2>&1
 cat /sys/kernel/debug/dri/0/clients >> $log 2>&1
 sleep 210
 echo "NEXUS_PERM_DUMP n=2 uptime=$(cut -d' ' -f1 /proc/uptime)" >> $log
 ls -lZ /dev/dri >> $log 2>&1
+ls -l /sys/kernel/debug/dri >> $log 2>&1
 cat /sys/kernel/debug/dri/0/clients >> $log 2>&1
 '''
+
 HOME_DIAG_RC = b'''service nexus-boot-marker /system/bin/sh /vendor/bin/nexus-boot-marker.sh
     class late_start
     user root
@@ -1212,6 +1217,9 @@ case "$boot_id" in
 esac
 echo "<6>NEXUS_DIAG_STAGE boot_id_ok uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
 rm -f /data/nexus-current-boot.id || exit 1
+# The SF gate trusts this marker: clear it so a marker from an earlier boot on
+# the same /data cannot open the gate at once.
+rm -f /data/local/tmp/nexus-pipeline-ready
 echo "<6>NEXUS_DIAG_STAGE cleanup_1_rc=$? uptime=$(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg 2>&1
 rm -f /data/nexus-postboot-settings.log /data/nexus-logcat-tail.log /data/nexus-logcat-tail.meta /data/nexus-logcat-tail.tmp /data/nexus-watchdog-trigger.log /data/nexus-server-lifecycle.log /data/nexus-server-change-1.log /data/nexus-server-change-2.log /data/nexus-server-change-3.log /data/nexus-server-change-4.log /data/nexus-sf-timeline.log /data/nexus-guard-logcat.log /data/nexus-guard-logcat.tmp
 rm -f /data/nexus-focus-draw.log /data/nexus-unlock-home.log /data/nexus-postboot-monitor.log /data/nexus-launch-lifecycle.log /data/nexus-user-home-0.log /data/nexus-user-home-30.log \
@@ -1866,8 +1874,9 @@ case " $(cat /proc/cmdline) " in
         exit 0
       fi
       sleep 5
-      touch /data/local/tmp/nexus-pipeline-ready
-      echo "NEXUS_FIRST_PRESENT_MARKER_TOUCHED uptime=$(cut -d' ' -f1 /proc/uptime)"
+      # The marker is owned by the attach watcher only: a composer process is
+      # not proof of attach (boot 53283465455 gated on it at 52 s).
+      echo "NEXUS_FIRST_PRESENT_MARKER_WITHHELD uptime=$(cut -d' ' -f1 /proc/uptime)"
       # SurfaceFlinger publishes its binder service after its init, which
       # includes the composer handshake and RenderEngine; poll until the
       # service exists before forcing the present.
@@ -1948,8 +1957,8 @@ esac
     exit 0
   fi
   sleep 5
-  touch /data/local/tmp/nexus-pipeline-ready 2>/dev/null
-  echo "<6>NEXUS_BRINGUP_MARKER_TOUCHED uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>/dev/null
+  # Marker withheld: only the attach watcher touches it (see FIRST_PRESENT).
+  echo "<6>NEXUS_BRINGUP_MARKER_WITHHELD uptime=$(cut -d' ' -f1 /proc/uptime)" >> /data/nexus-collector-kmsg.log 2>/dev/null
   spoll=0
   while [ "$spoll" -lt 300 ]; do
     if service check SurfaceFlinger >/dev/null 2>&1; then

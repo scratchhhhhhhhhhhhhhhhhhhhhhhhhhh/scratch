@@ -61,7 +61,7 @@ class TestSfWaitGate(unittest.TestCase):
         text = m.SF_WAIT_SH.decode()
         self.assertIn('-ge "$deadline"', text)
         # The exec is the last statement: every path, including the FIFO error
-        # and the probe's kick, reaches it.
+        # and the ticker's kick, reaches it.
         self.assertTrue(text.rstrip().endswith('exec /system/bin/surfaceflinger'))
         # Two execs: the no-pacing fallback and the main exit. Both start SF.
         self.assertEqual(text.count('exec /system/bin/surfaceflinger'), 2)
@@ -73,10 +73,40 @@ class TestSfWaitGate(unittest.TestCase):
             self.assertIn('NEXUS_DIAG_SF_GATE', line)
         self.assertNotIn('NEXUS_SF_WAIT_', m.SF_WAIT_SH.decode())
 
-    def test_master_is_field_four_of_the_clients_row(self):
+    def test_gate_has_no_clients_table_probe(self):
+        # Boot 53283465455: /sys/kernel/debug/dri/0/clients does not exist in
+        # this guest, so a master probe can never report master.
+        code = '\n'.join(l for l in m.SF_WAIT_SH.decode().split('\n') if not l.lstrip().startswith('#'))
+        for token in ('debugfs', 'clients', 'probe', 'state='):
+            self.assertNotIn(token, code, token)
+
+    def test_ticker_carries_its_own_kick(self):
+        # Without the probe's kick, a stalled ticker would block the FIFO read
+        # forever and SurfaceFlinger would never start.
         text = m.SF_WAIT_SH.decode()
-        self.assertIn('read -r comm tgid dev master auth uid magic', text)
-        self.assertIn('composer*)', text)
+        self.assertIn('echo kick', text)
+        self.assertIn('kick', text.split('while :; do')[1])
+
+    def _drm(self):
+        spec2 = importlib.util.spec_from_file_location('drm_vendor', Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py')
+        d = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(d)
+        return d
+
+    def test_marker_is_written_only_by_the_attach_watcher(self):
+        # Boot 53283465455: a composer process is not proof of attach. Two
+        # writers touched the marker at ~52 s and the gate opened on it.
+        text = self._drm().DIAG_SH.decode()
+        touches = [l.strip() for l in text.split('\n') if 'touch /data/local/tmp/nexus-pipeline-ready' in l]
+        self.assertEqual(len(touches), 1, touches)
+        idx = text.index(touches[0])
+        self.assertIn('Attaching pipeline', text[idx - 600:idx])
+
+    def test_marker_is_cleared_at_boot(self):
+        text = self._drm().DIAG_SH.decode()
+        self.assertIn('rm -f /data/local/tmp/nexus-pipeline-ready', text)
+        self.assertLess(text.index('rm -f /data/local/tmp/nexus-pipeline-ready'),
+                        text.index('touch /data/local/tmp/nexus-pipeline-ready'))
 
 
 if __name__ == '__main__':
