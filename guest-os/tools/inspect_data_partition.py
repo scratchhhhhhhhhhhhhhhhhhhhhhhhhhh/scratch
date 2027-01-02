@@ -49,7 +49,11 @@ ROOT_TARGETS = ('/', '/local/tmp')
 # system_server block. The gzip in the annotations keeps the larger key affordable.
 # nexus-sf-gate.log: every TICK line (TICK carries no NEXUS_ tag, so the match
 # path would drop it).
-FULL_NEXUS = {'nexus-sf-gate.log': 200, 'nexus-guard-logcat.log': 160, 'nexus-watchdog-trigger.log': 120}
+# nexus-parse-check.log: the device's own mksh parse status per diagnostic script.
+# nexus-perm-dump.log: /dev/dri ownership and the DRM clients table, twice per boot
+# (its dri and clients lines carry no NEXUS_ tag).
+FULL_NEXUS = {'nexus-sf-gate.log': 200, 'nexus-parse-check.log': 40, 'nexus-perm-dump.log': 160,
+              'nexus-guard-logcat.log': 160, 'nexus-watchdog-trigger.log': 120}
 TARGETS = ('/', '/local/tmp', '/anr', '/system/dropbox', '/tombstones', '/misc/logd')
 ANR_PATTERN = re.compile(r'WATCHDOG|Blocked in|^"main"|Watchdog|ANR in|am_anr')
 # The guest's Watchdog-related logs are read in full; the rest only as tails,

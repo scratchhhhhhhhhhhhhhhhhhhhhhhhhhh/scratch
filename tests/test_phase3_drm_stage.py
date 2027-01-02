@@ -692,7 +692,7 @@ getevent() { /bin/sleep 0.3; }
                 result=m.stage(source,binary,root/'derived.img',root/'manifest.json',original,m.sha(binary))
                 # 11 prior stages plus the SwiftShader ini at / (the /system
                 # alias is skipped: this minimal tree has no /system dir).
-                self.assertEqual(len(result['files']),14)  # +sampler rc and script
+                self.assertEqual(len(result['files']),18)  # +sampler rc and script, +parse-check and perm-dump rc and script
                 self.assertEqual(m.sha(source),original)
                 with self.assertRaises(FileExistsError): m.stage(source,binary,root/'derived.img',root/'manifest2.json',original,m.sha(binary))
             finally: os.environ['PATH']=old
@@ -1377,6 +1377,33 @@ getevent() { /bin/sleep 0.3; }
         script = m.DIAG_SH.decode()
         self.assertNotIn('> /data/nexus-sf-timeline.log', script)
         self.assertNotIn('NEXUS_SF_TL_', script)
+
+    def test_diag_script_has_no_extglob_inside_expansions(self):
+        # Boot 53269579210: `${tline#*(}` is an extended-glob in mksh, the
+        # device's /system/bin/sh. It left a quote open, DIAG_SH exited at the
+        # diary loop, and init killed every collector the script had started.
+        # dash and bash read the same text as a literal, so only mksh catches it.
+        import re
+        for name in ('DIAG_SH', 'PARSE_CHECK_SH', 'PERM_DUMP_SH'):
+            text = getattr(m, name).decode()
+            self.assertIsNone(re.search(r'\$\{[^}\n]*[*+?@!]\(', text), name)
+
+    def test_parse_check_covers_every_staged_diagnostic_script(self):
+        text = m.PARSE_CHECK_SH.decode()
+        for path in ('/vendor/bin/nexus-graphics-diag.sh', '/vendor/bin/nexus-task-sampler.sh',
+                     '/system/bin/nexus-sf-wait.sh'):
+            self.assertIn(path, text)
+        self.assertIn('/system/bin/sh -n', text)
+        self.assertIn('/data/nexus-parse-check.log', text)
+        self.assertIn("install(PARSE_CHECK_RC,'/etc/init/nexus-parse-check.rc'", (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text())
+
+    def test_perm_dump_is_two_snapshots_of_dri_and_clients(self):
+        text = m.PERM_DUMP_SH.decode()
+        self.assertEqual(text.count('NEXUS_PERM_DUMP n='), 2)
+        self.assertEqual(text.count('ls -lZ /dev/dri'), 2)
+        self.assertEqual(text.count('cat /sys/kernel/debug/dri/0/clients'), 2)
+        self.assertLessEqual(text.count('\n'), 11)
+        self.assertIn("install(PERM_DUMP_RC,'/etc/init/nexus-perm-dump.rc'", (Path(__file__).resolve().parents[1] / 'guest-os/tools/stage_drm_vendor.py').read_text())
 
     def test_watchdog_trigger_loop_is_bounded_and_writes_liveness_to_data(self):
         script = m.DIAG_SH.decode()

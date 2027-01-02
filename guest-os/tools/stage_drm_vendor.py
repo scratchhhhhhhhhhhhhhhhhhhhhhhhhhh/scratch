@@ -376,6 +376,54 @@ DIAG_RC = b'''# Bounded diagnostic logcat collection on a disposable guest.\nser
 # This service is started directly by init's boot-complete property trigger,
 # independently of the slower periodic collector. It is a diagnostic Home
 # request, not evidence that an activity drew, accepted input, or was unlocked.
+# Parse check, run by the device's own shell (mksh) before anything else in the
+# diagnostics depends on it. Boot 53269579210 exited DIAG_SH with status 1 at
+# the diary loop, because one quoted expansion was an extglob that mksh never
+# closed; init then killed the script's process group, so every collector that
+# script had started before the loop stopped at its BEGIN line. This check makes
+# the parse status a per-boot fact in /data and on the console.
+PARSE_CHECK_RC = b'''service nexus-parse-check /system/bin/sh /vendor/bin/nexus-parse-check.sh
+    class late_start
+    user root
+    group root system log
+    disabled
+    oneshot
+
+on post-fs-data
+    start nexus-parse-check
+'''
+PARSE_CHECK_SH = b'''#!/system/bin/sh
+for f in /vendor/bin/nexus-graphics-diag.sh /vendor/bin/nexus-task-sampler.sh /system/bin/nexus-sf-wait.sh; do
+  [ -f "$f" ] || { echo "NEXUS_PARSE_CHECK file=$f absent" >> /data/nexus-parse-check.log; continue; }
+  /system/bin/sh -n "$f" > /dev/nexus-parse-err.tmp 2>&1; rc=$?
+  echo "NEXUS_PARSE_CHECK file=$f rc=$rc uptime=$(cut -d' ' -f1 /proc/uptime) err=$(head -1 /dev/nexus-parse-err.tmp)" >> /data/nexus-parse-check.log
+  echo "<6>NEXUS_DIAG_PARSE_CHECK file=${f##*/} rc=$rc" > /dev/kmsg 2>/dev/null
+done
+'''
+# Permission evidence for the composer-master question: /dev/dri ownership and the
+# DRM clients table, twice per boot (about 30 s and 240 s after post-fs-data).
+PERM_DUMP_RC = b'''service nexus-perm-dump /system/bin/sh /vendor/bin/nexus-perm-dump.sh
+    class late_start
+    user root
+    group root system log
+    disabled
+    oneshot
+
+on post-fs-data
+    start nexus-perm-dump
+'''
+PERM_DUMP_SH = b'''#!/system/bin/sh
+log=/data/nexus-perm-dump.log
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+sleep 30
+echo "NEXUS_PERM_DUMP n=1 uptime=$(cut -d' ' -f1 /proc/uptime)" >> $log
+ls -lZ /dev/dri >> $log 2>&1
+cat /sys/kernel/debug/dri/0/clients >> $log 2>&1
+sleep 210
+echo "NEXUS_PERM_DUMP n=2 uptime=$(cut -d' ' -f1 /proc/uptime)" >> $log
+ls -lZ /dev/dri >> $log 2>&1
+cat /sys/kernel/debug/dri/0/clients >> $log 2>&1
+'''
 HOME_DIAG_RC = b'''service nexus-boot-marker /system/bin/sh /vendor/bin/nexus-boot-marker.sh
     class late_start
     user root
@@ -2457,7 +2505,7 @@ retries=$(grep -c 'Could not find' /data/nexus-sysserver3.log)" >> /data/nexus-c
         # the parenthesised comm start at field 3, so field n is ${n-2}.
         for tstat in /proc/[0-9]*/task/[0-9]*/stat; do
             read -r tline < "$tstat" 2>/dev/null || continue
-            tcomm=${tline#*(}; tcomm=${tcomm%%) *}
+            tcomm=${tline#*"("}; tcomm=${tcomm%%") "*}
             tpol_rest=${tline##*) }
             set -- $tpol_rest
             if [ "${39:-0}" != 0 ] 2>/dev/null; then
@@ -3769,6 +3817,10 @@ def stage(source, composer, output, manifest, source_hash, composer_hash,
             diag_script = diag_script.replace(marker, marker + b'echo NEXUS_SF_MAP_COLLECTOR_LAUNCH\n/system/bin/sh /vendor/bin/nexus-sf-maps.sh &\n')
             install(Path(__file__).with_name('diagnostic_sf_maps.sh').read_bytes(), '/bin/nexus-sf-maps.sh', 0o755, label_script)
         install(DIAG_RC,'/etc/init/nexus-graphics-diag.rc',0o644,label_rc)
+        install(PARSE_CHECK_RC,'/etc/init/nexus-parse-check.rc',0o644,label_rc)
+        install(PARSE_CHECK_SH,'/bin/nexus-parse-check.sh',0o755,label_script)
+        install(PERM_DUMP_RC,'/etc/init/nexus-perm-dump.rc',0o644,label_rc)
+        install(PERM_DUMP_SH,'/bin/nexus-perm-dump.sh',0o755,label_script)
         install(SAMPLER_RC,'/etc/init/nexus-task-sampler.rc',0o644,label_rc)
         install(SAMPLER_SH,'/bin/nexus-task-sampler.sh',0o755,label_script)
         install(diag_script,'/bin/nexus-graphics-diag.sh',0o755,label_script)
