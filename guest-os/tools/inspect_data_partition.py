@@ -684,6 +684,9 @@ def rtask_lines(rsys, t_rows, shown=8):
         waits = collections.Counter(row[6] for row in t_rows if row[3].startswith(prefix) and row[4] == 'D')
         for wchan, count in waits.most_common(3):
             out.append(f'dstate comm~{prefix} wchan={wchan} count={count}')
+        # Each D-state sample with its time: a stall is only locatable if its uptime is known.
+        for row in sorted((r for r in t_rows if r[3].startswith(prefix) and r[4] == 'D'), key=lambda r: r[0])[:12]:
+            out.append(f'dwait comm~{prefix} uptime={row[0]:.1f} tid={row[1]} pid={row[2]} comm={row[3]}')
     for prefix in WATCHED_COMMS:
         rows = sorted((row for row in t_rows if row[3].startswith(prefix)), key=lambda row: row[0])
         if not rows:
