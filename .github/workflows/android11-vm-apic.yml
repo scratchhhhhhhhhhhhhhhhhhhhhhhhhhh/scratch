@@ -433,6 +433,17 @@ jobs:
             payload = (f'STAGES={json.dumps(found)}\nERRORS={len(errors)}\n' +
                        'FIRST_ERRORS=' + escape('\n'.join(errors[:8])) + '\nTAIL=' + escape('\n'.join(lines[-22:])))
             print('::notice::TRACE_' + name + '=' + payload[:3800], flush=True)
+      - name: Name fatal-signal and service-exit lines in the serial log
+        if: always()
+        shell: bash
+        run: |
+          # init logs service exits and print-fatal-signals writes the faults to
+          # the kernel log, so only the serial shows them; the /data inspector
+          # cannot. Annotations only; this step never fails the job.
+          shopt -s nullglob
+          logs=(waydroid-*.log)
+          if [ "${#logs[@]}" -eq 0 ]; then echo "::notice::SERIAL_PRIORITY none no serial log"; exit 0; fi
+          python3 scripts/serial_priority.py --notice "${logs[@]}" || echo "::notice::SERIAL_PRIORITY scan_failed"
       - name: Carry compressed serial logs
         if: always()
         shell: python

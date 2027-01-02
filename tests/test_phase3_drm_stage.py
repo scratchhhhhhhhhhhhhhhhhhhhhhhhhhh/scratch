@@ -1441,7 +1441,7 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
         self.assertNotIn('mkfifo', body[loop:])
 
     def test_sampler_reads_the_counters_the_inspector_parses(self):
-        for token in ('echo "C $u $l"', 'echo "I $u $l"', 'echo "F $u"', 'echo "T $u $p $t $state $ut $stt $cpu $w $comm"', 'echo "SELF $self"', '/proc/stat', '/proc/interrupts', '/proc/[0-9]*/task/[0-9]*/stat', 'read -t 2 junk <&9'):
+        for token in ('echo "C $u $l"', 'echo "I $u $l"', 'echo "F $u"', 'echo "T $u $p $t $state $ut $stt $cpu $w $comm"', 'echo "SELF $self"', '/proc/stat', '/proc/interrupts', '/proc/[0-9]*/task/[0-9]*/stat', 'read -r junk <&9'):
             self.assertIn(token, self.sampler)
         self.assertIn('/data/nexus-task-sampler.log', self.src)
 
@@ -1456,6 +1456,42 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
         for token in ('read -r p1wchan 2>/dev/null < /proc/1/wchan', 'read -r p1sc 2>/dev/null < /proc/1/syscall',
                       'read -r sc 2>/dev/null < '):
             self.assertIn(token, self.sampler, token)
+
+    def test_sampler_keeps_the_full_pid1_syscall_and_has_no_busy_wait(self):
+        # The epoll arguments of PID 1 (/proc/1/syscall: number, arg0 = epfd,
+        # arg3 = timeout) are the evidence for the epoll question, so the P1 line
+        # must keep all of them. The previous build cut the line to its first
+        # token, which discarded the arguments before they were ever written.
+        self.assertNotIn('p1sc=${p1sc%% *}', self.sampler)
+        self.assertIn('echo "P1 $u state=$p1state wchan=${p1wchan:--} sc=$p1sc"', self.sampler)
+        # No busy wait: the delay is a ticker written once at setup, and the
+        # loop blocks on the FIFO. The old spin read /proc/uptime for 2 s.
+        self.assertNotIn('mode=spin', self.sampler)
+        self.assertNotIn('while [ "$mode" = spin ]', self.sampler)
+        self.assertIn('( while :; do echo t; "$sleeper" 2; done ) >&9', self.sampler)
+        body = self.sampler
+        loop = body.index('while [ "$n" -lt 2000 ]')
+        self.assertLess(body.index('( while :; do'), loop, 'ticker must start before the loop')
+        self.assertNotIn('"$sleeper"', body[loop:])
+        self.assertIn('read -r junk <&9', body[loop:])
+
+    def test_sampler_records_epoll_fdinfo_and_socket_names_for_pid1(self):
+        # EPFD finds PID 1's epoll instances (tfd lines in fdinfo), E prints the
+        # registered set every sample (fd, events mask, ino), FDI and EPFD run on
+        # full snapshots, and NETU/NETL name the socket inodes once.
+        for token in ('tfd:*)', '/proc/1/fdinfo/[0-9]*', 'echo "EPFD $u fds=${epfds# }"',
+                      'echo "E $u fd=$e $l"', 'echo "FDI $u fd=$fd $l"', 'echo "NETU $u $l"',
+                      '/proc/net/unix', '/proc/net/netlink', 'procs_running*', 'echo "F $u"'):
+            self.assertIn(token, self.sampler, token)
+
+    def test_sampler_task_scan_is_adaptive_and_not_every_sample(self):
+        # The per-task scan is the expensive part (about 11 s per sample in the
+        # saturated guest). It runs on full snapshots, when two or more tasks are
+        # runnable, and on every fourth sample.
+        self.assertIn('scan=0', self.sampler)
+        self.assertIn('[ "$procs" -ge 2 ]', self.sampler)
+        self.assertIn('[ $((n % 4)) -eq 0 ]', self.sampler)
+        self.assertIn('if [ "$scan" = 1 ]; then', self.sampler)
 
     def test_kernel_artifact_ships_vmlinux_beside_system_map(self):
         wf = (Path(__file__).resolve().parents[1] / '.github/workflows/android11-vm-kernel.yml').read_text(encoding='utf-8')

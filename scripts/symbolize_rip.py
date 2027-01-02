@@ -27,6 +27,7 @@ STACK_WORD = re.compile(r'LAPIC_STACK cpu=(\d+) slot=(\d+) rsp=0x[0-9a-fA-F]+ va
 STACK_UNTRANSLATED = re.compile(r'LAPIC_STACK cpu=(\d+) slot=(\d+) rsp=0x[0-9a-fA-F]+ untranslated')
 LAST_EXIT = re.compile(r'VCPU_LAST_EXIT cpu=\d+ .*')
 STACK_SUMMARY = re.compile(r'LAPIC_STACK_SUMMARY cpu=\d+ .*')
+EXIT_HISTOGRAM = re.compile(r'EXIT_HISTOGRAM cpu=\d+ .*')
 KERNEL_TEXT_MIN = 0xFFFFFFFF80000000
 NOTICE_LIMIT = 3000
 
@@ -123,15 +124,16 @@ def report(counts, symbols, map_state, words=None, missing=None, summaries=()):
 
 
 def summary_lines(paths):
-    """Last-exit line per vCPU and the stack summary, first in the report so the
-    notice cap cannot cut them. Duplicates (stderr and a copy) are dropped."""
+    """Last-exit line per vCPU, the stack summary and the exit histogram, first in
+    the report so the notice cap cannot cut them. Duplicates (stderr and a copy)
+    are dropped."""
     seen = []
     for path in paths:
         try:
             text = pathlib.Path(path).read_text(errors='replace')
         except OSError:
             continue
-        for pattern in (LAST_EXIT, STACK_SUMMARY):
+        for pattern in (LAST_EXIT, STACK_SUMMARY, EXIT_HISTOGRAM):
             for match in pattern.finditer(text):
                 if match.group(0) not in seen:
                     seen.append(match.group(0))

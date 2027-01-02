@@ -364,11 +364,77 @@ const LAST_EXIT_SLOTS:usize=8;
 static LAST_EXIT:std::sync::Mutex<[(u64,u64,u64);LAST_EXIT_SLOTS]>=std::sync::Mutex::new([(0,0,0);LAST_EXIT_SLOTS]);
 
 fn record_last_exit(cpu:u32,exit:&ExitContext) {
+    // 0x2001 is the host cancelling the vCPU (the timer pump and the budget
+    // teardown), not a guest exit. Its RIP and RFLAGS are where the guest was
+    // when it was stopped, so recording it hid the exit that led to the stall.
+    // Cancels stay in the exit histogram instead.
+    if exit.reason()==0x2001 {return;}
     let slot=cpu as usize;
     if slot>=LAST_EXIT_SLOTS {return;}
     let rip=u64::from_le_bytes(exit.0[32..40].try_into().unwrap());
     let flags=u64::from_le_bytes(exit.0[40..48].try_into().unwrap());
     if let Ok(mut last)=LAST_EXIT.lock() {last[slot]=(u64::from(exit.reason()),rip,flags);}
+}
+
+/// Per-vCPU exit histogram for the whole process: count and time inside
+/// WHvRunVirtualProcessor for each exit reason, plus the first and last exit
+/// time. Wall time minus run time is the host-side cost of the exit loop (the
+/// timer pump, handlers and locks), which is what decides whether cancel
+/// exits are a real cost or benign.
+const EXIT_HIST_REASONS:usize=16;
+#[derive(Clone,Copy)]
+struct ExitHistCpu {
+    reasons:[u32;EXIT_HIST_REASONS],
+    counts:[u64;EXIT_HIST_REASONS],
+    run_ns:[u64;EXIT_HIST_REASONS],
+    other:u64,
+    first:Option<std::time::Instant>,
+    last:Option<std::time::Instant>,
+}
+static EXIT_HIST:std::sync::Mutex<[ExitHistCpu;LAST_EXIT_SLOTS]>=std::sync::Mutex::new([ExitHistCpu{reasons:[0;EXIT_HIST_REASONS],counts:[0;EXIT_HIST_REASONS],run_ns:[0;EXIT_HIST_REASONS],other:0,first:None,last:None};LAST_EXIT_SLOTS]);
+
+fn record_exit_histogram(cpu:u32,reason:u32,run:std::time::Duration) {
+    let slot=cpu as usize;
+    if slot>=LAST_EXIT_SLOTS {return;}
+    let now=std::time::Instant::now();
+    let run_ns=run.as_nanos().min(u128::from(u64::MAX)) as u64;
+    if let Ok(mut hist)=EXIT_HIST.lock() {
+        let cpu_hist=&mut hist[slot];
+        if cpu_hist.first.is_none() {cpu_hist.first=Some(now);}
+        cpu_hist.last=Some(now);
+        let found=(0..EXIT_HIST_REASONS).find(|&i|cpu_hist.counts[i]>0&&cpu_hist.reasons[i]==reason);
+        let free=(0..EXIT_HIST_REASONS).find(|&i|cpu_hist.counts[i]==0);
+        match found.or(free) {
+            Some(i)=>{
+                cpu_hist.reasons[i]=reason;
+                cpu_hist.counts[i]+=1;
+                cpu_hist.run_ns[i]=cpu_hist.run_ns[i].saturating_add(run_ns);
+            },
+            None=>cpu_hist.other+=1,
+        }
+    }
+}
+
+/// One EXIT_HISTOGRAM line per vCPU that exited at least once. Printed at the
+/// end of every run, success or deadline, next to the CLOCK_TRACE summaries.
+fn exit_histogram_lines()->Vec<String> {
+    let Ok(hist)=EXIT_HIST.lock() else {return vec!["EXIT_HISTOGRAM unavailable=lock_poisoned".to_string()];};
+    let mut out=Vec::new();
+    for (cpu,h) in hist.iter().enumerate() {
+        let (Some(first),Some(last))=(h.first,h.last) else {continue;};
+        let total:u64=h.counts.iter().sum::<u64>()+h.other;
+        let wall_ns=last.duration_since(first).as_nanos();
+        let in_run:u128=h.run_ns.iter().map(|ns|u128::from(*ns)).sum();
+        let mut reasons=Vec::new();
+        for (i,count) in h.counts.iter().enumerate() {
+            if *count>0 {
+                reasons.push(format!("0x{:x}:n={count},run_ms={:.1}",h.reasons[i],h.run_ns[i] as f64/1e6));
+            }
+        }
+        out.push(format!("EXIT_HISTOGRAM cpu={cpu} exits={total} other={} wall_ms={:.1} in_run_ms={:.1} outside_run_ms={:.1} reasons={}",
+            h.other,wall_ns as f64/1e6,in_run as f64/1e6,wall_ns.saturating_sub(in_run) as f64/1e6,reasons.join(" ")));
+    }
+    out
 }
 
 /// Reason of the last exit for `cpu`; 0 when the vCPU has no slot.
@@ -627,6 +693,7 @@ fn run_index(handle:usize,index:u32,memory:(usize,usize),lapics:ApicFabric,mut o
             unsafe {check(WHvRunVirtualProcessor(ctx.partition,index,exit.0.as_mut_ptr().cast(),224),"WHP indexed run")?;}
         }
         record_last_exit(index,&exit);
+        record_exit_histogram(index,exit.reason(),run_started.elapsed());
         last_io_port=if exit.reason()==2 {crate::io::IoExit::decode(&exit.0).ok().map(|io|io.port)} else {None};
         last_exit_kind=match exit.reason() {
             2 if crate::io::IoExit::decode(&exit.0).is_ok_and(|io|(0x3f8..=0x3ff).contains(&io.port))=>0,
@@ -1491,6 +1558,7 @@ fn run_apic_os(partition:&Partition,memory:&Mapping<'_>,serial:&mut dyn std::io:
         if let Some(gpu)=&state.gpu {eprintln!("NATIVE_GPU_SNAPSHOT accesses={} completions={} scanout_commits={} {}",gpu.accesses,gpu.completions,gpu.scanout_commits,gpu.device.diagnostic());}
     }
     for line in crate::clock_trace::report_all() {eprintln!("{line}");}
+    for line in exit_histogram_lines() {eprintln!("{line}");}
     eprintln!("{}",cpuid_advertisement(partition.1));
     let ((reason,waits),expired)=result.map_err(|error|format!("{error}; APIC_DIAG injections={} pit_programs={} pit_edges={} pit_coalesced={} pit_ioapic_deliveries={} pit_irr_collisions={} pit_active_coalesced={} pit_pulses={} cursor={} SVR={:x?} TPR={:x?} LDR={:x?} pending={:?} timer_injections={} {}",state.injections,state.platform.pit0.programs,state.platform.pit0.edges,state.platform.pit0.coalesced,state.io.delivery_count(2).unwrap_or(0),state.io.edge_collisions(2).unwrap_or(0),state.pit.coalesced_active,state.pit.pulses,state.pit.cursor,state[0].read(0xf0),state[0].read(0x80),state[0].read(0xd0),state[0].pending(),state.timer_injections,apic_vector_summary(&state)))?;trace.halt_waits=waits;
     if android_init {

@@ -336,6 +336,9 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     self_pid = None
     softirq = {}
     pid1 = []
+    p1_epoll = []
+    epfd_entries = []
+    net_lines = []
     rsys = []
     for line in text.splitlines():
         if line.startswith('NEXUS_TASK_SAMPLER_'):
@@ -355,6 +358,8 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
             if len(parts) >= 5:
                 try:
                     pid1.append((float(parts[1]), parts[2][6:], parts[3][6:], parts[4][3:]))
+                    if parts[4][3:] == EPOLL_WAIT_NR and len(parts) >= 9:
+                        p1_epoll.append((float(parts[1]), parts[5], parts[8]))
                     raw.append((float(parts[1]), line))
                 except ValueError:
                     pass
@@ -366,6 +371,17 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
                     raw.append((float(parts[1]), line))
                 except ValueError:
                     pass
+        elif line.startswith('E '):
+            parts = line.split(' ', 2)
+            if len(parts) == 3:
+                try:
+                    epfd_entries.append((float(parts[1]), tfd_fields(parts[2]).get('epfd', '-'), tfd_fields(parts[2])))
+                except ValueError:
+                    pass
+        elif line.startswith('NETU ') or line.startswith('NETL '):
+            kind, _, rest = line.partition(' ')
+            _, _, rest = rest.partition(' ')
+            net_lines.append((kind, rest.split()))
         elif line.startswith('SELF '):
             fields = line.split()
             self_pid = fields[1] if len(fields) > 1 else None
@@ -408,6 +424,8 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
                 full_times.setdefault(tid, {})[uptime] = (ticks, comm, pid)
     out = list(header)
     if not cpu_samples:
+        out.extend(pid1_epoll_lines(p1_epoll))
+        out.extend(epfd_lines(epfd_entries, socket_names(net_lines)))
         out.append('no per-CPU samples; the sampler did not run or its file is empty')
         return out
     out.append(f'self_pid={self_pid} full_snapshots={len(full_set)}')
@@ -488,6 +506,96 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
         out.append(f'top_cpu_run ticks={delta} comm={comm} pid={pid} tid={tid}')
     for (comm, tid, pid, state), count in sorted(states.items(), key=lambda kv: -kv[1])[:tasks_shown]:
         out.append(f'seen_{state} count={count} comm={comm} pid={pid} tid={tid}')
+    out.extend(pid1_epoll_lines(p1_epoll))
+    out.extend(epfd_lines(epfd_entries, socket_names(net_lines)))
+    return out
+
+
+EPOLL_WAIT_NR = '281'  # epoll_pwait on x86_64 (epoll_wait goes through it in bionic)
+
+
+def hex_value(text):
+    """Parse one /proc/<pid>/syscall argument (hex, 0x-prefixed), or None."""
+    try:
+        return int(text, 16)
+    except (TypeError, ValueError):
+        return None
+
+
+def timeout_ms(text):
+    """The epoll timeout argument in milliseconds; all ones is -1 (block)."""
+    value = hex_value(text)
+    if value is None:
+        return text
+    if value >= 1 << 63:
+        value -= 1 << 64
+    return str(value)
+
+
+def tfd_fields(line):
+    """Fields of one sampler E line: fd=<epfd> tfd: <fd> events: <mask> ...
+    Keys ending in ':' take the next token; key:value tokens split in place."""
+    tokens = line.split()
+    out = {}
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token.startswith('fd=') and token.count('=') == 1:
+            out['epfd'] = token[3:]
+        elif token.endswith(':') and i + 1 < len(tokens):
+            out[token[:-1]] = tokens[i + 1]
+            i += 1
+        elif ':' in token:
+            key, _, value = token.partition(':')
+            out[key] = value
+        i += 1
+    return out
+
+
+def pid1_epoll_lines(p1_epoll, shown=5):
+    """PID 1 epoll_pwait calls by (epfd, timeout). /proc/<pid>/syscall prints the
+    syscall number, then arg0..arg5 in hex. For epoll_pwait arg0 is the epoll
+    fd and arg3 the timeout: -1 blocks, 0 returns at once."""
+    if not p1_epoll:
+        return ['pid1 epoll no epoll_pwait arguments sampled']
+    out = [f'pid1 epoll samples={len(p1_epoll)}']
+    pairs = collections.Counter((hex_value(epfd), timeout_ms(timeout))
+                                for _, epfd, timeout in p1_epoll)
+    for (epfd, timeout), count in pairs.most_common(shown):
+        out.append(f'pid1 epoll epfd={epfd} timeout_ms={timeout} count={count}')
+    return out
+
+
+def socket_names(net_lines):
+    """Inode -> name from the NETU (unix) and NETL (netlink) tables, first sample."""
+    names = {}
+    for kind, fields in net_lines:
+        if kind == 'NETU' and len(fields) >= 7 and fields[0] != 'Num':
+            path = fields[7] if len(fields) > 7 else '-'
+            names[fields[6]] = f'unix path={path}'
+        elif kind == 'NETL' and len(fields) >= 2 and fields[0] != 'sk':
+            names[fields[-1]] = f'netlink proto={fields[1]}'
+    return names
+
+
+def epfd_lines(entries, names, shown=40):
+    """The registered set of each PID 1 epoll instance at the last sample that
+    had one: fd, events mask and inode, named where the socket table knows it.
+    Entries whose mask includes ERR (0x8) or HUP (0x10) are the candidates for a
+    descriptor that is always ready."""
+    if not entries:
+        return ['pid1 epfd no tfd entries sampled']
+    last = max(t for t, _, _ in entries)
+    latest = [(epfd, fields) for t, epfd, fields in entries if t == last]
+    flagged = 0
+    for _, fields in latest:
+        if (hex_value(fields.get('events', '0')) or 0) & 0x18:
+            flagged += 1
+    out = [f'pid1 epfd uptime={last:.2f} tfd_count={len(latest)} err_or_hup_registered={flagged}']
+    for epfd, fields in latest[:shown]:
+        ino = fields.get('ino', '-')
+        out.append(f"pid1 epfd={epfd} tfd={fields.get('tfd', '-')} events={fields.get('events', '-')} "
+                   f"ino={ino} name={names.get(ino, '-')}")
     return out
 
 

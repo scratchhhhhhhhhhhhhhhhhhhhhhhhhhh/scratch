@@ -471,5 +471,48 @@ class CatastrophicFallbackTest(unittest.TestCase):
         self.assertEqual(idp.DEBUGFS_FALLBACKS, [])
 
 
+class PidOneEpollTest(unittest.TestCase):
+    """PID 1's epoll_pwait arguments, its registered epoll set, and the socket
+    names that say what each registered descriptor is."""
+
+    def test_timeout_decodes_all_ones_as_minus_one_and_zero_as_zero(self):
+        self.assertEqual(idp.timeout_ms('0xffffffffffffffff'), '-1')
+        self.assertEqual(idp.timeout_ms('0x0'), '0')
+        self.assertEqual(idp.timeout_ms('0x1f4'), '500')
+
+    def test_epoll_arguments_are_counted_by_epfd_and_timeout(self):
+        # /proc/<pid>/syscall prints the number, then arg0 (epfd) .. arg5, sp, pc.
+        epoll = 'P1 {u} state=S wchan=ep_poll sc=281 0x3 0x7ffd0000 0x10 0xffffffffffffffff 0x0 0x0 0x7ffd1000 0x7f0000'
+        zero = 'P1 {u} state=R wchan=- sc=281 0x3 0x7ffd0000 0x10 0x0 0x0 0x0 0x7ffd1000 0x7f0000'
+        text = '\n'.join([epoll.format(u=67.1), epoll.format(u=67.2), zero.format(u=67.3),
+                          'P1 67.4 state=R wchan=- sc=running']) + '\n'
+        out = idp.task_sampler_lines(text)
+        self.assertIn('pid1 epoll samples=3', out)
+        self.assertIn('pid1 epoll epfd=3 timeout_ms=-1 count=2', out)
+        self.assertIn('pid1 epoll epfd=3 timeout_ms=0 count=1', out)
+
+    def test_epfd_reports_latest_snapshot_and_flags_err_or_hup(self):
+        text = '\n'.join([
+            'EPFD 67.0 fds=3',
+            'E 67.0 fd=3 tfd:        5 events:       19 data:     7f6a00000005  pos:0 ino:4763 sdev:b',
+            'E 67.0 fd=3 tfd:        7 events:        1 data:     7f6a00000007  pos:0 ino:900 sdev:5',
+            'E 67.5 fd=3 tfd:        5 events:       19 data:     7f6a00000005  pos:0 ino:4763 sdev:b',
+            'E 67.5 fd=3 tfd:        7 events:        1 data:     7f6a00000007  pos:0 ino:900 sdev:5',
+            'NETL 67.0 sk Eth Pid Groups Rmem Wmem Dump Locks Drops Inode',
+            'NETL 67.0 ffff8800 15 0 00000001 0 0 0 2 0 4763',
+            'NETU 67.0 Num RefCount Protocol Flags Type St Inode Path',
+            'NETU 67.0 0000000000000000: 00000002 00000000 00010000 0001 01 900 /dev/socket/property_service',
+        ]) + '\n'
+        out = idp.task_sampler_lines(text)
+        self.assertIn('pid1 epfd uptime=67.50 tfd_count=2 err_or_hup_registered=1', out)
+        self.assertIn('pid1 epfd=3 tfd=5 events=19 ino=4763 name=netlink proto=15', out)
+        self.assertIn('pid1 epfd=3 tfd=7 events=1 ino=900 name=unix path=/dev/socket/property_service', out)
+
+    def test_no_epoll_lines_is_reported_not_guessed(self):
+        out = idp.task_sampler_lines(sampler_text())
+        self.assertIn('pid1 epfd no tfd entries sampled', out)
+        self.assertIn('pid1 epoll no epoll_pwait arguments sampled', out)
+
+
 if __name__ == '__main__':
     unittest.main()

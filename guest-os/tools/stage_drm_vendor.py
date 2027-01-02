@@ -438,19 +438,27 @@ SAMPLER_SH = b'''#!/system/bin/sh
 # property trigger), not from post-fs-data and not after the boot-ID check. The
 # freeze lands near 50 s of guest uptime, so samples taken after the first
 # collectors are the least useful ones. Armed only by nexus.task_sampler=1 from
-# the harness. It forks nothing after setup: /proc is read with redirections,
-# globs, read, case and arithmetic, and it writes no console line. Output goes
-# to a devtmpfs buffer until /data is mounted, then the buffer is copied to
-# /data and stdout is redirected there. Lines: SELF (this sampler's own stat
-# line), C (per-CPU /proc/stat counters, every sample), I (LOC interrupt row),
-# F (start of a full task snapshot, every 20 samples), T (task: uptime pid tid
-# state utime stime processor wchan comm; full snapshots list every task, other
-# samples list only R and D tasks), Y (syscall number or "running" for each R
-# task; -1 means not in a syscall), S (one line per /proc/softirqs row, every
-# sample, for per-CPU deltas on the host), P1 (PID 1 state, wchan and syscall,
-# every sample). Delay: read -t 2 on a FIFO nobody writes; if that returns at
-# once (no read -t in this shell) it falls back to a bounded busy wait and says
-# so in the log.
+# the harness. Inside the sampling loop it forks nothing: /proc is read with
+# redirections, globs, read, case and arithmetic, and it writes no console line.
+# Its only forks are at setup: one ticker subshell writes a line to a FIFO every
+# 2 s and the loop blocks on that FIFO. The earlier fallback busy-waited on
+# /proc/uptime when the shell had no read -t; that spin took a vCPU itself and
+# counted as load, so it is gone. If the delay binary is missing the sampler
+# runs without delay and says so. Output goes to a devtmpfs buffer until /data
+# is mounted, then the buffer is copied to /data and stdout is redirected there.
+# Lines: SELF (this sampler's stat), C (per-CPU /proc/stat counters and
+# procs_running, every sample), I (LOC row), S (softirq rows, every sample),
+# P1 (PID 1 state, wchan, and the full /proc/1/syscall line: syscall number,
+# then arg0 to arg5, sp and pc; every sample), EPFD (which PID 1 fds are epoll
+# instances; full snapshots), E (each epoll instance's tfd lines from
+# /proc/1/fdinfo: fd, events mask, data, pos, ino, sdev; every sample), F (start
+# of a full snapshot, every 20 samples), FDI (other PID 1 fdinfo lines; full
+# snapshots), NETU and NETL (unix and netlink socket tables; first sample only,
+# to name inodes), T (task: uptime pid tid state utime stime processor wchan
+# comm; full snapshots list every task, other scans list R and D tasks), Y
+# (first token of each R task's syscall; -1 means not in a syscall). A task scan
+# runs on full snapshots, whenever two or more tasks are runnable, and on every
+# fourth sample otherwise.
 buf=/dev/nexus-task-sampler.buf
 migrated=0
 exec >"$buf" 2>&1
@@ -480,16 +488,28 @@ fifo=/dev/nexus-task-sampler.fifo
 rm -f "$fifo"
 mkfifo "$fifo"
 exec 9<>"$fifo"
-mode=timed
+sleeper=/system/bin/sleep
+if [ -x "$sleeper" ]; then
+  mode=ticker
+  ( while :; do echo t; "$sleeper" 2; done ) >&9 2>/dev/null &
+else
+  mode=none
+fi
+echo "NEXUS_TASK_SAMPLER_DELAY mode=$mode"
 n=0
+epfds=
 while [ "$n" -lt 2000 ]; do
   n=$((n + 1))
   if [ "$migrated" = 0 ] && data_mounted; then migrate_to_data; fi
   read -r u junk < /proc/uptime
-  f=${u#*.}
-  t0=$(( ${u%%.*} * 100 + 1$f - 100 ))
+  full=0
+  if [ $((n % 20)) -eq 1 ]; then full=1; fi
+  procs=0
   while read -r l; do
-    case "$l" in cpu[0-9]*) echo "C $u $l";; esac
+    case "$l" in
+      cpu[0-9]*) echo "C $u $l";;
+      procs_running*) procs=${l#procs_running };;
+    esac
   done < /proc/stat
   while read -r l; do
     case "$l" in *LOC:*) echo "I $u $l";; esac
@@ -508,60 +528,77 @@ while [ "$n" -lt 2000 ]; do
   fi
   read -r p1wchan 2>/dev/null < /proc/1/wchan || p1wchan=-
   read -r p1sc 2>/dev/null < /proc/1/syscall || p1sc=-
-  p1sc=${p1sc%% *}
   echo "P1 $u state=$p1state wchan=${p1wchan:--} sc=$p1sc"
-  full=0
-  if [ $((n % 20)) -eq 1 ]; then
-    full=1
-    echo "F $u"
+  if [ "$full" = 1 ]; then echo "F $u"; fi
+  if [ "$full" = 1 ] || [ -z "$epfds" ]; then
+    epfds=
+    for fi in /proc/1/fdinfo/[0-9]*; do
+      [ -r "$fi" ] || continue
+      fd=${fi##*/}
+      is_ep=0
+      while read -r l; do
+        case "$l" in tfd:*) is_ep=1;; esac
+      done < "$fi"
+      if [ "$is_ep" = 1 ]; then epfds="$epfds $fd"; fi
+    done
+    echo "EPFD $u fds=${epfds# }"
   fi
-  for s in /proc/[0-9]*/task/[0-9]*/stat; do
-    read -r st 2>/dev/null < "$s" || continue
-    rest=${st##*") "}
-    comm=${st#*"("}
-    comm=${comm%") "*}
-    set -f
-    set -- $rest
-    set +f
-    state=$1
-    ut=${12}
-    stt=${13}
-    cpu=${37}
-    if [ "$full" = 1 ] || [ "$state" = R ] || [ "$state" = D ]; then
-      p=${s#/proc/}
-      p=${p%%/*}
-      t=${s%/stat}
-      t=${t##*/}
-      w=-
-      if [ "$state" = R ] || [ "$state" = D ]; then
-        read -r w 2>/dev/null < "${s%/stat}/wchan" || w=-
-      fi
-      w=${w:--}
-      echo "T $u $p $t $state $ut $stt $cpu $w $comm"
-      if [ "$state" = R ]; then
-        sc=-
-        read -r sc 2>/dev/null < "${s%/stat}/syscall" || sc=-
-        sc=${sc%% *}
-        echo "Y $u $p $t $sc $comm"
-      fi
-    fi
+  if [ "$full" = 1 ]; then
+    for fi in /proc/1/fdinfo/[0-9]*; do
+      [ -r "$fi" ] || continue
+      fd=${fi##*/}
+      while read -r l; do
+        case "$l" in tfd:*) ;; *) echo "FDI $u fd=$fd $l";; esac
+      done < "$fi"
+    done
+  fi
+  if [ "$n" = 1 ]; then
+    while read -r l; do echo "NETU $u $l"; done < /proc/net/unix
+    while read -r l; do echo "NETL $u $l"; done < /proc/net/netlink
+  fi
+  for e in $epfds; do
+    while read -r l; do
+      case "$l" in tfd:*) echo "E $u fd=$e $l";; esac
+    done < /proc/1/fdinfo/$e
   done
-  if [ "$mode" = timed ]; then
-    read -t 2 junk <&9
+  scan=0
+  if [ "$full" = 1 ] || [ "$procs" -ge 2 ] || [ $((n % 4)) -eq 0 ]; then scan=1; fi
+  if [ "$scan" = 1 ]; then
+    for s in /proc/[0-9]*/task/[0-9]*/stat; do
+      read -r st 2>/dev/null < "$s" || continue
+      rest=${st##*") "}
+      comm=${st#*"("}
+      comm=${comm%") "*}
+      set -f
+      set -- $rest
+      set +f
+      state=$1
+      ut=${12}
+      stt=${13}
+      cpu=${37}
+      if [ "$full" = 1 ] || [ "$state" = R ] || [ "$state" = D ]; then
+        p=${s#/proc/}
+        p=${p%%/*}
+        t=${s%/stat}
+        t=${t##*/}
+        w=-
+        if [ "$state" = R ] || [ "$state" = D ]; then
+          read -r w 2>/dev/null < "${s%/stat}/wchan" || w=-
+        fi
+        w=${w:--}
+        echo "T $u $p $t $state $ut $stt $cpu $w $comm"
+        if [ "$state" = R ]; then
+          sc=-
+          read -r sc 2>/dev/null < "${s%/stat}/syscall" || sc=-
+          sc=${sc%% *}
+          echo "Y $u $p $t $sc $comm"
+        fi
+      fi
+    done
   fi
-  read -r v junk < /proc/uptime
-  g=${v#*.}
-  c=$(( ${v%%.*} * 100 + 1$g - 100 ))
-  if [ "$mode" = timed ] && [ $((c - t0)) -lt 150 ]; then
-    mode=spin
-    echo "NEXUS_TASK_SAMPLER_DELAY mode=spin n=$n uptime=$v"
-  fi
-  while [ "$mode" = spin ] && [ $((c - t0)) -lt 200 ]; do
-    read -r v junk < /proc/uptime
-    g=${v#*.}
-    c=$(( ${v%%.*} * 100 + 1$g - 100 ))
-  done
+  if [ "$mode" = ticker ]; then read -r junk <&9; fi
 done
+read -r v junk < /proc/uptime
 echo "NEXUS_TASK_SAMPLER_END n=$n uptime=$v mode=$mode"
 '''
 SAMPLER_RC = b'''service nexus-task-sampler /system/bin/sh /vendor/bin/nexus-task-sampler.sh

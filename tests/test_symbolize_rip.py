@@ -126,6 +126,27 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class ExitHistogramSummaryTest(unittest.TestCase):
+    """EXIT_HISTOGRAM lines are summaries too: they lead the report."""
+
+    def test_histogram_lines_lead_the_report_and_are_deduplicated(self):
+        text = '\n'.join([
+            'LAPIC CPU0 run deadline exceeded; RIP=0xffffffff814cbbe3 flags=0x246 RSP=0xffffffff81a03eb8 CR3=0x2a3d005 last_exit_reason=0x1000',
+            'EXIT_HISTOGRAM cpu=0 exits=10 other=0 wall_ms=100.0 in_run_ms=40.0 outside_run_ms=60.0 reasons=0x2001:n=8,run_ms=30.0 0x1000:n=2,run_ms=10.0',
+            'EXIT_HISTOGRAM unavailable=lock_poisoned',
+            'RIP cpu=0 rip=0x1 count=1 symbol=none',
+        ]) + '\n'
+        with tempfile.TemporaryDirectory() as d:
+            a = pathlib.Path(d) / 'a.log'
+            b = pathlib.Path(d) / 'b.log'
+            a.write_text(text)
+            b.write_text(text)
+            summaries = sr.summary_lines([a, b])
+        self.assertEqual(summaries, [
+            'EXIT_HISTOGRAM cpu=0 exits=10 other=0 wall_ms=100.0 in_run_ms=40.0 outside_run_ms=60.0 reasons=0x2001:n=8,run_ms=30.0 0x1000:n=2,run_ms=10.0',
+        ])
+
+
 class LastExitSummaryTest(unittest.TestCase):
     """The four-vCPU last-exit lines and the stack summary lead the report, so
     the notice cap cannot cut them off behind the RIP lines."""
