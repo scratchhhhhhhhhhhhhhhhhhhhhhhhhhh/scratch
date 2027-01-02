@@ -3,11 +3,15 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QEvent>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLayout>
 #include <QMainWindow>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QLinearGradient>
 #include <QPushButton>
 #include <QSizeGrip>
 #include <QVBoxLayout>
@@ -16,25 +20,48 @@
 #include <QWindow>
 
 namespace {
+class BrandMark : public QWidget {
+public:
+    explicit BrandMark(QWidget *parent) : QWidget(parent) { setFixedSize(32, 32); setAttribute(Qt::WA_TransparentForMouseEvents); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QColor("#54477c")); p.setBrush(QColor("#241e34")); p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 8, 8);
+        QLinearGradient gradient(7, 7, 25, 25); gradient.setColorAt(0, Qt::white); gradient.setColorAt(1, QColor("#a58cff"));
+        QPen pen(QBrush(gradient), 2.5); pen.setCapStyle(Qt::SquareCap); p.setPen(pen);
+        QPainterPath path; path.moveTo(9, 23); path.lineTo(9, 9); path.lineTo(23, 23); path.lineTo(23, 9); p.drawPath(path);
+    }
+};
 class TitleBar : public QWidget {
 public:
     TitleBar(QWidget *window) : QWidget(window), target(window) {
-        setObjectName("nativeTitleBar"); setFixedHeight(window->property("nexusPlayer").toBool() ? 36 : 38);
-        setStyleSheet("#nativeTitleBar{background:#090c12;} #nativeTitleBar QLabel{color:#bdc7da;background:transparent;font-size:12px;} #nativeTitleBar QPushButton{background:transparent;border:0;border-radius:4px;padding:4px;color:#cbd5e1;} #nativeTitleBar QPushButton:hover{background:#253149;}");
-        auto *row = new QHBoxLayout(this); row->setContentsMargins(10, 1, 4, 1);
-        auto *label = new QLabel(window->windowTitle(), this); label->setAttribute(Qt::WA_TransparentForMouseEvents); row->addWidget(label); row->addStretch();
-        connect(window, &QWidget::windowTitleChanged, label, &QLabel::setText);
-        if (window->property("nexusPlayer").toBool()) {
-            label->setText("NEXUS"); label->setStyleSheet("font-weight:800;font-size:12px;letter-spacing:1px;color:#60a5fa;");
-            if (auto *dock = window->findChild<QWidget *>("topDock")) { dock->setParent(this); row->addWidget(dock); dock->show(); }
+        const bool player = window->property("nexusPlayer").toBool();
+        setObjectName("nativeTitleBar"); setFixedHeight(player ? 56 : 38);
+        setStyleSheet("#nativeTitleBar{background:#100d20;border:1px solid #302848;border-radius:14px;} #nativeTitleBar QLabel{color:#aaa4b5;background:transparent;font-size:11px;} #nativeTitleBar QPushButton{background:transparent;border:0;border-radius:7px;padding:0 9px;color:#aaa6b4;font-size:12px;} #nativeTitleBar QPushButton:hover{background:#292433;color:white;}");
+        auto *row = new QHBoxLayout(this); row->setContentsMargins(player ? 24 : 10, 1, player ? 14 : 4, 1); row->setSpacing(player ? 10 : 4);
+        if (player) {
+            row->addWidget(new BrandMark(this));
+            auto *brand = new QLabel("NEXUS", this); brand->setStyleSheet("color:#faf9ff;font-size:11px;font-weight:800;letter-spacing:3px;"); row->addWidget(brand);
+            auto *rule = new QFrame(this); rule->setFixedSize(1, 19); rule->setStyleSheet("background:#3a3645;"); row->addWidget(rule);
+            auto *tag = new QLabel("ANDROID EMULATOR", this); row->addWidget(tag);
             row->addStretch();
+            if (auto *dock = window->findChild<QWidget *>("topDock")) { dock->setParent(this); dock->setStyleSheet("QFrame#topDock{background:#0d0b18;border:1px solid #262132;border-radius:18px;} QFrame#topDock QPushButton{background:transparent;border:0;border-radius:14px;padding:0 10px;color:#aaa4b6;font-size:11px;font-weight:650;} QFrame#topDock QPushButton:hover{background:#29233b;color:white;}"); row->addWidget(dock); dock->show(); }
+            row->addStretch();
+        } else {
+            auto *label = new QLabel(window->windowTitle(), this); label->setAttribute(Qt::WA_TransparentForMouseEvents); row->addWidget(label); row->addStretch();
+            connect(window, &QWidget::windowTitleChanged, label, &QLabel::setText);
         }
+        auto *controls = new QFrame(this);
+        controls->setObjectName("windowControls");
+        auto *controlRow = new QHBoxLayout(controls); controlRow->setContentsMargins(player ? 4 : 0, player ? 3 : 0, player ? 4 : 0, player ? 3 : 0); controlRow->setSpacing(1);
+        if (player) controls->setStyleSheet("QFrame#windowControls{background:#0d0b18;border:1px solid #262132;border-radius:18px;} QFrame#windowControls QPushButton{color:#aaa4b6;background:transparent;border:0;border-radius:14px;padding:0;font-size:16px;} QFrame#windowControls QPushButton:hover{background:#29233b;color:white;}");
+        row->addWidget(controls);
         auto button = [&](const QString &text, const QString &description) {
-            auto *b = new QPushButton(text, this); b->setFixedSize(32, 28); b->setAccessibleName(description); b->setToolTip(description); row->addWidget(b); return b;
+            auto *b = new QPushButton(text, controls); b->setFixedSize(28, 28); b->setAccessibleName(description); b->setToolTip(description); controlRow->addWidget(b); return b;
         };
         connect(button("−", "Minimize"), &QPushButton::clicked, window, &QWidget::showMinimized);
         connect(button("□", "Maximize or restore"), &QPushButton::clicked, window, [window] { window->isMaximized() ? window->showNormal() : window->showMaximized(); });
-        auto *close = button("×", "Close window"); close->setStyleSheet("QPushButton:hover{background:#922b40;}");
+        auto *close = button("×", "Close window"); close->setStyleSheet("QPushButton:hover{background:#49303f;color:white;}");
         connect(close, &QPushButton::clicked, window, &QWidget::close);
     }
 protected:

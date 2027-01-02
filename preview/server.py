@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = {
     "/": (ROOT / "preview" / "index.html", "text/html; charset=utf-8"),
     "/preview/index.html": (ROOT / "preview" / "index.html", "text/html; charset=utf-8"),
+    "/assets/nexus-engine.png": (ROOT / "assets" / "nexus-engine.png", "image/png"),
     "/assets/nexus-wallpaper.png": (ROOT / "assets" / "nexus-wallpaper.png", "image/png"),
 }
 
@@ -46,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Project Nexus UI preview server")
+    parser = argparse.ArgumentParser(description="Z LAG Engine UI preview server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=4173)
     args = parser.parse_args()

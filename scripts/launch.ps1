@@ -84,7 +84,7 @@ try {
     $accelerator = if ($Acceleration -eq 'tcg') { 'tcg,thread=multi' } else { 'whpx,kernel-irqchip=off' }
     $qemuArgs = @('-accel', $accelerator, '-m', "$MemoryMB", '-smp', "$Cpus",
         '-vga', $(if ($Graphics -eq 'virtio') { 'none' } else { 'std' }), '-usb', '-device', 'usb-tablet', '-hda', $diskFull, '-boot', "order=$order",
-        '-name', 'Project Nexus', '-netdev', $net, '-device', 'virtio-net-pci,netdev=net0,romfile=')
+        '-name', 'Z LAG Engine', '-netdev', $net, '-device', 'virtio-net-pci,netdev=net0,romfile=')
     if (Test-Path -LiteralPath (Join-Path $firmware 'bios-256k.bin') -PathType Leaf) { $qemuArgs += @('-L', $firmware) }
     if ($UefiCodePath) {
         # QEMU's key=value syntax escapes literal commas by doubling them.

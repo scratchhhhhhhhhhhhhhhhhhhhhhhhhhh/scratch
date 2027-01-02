@@ -54,3 +54,36 @@ movement-coalescing timer for aim; it does not yet have equivalent raw-input
 transport or measured end-to-end latency. Independent X/Y sensitivity exists,
 but changing timer rates alone is not proof of smoother or faster gameplay.
 No QML files were found in the supplied archive or available chat uploads.
+
+## The `.cfg` contract, re-read for the keymapper
+
+The archive was re-extracted on this branch to answer a narrow question: what does
+a `.cfg` document promise, and does our reader keep those promises? Only the
+declarations and the version/document plumbing were read; the mapper itself is
+native and absent from the archive, as noted above.
+
+Two facts came out of it, and both were used as *independent* fixes in
+`src/keymapcfg.cpp`, not copied:
+
+- The host reports **two** version numbers, `ParserVersion` and
+  `MinParserVersion` (via `GetKeyMappingParserVersion` / `GetMinKeyMappingParserVersion`).
+  A document therefore declares a floor as well as a ceiling. Our loader read only
+  the ceiling, so a file written for a newer reader was loaded with the fields it
+  depends on silently absent. It is now refused by name when its floor is above
+  what this build reads, and the floor is written on export.
+- Its script validator, `ImapValidateScriptCommands(commands, ref errIndex,
+  ref isValid)`, reports the *index* of the command that failed. Ours reported a
+  message with no position, leaving an author to bisect a forty-line macro by
+  hand. Every script parse error in `rust/nexus-keymapper` now names its line.
+
+What the archive did **not** supply, and what is therefore still ours to design:
+the raw-input transport, the sensitivity/deadzone curve, the macro scheduler, the
+`.cfg` writer, and the coordinate mapping. Where our behaviour changed in this
+pass -- `Tweaks` (the response curve) being deleted on export, `SensitivityRatioY`
+being re-derived out of a product, autofire's `Delay: 0` becoming 25 ms, a D-pad's
+forward key being dropped, `Images` and `Strings` being emptied -- those were found
+by round-tripping our own fixture and are fixed on our own terms.
+
+No source, name, constant or table from the archive was copied. The gamepad key
+table added to `src/keymapcfg.cpp` is a list of button names the `.cfg` format
+already uses in our own fixture, encoded as our own key values.

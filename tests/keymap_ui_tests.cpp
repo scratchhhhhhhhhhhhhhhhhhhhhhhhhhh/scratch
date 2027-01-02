@@ -33,6 +33,24 @@ int main(int argc, char **argv) {
     click(canvas, QPointF(canvas->width()*.5, canvas->height()*.7));
     key(canvas, Qt::Key_Tab);
     if (dialog.resultBindings().size()!=3 || dialog.resultBindings()[2].key!=0x09) return 6;
-    std::cout << "HUD click-to-bind, pending cancellation, mouse and Tab capture passed.\n";
+    // Aim marker dragging changes the actual profile anchor, not just its paint.
+    KeymapProfile aimProfile; aimProfile.aim.enabled = true;
+    KeymapDialog aimDialog(QPixmap(), aimProfile, directory.path(), "aim");
+    aimDialog.show(); app.processEvents();
+    auto *aimCanvas = aimDialog.findChild<QWidget *>("keymapCanvas");
+    if (!aimCanvas) return 7;
+    QSizeF imageSize(1600, 900); imageSize.scale(QSizeF(aimCanvas->size()), Qt::KeepAspectRatio);
+    const QRectF imageRect((aimCanvas->width()-imageSize.width())/2.0,
+                           (aimCanvas->height()-imageSize.height())/2.0,
+                           imageSize.width(), imageSize.height());
+    const QPointF from(imageRect.left()+imageRect.width()*.56, imageRect.top()+imageRect.height()*.48);
+    const QPointF to(imageRect.left()+imageRect.width()*.70, imageRect.top()+imageRect.height()*.60);
+    QMouseEvent down(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent move(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent up(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(aimCanvas, &down); QApplication::sendEvent(aimCanvas, &move); QApplication::sendEvent(aimCanvas, &up);
+    const auto moved = aimDialog.resultProfile().aim;
+    if (qAbs(moved.anchorX - .70) > .001 || qAbs(moved.anchorY - .60) > .001) return 8;
+    std::cout << "HUD click-to-bind, cancellation, mouse, Tab, and aim dragging passed.\n";
     return 0;
 }

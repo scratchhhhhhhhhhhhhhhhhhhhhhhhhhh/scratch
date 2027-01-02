@@ -32,7 +32,7 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     QApplication::setWindowIcon(QIcon(":/assets/nexus-engine.png"));
     QApplication::setOrganizationName("ProjectNexus");
-    QApplication::setApplicationName("Project Nexus");
+    QApplication::setApplicationName("Z LAG Engine");
     app.setStyle("Fusion");
     app.setStyleSheet(R"(
         QWidget { background: #10111a; color: #eeeef8; font-family: 'Segoe UI'; font-size: 10pt; }

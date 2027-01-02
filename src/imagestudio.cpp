@@ -31,7 +31,7 @@
 class ImageStudio : public QMainWindow {
 public:
     ImageStudio() {
-        setWindowTitle("Nexus Image Studio · Developer Tools"); resize(960, 720); setMinimumSize(760, 600);
+        setWindowTitle("Z LAG Engine Image Studio · Developer Tools"); resize(960, 720); setMinimumSize(760, 600);
         auto *central = new QWidget; setCentralWidget(central); auto *root = new QVBoxLayout(central); root->setContentsMargins(26, 18, 26, 20); root->setSpacing(12);
         auto *heading = new QLabel("IMAGE STUDIO"); heading->setStyleSheet("font-size:24px;font-weight:700;color:#f8fafc;"); root->addWidget(heading);
         auto *description = new QLabel("Choose your ISO and player folder. We create the virtual disk, guide installation, then save it with the correct name."); description->setWordWrap(true); root->addWidget(description);

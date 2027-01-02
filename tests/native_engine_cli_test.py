@@ -59,6 +59,20 @@ with tempfile.TemporaryDirectory() as folder:
             run('cpu-smoke'); run('io-smoke'); run('cancel-smoke'); run('transition-smoke'); run('protection-smoke')
             priority=run('smp-smoke')
             assert 'NATIVE_CR8_TPR_OK masked_irr=1 premature_delivery=0 delivered_after_lower=1 tpr_read=47 cr8_read=5' in priority.stdout,priority.stdout
+            probes=[line for line in priority.stderr.splitlines() if line.startswith((
+                'NATIVE_TSC_CONTROL_PROBE ','NATIVE_TSC_RATE_PROBE ','NATIVE_TSC_BACKEND ','NATIVE_TSC_BASELINE_INITIALIZED ',
+                'NATIVE_INTERRUPT_WINDOW_PROBE ','NATIVE_CPUID_PROBE ','NATIVE_HV_LEAF_PROBE '))]
+            print('::notice::NATIVE_CLOCK_PROBES='+'%0A'.join(probes).replace('%','%25').replace('%250A','%0A'),flush=True)
+            assert priority.stderr.count('NATIVE_TSC_CONTROL_PROBE ')==5,priority.stderr
+            assert 'NATIVE_HV_LEAF_PROBE ' in priority.stderr,priority.stderr
+            assert 'NATIVE_TSC_BASELINE_INITIALIZED cpus=2 tsc=0 backend=' in priority.stderr,priority.stderr
+            assert priority.stderr.count('NATIVE_CPUID_PROBE ')==1 and all(f'{leaf}:' in priority.stderr for leaf in ('00000001','00000015','40000000','40000010','80000007')),priority.stderr
+            assert 'NATIVE_TSC_RATE_PROBE ' in priority.stderr and 'NATIVE_TSC_BACKEND ' in priority.stderr and 'NATIVE_INTERRUPT_WINDOW_PROBE ' in priority.stderr,priority.stderr
+            assert 'NATIVE_AP_HALT_FIXTURE stop_before_halt=false observed_reason=8 os_accepts=false' in priority.stderr,priority.stderr
+            assert 'NATIVE_AP_HALT_FIXTURE stop_before_halt=true observed_reason=9 os_accepts=true' in priority.stderr,priority.stderr
+            assert priority.stdout.count('NATIVE_TSC_AP_INIT_OK adjustment_preserved=true rdtsc_shift=true independent=true')==16,priority.stdout
+            assert priority.stdout.count('NATIVE_TSC_MSR_COHERENCE_OK adjust_read_write=true rdtsc_shift=true tsc_write=true')==16,priority.stdout
+            assert priority.stdout.count('NATIVE_POWER_MSR_LATCH_OK msrs=198,199,1ad host_frequency_control=false')==16,priority.stdout
             assert priority.stdout.count('NATIVE_AP_RESET_OK restarts=3 starts=4 stops=4 stale_lapic=0 duplicate_sipi_ignored=true active_reset=true')==16,priority.stdout
             run('protected-smoke'); run('long-smoke'); run('kernel-contract-smoke'); run('timer-irq-smoke'); run('mmio-smoke')
         print('::notice::PASS: real WHP MMIO reads/writes in protected32 and long64, feature negotiation/reset/RO write ignore, forced instruction fetch through nonidentity guest paging, guest-notified write/flush/read DMA, used-ring/status and IRQ latch/ACK, COW reopen persistence/base integrity; three repetitions; protected32 external IRQ5 handler captures status, ACKs device, EOIs PIC and IRETD restores stack; fixture-seeded rings, not Linux discovery',flush=True)
