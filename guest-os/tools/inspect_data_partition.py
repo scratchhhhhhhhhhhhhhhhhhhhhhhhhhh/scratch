@@ -503,6 +503,7 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
             out.append(f'window uptime={start:.2f}-{end:.2f} r_task_syscall={number} count={count}')
     out.extend(softirq_run_lines(softirq))
     out.extend(pid1_run_lines(pid1))
+    out.extend(rtask_lines(rsys, t_rows))
     if ordered:
         start, end, _ = ordered[0]
         out.append(f'RAW window {start:.2f}-{end:.2f} (C/I, softirq, PID 1, syscall and runnable task lines):')
@@ -645,6 +646,42 @@ def pid1_wake_lines(lines, shown=5):
     out.append(f'pid1 mounts changed_samples={len(changes)} mcount_range={min(r[6] for r in rows)}-{max(r[6] for r in rows)}')
     for prev, cur in changes[:shown]:
         out.append(f'pid1 mounts change uptime={cur[0]:.2f} mcount={prev[6]}->{cur[6]} mbytes={prev[7]}->{cur[7]}')
+    return out
+
+
+SYSCALL_NAMES = {'0': 'read', '1': 'write', '7': 'poll', '16': 'ioctl', '35': 'nanosleep',
+                 '45': 'recvfrom', '202': 'futex', '230': 'clock_nanosleep', '232': 'epoll_wait',
+                 '281': 'epoll_pwait', '291': 'epoll_create1'}
+WATCHED_COMMS = ('surfaceflinger', 'android.hardwa', 'servicemanager', 'system_server', 'zygote', 'hwservicemanag')
+
+
+def rtask_lines(rsys, t_rows, shown=8):
+    """Per-task answers from the sampler's own rows over the whole run.
+    rsys rows are R-task syscalls (uptime, pid, tid, syscall, comm); t_rows rows
+    are per-task snapshots (uptime, tid, pid, comm, state, ticks). Presence and
+    pid history come from T rows, which cover every task on full snapshots and
+    every R or D task otherwise, so a missing row is not proof of absence."""
+    out = []
+    by_comm = collections.Counter(row[4] for row in rsys)
+    pairs = collections.Counter((row[4], row[3]) for row in rsys)
+    for comm, n in by_comm.most_common(shown):
+        top = sorted(((sc, c) for (cm, sc), c in pairs.items() if cm == comm), key=lambda x: -x[1])[:4]
+        names = ','.join(f"{sc}({SYSCALL_NAMES.get(sc, '?')}):{c}" for sc, c in top)
+        out.append(f'rtask comm={comm} samples={n} syscalls={names}')
+    for prefix in WATCHED_COMMS:
+        rows = sorted((row for row in t_rows if row[3].startswith(prefix)), key=lambda row: row[0])
+        if not rows:
+            out.append(f'presence comm~{prefix} no T rows')
+            continue
+        pids = []
+        for row in rows:
+            if not pids or pids[-1][1] != row[2]:
+                pids.append((row[0], row[2]))
+        states = collections.Counter(row[4] for row in rows)
+        state_text = ','.join(f'{k}:{v}' for k, v in sorted(states.items()))
+        history = ' '.join(f'{pid}@{up:.1f}' for up, pid in pids[:8])
+        out.append(f'presence comm~{prefix} rows={len(rows)} first={rows[0][0]:.1f} last={rows[-1][0]:.1f} '
+                   f'pids={len(set(p for _, p in pids))} history={history} states={state_text}')
     return out
 
 

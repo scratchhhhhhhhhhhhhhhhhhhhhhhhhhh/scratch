@@ -418,6 +418,30 @@ class SoftirqPid1SyscallTest(unittest.TestCase):
         self.assertFalse(any(l.startswith('run softirq') for l in out))
 
 
+class RtaskPresenceTest(unittest.TestCase):
+    def test_rtask_syscalls_and_pid_history_are_named(self):
+        rsys = [
+            (100.0, '101', '101', '16', 'servicemanager'),
+            (101.0, '101', '101', '16', 'servicemanager'),
+            (101.0, '101', '101', '0', 'servicemanager'),
+            (102.0, '7', '7', 'running', 'ksoftirqd/0'),
+        ]
+        t_rows = [
+            (100.0, '101', '101', 'servicemanager', 'R', 5),
+            (100.0, '811', '811', 'system_server', 'S', 5),
+            (110.0, '1656', '1656', 'system_server', 'S', 5),
+            (110.0, '2000', '2000', 'surfaceflinger', 'S', 5),
+            (120.0, '2000', '2000', 'surfaceflinger', 'S', 5),
+        ]
+        out = idp.rtask_lines(rsys, t_rows)
+        self.assertIn('rtask comm=servicemanager samples=3 syscalls=16(ioctl):2,0(read):1', out)
+        self.assertTrue(any(l.startswith('presence comm~system_server rows=2 first=100.0 last=110.0 pids=2 '
+                                         'history=811@100.0 1656@110.0') for l in out), out)
+        self.assertTrue(any(l.startswith('presence comm~surfaceflinger rows=2 first=110.0 last=120.0 pids=1')
+                            for l in out), out)
+        self.assertTrue(any(l == 'presence comm~android.hardwa no T rows' for l in out), out)
+
+
 class Pid1WakeTest(unittest.TestCase):
     def test_voluntary_rate_and_mount_churn_from_p1w_rows(self):
         lines = [
