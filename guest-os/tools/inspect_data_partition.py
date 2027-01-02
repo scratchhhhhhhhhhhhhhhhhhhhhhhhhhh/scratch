@@ -653,7 +653,8 @@ def pid1_wake_lines(lines, shown=5):
 SYSCALL_NAMES = {'0': 'read', '1': 'write', '7': 'poll', '16': 'ioctl', '35': 'nanosleep',
                  '45': 'recvfrom', '202': 'futex', '230': 'clock_nanosleep', '232': 'epoll_wait',
                  '281': 'epoll_pwait', '291': 'epoll_create1'}
-WATCHED_COMMS = ('surfaceflinger', 'android.hardwa', 'servicemanager', 'system_server', 'zygote', 'hwservicemanag')
+WATCHED_COMMS = ('surfaceflinger', 'nexus-sf-wait', 'composer@2.1', 'allocator@2.0', 'android.hardwa',
+                 'servicemanager', 'system_server', 'zygote', 'hwservicemanag', 'init', 'grep')
 
 
 def rtask_lines(rsys, t_rows, shown=8):
