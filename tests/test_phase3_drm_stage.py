@@ -1440,6 +1440,15 @@ class TaskSamplerAndConsoleTests(unittest.TestCase):
         self.assertNotIn('rm ', body[loop:])
         self.assertNotIn('mkfifo', body[loop:])
 
+    def test_fdmap_names_pid1_fds_once_at_setup_before_the_loop(self):
+        # FDMAP is the only name for PID 1's fds (no readlink in sh). It is one
+        # fork, before the loop; the loop itself stays fork-free.
+        body = self.sampler
+        self.assertIn('/proc/1/fd', body)
+        self.assertIn('echo "FDMAP $u fd=$fdn target=$target"', body)
+        self.assertLess(body.index('FDMAP $u'), body.index('while [ "$n" -lt 2000 ]'))
+        self.assertNotIn('ls -l', body[body.index('while [ "$n" -lt 2000 ]'):])
+
     def test_sampler_reads_the_counters_the_inspector_parses(self):
         for token in ('echo "C $u $l"', 'echo "I $u $l"', 'echo "F $u"', 'echo "T $u $p $t $state $ut $stt $cpu $w $comm"', 'echo "SELF $self"', '/proc/stat', '/proc/interrupts', '/proc/[0-9]*/task/[0-9]*/stat', 'read -r junk <&9'):
             self.assertIn(token, self.sampler)

@@ -339,6 +339,7 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     p1_epoll = []
     epfd_entries = []
     net_lines = []
+    fdmap_lines = []
     rsys = []
     for line in text.splitlines():
         if line.startswith('NEXUS_TASK_SAMPLER_'):
@@ -378,6 +379,8 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
                     epfd_entries.append((float(parts[1]), tfd_fields(parts[2]).get('epfd', '-'), tfd_fields(parts[2])))
                 except ValueError:
                     pass
+        elif line.startswith('FDMAP '):
+            fdmap_lines.append(line)
         elif line.startswith('NETU ') or line.startswith('NETL '):
             kind, _, rest = line.partition(' ')
             _, _, rest = rest.partition(' ')
@@ -425,7 +428,7 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     out = list(header)
     if not cpu_samples:
         out.extend(pid1_epoll_lines(p1_epoll))
-        out.extend(epfd_lines(epfd_entries, socket_names(net_lines)))
+        out.extend(epfd_lines(epfd_entries, socket_names(net_lines), fdmap_from_lines(fdmap_lines)))
         out.append('no per-CPU samples; the sampler did not run or its file is empty')
         return out
     out.append(f'self_pid={self_pid} full_snapshots={len(full_set)}')
@@ -507,7 +510,7 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     for (comm, tid, pid, state), count in sorted(states.items(), key=lambda kv: -kv[1])[:tasks_shown]:
         out.append(f'seen_{state} count={count} comm={comm} pid={pid} tid={tid}')
     out.extend(pid1_epoll_lines(p1_epoll))
-    out.extend(epfd_lines(epfd_entries, socket_names(net_lines)))
+    out.extend(epfd_lines(epfd_entries, socket_names(net_lines), fdmap_from_lines(fdmap_lines)))
     return out
 
 
@@ -523,13 +526,39 @@ def hex_value(text):
 
 
 def timeout_ms(text):
-    """The epoll timeout argument in milliseconds; all ones is -1 (block)."""
+    """The epoll timeout argument in milliseconds. epoll_pwait takes an int, so -1
+    arrives as 0xffffffff (zero-extended) or as all ones (sign-extended)."""
     value = hex_value(text)
     if value is None:
         return text
-    if value >= 1 << 63:
+    if 1 << 31 <= value < 1 << 32:
+        value -= 1 << 32
+    elif value >= 1 << 63:
         value -= 1 << 64
     return str(value)
+
+
+INTEREST_BITS = ((0x1, 'IN'), (0x2, 'PRI'), (0x4, 'OUT'))
+
+
+def interest_names(events):
+    """Registered interest from a fdinfo events mask. The kernel always adds
+    EPOLLERR|EPOLLHUP (0x18) to the mask, so those bits say nothing about the fd."""
+    mask = hex_value(events)
+    if mask is None:
+        return '-'
+    names = [name for bit, name in INTEREST_BITS if mask & bit]
+    return '|'.join(names) or 'none'
+
+
+def fdmap_from_lines(lines):
+    """fd -> target from the sampler's setup-time FDMAP rows (ls -l of PID 1's fds)."""
+    out = {}
+    for line in lines:
+        parts = line.split(' ', 3)
+        if len(parts) == 4 and parts[2].startswith('fd=') and parts[3].startswith('target='):
+            out[parts[2][3:]] = parts[3][len('target='):]
+    return out
 
 
 def tfd_fields(line):
@@ -578,24 +607,23 @@ def socket_names(net_lines):
     return names
 
 
-def epfd_lines(entries, names, shown=40):
-    """The registered set of each PID 1 epoll instance at the last sample that
-    had one: fd, events mask and inode, named where the socket table knows it.
-    Entries whose mask includes ERR (0x8) or HUP (0x10) are the candidates for a
-    descriptor that is always ready."""
+def epfd_lines(entries, names, fdmap=None, shown=40):
+    """The registered set of each PID 1 epoll instance at the last sample that had
+    one: the fd, its target (FDMAP, else the socket table by inode), and the
+    registered interest. An fd that is registered for IN/PRI/OUT and stays ready
+    makes epoll_pwait return at once, which is the always-ready candidate."""
     if not entries:
         return ['pid1 epfd no tfd entries sampled']
+    fdmap = fdmap or {}
     last = max(t for t, _, _ in entries)
     latest = [(epfd, fields) for t, epfd, fields in entries if t == last]
-    flagged = 0
-    for _, fields in latest:
-        if (hex_value(fields.get('events', '0')) or 0) & 0x18:
-            flagged += 1
-    out = [f'pid1 epfd uptime={last:.2f} tfd_count={len(latest)} err_or_hup_registered={flagged}']
+    out = [f'pid1 epfd uptime={last:.2f} tfd_count={len(latest)} fdmap_entries={len(fdmap)}']
     for epfd, fields in latest[:shown]:
+        tfd = fields.get('tfd', '-')
         ino = fields.get('ino', '-')
-        out.append(f"pid1 epfd={epfd} tfd={fields.get('tfd', '-')} events={fields.get('events', '-')} "
-                   f"ino={ino} name={names.get(ino, '-')}")
+        target = fdmap.get(tfd) or names.get(ino, '-')
+        out.append(f"pid1 epfd={epfd} tfd={tfd} interest={interest_names(fields.get('events', ''))} "
+                   f"events={fields.get('events', '-')} ino={ino} target={target}")
     return out
 
 

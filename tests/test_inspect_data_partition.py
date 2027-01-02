@@ -479,6 +479,7 @@ class PidOneEpollTest(unittest.TestCase):
         self.assertEqual(idp.timeout_ms('0xffffffffffffffff'), '-1')
         self.assertEqual(idp.timeout_ms('0x0'), '0')
         self.assertEqual(idp.timeout_ms('0x1f4'), '500')
+        self.assertEqual(idp.timeout_ms('0xffffffff'), '-1')
 
     def test_epoll_arguments_are_counted_by_epfd_and_timeout(self):
         # /proc/<pid>/syscall prints the number, then arg0 (epfd) .. arg5, sp, pc.
@@ -491,22 +492,36 @@ class PidOneEpollTest(unittest.TestCase):
         self.assertIn('pid1 epoll epfd=3 timeout_ms=-1 count=2', out)
         self.assertIn('pid1 epoll epfd=3 timeout_ms=0 count=1', out)
 
-    def test_epfd_reports_latest_snapshot_and_flags_err_or_hup(self):
+    def test_epfd_names_targets_from_fdmap_and_reports_interest(self):
         text = '\n'.join([
-            'EPFD 67.0 fds=3',
-            'E 67.0 fd=3 tfd:        5 events:       19 data:     7f6a00000005  pos:0 ino:4763 sdev:b',
-            'E 67.0 fd=3 tfd:        7 events:        1 data:     7f6a00000007  pos:0 ino:900 sdev:5',
-            'E 67.5 fd=3 tfd:        5 events:       19 data:     7f6a00000005  pos:0 ino:4763 sdev:b',
-            'E 67.5 fd=3 tfd:        7 events:        1 data:     7f6a00000007  pos:0 ino:900 sdev:5',
+            'FDMAP 0.1 fd=5 target=/dev/socket/property_service',
+            'FDMAP 0.1 fd=10 target=/dev/kmsg',
+            'EPFD 67.0 fds=4',
+            'E 67.0 fd=4 tfd:        5 events:       19 data:     7f6a00000005  pos:0 ino:4763 sdev:b',
+            'E 67.0 fd=4 tfd:       10 events:       1a data:     7f6a00000007  pos:0 ino:402 sdev:5',
+            'E 67.5 fd=4 tfd:        5 events:       19 data:     7f6a00000005  pos:0 ino:4763 sdev:b',
+            'E 67.5 fd=4 tfd:       10 events:       1a data:     7f6a00000007  pos:0 ino:402 sdev:5',
             'NETL 67.0 sk Eth Pid Groups Rmem Wmem Dump Locks Drops Inode',
             'NETL 67.0 ffff8800 15 0 00000001 0 0 0 2 0 4763',
-            'NETU 67.0 Num RefCount Protocol Flags Type St Inode Path',
-            'NETU 67.0 0000000000000000: 00000002 00000000 00010000 0001 01 900 /dev/socket/property_service',
         ]) + '\n'
         out = idp.task_sampler_lines(text)
-        self.assertIn('pid1 epfd uptime=67.50 tfd_count=2 err_or_hup_registered=1', out)
-        self.assertIn('pid1 epfd=3 tfd=5 events=19 ino=4763 name=netlink proto=15', out)
-        self.assertIn('pid1 epfd=3 tfd=7 events=1 ino=900 name=unix path=/dev/socket/property_service', out)
+        self.assertIn('pid1 epfd uptime=67.50 tfd_count=2 fdmap_entries=2', out)
+        self.assertIn('pid1 epfd=4 tfd=5 interest=IN events=19 ino=4763 target=/dev/socket/property_service', out)
+        self.assertIn('pid1 epfd=4 tfd=10 interest=PRI events=1a ino=402 target=/dev/kmsg', out)
+
+    def test_interest_ignores_the_kernels_always_added_err_and_hup(self):
+        # 0x19 is IN plus the kernel's ERR|HUP; 0x18 alone registers nothing.
+        self.assertEqual(idp.interest_names('19'), 'IN')
+        self.assertEqual(idp.interest_names('1a'), 'PRI')
+        self.assertEqual(idp.interest_names('18'), 'none')
+        self.assertEqual(idp.interest_names('5'), 'IN|OUT')
+        self.assertEqual(idp.interest_names('zz'), '-')
+
+    def test_fdmap_rows_parse_and_unknown_fd_falls_back_to_socket_name(self):
+        rows = ['FDMAP 0.1 fd=0 target=/dev/null', 'FDMAP 0.1 fd=3 target=pipe:[1234]', 'FDMAP 0.1 bogus']
+        self.assertEqual(idp.fdmap_from_lines(rows), {'0': '/dev/null', '3': 'pipe:[1234]'})
+        out = idp.epfd_lines([(67.0, '4', {'tfd': '7', 'events': '1', 'ino': '900'})], {'900': 'unix path=/x'}, {})
+        self.assertIn('pid1 epfd=4 tfd=7 interest=IN events=1 ino=900 target=unix path=/x', out)
 
     def test_no_epoll_lines_is_reported_not_guessed(self):
         out = idp.task_sampler_lines(sampler_text())

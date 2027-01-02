@@ -496,6 +496,15 @@ else
   mode=none
 fi
 echo "NEXUS_TASK_SAMPLER_DELAY mode=$mode"
+# One fork at setup, before the loop: name each fd of PID 1 (init's epoll fds are
+# created at its start, before this sampler arms). The loop itself forks nothing.
+if [ -x /system/bin/ls ]; then
+  /system/bin/ls -l /proc/1/fd 2>/dev/null | while read -r perm _a _b _c _d _e _f _g fdn _arrow target; do
+    case "$perm" in l*) echo "FDMAP $u fd=$fdn target=$target";; esac
+  done
+else
+  echo "FDMAP $u unavailable no_ls"
+fi
 n=0
 epfds=
 while [ "$n" -lt 2000 ]; do
