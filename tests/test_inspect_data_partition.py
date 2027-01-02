@@ -426,7 +426,7 @@ class Pid1WakeTest(unittest.TestCase):
             'P1W 110.00 vcs=110 nvcs=3 sched=2000000000 200000000 13 mcount=26 mbytes=1830',
         ]
         out = idp.pid1_wake_lines(lines)
-        self.assertIn('pid1 wake samples=3 span_s=10.00', out)
+        self.assertIn('pid1 wake lines=3 parsed=3 span_s=10.00', out)
         self.assertIn('pid1 wake voluntary_switches=100 rate_hz=10.00', out)
         self.assertIn('pid1 wake nonvoluntary_switches=2 rate_hz=0.20', out)
         self.assertIn('pid1 wake runtime_share=0.1000 wait_share=0.0200 timeslices=8', out)
@@ -444,9 +444,17 @@ class Pid1WakeTest(unittest.TestCase):
         self.assertIn('pid1 mounts changed_samples=0 mcount_range=25-25', out)
 
     def test_too_few_or_malformed_rows_are_reported_not_guessed(self):
-        self.assertEqual(idp.pid1_wake_lines([]), ['pid1 wake samples=0 (need 2 to rate)'])
+        self.assertEqual(idp.pid1_wake_lines([]), ['pid1 wake lines=0 parsed=0 (need 2 parsed rows to rate)'])
         out = idp.pid1_wake_lines(['P1W 100.00 vcs=x nvcs=1 sched=1 2 3 mcount=1 mbytes=1'])
-        self.assertEqual(out, ['pid1 wake samples=0 (need 2 to rate)'])
+        self.assertEqual(out, ['pid1 wake lines=1 parsed=0 (need 2 parsed rows to rate)'])
+
+    def test_unreadable_schedstat_keeps_switch_counts(self):
+        out = idp.pid1_wake_lines([
+            'P1W 100.00 vcs=4 nvcs=1 sched=- mcount=25 mbytes=1800',
+            'P1W 110.00 vcs=14 nvcs=1 sched=- mcount=25 mbytes=1800',
+        ])
+        self.assertIn('pid1 wake voluntary_switches=10 rate_hz=1.00', out)
+        self.assertIn('pid1 wake schedstat unavailable in these rows', out)
 
 
 
