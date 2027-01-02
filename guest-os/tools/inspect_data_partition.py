@@ -337,6 +337,7 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     softirq = {}
     pid1 = []
     p1_epoll = []
+    p1w = []
     epfd_entries = []
     net_lines = []
     fdmap_lines = []
@@ -365,6 +366,8 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
                     raw.append((float(parts[1]), line))
                 except ValueError:
                     pass
+        elif line.startswith('P1W '):
+            p1w.append(line)
         elif line.startswith('Y '):
             parts = line.split(' ', 5)
             if len(parts) >= 5:
@@ -519,6 +522,7 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
     for (comm, tid, pid, state), count in sorted(states.items(), key=lambda kv: -kv[1])[:tasks_shown]:
         out.append(f'seen_{state} count={count} comm={comm} pid={pid} tid={tid}')
     out.extend(pid1_epoll_lines(p1_epoll))
+    out.extend(pid1_wake_lines(p1w))
     out.extend(epfd_lines(epfd_entries, socket_names(net_lines), fdmap_from_lines(fdmap_lines),
                           fdinfo_by_fd(fdi_rows)))
     return out
@@ -588,6 +592,52 @@ def tfd_fields(line):
             key, _, value = token.partition(':')
             out[key] = value
         i += 1
+    return out
+
+
+def pid1_wake_rows(lines):
+    """Parse sampler P1W lines: P1W <uptime> vcs=<n> nvcs=<n> sched=<run_ns> <wait_ns>
+    <slices> mcount=<n> mbytes=<n>. The sched field holds three numbers, so it is
+    matched as a whole. Lines that do not parse are skipped, not guessed."""
+    rows = []
+    pattern = re.compile(r'^P1W (\S+) vcs=(\S+) nvcs=(\S+) sched=(\d+) (\d+) (\d+) mcount=(\d+) mbytes=(\d+)\s*$')
+    for line in lines:
+        m = pattern.match(line)
+        if not m:
+            continue
+        try:
+            rows.append((float(m.group(1)), int(m.group(2)), int(m.group(3)),
+                         int(m.group(4)), int(m.group(5)), int(m.group(6)),
+                         int(m.group(7)), int(m.group(8))))
+        except ValueError:
+            continue
+    return rows
+
+
+def pid1_wake_lines(lines, shown=5):
+    """Rates from PID 1's own counters. Flat voluntary switches with rising runtime
+    mean a spin; rising voluntary switches at N/s mean a wake storm at N Hz.
+    Mount churn counts the samples where the mount table changed size or bytes."""
+    rows = pid1_wake_rows(lines)
+    if len(rows) < 2:
+        return [f'pid1 wake samples={len(rows)} (need 2 to rate)']
+    first, last = rows[0], rows[-1]
+    wall = last[0] - first[0]
+    if wall <= 0:
+        return [f'pid1 wake samples={len(rows)} non-increasing uptime']
+    out = [f'pid1 wake samples={len(rows)} span_s={wall:.2f}']
+    vol = last[1] - first[1]
+    nonvol = last[2] - first[2]
+    run_ns = last[3] - first[3]
+    wait_ns = last[4] - first[4]
+    slices = last[5] - first[5]
+    out.append(f'pid1 wake voluntary_switches={vol} rate_hz={vol / wall:.2f}')
+    out.append(f'pid1 wake nonvoluntary_switches={nonvol} rate_hz={nonvol / wall:.2f}')
+    out.append(f'pid1 wake runtime_share={run_ns / (wall * 1e9):.4f} wait_share={wait_ns / (wall * 1e9):.4f} timeslices={slices}')
+    changes = [(prev, cur) for prev, cur in zip(rows, rows[1:]) if (prev[6], prev[7]) != (cur[6], cur[7])]
+    out.append(f'pid1 mounts changed_samples={len(changes)} mcount_range={min(r[6] for r in rows)}-{max(r[6] for r in rows)}')
+    for prev, cur in changes[:shown]:
+        out.append(f'pid1 mounts change uptime={cur[0]:.2f} mcount={prev[6]}->{cur[6]} mbytes={prev[7]}->{cur[7]}')
     return out
 
 

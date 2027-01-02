@@ -418,6 +418,37 @@ class SoftirqPid1SyscallTest(unittest.TestCase):
         self.assertFalse(any(l.startswith('run softirq') for l in out))
 
 
+class Pid1WakeTest(unittest.TestCase):
+    def test_voluntary_rate_and_mount_churn_from_p1w_rows(self):
+        lines = [
+            'P1W 100.00 vcs=10 nvcs=1 sched=1000000000 0 5 mcount=25 mbytes=1800',
+            'P1W 105.00 vcs=60 nvcs=3 sched=1500000000 200000000 9 mcount=25 mbytes=1800',
+            'P1W 110.00 vcs=110 nvcs=3 sched=2000000000 200000000 13 mcount=26 mbytes=1830',
+        ]
+        out = idp.pid1_wake_lines(lines)
+        self.assertIn('pid1 wake samples=3 span_s=10.00', out)
+        self.assertIn('pid1 wake voluntary_switches=100 rate_hz=10.00', out)
+        self.assertIn('pid1 wake nonvoluntary_switches=2 rate_hz=0.20', out)
+        self.assertIn('pid1 wake runtime_share=0.1000 wait_share=0.0200 timeslices=8', out)
+        self.assertIn('pid1 mounts changed_samples=1 mcount_range=25-26', out)
+        self.assertIn('pid1 mounts change uptime=110.00 mcount=25->26 mbytes=1800->1830', out)
+
+    def test_flat_switches_with_rising_runtime_are_visible(self):
+        lines = [
+            'P1W 100.00 vcs=5 nvcs=0 sched=1000000000 0 4 mcount=25 mbytes=1800',
+            'P1W 101.00 vcs=5 nvcs=0 sched=1900000000 0 9 mcount=25 mbytes=1800',
+        ]
+        out = idp.pid1_wake_lines(lines)
+        self.assertIn('pid1 wake voluntary_switches=0 rate_hz=0.00', out)
+        self.assertIn('pid1 wake runtime_share=0.9000 wait_share=0.0000 timeslices=5', out)
+        self.assertIn('pid1 mounts changed_samples=0 mcount_range=25-25', out)
+
+    def test_too_few_or_malformed_rows_are_reported_not_guessed(self):
+        self.assertEqual(idp.pid1_wake_lines([]), ['pid1 wake samples=0 (need 2 to rate)'])
+        out = idp.pid1_wake_lines(['P1W 100.00 vcs=x nvcs=1 sched=1 2 3 mcount=1 mbytes=1'])
+        self.assertEqual(out, ['pid1 wake samples=0 (need 2 to rate)'])
+
+
 
 
 FAKE_CHECKSUM_DEBUGFS = r'''#!/usr/bin/env python3

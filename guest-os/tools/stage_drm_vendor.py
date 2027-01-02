@@ -449,7 +449,9 @@ SAMPLER_SH = b'''#!/system/bin/sh
 # Lines: SELF (this sampler's stat), C (per-CPU /proc/stat counters and
 # procs_running, every sample), I (LOC row), S (softirq rows, every sample),
 # P1 (PID 1 state, wchan, and the full /proc/1/syscall line: syscall number,
-# then arg0 to arg5, sp and pc; every sample), EPFD (which PID 1 fds are epoll
+# then arg0 to arg5, sp and pc; every sample), P1W (PID 1 voluntary and
+# nonvoluntary context switches, schedstat, and mount table size; every
+# sample), EPFD (which PID 1 fds are epoll
 # instances; full snapshots), E (each epoll instance's tfd lines from
 # /proc/1/fdinfo: fd, events mask, data, pos, ino, sdev; every sample), F (start
 # of a full snapshot, every 20 samples), FDI (other PID 1 fdinfo lines; full
@@ -540,6 +542,27 @@ while [ "$n" -lt 2000 ]; do
   read -r p1wchan 2>/dev/null < /proc/1/wchan || p1wchan=-
   read -r p1sc 2>/dev/null < /proc/1/syscall || p1sc=-
   echo "P1 $u state=$p1state wchan=${p1wchan:--} sc=$p1sc"
+  # Wake accounting for PID 1, fork-free. Voluntary switches rise once per
+  # sleep-and-wake; flat switches with rising runtime mean a spin. schedstat is
+  # runtime_ns wait_ns timeslices for the main thread. mcount and mbytes are a
+  # size proxy for /proc/1/mounts churn: a change means the mount table moved,
+  # which is what wakes the MountHandler fd (PRI).
+  vcs=-
+  nvcs=-
+  while read -r l; do
+    case "$l" in
+      voluntary_ctxt_switches*) vcs=${l##*[[:space:]]};;
+      nonvoluntary_ctxt_switches*) nvcs=${l##*[[:space:]]};;
+    esac
+  done < /proc/1/status
+  read -r p1sched 2>/dev/null < /proc/1/schedstat || p1sched=-
+  mcount=0
+  mbytes=0
+  while read -r l; do
+    mcount=$((mcount + 1))
+    mbytes=$((mbytes + ${#l}))
+  done < /proc/1/mounts
+  echo "P1W $u vcs=$vcs nvcs=$nvcs sched=$p1sched mcount=$mcount mbytes=$mbytes"
   if [ "$full" = 1 ]; then echo "F $u"; fi
   if [ "$full" = 1 ] || [ -z "$epfds" ]; then
     epfds=
