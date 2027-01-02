@@ -430,7 +430,8 @@ def task_sampler_lines(text, windows_shown=3, tasks_shown=10):
             if pid == self_pid:
                 continue
             comm = parts[9] if len(parts) > 9 else '?'
-            t_rows.append((uptime, tid, pid, comm, parts[4], ticks))
+            wchan = parts[8] if len(parts) > 8 else '-'
+            t_rows.append((uptime, tid, pid, comm, parts[4], ticks, wchan))
             if parts[4] in ('R', 'D'):
                 states[(comm, tid, pid, parts[4])] += 1
                 raw.append((uptime, line))
@@ -668,6 +669,20 @@ def rtask_lines(rsys, t_rows, shown=8):
         top = sorted(((sc, c) for (cm, sc), c in pairs.items() if cm == comm), key=lambda x: -x[1])[:4]
         names = ','.join(f"{sc}({SYSCALL_NAMES.get(sc, '?')}):{c}" for sc, c in top)
         out.append(f'rtask comm={comm} samples={n} syscalls={names}')
+    census = {}
+    for row in t_rows:
+        entry = census.setdefault(row[3], {'rows': 0, 'pids': set(), 'first': row[0], 'last': row[0]})
+        entry['rows'] += 1
+        entry['pids'].add(row[2])
+        entry['first'] = min(entry['first'], row[0])
+        entry['last'] = max(entry['last'], row[0])
+    for comm, entry in sorted(census.items(), key=lambda kv: -kv[1]['rows'])[:40]:
+        out.append(f"census comm={comm} rows={entry['rows']} pids={len(entry['pids'])} "
+                   f"first={entry['first']:.1f} last={entry['last']:.1f}")
+    for prefix in WATCHED_COMMS:
+        waits = collections.Counter(row[6] for row in t_rows if row[3].startswith(prefix) and row[4] == 'D')
+        for wchan, count in waits.most_common(3):
+            out.append(f'dstate comm~{prefix} wchan={wchan} count={count}')
     for prefix in WATCHED_COMMS:
         rows = sorted((row for row in t_rows if row[3].startswith(prefix)), key=lambda row: row[0])
         if not rows:

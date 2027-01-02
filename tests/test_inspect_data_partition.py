@@ -427,11 +427,12 @@ class RtaskPresenceTest(unittest.TestCase):
             (102.0, '7', '7', 'running', 'ksoftirqd/0'),
         ]
         t_rows = [
-            (100.0, '101', '101', 'servicemanager', 'R', 5),
-            (100.0, '811', '811', 'system_server', 'S', 5),
-            (110.0, '1656', '1656', 'system_server', 'S', 5),
-            (110.0, '2000', '2000', 'surfaceflinger', 'S', 5),
-            (120.0, '2000', '2000', 'surfaceflinger', 'S', 5),
+            (100.0, '101', '101', 'servicemanager', 'R', 5, 'do_epoll_wait'),
+            (100.0, '811', '811', 'system_server', 'S', 5, 'futex_wait'),
+            (110.0, '1656', '1656', 'system_server', 'S', 5, 'futex_wait'),
+            (110.0, '2000', '2000', 'surfaceflinger', 'S', 5, 'futex_wait'),
+            (120.0, '2000', '2000', 'surfaceflinger', 'S', 5, 'futex_wait'),
+            (120.0, '3000', '3000', 'android.hardwa', 'D', 5, 'binder_ioctl'),
         ]
         out = idp.rtask_lines(rsys, t_rows)
         self.assertIn('rtask comm=servicemanager samples=3 syscalls=16(ioctl):2,0(read):1', out)
@@ -439,7 +440,9 @@ class RtaskPresenceTest(unittest.TestCase):
                                          'history=811@100.0 1656@110.0') for l in out), out)
         self.assertTrue(any(l.startswith('presence comm~surfaceflinger rows=2 first=110.0 last=120.0 pids=1')
                             for l in out), out)
-        self.assertTrue(any(l == 'presence comm~android.hardwa no T rows' for l in out), out)
+        self.assertTrue(any(l == 'census comm=surfaceflinger rows=2 pids=1 first=110.0 last=120.0' for l in out), out)
+        self.assertTrue(any(l == 'dstate comm~android.hardwa wchan=binder_ioctl count=1' for l in out), out)
+        self.assertTrue(any(l.startswith('presence comm~android.hardwa rows=1 ') for l in out), out)
 
 
 class Pid1WakeTest(unittest.TestCase):
